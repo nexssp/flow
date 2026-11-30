@@ -115,7 +115,9 @@ func withHarnessRequirements(ctx context.Context, inv *invocation, subcommand, f
 	}
 	commandArgs := append([]string{subcommand}, args...)
 	return runHarnessWithFallback(ctx, bin, commandArgs, thinSelected, reqs, flowPath,
-		builder.EnsureHarnessCLIContext, builder.ExecHarnessContext)
+		builder.EnsureHarnessCLIContext, func(ctx context.Context, bin string, args []string) int {
+			return builder.ExecHarnessWithRequirementsContext(ctx, bin, args, reqs)
+		})
 }
 
 func runHarnessWithFallback(

@@ -106,21 +106,23 @@ func TestFmtUsesSharedHarnessForNamedExternalRequirements(t *testing.T) {
 	}
 	options := fmtOptions{writeMode: true, files: []string{path}}
 	var (
-		ensuredRequirements []require.Requirement
-		ensuredFiles        []string
-		executedArgs        []string
-		code                int
-		handled             bool
+		ensuredRequirements  []require.Requirement
+		ensuredFiles         []string
+		executedRequirements []require.Requirement
+		executedArgs         []string
+		code                 int
+		handled              bool
 	)
 	ensure := func(_ context.Context, requirements []require.Requirement, files ...string) (string, error) {
 		ensuredRequirements = append([]require.Requirement(nil), requirements...)
 		ensuredFiles = append([]string(nil), files...)
 		return "cached-test-harness", nil
 	}
-	execute := func(_ context.Context, binary string, args []string) int {
+	execute := func(_ context.Context, binary string, args []string, requirements []require.Requirement) int {
 		if binary != "cached-test-harness" {
 			t.Errorf("harness binary = %q, want cached-test-harness", binary)
 		}
+		executedRequirements = append([]require.Requirement(nil), requirements...)
 		executedArgs = append([]string(nil), args...)
 		return 17
 	}
@@ -136,6 +138,9 @@ func TestFmtUsesSharedHarnessForNamedExternalRequirements(t *testing.T) {
 	}
 	if len(ensuredRequirements) != 1 || ensuredRequirements[0].Import != "example.com/acme/format" || ensuredRequirements[0].Version != "v1.2.3" {
 		t.Fatalf("harness requirements = %#v, want example.com/acme/format@v1.2.3", ensuredRequirements)
+	}
+	if len(executedRequirements) != 1 || executedRequirements[0].Import != "example.com/acme/format" || executedRequirements[0].Version != "v1.2.3" {
+		t.Fatalf("executed runtime requirements = %#v, want example.com/acme/format@v1.2.3", executedRequirements)
 	}
 	if len(ensuredFiles) != 1 || ensuredFiles[0] != path {
 		t.Fatalf("harness source files = %#v, want [%q]", ensuredFiles, path)

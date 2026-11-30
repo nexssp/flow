@@ -13,21 +13,153 @@ import (
 
 func TestModuleSourceFingerprintContent(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"library.go", "go.mod", "go.sum", "assets/config.yaml", "testdata/message.txt", "vendor/example/data.txt"} {
+	for _, name := range []string{"library.go", "go.mod", "go.sum", "library.c", "include.h", "assembly.s"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			path := filepath.Join(root, filepath.FromSlash(name))
 			ktest.RequireNoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-			ktest.RequireNoError(t, os.WriteFile(path, []byte("before"), 0o600))
+			beforeContent := []byte("before")
+			afterContent := []byte("after!")
+			if name == "library.go" {
+				beforeContent = []byte("package sample\nconst value = \"before\"\n")
+				afterContent = []byte("package sample\nconst value = \"after!\"\n")
+			}
+			ktest.RequireNoError(t, os.WriteFile(path, beforeContent, 0o600))
 			stamp := time.Unix(1_700_000_000, 0)
 			ktest.RequireNoError(t, os.Chtimes(path, stamp, stamp))
 			before := moduleSourceFingerprint(root)
 			ktest.RequireEqual(t, moduleSourceFingerprint(root), before)
-			ktest.RequireNoError(t, os.WriteFile(path, []byte("after!"), 0o600))
+			ktest.RequireNoError(t, os.WriteFile(path, afterContent, 0o600))
 			ktest.RequireNoError(t, os.Chtimes(path, stamp, stamp))
 			ktest.RequireCondition(t, moduleSourceFingerprint(root) != before, "same-size edit with preserved mtime must invalidate %s", name)
 		})
+	}
+}
+
+func TestModuleSourceFingerprintTracksSymlinkedGoFiles(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	target := filepath.Join(root, "source.txt")
+	link := filepath.Join(root, "linked.go")
+	ktest.RequireNoError(t, os.WriteFile(target, []byte("package sample\nconst value = \"one\"\n"), 0o600))
+	if err := os.Symlink(filepath.Base(target), link); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+	before := moduleSourceFingerprint(root)
+	ktest.RequireNoError(t, os.WriteFile(target, []byte("package sample\nconst value = \"two\"\n"), 0o600))
+	ktest.RequireCondition(t, moduleSourceFingerprint(root) != before, "editing a symlinked Go source target must invalidate the fingerprint")
+}
+
+func TestModuleSourceFingerprintIgnoresDanglingNonInputSymlinks(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ktest.RequireNoError(t, os.WriteFile(filepath.Join(root, "library.go"), []byte("package sample\n"), 0o600))
+	assets := filepath.Join(root, "assets")
+	ktest.RequireNoError(t, os.MkdirAll(assets, 0o700))
+	link := filepath.Join(assets, "editor-lock")
+	if err := os.Symlink("missing-target", link); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+	before := moduleSourceFingerprint(root)
+	ktest.RequireEqual(t, moduleSourceFingerprint(root), before)
+}
+
+func TestModuleSourceFingerprintAllowsWildcardEmbedWithGitDirectory(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ktest.RequireNoError(t, os.WriteFile(filepath.Join(root, "library.go"), []byte("package sample\nimport _ \"embed\"\n//go:embed *\nvar contents embed.FS\n"), 0o600))
+	ktest.RequireNoError(t, os.WriteFile(filepath.Join(root, "asset.txt"), []byte("asset"), 0o600))
+	ktest.RequireNoError(t, os.MkdirAll(filepath.Join(root, ".git"), 0o700))
+	before := moduleSourceFingerprint(root)
+	ktest.RequireEqual(t, moduleSourceFingerprint(root), before)
+	if _, err := embeddedFilesForPattern(".", "all:*", nil, nil, map[string]struct{}{".git": {}}); err == nil {
+		t.Fatal("all:* must still fail closed when a hidden directory was excluded from scanning")
+	}
+}
+
+func TestModuleSourceFingerprintKeepsInvalidIgnoredGoSourcesCacheable(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ktest.RequireNoError(t, os.WriteFile(filepath.Join(root, "library.go"), []byte("package sample\n"), 0o600))
+	fixtures := map[string]string{
+		"testdata/invalid.go":       "package fixture\n//go:embed\nvar value string\n",
+		".hidden/invalid.go":        "package fixture\nfunc invalid( {\n",
+		"_hidden/invalid.go":        "package fixture\nfunc invalid( {\n",
+		"testdata/missing_embed.go": "package fixture\n//go:embed missing.txt\nvar value string\n",
+		".hidden/missing_embed.go":  "package fixture\n//go:embed missing.txt\nvar value string\n",
+		"_hidden/missing_embed.go":  "package fixture\n//go:embed missing.txt\nvar value string\n",
+	}
+	for name, contents := range fixtures {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		ktest.RequireNoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		ktest.RequireNoError(t, os.WriteFile(path, []byte(contents), 0o600))
+	}
+	before := moduleSourceFingerprint(root)
+	ktest.RequireEqual(t, moduleSourceFingerprint(root), before)
+	changed := filepath.Join(root, "testdata", "invalid.go")
+	ktest.RequireNoError(t, os.WriteFile(changed, []byte("package fixture\n//go:embed \"unterminated\nvar value string\n"), 0o600))
+	ktest.RequireCondition(t, moduleSourceFingerprint(root) != before, "ignored Go files remain conservatively fingerprinted as possible explicit package inputs")
+}
+
+func TestModuleSourceFingerprintIgnoresUnembeddedRuntimeFiles(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ktest.RequireNoError(t, os.WriteFile(filepath.Join(root, "library.go"), []byte("package sample\n"), 0o600))
+	before := moduleSourceFingerprint(root)
+	for name, contents := range map[string]string{
+		"workflow.nflow":                 "@require example.invalid/one v1.0.0\n",
+		"docs/README.md":                 "local module documentation\n",
+		".flow-state/run.json":           "{\"status\":\"complete\"}\n",
+		"out.txt":                        "runtime output\n",
+		"assets/unreferenced-config.yml": "option: value\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		ktest.RequireNoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		ktest.RequireNoError(t, os.WriteFile(path, []byte(contents), 0o600))
+	}
+	ktest.RequireEqual(t, moduleSourceFingerprint(root), before)
+}
+
+func TestModuleSourceFingerprintTracksOnlyMatchedEmbedAssets(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ktest.RequireNoError(t, os.MkdirAll(filepath.Join(root, "assets"), 0o700))
+	ktest.RequireNoError(t, os.WriteFile(filepath.Join(root, "library.go"), []byte("package sample\nimport _ \"embed\"\n//go:embed \"assets/*.nflow\"\nvar workflows embed.FS\n"), 0o600))
+	matched := filepath.Join(root, "assets", "included.nflow")
+	unmatched := filepath.Join(root, "assets", "unrelated.txt")
+	ktest.RequireNoError(t, os.WriteFile(matched, []byte("first"), 0o600))
+	ktest.RequireNoError(t, os.WriteFile(unmatched, []byte("unrelated"), 0o600))
+	before := moduleSourceFingerprint(root)
+	ktest.RequireNoError(t, os.WriteFile(filepath.Join(root, "workflow.nflow"), []byte("not embedded"), 0o600))
+	ktest.RequireNoError(t, os.WriteFile(unmatched, []byte("changed"), 0o600))
+	ktest.RequireEqual(t, moduleSourceFingerprint(root), before)
+	ktest.RequireNoError(t, os.WriteFile(matched, []byte("second"), 0o600))
+	ktest.RequireCondition(t, moduleSourceFingerprint(root) != before, "editing a matched go:embed asset must invalidate the fingerprint")
+}
+
+func TestRequirementsFromHarnessArgsHandlesEmptyDataAndDirectories(t *testing.T) {
+	if got, err := requirementsFromHarnessArgs(t.Context(), nil); err != nil || len(got) != 0 {
+		t.Fatalf("empty harness args returned requirements=%#v err=%v", got, err)
+	}
+	root := t.TempDir()
+	data := filepath.Join(root, "input.txt")
+	if err := os.WriteFile(data, []byte("not NFlow source"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := requirementsFromHarnessArgs(t.Context(), []string{"run", data}); err != nil || len(got) != 0 {
+		t.Fatalf("data argument returned requirements=%#v err=%v", got, err)
+	}
+	flow := filepath.Join(root, "workflow.nflow")
+	if err := os.WriteFile(flow, []byte("@require example.org/team/alpha v1.0.0 { timeout: \"5s\" }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := requirementsFromHarnessArgs(t.Context(), []string{"lint", root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Import != "example.org/team/alpha" || got[0].Options["timeout"] != "5s" {
+		t.Fatalf("directory requirements = %#v, want alpha with timeout option", got)
 	}
 }
 
@@ -58,16 +190,19 @@ func TestModuleSourceFingerprintFileSet(t *testing.T) {
 	ktest.RequireEqual(t, moduleSourceFingerprint(root), before)
 }
 
-func TestModuleSourceFingerprintIgnoredDirectories(t *testing.T) {
+func TestModuleSourceFingerprintIgnoresGitButTracksNodeModulesCode(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	before := moduleSourceFingerprint(root)
-	for _, name := range []string{".git", "node_modules"} {
-		dir := filepath.Join(root, name)
-		ktest.RequireNoError(t, os.MkdirAll(dir, 0o700))
-		ktest.RequireNoError(t, os.WriteFile(filepath.Join(dir, "ignored.go"), []byte("ignored"), 0o600))
-	}
+	gitDir := filepath.Join(root, ".git")
+	ktest.RequireNoError(t, os.MkdirAll(gitDir, 0o700))
+	ktest.RequireNoError(t, os.WriteFile(filepath.Join(gitDir, "ignored.go"), []byte("ignored"), 0o600))
 	ktest.RequireEqual(t, moduleSourceFingerprint(root), before)
+
+	nodeModules := filepath.Join(root, "node_modules")
+	ktest.RequireNoError(t, os.MkdirAll(nodeModules, 0o700))
+	ktest.RequireNoError(t, os.WriteFile(filepath.Join(nodeModules, "source.go"), []byte("package source\nconst Value = 1\n"), 0o600))
+	ktest.RequireCondition(t, moduleSourceFingerprint(root) != before, "Go source in node_modules must invalidate the fingerprint because it can be imported")
 }
 
 func TestModuleSourceFingerprintIncompleteScanNotReusable(t *testing.T) {

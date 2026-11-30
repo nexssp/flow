@@ -77,7 +77,7 @@ func runLintInInvocation(ctx context.Context, inv *invocation, args []string) in
 	if err != nil {
 		return runLintBatchForInvocationWithHarnessError(ctx, inv, files, err, requirementErrors)
 	}
-	return builder.ExecHarnessContext(ctx, bin, append([]string{"lint"}, files...))
+	return builder.ExecHarnessWithRequirementsContext(ctx, bin, append([]string{"lint"}, files...), allRequirements)
 }
 
 func shouldLintSingleTarget(args []string) bool {

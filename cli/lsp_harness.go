@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 
@@ -23,7 +22,7 @@ type lspHarnessEnsurer func(
 	[]require.Requirement,
 	...string,
 ) (string, error)
-type lspHarnessExecutor func(context.Context, string, io.Reader, io.Writer) int
+type lspHarnessExecutor func(context.Context, string, []require.Requirement, io.Reader, io.Writer) int
 
 func serveLSPWithProjectRequirements(ctx context.Context, inv *invocation, input io.Reader, output io.Writer) int {
 	return runLSPWithProjectRequirements(ctx, inv, input, output, builder.EnsureHarnessCLIContext, executeLSPHarness)
@@ -81,7 +80,7 @@ func runLSPWithProjectRequirements(
 						slog.Warn("nflow lsp: could not prepare project @require bundles; continuing with linked bundles", "error", ensureErr)
 					} else {
 						forwardedInput := io.MultiReader(bytes.NewReader(firstFrame), reader)
-						return execute(ctx, binary, forwardedInput, output)
+						return execute(ctx, binary, requirements, forwardedInput, output)
 					}
 				}
 			}
@@ -163,18 +162,6 @@ func discoverLSPProjectFiles(root string) ([]string, error) {
 	return files, nil
 }
 
-func executeLSPHarness(ctx context.Context, binary string, input io.Reader, output io.Writer) int {
-	cmd := exec.CommandContext(ctx, binary, "lsp")
-	cmd.Stdin = input
-	cmd.Stdout = output
-	cmd.Stderr = os.Stderr
-	cmd.Env = append(os.Environ(), builder.HarnessEnv+"=1")
-	if err := cmd.Run(); err != nil {
-		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-			return exitErr.ExitCode()
-		}
-		fmt.Fprintf(os.Stderr, "nflow lsp: harness execution: %v\n", err)
-		return 1
-	}
-	return 0
+func executeLSPHarness(ctx context.Context, binary string, requirements []require.Requirement, input io.Reader, output io.Writer) int {
+	return builder.RunHarnessWithRequirementsContext(ctx, binary, []string{"lsp"}, requirements, input, output, os.Stderr)
 }

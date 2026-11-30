@@ -27,13 +27,19 @@ func TestHarnessKeyLocalSubpackageTracksModuleInputs(t *testing.T) {
 
 			path := filepath.Join(root, filepath.FromSlash(name))
 			ktest.RequireNoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-			ktest.RequireNoError(t, os.WriteFile(path, []byte("before"), 0o600))
+			beforeContent := []byte("before")
+			afterContent := []byte("after!")
+			if name == "shared/version.go" {
+				beforeContent = []byte("package shared\nconst Version = 1\n")
+				afterContent = []byte("package shared\nconst Version = 2\n")
+			}
+			ktest.RequireNoError(t, os.WriteFile(path, beforeContent, 0o600))
 			stamp := time.Unix(1_700_000_000, 0)
 			ktest.RequireNoError(t, os.Chtimes(path, stamp, stamp))
 			reqs := []require.Requirement{r}
 			before := harnessKey(reqs, "")
 			ktest.RequireEqual(t, harnessKey(reqs, ""), before)
-			ktest.RequireNoError(t, os.WriteFile(path, []byte("after!"), 0o600))
+			ktest.RequireNoError(t, os.WriteFile(path, afterContent, 0o600))
 			ktest.RequireNoError(t, os.Chtimes(path, stamp, stamp))
 			ktest.RequireCondition(t, harnessKey(reqs, "") != before, "module input outside required subpackage must invalidate runner: %s", name)
 		})

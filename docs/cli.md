@@ -72,8 +72,12 @@ process, when repeating side effects would be unsafe.
 If the file declares `@require`, the CLI builds or reuses a harness
 binary that links the requested modules and runs the flow through it.
 The harness is cached under `$XDG_CACHE_HOME/nflow/harness` (or the
-platform equivalent); a source change to a local module invalidates the
-entry automatically.
+platform equivalent. Changing only runtime-effective `@require` options
+reuses the same compiled runner; the current options are supplied for each
+invocation. Changes to linked module versions or source, the Flow driver,
+native bundle set, Go toolchain, or effective Go build settings select a new
+runner. Batch commands reject conflicting option sets for the same bundle
+rather than choosing one file's configuration for the others.
 
 **Trust boundary:** the CLI is not a sandbox. A flow can invoke the capabilities
 in its active registry, including shipped filesystem and process-execution
@@ -647,10 +651,14 @@ A `.nflow` file loads external code with `@require`:
 
 If any required module is not linked into the current binary, `run`,
 `lint`, `list`, `show`, and `explain` build a harness binary that
-links exactly the declared modules. The harness is cached by content
-hash: identical module sets with identical source reuse the same
-binary. Change the source of a local module and the cache entry is
-invalidated on the next run.
+links exactly the declared modules. The cache key tracks linked-code inputs,
+not runtime `@require` option values: changing only an option reuses the same
+binary, and the new option map is applied when that process starts. A module
+version/provider or source change, native bundle-set change, driver change, or
+effective Go build-setting change selects a different cached runner. Batch
+format, lint, and LSP invocations with conflicting options for one bundle fail
+closed because their shared process cannot safely apply two configurations at
+once.
 
 For external-module `nflow run` calls, the CLI may use a thin runner when
 the command is exactly `nflow run FILE [JSON_OBJECT] [--json]`, stdin is a

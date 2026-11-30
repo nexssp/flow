@@ -2,6 +2,8 @@ package builder
 
 import (
 	"archive/zip"
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"net/url"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nexssp/flow/extensions/require"
 )
@@ -144,24 +147,32 @@ func Bundle(opts map[string]string) compiler.Bundle {
 	}
 }
 
-func TestHarness_OptionsChange_InvalidatesCache(t *testing.T) {
+func TestHarness_OptionsChangeReusesBinaryAndAppliesRuntimeOptions(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration harness test in short mode")
 	}
 
-	tempDir := t.TempDir()
-	t.Setenv(harnessCacheEnv, filepath.Join(tempDir, "cache"))
-
-	if err := os.MkdirAll(filepath.Join(tempDir, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	localPkg := filepath.Join(tempDir, "optlocal")
-	if err := os.MkdirAll(localPkg, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	libGo := `package optlocal
+	for _, mode := range []struct {
+		name   string
+		ensure func(context.Context, []require.Requirement, ...string) (string, error)
+	}{
+		{name: "full-cli", ensure: EnsureHarnessCLIContext},
+		{name: "thin", ensure: EnsureThinHarnessContext},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			tempDir := t.TempDir()
+			t.Setenv(harnessCacheEnv, filepath.Join(tempDir, "cache"))
+			if err := os.WriteFile(filepath.Join(tempDir, "go.mod"), []byte("module example.invalid/option-cache\n\ngo 1.27.4\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(tempDir, ".git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			localPkg := filepath.Join(tempDir, "optlocal")
+			if err := os.MkdirAll(localPkg, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			libGo := `package optlocal
 
 import (
 	"context"
@@ -186,32 +197,158 @@ func Bundle(opts map[string]string) compiler.Bundle {
 	}
 }
 `
-	if err := os.WriteFile(filepath.Join(localPkg, "library.go"), []byte(libGo), 0o600); err != nil {
-		t.Fatal(err)
+			if err := os.WriteFile(filepath.Join(localPkg, "library.go"), []byte(libGo), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			nflowPath := filepath.Join(tempDir, "test.nflow")
+			writeFlow := func(option string) {
+				t.Helper()
+				flow := fmt.Sprintf("@require ./optlocal { custom_option: %q }\n@assert: result.opt == %q\n{} -> optlocal.get\n", option, option)
+				if err := os.WriteFile(nflowPath, []byte(flow), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := func(bin string, requirements []require.Requirement, want string) {
+				t.Helper()
+				stdin, err := os.Open(os.DevNull)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer stdin.Close()
+				var stdout, stderr bytes.Buffer
+				code := RunHarnessWithRequirementsContext(t.Context(), bin, []string{"run", nflowPath, "--json"}, requirements, stdin, &stdout, &stderr)
+				if code != 0 {
+					t.Fatalf("%s runner returned %d; stdout=%q stderr=%q", mode.name, code, stdout.String(), stderr.String())
+				}
+				if !strings.Contains(stdout.String(), `"opt":"`+want+`"`) {
+					t.Fatalf("%s runner output = %q; want option %q", mode.name, stdout.String(), want)
+				}
+			}
+
+			writeFlow("version_A")
+			requirementsA, err := SourceRequires(t.Context(), nflowPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			binA, err := mode.ensure(t.Context(), requirementsA, nflowPath)
+			if err != nil {
+				t.Fatalf("prepare A runner: %v", err)
+			}
+			malformedConfig := filepath.Join(tempDir, "malformed-runtime-options.json")
+			if err := os.WriteFile(malformedConfig, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			assertLoaderFailure := func(optionsPath, want string) {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), binA, "run", nflowPath, "--json")
+				for _, env := range os.Environ() {
+					if !strings.HasPrefix(env, harnessOptionsFileEnv+"=") {
+						cmd.Env = append(cmd.Env, env)
+					}
+				}
+				if optionsPath != "" {
+					cmd.Env = append(cmd.Env, harnessOptionsFileEnv+"="+optionsPath)
+				}
+				var stdout, stderr bytes.Buffer
+				cmd.Stdout, cmd.Stderr = &stdout, &stderr
+				if err := cmd.Run(); err == nil || !strings.Contains(stderr.String(), want) {
+					t.Fatalf("runner with options path %q returned %v; stdout=%q stderr=%q; want error containing %q", optionsPath, err, stdout.String(), stderr.String(), want)
+				}
+			}
+			assertLoaderFailure("", "missing runtime @require options file")
+			assertLoaderFailure(malformedConfig, "decode runtime @require options")
+			run(binA, requirementsA, "version_A")
+
+			cacheHitTime := time.Unix(1, 0)
+			if err := os.Chtimes(binA, cacheHitTime, cacheHitTime); err != nil {
+				t.Fatalf("mark runner before cache-hit check: %v", err)
+			}
+			if err := os.MkdirAll(filepath.Join(tempDir, ".flow-state"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for name, contents := range map[string]string{
+				".flow-state/run.json": "{\"status\":\"complete\"}\n",
+				"out.txt":              "runtime output\n",
+			} {
+				if err := os.WriteFile(filepath.Join(tempDir, filepath.FromSlash(name)), []byte(contents), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeFlow("version_B")
+			requirementsB, err := SourceRequires(t.Context(), nflowPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			binB, err := mode.ensure(t.Context(), requirementsB, nflowPath)
+			if err != nil {
+				t.Fatalf("prepare B runner: %v", err)
+			}
+			if binA != binB {
+				t.Fatalf("option-only change selected a different runner: %q != %q", binA, binB)
+			}
+			binInfo, err := os.Stat(binB)
+			if err != nil {
+				t.Fatalf("stat reused runner: %v", err)
+			}
+			if !binInfo.ModTime().Equal(cacheHitTime) {
+				t.Fatalf("option-only cache hit rewrote runner: modified at %s, want %s", binInfo.ModTime(), cacheHitTime)
+			}
+			run(binB, requirementsB, "version_B")
+		})
 	}
+}
 
-	nflowPath := filepath.Join(tempDir, "test.nflow")
-
-	nflow1 := `@require ./optlocal { custom_option: "version_A" }
-@assert: result.opt == "version_A"
-{} -> optlocal.get
+func TestHarness_NativeRequireOptionsReachRuntimeFactory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration harness test in short mode")
+	}
+	for _, mode := range []struct {
+		name   string
+		ensure func(context.Context, []require.Requirement, ...string) (string, error)
+	}{
+		{name: "full-cli", ensure: EnsureHarnessCLIContext},
+		{name: "thin", ensure: EnsureThinHarnessContext},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			workDir := t.TempDir()
+			t.Setenv(harnessCacheEnv, filepath.Join(workDir, "cache"))
+			if err := os.MkdirAll(filepath.Join(workDir, ".git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			externalDir := filepath.Join(workDir, "cachetestfixture")
+			if err := os.MkdirAll(externalDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(externalDir, "library.go"), []byte(testBundleSource("cachetestfixture")), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			flowPath := filepath.Join(workDir, "native-options.nflow")
+			flow := `@require ./cachetestfixture
+@require github.com/nexssp/flow/extensions/retry { default_max: "0" }
+"ok" -> runtime.noop:retry
 `
-	if err := os.WriteFile(nflowPath, []byte(nflow1), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code := runFlow([]string{nflowPath}); code != 0 {
-		t.Fatalf("initial run failed with code %d", code)
-	}
-
-	nflow2 := `@require ./optlocal { custom_option: "version_B" }
-@assert: result.opt == "version_B"
-{} -> optlocal.get
-`
-	if err := os.WriteFile(nflowPath, []byte(nflow2), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if code := runFlow([]string{nflowPath}); code != 0 {
-		t.Fatalf("second run failed; harness did not recompile with modified option: %d", code)
+			if err := os.WriteFile(flowPath, []byte(flow), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			requirements, err := SourceRequires(t.Context(), flowPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin, err := mode.ensure(t.Context(), requirements, flowPath)
+			if err != nil {
+				t.Fatalf("prepare %s harness: %v", mode.name, err)
+			}
+			stdin, err := os.Open(os.DevNull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stdin.Close()
+			var stdout, stderr bytes.Buffer
+			code := RunHarnessWithRequirementsContext(t.Context(), bin, []string{"run", flowPath, "--json"}, requirements, stdin, &stdout, &stderr)
+			if code == 0 || !strings.Contains(stderr.String(), "default_max must be positive") {
+				t.Fatalf("%s runner did not apply native retry options: code=%d stdout=%q stderr=%q", mode.name, code, stdout.String(), stderr.String())
+			}
+		})
 	}
 }
 
@@ -810,6 +947,46 @@ func TestHarnessKey_DistinguishesDriverVersions(t *testing.T) {
 	v051 := harnessKeyForDriver(reqs, "", "", "v0.51.0")
 	if v050 == v051 {
 		t.Fatal("different installed Flow driver versions shared a harness cache key")
+	}
+}
+
+func TestGoBuildConfigFingerprintTracksTargetPlatform(t *testing.T) {
+	t.Setenv("GOOS", "linux")
+	before, err := goBuildConfigFingerprint(t.Context())
+	if err != nil {
+		t.Fatalf("fingerprint Linux build settings: %v", err)
+	}
+	t.Setenv("GOOS", "windows")
+	after, err := goBuildConfigFingerprint(t.Context())
+	if err != nil {
+		t.Fatalf("fingerprint Windows build settings: %v", err)
+	}
+	if before == after {
+		t.Fatal("different target operating systems shared a Go build-config fingerprint")
+	}
+}
+
+func TestGoBuildConfigFingerprintAllowsOmittedOptionalFields(t *testing.T) {
+	missing := fingerprintGoBuildConfig(map[string]string{"GOOS": "linux"})
+	explicitEmpty := make(map[string]string, len(harnessGoBuildConfigFields))
+	explicitEmpty["GOOS"] = "linux"
+	for _, name := range harnessGoBuildConfigFields {
+		if _, ok := explicitEmpty[name]; !ok {
+			explicitEmpty[name] = ""
+		}
+	}
+	if missing != fingerprintGoBuildConfig(explicitEmpty) {
+		t.Fatal("an omitted optional Go environment field changed the build-config fingerprint")
+	}
+}
+
+func TestRuntimeRequirementsRejectConflictingOptionsForOneBundle(t *testing.T) {
+	_, err := runtimeRequirements([]require.Requirement{
+		{Import: "example.invalid/retry/nexssflow", Options: map[string]string{"default_max": "2"}},
+		{Import: "example.invalid/other/retry", Options: map[string]string{"default_max": "5"}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "conflicting @require declarations") {
+		t.Fatalf("conflicting runtime requirements error = %v; want clear conflict error", err)
 	}
 }
 

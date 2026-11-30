@@ -36,10 +36,11 @@ func TestLSPBootstrapsWorkspaceExternalRequirements(t *testing.T) {
 		t.Fatal(err)
 	}
 	var (
-		ensuredRequirements []require.Requirement
-		ensuredFiles        []string
-		forwarded           []byte
-		ensured             bool
+		ensuredRequirements  []require.Requirement
+		ensuredFiles         []string
+		executedRequirements []require.Requirement
+		forwarded            []byte
+		ensured              bool
 	)
 	ensure := func(_ context.Context, requirements []require.Requirement, files ...string) (string, error) {
 		ensured = true
@@ -47,10 +48,11 @@ func TestLSPBootstrapsWorkspaceExternalRequirements(t *testing.T) {
 		ensuredFiles = append([]string(nil), files...)
 		return "cached-test-harness", nil
 	}
-	execute := func(_ context.Context, binary string, stdin io.Reader, stdout io.Writer) int {
+	execute := func(_ context.Context, binary string, requirements []require.Requirement, stdin io.Reader, stdout io.Writer) int {
 		if binary != "cached-test-harness" {
 			t.Errorf("harness binary = %q, want cached-test-harness", binary)
 		}
+		executedRequirements = append([]require.Requirement(nil), requirements...)
 		var readErr error
 		forwarded, readErr = io.ReadAll(stdin)
 		if readErr != nil {
@@ -77,6 +79,9 @@ func TestLSPBootstrapsWorkspaceExternalRequirements(t *testing.T) {
 	}
 	if len(ensuredRequirements) != 1 || ensuredRequirements[0].Import != "example.com/acme/adapter" || ensuredRequirements[0].Version != "v1.2.3" {
 		t.Fatalf("harness requirements = %#v, want example.com/acme/adapter@v1.2.3", ensuredRequirements)
+	}
+	if len(executedRequirements) != 1 || executedRequirements[0].Import != "example.com/acme/adapter" || executedRequirements[0].Version != "v1.2.3" {
+		t.Fatalf("executed runtime requirements = %#v, want example.com/acme/adapter@v1.2.3", executedRequirements)
 	}
 	if len(ensuredFiles) != 1 || ensuredFiles[0] != flowFile {
 		t.Fatalf("harness source files = %#v, want [%q]", ensuredFiles, flowFile)

@@ -18,6 +18,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	pathpkg "path"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -44,7 +45,8 @@ const maxCapturedOutputBytes = 8 * 1024
 
 // HarnessEnv marks a process as running inside an external-module harness.
 const (
-	HarnessEnv = "NFLOW_HARNESS"
+	HarnessEnv            = "NFLOW_HARNESS"
+	harnessOptionsFileEnv = "NFLOW_HARNESS_REQUIRE_OPTIONS_FILE"
 	// HarnessFallbackExitCode is reserved for thin-harness refusal; workflow
 	// execution must not return it because the CLI treats it as a retry request.
 	HarnessFallbackExitCode = 125
@@ -112,7 +114,11 @@ func ensureHarnessContext(ctx context.Context, mode harnessMode, reqs []require.
 	if err != nil {
 		return "", fmt.Errorf("harness: bundle plan: %w", err)
 	}
-	key := harnessKeyForDriver(external, goworkPath, driverRoot, driverVersion, usedNative...) + "-" + string(mode)
+	goBuildConfig, err := goBuildConfigFingerprint(ctx)
+	if err != nil {
+		return "", err
+	}
+	key := harnessKeyForDriverWithBuildConfig(external, goworkPath, driverRoot, driverVersion, goBuildConfig, usedNative...) + "-" + string(mode)
 	prepareDuration := time.Since(prepareStart)
 
 	dir, err := harnessCacheDir(key)
@@ -400,6 +406,165 @@ func ExecHarness(bin string, args []string) int {
 }
 
 func ExecHarnessContext(ctx context.Context, bin string, args []string) int {
+	requirements, err := requirementsFromHarnessArgs(ctx, args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "harness: inspect runtime requirements: %v\n", err)
+		return 1
+	}
+	return ExecHarnessWithRequirementsContext(ctx, bin, args, requirements)
+}
+
+// ExecHarnessWithRequirementsContext executes a cached harness with the
+// current source's @require options. Options are invocation data, not build
+// inputs, so callers must pass the requirements discovered for this run.
+func ExecHarnessWithRequirementsContext(ctx context.Context, bin string, args []string, requirements []require.Requirement) int {
+	return runHarnessWithRequirementsContext(ctx, bin, args, requirements, os.Stdin, os.Stdout, os.Stderr, true)
+}
+
+// RunHarnessWithRequirementsContext executes a cached harness with explicit
+// standard streams and the current source's @require options.
+func RunHarnessWithRequirementsContext(ctx context.Context, bin string, args []string, requirements []require.Requirement, stdin io.Reader, stdout, stderr io.Writer) int {
+	return runHarnessWithRequirementsContext(ctx, bin, args, requirements, stdin, stdout, stderr, false)
+}
+
+type harnessRuntimeRequirement struct {
+	Import      string            `json:"import"`
+	Version     string            `json:"version,omitempty"`
+	Alias       string            `json:"alias,omitempty"`
+	PackagePath string            `json:"package_path,omitempty"`
+	Bundle      string            `json:"bundle"`
+	Options     map[string]string `json:"options"`
+}
+
+func runtimeRequirements(reqs []require.Requirement) ([]harnessRuntimeRequirement, error) {
+	entries := make([]harnessRuntimeRequirement, 0, len(reqs))
+	byDeclaration := make(map[string]harnessRuntimeRequirement, len(reqs))
+	nativeByBundle := make(map[string]harnessRuntimeRequirement, len(reqs))
+	for i := range reqs {
+		r := &reqs[i]
+		entry := harnessRuntimeRequirement{
+			Import: r.Import, Version: r.Version, Alias: r.Alias, PackagePath: r.PackagePath,
+			Bundle: require.NormalizeID(r.Import), Options: r.Options,
+		}
+		declarationKey := r.Import + "\x00" + r.Version + "\x00" + r.Alias
+		if previous, ok := byDeclaration[declarationKey]; ok {
+			if !maps.Equal(previous.Options, entry.Options) {
+				return nil, fmt.Errorf("conflicting @require options for %q across one harness invocation", r.Import)
+			}
+			continue
+		}
+		if _, native := compiler.Lookup(entry.Bundle); native {
+			if previous, ok := nativeByBundle[entry.Bundle]; ok && (!maps.Equal(previous.Options, entry.Options) || previous.Alias != entry.Alias) {
+				return nil, fmt.Errorf("conflicting @require declarations resolve to native bundle %q across one harness invocation", entry.Bundle)
+			}
+			nativeByBundle[entry.Bundle] = entry
+		}
+		byDeclaration[declarationKey] = entry
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+func requirementsFromHarnessArgs(ctx context.Context, args []string) ([]require.Requirement, error) {
+	if len(args) <= 1 {
+		return nil, nil
+	}
+	var paths []string
+	seen := make(map[string]struct{})
+	add := func(path string) {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			absolute = filepath.Clean(path)
+		}
+		if _, ok := seen[absolute]; ok {
+			return
+		}
+		seen[absolute] = struct{}{}
+		paths = append(paths, absolute)
+	}
+	for _, arg := range args[1:] {
+		if strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "{") {
+			continue
+		}
+		info, err := os.Stat(arg)
+		if err != nil {
+			continue
+		}
+		if info.IsDir() {
+			err := filepath.WalkDir(arg, func(path string, entry fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				if entry.IsDir() {
+					switch entry.Name() {
+					case ".git", ".flow-state", "node_modules":
+						return fs.SkipDir
+					}
+					return nil
+				}
+				if filepath.Ext(path) == ".nflow" {
+					add(path)
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if filepath.Ext(arg) == ".nflow" {
+			add(arg)
+		}
+	}
+	sort.Strings(paths)
+	var requirements []require.Requirement
+	for _, path := range paths {
+		found, err := SourceRequires(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		requirements = append(requirements, found...)
+	}
+	return requirements, nil
+}
+
+func runHarnessWithRequirementsContext(ctx context.Context, bin string, args []string, requirements []require.Requirement, stdin io.Reader, stdout, stderr io.Writer, showProgress bool) int {
+	if stdin == nil {
+		stdin = os.Stdin
+	}
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	runtimeConfig, err := runtimeRequirements(requirements)
+	if err != nil {
+		fmt.Fprintf(stderr, "harness: %v\n", err)
+		return 1
+	}
+	options, err := json.Marshal(runtimeConfig)
+	if err != nil {
+		fmt.Fprintf(stderr, "harness: encode runtime requirements: %v\n", err)
+		return 1
+	}
+	optionsFile, err := os.CreateTemp("", "nflow-harness-options-*.json")
+	if err != nil {
+		fmt.Fprintf(stderr, "harness: create runtime requirements file: %v\n", err)
+		return 1
+	}
+	optionsPath := optionsFile.Name()
+	defer func() { _ = os.Remove(optionsPath) }()
+	if _, writeErr := optionsFile.Write(options); writeErr != nil {
+		_ = optionsFile.Close()
+		fmt.Fprintf(stderr, "harness: write runtime requirements file: %v\n", writeErr)
+		return 1
+	}
+	if closeErr := optionsFile.Close(); closeErr != nil {
+		fmt.Fprintf(stderr, "harness: close runtime requirements file: %v\n", closeErr)
+		return 1
+	}
+
 	quiet := false
 	for _, a := range args {
 		if a == "--json" || a == "--quiet" {
@@ -409,33 +574,33 @@ func ExecHarnessContext(ctx context.Context, bin string, args []string) int {
 	}
 
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	cmd.Env = append(os.Environ(), harnessEnv+"=1")
+	cmd.Stdin = stdin
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	cmd.Env = append(os.Environ(), harnessEnv+"=1", harnessOptionsFileEnv+"="+optionsPath)
 
 	var harnessStep *progressTracker
-	if !quiet {
+	if showProgress && !quiet {
 		harnessStep = startProgress("▶ nflow: harness")
 	}
 
-	if err := cmd.Start(); err != nil {
+	if startErr := cmd.Start(); startErr != nil {
 		if harnessStep != nil {
 			harnessStep.Complete("failed")
 		}
-		fmt.Fprintf(os.Stderr, "harness: exec: %v\n", err)
+		fmt.Fprintf(stderr, "harness: exec: %v\n", startErr)
 		return 1
 	}
 	if harnessStep != nil {
 		harnessStep.Complete("running")
 	}
 
-	err := cmd.Wait()
+	err = cmd.Wait()
 	if err != nil {
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 			return exit.ExitCode()
 		}
-		fmt.Fprintf(os.Stderr, "harness: exec: %v\n", err)
+		fmt.Fprintf(stderr, "harness: exec: %v\n", err)
 		return 1
 	}
 	return 0
@@ -447,6 +612,41 @@ func harnessKey(reqs []require.Requirement, goworkPath string, usedNative ...nat
 }
 
 func harnessKeyForDriver(reqs []require.Requirement, goworkPath, driverRoot, driverVersion string, usedNative ...nativeBundleInfo) string {
+	return harnessKeyForDriverWithBuildConfig(reqs, goworkPath, driverRoot, driverVersion, "", usedNative...)
+}
+
+var harnessGoBuildConfigFields = []string{
+	"GOVERSION", "GOROOT", "GOTOOLDIR", "GOTOOLCHAIN",
+	"GOOS", "GOARCH", "GOAMD64", "GOARM64", "GO386", "GOARM", "GOMIPS", "GOMIPS64", "GOPPC64", "GOWASM", "GOFIPS140",
+	"CGO_ENABLED", "GOFLAGS", "GOEXPERIMENT", "CC", "CXX", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS", "PKG_CONFIG",
+}
+
+func goBuildConfigFingerprint(ctx context.Context) (string, error) {
+	args := append([]string{"env", "-json"}, harnessGoBuildConfigFields...)
+	data, err := runGoOutputContext(ctx, os.TempDir(), args...)
+	if err != nil {
+		return "", fmt.Errorf("harness: inspect Go build configuration: %w", err)
+	}
+	var values map[string]string
+	if err := json.Unmarshal(data, &values); err != nil {
+		return "", fmt.Errorf("harness: decode Go build configuration: %w", err)
+	}
+	if values == nil {
+		return "", errors.New("harness: Go build configuration was empty")
+	}
+	return fingerprintGoBuildConfig(values), nil
+}
+
+func fingerprintGoBuildConfig(values map[string]string) string {
+	h := sha256.New()
+	for _, name := range harnessGoBuildConfigFields {
+		// Go toolchains may omit environment variables they do not support.
+		fmt.Fprintf(h, "%s=%q\n", name, values[name])
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func harnessKeyForDriverWithBuildConfig(reqs []require.Requirement, goworkPath, driverRoot, driverVersion, goBuildConfig string, usedNative ...nativeBundleInfo) string {
 	sorted := append([]require.Requirement(nil), reqs...)
 	sort.Slice(sorted, func(i, j int) bool {
 		if sorted[i].Import != sorted[j].Import {
@@ -466,16 +666,6 @@ func harnessKeyForDriver(reqs []require.Requirement, goworkPath, driverRoot, dri
 		fmt.Fprintf(h, "  package=%s\n  provider=%s@%s\n", r.PackagePath, r.ModulePath, r.ResolvedVersion)
 		if r.Alias != "" {
 			fmt.Fprintf(h, "  as=%s\n", r.Alias)
-		}
-		if len(r.Options) > 0 {
-			optKeys := make([]string, 0, len(r.Options))
-			for k := range r.Options {
-				optKeys = append(optKeys, k)
-			}
-			sort.Strings(optKeys)
-			for _, k := range optKeys {
-				fmt.Fprintf(h, "  opt:%s=%s\n", k, r.Options[k])
-			}
 		}
 		if r.IsLocal() {
 			// Hash the provider selected by @require, not just its bundle package.
@@ -498,6 +688,7 @@ func harnessKeyForDriver(reqs []require.Requirement, goworkPath, driverRoot, dri
 		fmt.Fprintf(h, "native=%s package=%s\n", native[i].id, native[i].pkg)
 	}
 	fmt.Fprintf(h, "go=%s\n", runtime.Version())
+	fmt.Fprintf(h, "go_build_config=%s\n", goBuildConfig)
 	fmt.Fprintf(h, "nflow=%s\n", Version)
 	fmt.Fprintf(h, "driver_version=%s\n", driverVersion)
 	if driverRoot != "" {
@@ -528,92 +719,431 @@ func harnessKeyForDriver(reqs []require.Requirement, goworkPath, driverRoot, dri
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// moduleSourceFingerprint hashes local build inputs by content, not mtimes.
-// Include non-Go files because go:embed may consume NFlow, YAML, text or other
-// assets. Extra invalidations are safer than reusing a stale compiled runner.
+func isModuleBuildInput(rel string) bool {
+	name := filepath.Base(rel)
+	if name == "go.mod" || name == "go.sum" || name == "go.work" || name == "go.work.sum" {
+		return true
+	}
+	ext := strings.ToLower(filepath.Ext(name))
+	switch ext {
+	case ".go":
+		return !strings.HasSuffix(name, "_test.go")
+	case ".c", ".cc", ".cpp", ".cxx", ".m", ".mm", ".h", ".hh", ".hpp", ".hxx", ".f", ".for", ".f90", ".s", ".syso", ".swig", ".swigcxx":
+		return true
+	default:
+		return false
+	}
+}
+
+func isModulePackageGoSource(rel string) bool {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	for _, directory := range parts[:len(parts)-1] {
+		if directory == "testdata" || strings.HasPrefix(directory, ".") || strings.HasPrefix(directory, "_") {
+			return false
+		}
+	}
+	name := parts[len(parts)-1]
+	return !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "_")
+}
+
+func goEmbedPatterns(filename string, source []byte) ([]string, error) {
+	parsed, err := parser.ParseFile(token.NewFileSet(), filename, source, parser.ParseComments|parser.AllErrors)
+	if err != nil {
+		return nil, err
+	}
+	var patterns []string
+	for _, group := range parsed.Comments {
+		for _, comment := range group.List {
+			text := strings.TrimSpace(comment.Text)
+			if !strings.HasPrefix(text, "//go:embed") {
+				continue
+			}
+			rest := strings.TrimPrefix(text, "//go:embed")
+			if rest != "" && rest[0] != ' ' && rest[0] != '\t' {
+				continue
+			}
+			parsedPatterns, parseErr := parseGoEmbedPatterns(rest)
+			if parseErr != nil {
+				return nil, fmt.Errorf("%s: %w", filename, parseErr)
+			}
+			patterns = append(patterns, parsedPatterns...)
+		}
+	}
+	return patterns, nil
+}
+
+func parseGoEmbedPatterns(input string) ([]string, error) {
+	var patterns []string
+	for input = strings.TrimLeft(input, " \t"); input != ""; input = strings.TrimLeft(input, " \t") {
+		var pattern string
+		if input[0] == '"' || input[0] == '`' {
+			quote := input[0]
+			end := 1
+			for end < len(input) {
+				if quote == '"' && input[end] == '\\' {
+					end += 2
+					continue
+				}
+				if input[end] == quote {
+					break
+				}
+				end++
+			}
+			if end >= len(input) {
+				return nil, errors.New("unterminated quoted //go:embed pattern")
+			}
+			var err error
+			pattern, err = strconv.Unquote(input[:end+1])
+			if err != nil {
+				return nil, fmt.Errorf("invalid quoted //go:embed pattern: %w", err)
+			}
+			input = input[end+1:]
+		} else {
+			end := strings.IndexAny(input, " \t")
+			if end < 0 {
+				pattern, input = input, ""
+			} else {
+				pattern, input = input[:end], input[end:]
+			}
+		}
+		if pattern == "" {
+			return nil, errors.New("empty //go:embed pattern")
+		}
+		patterns = append(patterns, pattern)
+	}
+	if len(patterns) == 0 {
+		return nil, errors.New("//go:embed directive has no patterns")
+	}
+	return patterns, nil
+}
+
+func embeddedModuleFiles(packageDir string, patterns []string, files map[string]fs.FileInfo, directories, skippedDirectories map[string]struct{}) ([]string, error) {
+	included := make(map[string]struct{})
+	for _, rawPattern := range patterns {
+		matched, err := embeddedFilesForPattern(packageDir, rawPattern, files, directories, skippedDirectories)
+		if err != nil {
+			return nil, err
+		}
+		if len(matched) == 0 {
+			return nil, fmt.Errorf("//go:embed pattern %q matched no build input", rawPattern)
+		}
+		for file := range matched {
+			included[file] = struct{}{}
+		}
+	}
+	result := make([]string, 0, len(included))
+	for file := range included {
+		result = append(result, file)
+	}
+	return result, nil
+}
+
+func embeddedFilesForPattern(packageDir, rawPattern string, files map[string]fs.FileInfo, directories, skippedDirectories map[string]struct{}) (map[string]struct{}, error) {
+	includeHidden := strings.HasPrefix(rawPattern, "all:")
+	pattern := strings.TrimPrefix(rawPattern, "all:")
+	if !fs.ValidPath(pattern) {
+		return nil, fmt.Errorf("invalid //go:embed pattern %q", rawPattern)
+	}
+	for directory := range skippedDirectories {
+		rel, ok := relativeModulePath(packageDir, directory)
+		if ok && (includeHidden || !modulePathHasHiddenComponent(rel)) && embedPatternMayContainDirectory(pattern, rel) {
+			return nil, fmt.Errorf("//go:embed pattern %q may include excluded directory %q", rawPattern, directory)
+		}
+	}
+	matched, err := matchEmbeddedFiles(packageDir, pattern, includeHidden, files)
+	if err != nil {
+		return nil, fmt.Errorf("invalid //go:embed pattern %q: %w", rawPattern, err)
+	}
+	directoryFiles, err := matchEmbeddedDirectories(packageDir, pattern, includeHidden, files, directories, skippedDirectories, rawPattern)
+	if err != nil {
+		return nil, err
+	}
+	for file := range directoryFiles {
+		matched[file] = struct{}{}
+	}
+	return matched, nil
+}
+
+func matchEmbeddedFiles(packageDir, pattern string, includeHidden bool, files map[string]fs.FileInfo) (map[string]struct{}, error) {
+	matched := make(map[string]struct{})
+	for file := range files {
+		rel, ok := relativeModulePath(packageDir, file)
+		if !ok || (!includeHidden && modulePathHasHiddenComponent(rel)) {
+			continue
+		}
+		match, err := pathpkg.Match(pattern, rel)
+		if err != nil {
+			return nil, err
+		}
+		if match {
+			matched[file] = struct{}{}
+		}
+	}
+	return matched, nil
+}
+
+func matchEmbeddedDirectories(packageDir, pattern string, includeHidden bool, files map[string]fs.FileInfo, directories, skippedDirectories map[string]struct{}, rawPattern string) (map[string]struct{}, error) {
+	matched := make(map[string]struct{})
+	for directory := range directories {
+		rel, ok := relativeModulePath(packageDir, directory)
+		if !ok || (!includeHidden && modulePathHasHiddenComponent(rel)) {
+			continue
+		}
+		match, err := pathpkg.Match(pattern, rel)
+		if err != nil {
+			return nil, fmt.Errorf("invalid //go:embed pattern %q: %w", rawPattern, err)
+		}
+		if !match {
+			continue
+		}
+		if skipped, ok := skippedDirectoryUnder(directory, skippedDirectories, includeHidden); ok {
+			return nil, fmt.Errorf("//go:embed pattern %q may include excluded directory %q", rawPattern, skipped)
+		}
+		for file := range files {
+			if !moduleDirectoryContainsFile(directory, file) {
+				continue
+			}
+			fileRel, ok := relativeModulePath(packageDir, file)
+			if ok && (includeHidden || !modulePathHasHiddenComponent(fileRel)) {
+				matched[file] = struct{}{}
+			}
+		}
+	}
+	return matched, nil
+}
+
+func skippedDirectoryUnder(directory string, skippedDirectories map[string]struct{}, includeHidden bool) (string, bool) {
+	for skipped := range skippedDirectories {
+		if (directory == "." || skipped == directory || strings.HasPrefix(skipped, directory+"/")) && (includeHidden || !modulePathHasHiddenComponent(skipped)) {
+			return skipped, true
+		}
+	}
+	return "", false
+}
+
+func moduleDirectoryContainsFile(directory, file string) bool {
+	return directory == "." || file == directory || strings.HasPrefix(file, directory+"/")
+}
+
+func embedPatternMayContainDirectory(pattern, directory string) bool {
+	patternParts := strings.Split(pattern, "/")
+	directoryParts := strings.Split(directory, "/")
+	if len(patternParts) > len(directoryParts) {
+		pattern = strings.Join(patternParts[:len(directoryParts)], "/")
+	} else {
+		directory = strings.Join(directoryParts[:len(patternParts)], "/")
+	}
+	match, err := pathpkg.Match(pattern, directory)
+	return err == nil && match
+}
+
+func relativeModulePath(root, file string) (string, bool) {
+	if root == "." {
+		return file, true
+	}
+	if file == root {
+		return ".", true
+	}
+	if relative, ok := strings.CutPrefix(file, root+"/"); ok {
+		return relative, true
+	}
+	return "", false
+}
+
+func modulePathHasHiddenComponent(file string) bool {
+	if file == "." || file == "" {
+		return false
+	}
+	for part := range strings.SplitSeq(file, "/") {
+		if strings.HasPrefix(part, ".") || strings.HasPrefix(part, "_") {
+			return true
+		}
+	}
+	return false
+}
+
+// moduleSourceFingerprint hashes Go build inputs by content, not mtimes.
+// NFlow, docs, and runtime output files are included only when a Go source file
+// explicitly consumes them through //go:embed.
 func moduleSourceFingerprint(root string) string {
 	h := sha256.New()
-	fmt.Fprintln(h, "module-content-v2")
-	walkErr := func() error {
-		absolute, err := filepath.Abs(root)
-		if err != nil {
-			return err
-		}
-		canonical, err := filepath.EvalSymlinks(absolute)
-		if err != nil {
-			return err
-		}
-		confined, err := xfs.OpenRoot(canonical)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = confined.Close() }()
-		cacheRoot, err := filepath.Abs(harnessCacheRoot())
-		if err != nil {
-			return err
-		}
-		if resolved, resolveErr := filepath.EvalSymlinks(cacheRoot); resolveErr == nil {
-			cacheRoot = resolved
-		}
-		return filepath.WalkDir(canonical, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if d.IsDir() {
-				// Cached runners are outputs, not inputs, even inside a source module.
-				if path == cacheRoot && path != canonical {
-					return fs.SkipDir
-				}
-				switch d.Name() {
-				case ".git", "node_modules":
-					return fs.SkipDir
-				}
-				return nil
-			}
-			// Requirement backups are undo data, never dependency/build inputs.
-			if strings.HasSuffix(d.Name(), ".nflow.bak") {
-				return nil
-			}
-
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			if !info.Mode().IsRegular() {
-				// Go source discovery and go:embed do not follow file symlinks.
-				return nil
-			}
-			rel, err := filepath.Rel(canonical, path)
-			if err != nil {
-				return err
-			}
-			file, err := confined.Open(rel)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(h, "file=%q size=%d\n", filepath.ToSlash(rel), info.Size())
-			_, copyErr := io.Copy(h, file)
-			closeErr := file.Close()
-			if copyErr != nil {
-				return copyErr
-			}
-			if closeErr != nil {
-				return closeErr
-			}
-			fmt.Fprintln(h)
-			return nil
-		})
-	}()
-	if walkErr != nil {
+	fmt.Fprintln(h, "module-build-inputs-v3")
+	if err := writeModuleSourceFingerprint(h, root); err != nil {
 		slog.Warn(
 			"harness: source fingerprint scan failed; cache reuse disabled",
 			"root", root,
-			"error", walkErr,
+			"error", err,
 		)
 		// A failed scan must not reuse an earlier partial fingerprint.
 		fmt.Fprintf(h, "unreadable=%s\n", rand.Text())
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+type moduleScan struct {
+	files              map[string]fs.FileInfo
+	directories        map[string]struct{}
+	skippedDirectories map[string]struct{}
+}
+
+func writeModuleSourceFingerprint(h io.Writer, root string) error {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	canonical, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return err
+	}
+	confined, err := xfs.OpenRoot(canonical)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = confined.Close() }()
+	cacheRoot, err := filepath.Abs(harnessCacheRoot())
+	if err != nil {
+		return err
+	}
+	if resolved, resolveErr := filepath.EvalSymlinks(cacheRoot); resolveErr == nil {
+		cacheRoot = resolved
+	}
+	scan, err := walkModuleFiles(canonical, cacheRoot)
+	if err != nil {
+		return err
+	}
+	inputs, err := collectModuleBuildInputs(canonical, confined, scan)
+	if err != nil {
+		return err
+	}
+	return hashModuleBuildInputs(h, confined, scan.files, inputs)
+}
+
+func walkModuleFiles(root, cacheRoot string) (moduleScan, error) {
+	scan := moduleScan{
+		files:              make(map[string]fs.FileInfo),
+		directories:        map[string]struct{}{".": {}},
+		skippedDirectories: make(map[string]struct{}),
+	}
+	err := filepath.WalkDir(root, func(filePath string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if filePath == cacheRoot && filePath != root {
+				return skipModuleDirectory(root, filePath, scan.skippedDirectories)
+			}
+			if d.Name() == ".git" {
+				return skipModuleDirectory(root, filePath, scan.skippedDirectories)
+			}
+			if filePath != root {
+				rel, err := filepath.Rel(root, filePath)
+				if err != nil {
+					return err
+				}
+				scan.directories[filepath.ToSlash(rel)] = struct{}{}
+			}
+			return nil
+		}
+		return addModuleFile(root, filePath, d, scan.files)
+	})
+	return scan, err
+}
+
+func skipModuleDirectory(root, directory string, skippedDirectories map[string]struct{}) error {
+	rel, err := filepath.Rel(root, directory)
+	if err != nil {
+		return err
+	}
+	skippedDirectories[filepath.ToSlash(rel)] = struct{}{}
+	return fs.SkipDir
+}
+
+func addModuleFile(root, filePath string, entry fs.DirEntry, files map[string]fs.FileInfo) error {
+	info, err := entry.Info()
+	if err != nil {
+		return err
+	}
+	// Keep symlink entries for input selection, but do not resolve unrelated links
+	// during the tree walk. Selected inputs are opened through the confined root.
+	if !info.Mode().IsRegular() && info.Mode()&fs.ModeSymlink == 0 {
+		return nil
+	}
+	rel, err := filepath.Rel(root, filePath)
+	if err != nil {
+		return err
+	}
+	files[filepath.ToSlash(rel)] = info
+	return nil
+}
+
+func collectModuleBuildInputs(root string, confined *xfs.Root, scan moduleScan) (map[string]struct{}, error) {
+	inputs := make(map[string]struct{})
+	for rel := range scan.files {
+		if isModuleBuildInput(rel) {
+			inputs[rel] = struct{}{}
+		}
+		if filepath.Ext(rel) != ".go" || strings.HasSuffix(filepath.Base(rel), "_test.go") {
+			continue
+		}
+		patterns, err := moduleGoEmbedPatterns(root, confined, rel, !isModulePackageGoSource(rel))
+		if err != nil {
+			return nil, err
+		}
+		embedded, err := embeddedModuleFiles(filepath.ToSlash(filepath.Dir(rel)), patterns, scan.files, scan.directories, scan.skippedDirectories)
+		if err != nil && len(patterns) > 0 && isModulePackageGoSource(rel) {
+			return nil, err
+		}
+		for _, file := range embedded {
+			inputs[file] = struct{}{}
+		}
+	}
+	return inputs, nil
+}
+
+func moduleGoEmbedPatterns(root string, confined *xfs.Root, rel string, ignoreParseErrors bool) ([]string, error) {
+	file, err := confined.Open(filepath.FromSlash(rel))
+	if err != nil {
+		return nil, err
+	}
+	source, readErr := io.ReadAll(file)
+	closeErr := file.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	patterns, err := goEmbedPatterns(filepath.Join(root, filepath.FromSlash(rel)), source)
+	if err != nil && ignoreParseErrors {
+		return nil, nil
+	}
+	return patterns, err
+}
+
+func hashModuleBuildInputs(h io.Writer, confined *xfs.Root, files map[string]fs.FileInfo, inputs map[string]struct{}) error {
+	ordered := make([]string, 0, len(inputs))
+	for rel := range inputs {
+		ordered = append(ordered, rel)
+	}
+	sort.Strings(ordered)
+	for _, rel := range ordered {
+		info := files[rel]
+		file, err := confined.Open(filepath.FromSlash(rel))
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "file=%q size=%d\n", rel, info.Size())
+		_, copyErr := io.Copy(h, file)
+		closeErr := file.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		fmt.Fprintln(h)
+	}
+	return nil
 }
 
 const harnessCacheEnv = "NFLOW_HARNESS_CACHE"
@@ -1062,6 +1592,7 @@ type bundleImport struct {
 	path     string
 	target   string
 	options  string
+	version  string
 	reqAlias string
 }
 
@@ -1094,6 +1625,7 @@ func prepareBundleImports(directory string, requirements []require.Requirement) 
 			path:     importPath,
 			target:   r.Import,
 			options:  optionsLiteral(r.Options),
+			version:  r.Version,
 			reqAlias: r.Alias,
 		})
 	}
@@ -1118,6 +1650,75 @@ func writeBundleConstruction(mainBuilder *strings.Builder, imports []bundleImpor
 		mainBuilder.WriteString("\t\tif err := adopt(b); err != nil { return err }\n")
 		mainBuilder.WriteString("\t}\n")
 	}
+}
+
+func writeRuntimeBundleConstruction(mainBuilder *strings.Builder, imports []bundleImport) {
+	for i := range imports {
+		item := &imports[i]
+		mainBuilder.WriteString("\t{\n")
+		fmt.Fprintf(mainBuilder, "\t\toptions, found := runtimeOptionsFor(runtimeReqs, %q, %q, %q, %q)\n", item.target, item.version, item.reqAlias, item.path)
+		fmt.Fprintf(mainBuilder, "\t\tif !found { return fmt.Errorf(\"runtime @require options missing for %%q\", %q) }\n", item.target)
+		fmt.Fprintf(mainBuilder, "\t\tb := %s.Bundle(options)\n", item.alias)
+		if item.reqAlias != "" {
+			fmt.Fprintf(mainBuilder, "\t\tb.Alias = %q\n", item.reqAlias)
+		}
+		mainBuilder.WriteString("\t\tif err := adopt(b); err != nil { return err }\n")
+		mainBuilder.WriteString("\t}\n")
+	}
+}
+
+func writeRuntimeOptionsSupport(mainBuilder *strings.Builder) {
+	fmt.Fprintf(mainBuilder, `
+type harnessRuntimeRequirement struct {
+	Import      string            %s
+	Version     string            %s
+	Alias       string            %s
+	PackagePath string            %s
+	Bundle      string            %s
+	Options     map[string]string %s
+}
+
+func loadRuntimeRequirements() ([]harnessRuntimeRequirement, error) {
+	path := os.Getenv(%q)
+	if path == "" {
+		return nil, fmt.Errorf("missing runtime @require options file")
+	}
+	if err := os.Unsetenv(%q); err != nil {
+		return nil, fmt.Errorf("clear runtime @require options path: %%w", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read runtime @require options: %%w", err)
+	}
+	var requirements []harnessRuntimeRequirement
+	if err := json.Unmarshal(data, &requirements); err != nil {
+		return nil, fmt.Errorf("decode runtime @require options: %%w", err)
+	}
+	return requirements, nil
+}
+
+func runtimeOptionsFor(requirements []harnessRuntimeRequirement, target, version, alias, packagePath string) (map[string]string, bool) {
+	for _, requirement := range requirements {
+		if requirement.Import == target && requirement.Version == version && requirement.Alias == alias && (requirement.PackagePath == "" || requirement.PackagePath == packagePath) {
+			return requirement.Options, true
+		}
+	}
+	return nil, false
+}
+
+func runtimeOptionsForBundleID(requirements []harnessRuntimeRequirement, id string) (map[string]string, string, bool) {
+	for _, requirement := range requirements {
+		if requirement.Bundle == id {
+			return requirement.Options, requirement.Alias, true
+		}
+	}
+	return nil, "", false
+}
+`, "`json:\"import\"`", "`json:\"version\"`", "`json:\"alias\"`", "`json:\"package_path\"`", "`json:\"bundle\"`", "`json:\"options\"`", harnessOptionsFileEnv, harnessOptionsFileEnv)
+}
+
+func writeNativeBundleExpression(mainBuilder *strings.Builder, bundle nativeBundleInfo, index int) {
+	fmt.Fprintf(mainBuilder, "func() compiler.Bundle { options, alias, found := runtimeOptionsForBundleID(runtimeReqs, %q); b := native%d.Bundle(options); if found && alias != \"\" { b.Alias = alias }; return b }()", bundle.id, index)
 }
 
 func writeBundleTargets(mainBuilder *strings.Builder, imports []bundleImport) {
@@ -1146,6 +1747,8 @@ func writeHarnessWithMode(
 	} else {
 		mainBuilder.WriteString("package main\n\n")
 		mainBuilder.WriteString("import (\n")
+		mainBuilder.WriteString("\t\"encoding/json\"\n")
+		mainBuilder.WriteString("\t\"fmt\"\n")
 		mainBuilder.WriteString("\t\"os\"\n\n")
 		mainBuilder.WriteString("\t\"github.com/nexssp/flow/cli\"\n")
 		mainBuilder.WriteString("\tcompiler \"github.com/nexssp/flow/compiler\"\n")
@@ -1156,8 +1759,12 @@ func writeHarnessWithMode(
 
 		writeBundleImports(&mainBuilder, imports)
 
-		mainBuilder.WriteString(")\n\n")
-		mainBuilder.WriteString("func main() {\n")
+		mainBuilder.WriteString(")\n")
+		writeRuntimeOptionsSupport(&mainBuilder)
+		mainBuilder.WriteString("\nfunc main() {\n")
+		mainBuilder.WriteString("\truntimeReqs, err := loadRuntimeRequirements()\n")
+		mainBuilder.WriteString("\tif err != nil { fmt.Fprintf(os.Stderr, \"harness: %v\\n\", err); os.Exit(1) }\n")
+		mainBuilder.WriteString("\t_ = runtimeReqs\n")
 
 		writeBundleTargets(&mainBuilder, imports)
 
@@ -1168,14 +1775,16 @@ func writeHarnessWithMode(
 		mainBuilder.WriteString("\t\t\treturn []compiler.Bundle{\n")
 
 		for i := range usedNative {
-			fmt.Fprintf(&mainBuilder, "\t\t\t\tnative%d.Bundle(nil),\n", i)
+			mainBuilder.WriteString("\t\t\t\t")
+			writeNativeBundleExpression(&mainBuilder, usedNative[i], i)
+			mainBuilder.WriteString(",\n")
 		}
 
 		mainBuilder.WriteString("\t\t\t}\n")
 		mainBuilder.WriteString("\t\t},\n")
 		mainBuilder.WriteString("\t\tfunc(adopt func(compiler.Bundle) error) error {\n")
 
-		writeBundleConstruction(&mainBuilder, imports)
+		writeRuntimeBundleConstruction(&mainBuilder, imports)
 
 		mainBuilder.WriteString("\t\t\treturn nil\n")
 		mainBuilder.WriteString("\t\t},\n")
@@ -1220,7 +1829,9 @@ import (
 		fmt.Fprintf(mainBuilder, "\tnative%d %q\n", i, usedNative[i].pkg)
 	}
 	writeBundleImports(mainBuilder, imports)
-	fmt.Fprintf(mainBuilder, ")\n\nconst fallbackExitCode = %d\n\nfunc main() { os.Exit(run()) }\n\nfunc run() int {\n", HarnessFallbackExitCode)
+	mainBuilder.WriteString(")\n")
+	writeRuntimeOptionsSupport(mainBuilder)
+	fmt.Fprintf(mainBuilder, "\nconst fallbackExitCode = %d\n\nfunc main() { os.Exit(run()) }\n\nfunc run() int {\n", HarnessFallbackExitCode)
 	mainBuilder.WriteString(`	args := os.Args[1:]
 	if len(args) < 2 || args[0] != "run" {
 		return fallbackExitCode
@@ -1243,11 +1854,17 @@ import (
 	if err == nil && stdin.Mode()&os.ModeCharDevice == 0 {
 		return fallbackExitCode
 	}
-	stdout, err := os.Stdout.Stat()
-	if err == nil && stdout.Mode()&os.ModeCharDevice != 0 {
-		return fallbackExitCode
-	}
-	source, err := os.ReadFile(args[1])
+		stdout, err := os.Stdout.Stat()
+		if err == nil && stdout.Mode()&os.ModeCharDevice != 0 {
+			return fallbackExitCode
+		}
+		runtimeReqs, err := loadRuntimeRequirements()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "thin runner: %v\n", err)
+				return 1
+			}
+			_ = runtimeReqs
+			source, err := os.ReadFile(args[1])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "read: %v\n", err)
 		return 1
@@ -1270,14 +1887,16 @@ import (
 		}
 		if err := func() error {
 `)
-		writeBundleConstruction(mainBuilder, imports)
+		writeRuntimeBundleConstruction(mainBuilder, imports)
 		mainBuilder.WriteString(`			return nil
 		}(); err != nil {
 			return err
 		}
 `)
 		for i := range usedNative {
-			fmt.Fprintf(mainBuilder, "\t\tif err := adopt(native%d.Bundle(nil)); err != nil { return err }\n", i)
+			mainBuilder.WriteString("\t\tif err := adopt(")
+			writeNativeBundleExpression(mainBuilder, usedNative[i], i)
+			mainBuilder.WriteString("); err != nil { return err }\n")
 		}
 	}
 	mainBuilder.WriteString(`		cfg, err := runner.BuildConfig(bundles)

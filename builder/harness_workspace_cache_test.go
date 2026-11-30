@@ -25,7 +25,30 @@ func TestHarnessKeyWorkspaceReplaceContent(t *testing.T) {
 					ktest.RequireNoError(t, os.WriteFile(filepath.Join(workspace, "app", "go.mod"), []byte("module example.invalid/app\ngo 1.26.9\n"), 0o600))
 					path := filepath.Join(target, filepath.FromSlash(name))
 					ktest.RequireNoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-					ktest.RequireNoError(t, os.WriteFile(path, []byte("before"), 0o600))
+					beforeContent := []byte("before")
+					afterContent := []byte("after!")
+					switch name {
+					case "value.go":
+						beforeContent = []byte("package dependency\nconst Value = 1\n")
+						afterContent = []byte("package dependency\nconst Value = 2\n")
+					case "go.mod":
+						beforeContent = []byte("module example.invalid/dependency\ngo 1.26.9\n")
+						afterContent = []byte("module example.invalid/dependency\ngo 1.27.0\n")
+					case "go.sum":
+						beforeContent = []byte("example.invalid/other v1.0.0 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n")
+						afterContent = []byte("example.invalid/other v1.0.0 h1:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\n")
+					}
+					if name != "go.mod" {
+						module := "module example.invalid/dependency\ngo 1.26.9\n"
+						if name == "go.sum" {
+							module += "require example.invalid/other v1.0.0\n"
+						}
+						ktest.RequireNoError(t, os.WriteFile(filepath.Join(target, "go.mod"), []byte(module), 0o600))
+					}
+					if name == "go.sum" || name == "testdata/value.txt" {
+						ktest.RequireNoError(t, os.WriteFile(filepath.Join(target, "value.go"), []byte("package dependency\n"), 0o600))
+					}
+					ktest.RequireNoError(t, os.WriteFile(path, beforeContent, 0o600))
 					stamp := time.Unix(1_700_000_000, 0)
 					ktest.RequireNoError(t, os.Chtimes(path, stamp, stamp))
 					directive := "replace example.invalid/dependency => ../replacement\n"
@@ -39,9 +62,13 @@ func TestHarnessKeyWorkspaceReplaceContent(t *testing.T) {
 					ktest.RequireNoError(t, os.WriteFile(work, []byte("go 1.26.9\nuse ./app\n"+directive), 0o600))
 					before := harnessKey(nil, work)
 					ktest.RequireEqual(t, harnessKey(nil, work), before)
-					ktest.RequireNoError(t, os.WriteFile(path, []byte("after!"), 0o600))
+					ktest.RequireNoError(t, os.WriteFile(path, afterContent, 0o600))
 					ktest.RequireNoError(t, os.Chtimes(path, stamp, stamp))
-					ktest.RequireCondition(t, harnessKey(nil, work) != before, "replace-only %s edit with unchanged size and mtime must invalidate runner key", name)
+					if name == "testdata/value.txt" {
+						ktest.RequireEqual(t, harnessKey(nil, work), before)
+					} else {
+						ktest.RequireCondition(t, harnessKey(nil, work) != before, "replace-only %s edit with unchanged size and mtime must invalidate runner key", name)
+					}
 				})
 			}
 		})
