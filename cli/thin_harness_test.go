@@ -42,6 +42,25 @@ func TestThinHarnessArgsSupported(t *testing.T) {
 	}
 }
 
+func TestThinHarnessSelectionPreservesTTYFormatting(t *testing.T) {
+	const path = "/tmp/workflow.nflow"
+	if thinHarnessSelected("run", path, []string{path}, true, true) {
+		t.Fatal("non-JSON run with terminal stdout selected thin mode and changed pretty output")
+	}
+	if !thinHarnessSelected("run", path, []string{path, "--json"}, true, true) {
+		t.Fatal("supported JSON run with terminal stdin and stdout was not selected for thin mode")
+	}
+	if !thinHarnessSelected("run", path, []string{path}, true, false) {
+		t.Fatal("supported run with redirected stdout was not selected for thin mode")
+	}
+	if thinHarnessSelected("run", path, []string{path}, false, false) {
+		t.Fatal("thin mode selected without terminal stdin")
+	}
+	if thinHarnessSelected("run", path, []string{path, "--info"}, true, false) {
+		t.Fatal("thin mode selected for an unsupported run flag")
+	}
+}
+
 func TestRunHarnessWithFallback(t *testing.T) {
 	tests := []struct {
 		name         string

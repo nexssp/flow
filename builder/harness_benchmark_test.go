@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -75,7 +74,7 @@ func BenchmarkHarnessWarmRuns(b *testing.B) {
 
 			b.ResetTimer()
 			for range b.N {
-				runBenchmarkHarness(b, bin, flowPath)
+				runBenchmarkHarness(b, bin, flowPath, reqs)
 			}
 		})
 	}
@@ -133,21 +132,17 @@ func Bundle(_ map[string]string) compiler.Bundle {
 	return flowPath, reqs
 }
 
-func runBenchmarkHarness(b *testing.B, bin, flowPath string) {
+func runBenchmarkHarness(b *testing.B, bin, flowPath string, reqs []require.Requirement) {
 	b.Helper()
-	cmd := exec.CommandContext(context.Background(), bin, "run", flowPath, "--json")
 	stdin, err := os.Open(os.DevNull)
 	if err != nil {
 		b.Fatal(err)
 	}
 	defer stdin.Close()
-	cmd.Stdin = stdin
-	cmd.Env = append(os.Environ(), harnessEnv+"=1")
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		b.Fatalf("run cached %s harness: %v\nstdout: %s\nstderr: %s", filepath.Base(bin), err, stdout.String(), stderr.String())
+	code := runHarnessWithRequirementsContext(context.Background(), bin, []string{"run", flowPath, "--json"}, reqs, stdin, &stdout, &stderr, false)
+	if code != 0 {
+		b.Fatalf("run cached %s harness: exit code %d\nstdout: %s\nstderr: %s", filepath.Base(bin), code, stdout.String(), stderr.String())
 	}
 	if !bytes.Contains(stdout.Bytes(), []byte("benchmark")) {
 		b.Fatalf("cached harness output missing benchmark result: %s", stdout.String())

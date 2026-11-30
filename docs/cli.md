@@ -662,17 +662,17 @@ once.
 
 For external-module `nflow run` calls, the CLI may use a thin runner when
 the command is exactly `nflow run FILE [JSON_OBJECT] [--json]`, stdin is a
-terminal, and stdout is redirected. It does not select this fast path for
-piped stdin, terminal stdout, other subcommands, or additional flags such
-as `--assert`, `--info`, `--journal-dir`, `--execution-id`, `--approval`,
-or verbosity options; those use the full CLI harness. This conservative
-stdin check intentionally sends even an empty pipe to the CLI harness so
-input is never silently ignored. If a thin runner detects unsupported
-conditions, it exits with the fallback sentinel and the CLI retries through
-the full harness.
-Even `--json` with terminal stdout stays on the full harness; this is a
-deliberately conservative optimization boundary, not a difference in JSON
-semantics.
+terminal, and either stdout is redirected or `--json` is present. A plain
+interactive run without `--json` stays on the full CLI harness so terminal
+output keeps its existing pretty, colored rendering. With `--json`, terminal
+stdout is eligible for the thin runner and both paths emit compact JSON. The
+fast path is not selected for piped stdin, other subcommands, or additional
+flags such as `--assert`, `--info`, `--journal-dir`, `--execution-id`,
+`--approval`, or verbosity options; those use the full CLI harness. This
+conservative stdin check intentionally sends even an empty pipe to the CLI
+harness so input is never silently ignored. If a thin runner detects
+unsupported conditions, it exits with the fallback sentinel and the CLI
+retries through the full harness.
 
 The fast path uses the same execution-failure heading and positioned source
 snippet as the CLI. Verbosity flags are outside the fast-path boundary and use

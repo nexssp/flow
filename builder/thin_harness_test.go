@@ -37,6 +37,12 @@ func TestWriteHarnessModesSeparateThinAndCLIImports(t *testing.T) {
 	if want := fmt.Sprintf("const fallbackExitCode = %d", HarnessFallbackExitCode); !strings.Contains(string(thinMain), want) {
 		t.Fatalf("thin main fallback sentinel mismatch: missing %q", want)
 	}
+	if !strings.Contains(string(thinMain), "os.Stdin.Stat()") {
+		t.Fatal("thin harness must keep its piped-stdin refusal")
+	}
+	if strings.Contains(string(thinMain), "os.Stdout.Stat()") {
+		t.Fatal("thin harness must not refuse supported invocations for TTY stdout")
+	}
 
 	cliDir := t.TempDir()
 	if err := writeHarnessWithMode(cliDir, "", "", "", nil, nil, harnessModeCLI); err != nil {

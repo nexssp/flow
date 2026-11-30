@@ -104,7 +104,7 @@ func withHarnessRequirements(ctx context.Context, inv *invocation, subcommand, f
 		return inProcess(ctx, inv, args)
 	}
 
-	thinSelected := thinHarnessArgsSupported(subcommand, flowPath, args) && terminal.IsTerminal(os.Stdin) && !terminal.IsTerminal(os.Stdout)
+	thinSelected := thinHarnessSelected(subcommand, flowPath, args, terminal.IsTerminal(os.Stdin), terminal.IsTerminal(os.Stdout))
 	ensureHarness := builder.EnsureHarnessCLIContext
 	if thinSelected {
 		ensureHarness = builder.EnsureThinHarnessContext
@@ -166,6 +166,13 @@ func thinHarnessArgsSupported(subcommand, flowPath string, args []string) bool {
 		payloadSeen = true
 	}
 	return true
+}
+
+func thinHarnessSelected(subcommand, flowPath string, args []string, stdinIsTerminal, stdoutIsTerminal bool) bool {
+	if !stdinIsTerminal || (stdoutIsTerminal && !slices.Contains(args, "--json")) {
+		return false
+	}
+	return thinHarnessArgsSupported(subcommand, flowPath, args)
 }
 
 func requirementsNeedExternalHarness(inv *invocation, reqs []require.Requirement) bool {

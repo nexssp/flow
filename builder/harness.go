@@ -622,8 +622,24 @@ var harnessGoBuildConfigFields = []string{
 }
 
 func goBuildConfigFingerprint(ctx context.Context) (string, error) {
+	return goBuildConfigFingerprintWithRunner(ctx, runGoOutputContext)
+}
+
+func goBuildConfigFingerprintWithRunner(ctx context.Context, runGo goOutputRunner) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	cacheKey, cacheable := goBuildConfigCacheKey()
+	if cacheable {
+		if fingerprint, ok := readCachedGoBuildConfig(cacheKey); ok {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			return fingerprint, nil
+		}
+	}
 	args := append([]string{"env", "-json"}, harnessGoBuildConfigFields...)
-	data, err := runGoOutputContext(ctx, os.TempDir(), args...)
+	data, err := runGo(ctx, os.TempDir(), args...)
 	if err != nil {
 		return "", fmt.Errorf("harness: inspect Go build configuration: %w", err)
 	}
@@ -634,7 +650,25 @@ func goBuildConfigFingerprint(ctx context.Context) (string, error) {
 	if values == nil {
 		return "", errors.New("harness: Go build configuration was empty")
 	}
-	return fingerprintGoBuildConfig(values), nil
+	fingerprint := fingerprintGoBuildConfig(values)
+	if cacheable && ctx.Err() == nil {
+		writeCachedGoBuildConfig(cacheKey, fingerprint)
+	}
+	return fingerprint, nil
+}
+
+func goBuildConfigCacheKey() (string, bool) {
+	environmentKey, ok := goCommandEnvironmentKey()
+	if !ok {
+		return "", false
+	}
+	h := sha256.New()
+	fmt.Fprintln(h, "nflow-go-build-config-cache-v1")
+	fmt.Fprintln(h, environmentKey)
+	for _, field := range harnessGoBuildConfigFields {
+		fmt.Fprintln(h, field)
+	}
+	return hex.EncodeToString(h.Sum(nil)), true
 }
 
 func fingerprintGoBuildConfig(values map[string]string) string {
@@ -1409,7 +1443,7 @@ func resolveRemotePackageProvider(ctx context.Context, packagePath, version, dri
 }
 
 func resolveRemotePackageProviders(ctx context.Context, queries []remotePackageQuery, driverRoot, driverVersion, goworkPath string) (map[remotePackageQuery]remotePackageProvider, error) {
-	return resolveRemotePackageProvidersWithRunner(ctx, queries, driverRoot, driverVersion, goworkPath, runGoOutputContext)
+	return resolveRemotePackageProvidersCached(ctx, queries, driverRoot, driverVersion, goworkPath, runGoOutputContext)
 }
 
 func resolveRemotePackageProvidersWithRunner(ctx context.Context, queries []remotePackageQuery, driverRoot, driverVersion, goworkPath string, runGo goOutputRunner) (map[remotePackageQuery]remotePackageProvider, error) {
@@ -1850,16 +1884,12 @@ import (
 		}
 		payloadSeen = true
 	}
-	stdin, err := os.Stdin.Stat()
-	if err == nil && stdin.Mode()&os.ModeCharDevice == 0 {
-		return fallbackExitCode
-	}
-		stdout, err := os.Stdout.Stat()
-		if err == nil && stdout.Mode()&os.ModeCharDevice != 0 {
+		stdin, err := os.Stdin.Stat()
+		if err == nil && stdin.Mode()&os.ModeCharDevice == 0 {
 			return fallbackExitCode
 		}
-		runtimeReqs, err := loadRuntimeRequirements()
-			if err != nil {
+			runtimeReqs, err := loadRuntimeRequirements()
+				if err != nil {
 				fmt.Fprintf(os.Stderr, "thin runner: %v\n", err)
 				return 1
 			}
