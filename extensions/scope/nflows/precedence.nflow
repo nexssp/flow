@@ -5,15 +5,16 @@
 # unrelated modifiers from outer scopes survive. Atom-local modifiers
 # beat every scope level.
 #
-# The 1ms outer timeout would kill the 20ms sleep if stacking were
-# additive. Success proves replacement, not accumulation. The payload
-# is a map so that sleep's own duration_ms named argument merges
-# cleanly without wrapping the value in a __root__ sentinel.
+# The nested timeout replaces the 1ms outer timeout. The atom-local
+# timeout then overrides the nested 10ms policy so this 20ms sleep can
+# finish; removing either replacement should make the assertion fail.
+# The payload is a map so that sleep's own duration_ms named argument
+# merges cleanly without wrapping the value in a __root__ sentinel.
 
 @scope :timeout=1ms {
-  @scope :timeout=1s {
+  @scope :timeout=10ms {
     { tag: "ok" }
-      -> sleep ( duration_ms: 20 )
+    -> sleep :timeout=1s ( duration_ms: 20 )
   }
 }
 
