@@ -48,18 +48,19 @@ func (a *Atom) Build(ctx context.Context, bCtx *BuildContext) (action.AnyAction,
 			"@config injection marker is supported only for stream sources and operators; use explicit @config.KEY values for unary actions")
 	}
 
+	strict := (strictFromCtx(ctx) || hasModifier(a.Modifiers, "strict")) &&
+		!hasModifier(a.Modifiers, "lenient")
+	if strict {
+		if typed, ok := act.(action.TypedPayload); ok && typed.ReqPayload() != nil {
+			// Advisors may wrap typed actions in an any/any builder; attach the
+			// validation hook first so it still sees the coerced typed request.
+			act = act.CloneWithHooks(strictHook())
+		}
+	}
+
 	act, err := runAtomAdvisers(a, act, bCtx, bCtx.Advisers)
 	if err != nil {
 		return nil, err
-	}
-
-	strict := (strictFromCtx(ctx) || hasModifier(a.Modifiers, "strict")) &&
-		!hasModifier(a.Modifiers, "lenient")
-
-	if strict {
-		if typed, ok := act.(action.TypedPayload); ok && typed.ReqPayload() != nil {
-			act = act.CloneWithHooks(strictHook())
-		}
 	}
 
 	return finalizeAtomAction(a, bCtx, act)

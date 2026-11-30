@@ -1,0 +1,9 @@
+@description "Global strict validates typed action requests after advisor processing"
+@config:strict=true
+@assert: status == "validation"
+schema.validate ( name: "" ) ? on_error {
+  xerr.KindValidation
+  -> { status: "validation" },
+  else
+  -> { status: "unexpected" }
+}

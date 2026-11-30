@@ -1,0 +1,8 @@
+@description "Action argument spreads preserve an adjacent identifier"
+{ defaults1: { name: "Julia", attempts: 2 } }
+-> noop(...defaults1)
+
+@assert {
+  name == "Julia"
+  attempts == 2
+}
