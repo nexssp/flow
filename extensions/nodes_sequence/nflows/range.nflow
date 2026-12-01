@@ -1,0 +1,12 @@
+@description "sequence.range builds an exact-size message batch with unique IDs"
+
+sequence.range ( start: 7, count: 4 )
+-> { msgs: map(., { { "subject": "arena.spawn", "payload": { "id": "bot_" + string(#) } } }) }
+
+@assert {
+  len(msgs) == 4
+  msgs[0].payload.id == "bot_7"
+  msgs[1].payload.id == "bot_8"
+  msgs[2].payload.id == "bot_9"
+  msgs[3].payload.id == "bot_10"
+}

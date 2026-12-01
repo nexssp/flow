@@ -1,0 +1,12 @@
+@description "sequence.range accepts count from pipeline input"
+
+{ count: 3 }
+-> sequence.range ( start: 0, count: .count )
+-> { ids: map(., "bot_" + string(#)) }
+
+@assert {
+  len(ids) == 3
+  ids[0] == "bot_0"
+  ids[1] == "bot_1"
+  ids[2] == "bot_2"
+}

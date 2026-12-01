@@ -46,6 +46,7 @@ import (
 	"github.com/nexssp/flow/extensions/nodes_dispatch"
 	"github.com/nexssp/flow/extensions/nodes_distribute"
 	"github.com/nexssp/flow/extensions/nodes_log"
+	"github.com/nexssp/flow/extensions/nodes_sequence"
 	"github.com/nexssp/flow/extensions/nodes_supervisor"
 	"github.com/nexssp/flow/extensions/on_error"
 	"github.com/nexssp/flow/extensions/pipeline"
@@ -122,6 +123,7 @@ func bundles(retryBundle compiler.Bundle) []compiler.Bundle {
 		nodes_log.Bundle(nil),
 		nodes_bench.Bundle(nil),
 		nodes_distribute.Bundle(nil),
+		nodes_sequence.Bundle(nil),
 		nodes_dispatch.Bundle(nil),
 		nodes_supervisor.Bundle(nil),
 		scope.Bundle(nil),

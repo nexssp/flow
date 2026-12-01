@@ -1,0 +1,5 @@
+@description "sequence.range accepts an explicit zero count"
+
+sequence.range ( count: 0 )
+
+@assert: len(result) == 0

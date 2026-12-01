@@ -551,6 +551,19 @@ such as concurrency and failure policy are host/action-schema dependent; use
 
 `distribute.map` preserves input order and returns Flow’s per-item result envelope. Kernel owns the bounded fan-out mechanics; Flow owns request decoding and result shaping.
 
+### Build a bounded sequence for a batch
+
+`sequence.range` returns exactly `count` consecutive integers beginning at
+`start` (default `0`). A zero count returns an empty list; negative counts,
+counts above 100,000, and integer overflow are rejected. For example, build
+stable IDs from a pipeline input count before passing the items to a fan-out:
+
+```nflow
+{ count: 3 }
+-> sequence.range ( start: 0, count: .count )
+-> { ids: map(., "bot_" + string(#)) }
+```
+
 ## 12. External and host-dependent actions
 
 The standard bundle includes external action adapters, but the host still controls availability and permissions:
