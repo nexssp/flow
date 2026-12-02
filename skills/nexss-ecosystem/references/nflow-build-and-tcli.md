@@ -14,7 +14,7 @@ Keep the actual migration or other application behavior in NFlow and existing re
 
 ## Bind a command to an NFlow pipeline
 
-The Transport README documents this Flow pattern:
+The Transport README documents this TCLI binding and listener pattern; the pipeline body below uses current Flow literal syntax:
 
 ```nflow
 @require github.com/nexssp/transport/tcli/nexssflow

@@ -1,141 +1,78 @@
 # LLM tool patterns for NFlow
 
-Use this reference when an active AI bundle supports function tools derived from NFlow pipeline metadata. Check the bundle version, registered actions, and provider capabilities before treating the snippets as runnable; syntax alone does not register a tool implementation.
+Use this when the active AI bundle derives function tools from NFlow metadata. Check the current bundle and host registry before treating an example as runnable.
 
-## Keep model and workflow contracts separate
+## Contracts
 
-- In `@schema`, omit `json` tags when Flow's default JSON key (the field name with its first letter lowercased) is the desired wire key. Add `json:"..."` only when renaming that key; keep meaningful `default` and `validate` tags.
-- Schema tags are static metadata, not general expression positions. Current Flow supports declared-symbol substitution in `default` and `validate` tags when the namespace is declared first; do not assume arbitrary interpolation. See [Flow symbol rules](https://github.com/nexssp/flow/blob/main/docs/symbols.md).
-- Keep the model-visible tool-argument schema separate from the pipeline's internal request/dispatch schema. Use `:tool-schema` for model arguments and `:in-schema` for the internal pipeline input; do not expose envelope fields or add dummy arguments.
-- The current AI NFlow bundle requires both `:tool-schema=SchemaName` and `:tool-description="..."`. The pipeline name becomes the function name; `ai.tool_specs` derives provider-ready declarations from those modifiers and the referenced `@schema`.
-- In that AI bundle, `:tool-schema=!SchemaName` is supported: the leading `!` sets `additionalProperties: false` on the tool parameter schema. This is AI-bundle-specific metadata, separate from Flow's pipeline-boundary `:in-schema` / `:out-schema` strictness. Recheck the active bundle before using it.
-- `ai.tool_specs` preserves the current input and adds declarations under `ai_tool_specs`; pass that field as the model request's `tools` value instead of duplicating provider JSON.
-- A zero-argument tool can use an empty schema such as `@schema ToolArguments {}`. Current Flow main supports empty object schemas; verify older or custom Flow compilers before relying on this syntax.
+- Expose a pipeline with both `:tool-schema` and `:tool-description`. The pipeline name becomes the model-facing function name; `ai.tool_specs` builds its provider declaration from the referenced `@schema`.
+- Declare runtime request/response contracts in the pipeline signature: `@pipeline name(request: !InputSchema): !OutputSchema`. The named request is a lexical binding; `!` rejects undeclared fields at that boundary.
+- Keep model arguments (`:tool-schema`) separate from internal pipeline input. Do not expose orchestration envelopes as tool arguments.
+- Omit `json` tags when Flow's lowercased field name is the desired wire key. Use `validate` for value constraints; a field-level `!` requires key presence.
+- Keep provider secrets in the environment. `api_key_env` is a variable name, never a key value.
 
-The AI bundle documents [function tools from NFlow metadata](https://github.com/nexssp/ai/blob/main/nflows/README.md#function-tools-from-nflow-metadata); its [`tool_specs.go`](https://github.com/nexssp/ai/blob/main/nexssflow/tool_specs.go) implementation and NFlow tests demonstrate the strict-schema marker and empty argument object. In a source file, require the AI bundle (for example, `@require github.com/nexssp/ai main as ai`) and confirm `ai.tool_specs` is available in the active host.
+The AI bundle-specific `:tool-schema=!SchemaName` sets `additionalProperties: false` on the model argument schema. It is not a pipeline request validator. See the [AI tool documentation](https://github.com/nexssp/ai/blob/main/nflows/README.md#function-tools-from-nflow-metadata) and [`tool_specs.go`](https://github.com/nexssp/ai/blob/main/nexssflow/tool_specs.go).
 
-## Declare schemas, metadata, and workflow-local symbols
-
-The following declarations illustrate separate model arguments and internal dispatch data. No `json` tags are needed because each default key is already correct; `default` and `validate` tags still carry behavior.
+## Declare a tool
 
 ```nflow
-@schema TaskText {
-  task string `validate:"required,min=1"`
+@schema TaskRequest {
+  task! string `validate:"min=1"`
 }
 
-@schema ToolTaskInput {
-  TaskText
-  tool_call_id string `validate:"required,min=1"`
-  tool_name string `validate:"required,min=1"`
-  tool_arguments string `validate:"required"`
+@schema CountArguments {
+  query! string `validate:"min=1"`
 }
 
-@schema MercuryTask {
-  TaskText
-  mode string `default:"tool" validate:"required,oneof=ask tool"`
+@schema ToolDispatch {
+  task! string
+  tool_call_id! string
+  tool_name! string
+  tool_arguments! string
 }
 
-@schema ToolArguments {}
-
-@symbols message_roles { system, user, assistant, tool }
-@symbols task_modes { ask, tool }
-@symbols tool_names { count_words, text_stats }
-```
-
-Use bare symbol members for identity strings whose value is the member name. Keep these namespaces local to the workflow; they are values, not registered actions or macros.
-
-Declare a named model once, keeping provider settings and the API-key environment-variable name in configuration rather than repeating them on every call:
-
-```nflow
-@llm assistant {
-  provider: "openai-compatible",
-  model: "model-name",
-  api_key_env: "LLM_API_KEY"
-}
-```
-
-Provider fields are bundle-specific. Keep secret values in the environment; `api_key_env` names the variable and is not the key itself.
-
-Declare model-visible metadata on each exposed tool pipeline. Pipeline modifiers may be kept on separate indented lines; use only modifiers that the active AI bundle provides. Replace the illustrative body with a registered action or composed implementation:
-
-```nflow
-@pipeline count_words
-  :tool-schema=!ToolArguments
-  :tool-description="Count the words in the full user-provided task."
-  :in-schema=!ToolTaskInput
-  # Add the actual registered tool implementation here.
+@pipeline count_words(dispatch: !ToolDispatch)
+  :tool-schema=!CountArguments
+  :tool-description="Count words in the supplied query."
+  # Compose the registered implementation here.
 @end
 ```
 
-## Derive provider tool specs and choose a tool
+`CountArguments` is what the model sees; `ToolDispatch` is the internal envelope used by the dispatcher. Keep their responsibilities separate.
 
-Build tool declarations from pipeline metadata, then pass the generated list to the named model action. `as name` binds intermediate outputs without changing the value flowing through the pipeline:
+## Build specs and choose a tool
 
 ```nflow
-@pipeline choose_tool
-  noop as caller
-  -> ai.tool_specs as prepared
+@pipeline choose_tool(request: !TaskRequest)
+  ai.tool_specs
   -> {
-      task: caller.task,
-      user: caller.task,
-      system: "Choose exactly one appropriate tool. Call it with an empty argument object. Do not answer until a tool has run.",
-      tools: prepared.ai_tool_specs,
+      user: request.task,
+      system: "Choose one tool; do not answer until it runs.",
+      tools: .ai_tool_specs,
       tool_choice: "required",
       max_tokens: 256
-    } as request
-  -> llm.assistant as selection
-  -> { task: request.task, tool_calls: selection.tool_calls, model: selection.model }
+    }
+  -> llm.assistant
+  -> { request.task, tool_calls, model }
 @end
 ```
 
-## Validate and normalize the selected call
+`{ request.task, tool_calls, model }` is the verified compact form: `request.task` infers the output key `task` from the typed request, while bare `tool_calls` and `model` copy fields from the current model response. Prefer this over aliases and field-by-field copies. Do not use `{ request.task, selection.tool_calls, model }`: projection shorthand from an arbitrary `as` binding such as `selection.tool_calls` is rejected by current Flow. Use the typed request root or current-payload fields. See the [implementation-backed language reference](https://github.com/nexssp/flow/blob/main/docs/language-reference.md#actions-arguments-and-data) and [projection fixture](https://github.com/nexssp/flow/blob/main/extensions/projection/nflows/typed_input_path_roots.nflow).
 
-Check the call count before indexing, bind the call once with a projection-local `let`, normalize the dispatch envelope, and route only allowlisted tool names:
+## Dispatch safely
 
-```nflow
-@pipeline dispatch_tool
-  noop
-  -> match {
-      len(.tool_calls) == 1
-        -> {
-            let call = .tool_calls[0];
-            .task,
-            tool_call_id: call.id,
-            tool_name: call.function.name,
-            tool_arguments: call.function.arguments
-          },
-      _
-        -> fail ( message: "The model must return exactly one tool call" )
-    }
-  -> match(.tool_name) {
-      tool_names.count_words
-        -> pipeline.count_words,
-      tool_names.text_stats
-        -> pipeline.text_stats,
-      _
-        -> fail ( message: "The model returned a tool name that is not allowlisted" )
-    }
-@end
-```
-
-A leading-dot path derives its output key from the last segment, while a bare name copies a same-named field from the current projection value. Return the complete input envelope with the result so the final response can reuse it:
-
-```nflow
--> {
-    .request.task,
-    .request.tool_call_id,
-    .request.tool_name,
-    .request.tool_arguments,
-    tool: tool_names.count_words,
-    tool_result: execution.stdout
-  }
-```
+1. Require exactly one tool call before indexing it.
+2. Allowlist the returned function name before routing to a pipeline.
+3. Validate or parse its arguments against that tool's schema at the dispatch boundary.
+4. Preserve the original task, call ID, function name, and argument payload for the result turn.
 
 ## Complete the tool-call round trip
 
-For the final model turn, include the original user message, the assistant's tool-call envelope, and the matching tool result. Use role symbols and the named LLM action rather than repeating identity strings or provider configuration:
+After the tool runs, send the model the original request, its tool-call envelope, and the matching result. This preserves the context needed for a final answer. The example declares its workflow-local symbols; `llm.assistant` must be configured for the active host.
 
 ```nflow
+@symbols message_roles { system, user, assistant, tool }
+@symbols task_modes { tool }
+
 @pipeline finish_tool
   noop as tool
   -> {
@@ -159,4 +96,4 @@ For the final model turn, include the original user message, the assistant's too
 @end
 ```
 
-The tool pipeline bodies, model provider, API-key environment variable, and host wiring are application-specific. Treat this as a pattern, not a ready-to-run workflow; verify the current [AI bundle](https://github.com/nexssp/ai/tree/main/nexssflow) and Flow fixtures before adapting it.
+Keep provider settings and host wiring application-specific; verify the current [AI bundle](https://github.com/nexssp/ai/tree/main/nexssflow) before adapting the pattern.

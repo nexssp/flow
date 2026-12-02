@@ -2,7 +2,7 @@
 
 ## Scope and how to read it
 
-This catalogue covers the intended curated set of **16 repositories**; the owner has confirmed that its repository list matches the private scope registry's `defaultRepos` list. The registry itself is not bundled, so future maintainers need authorized access to refresh the intended scope. This confirms repository-set completeness only—not the current package paths, APIs, releases, or Flow-bundle availability. Treat entries as an evidence-linked inventory and recheck those details against current public source before relying on them. Do not publish private registry contents, credentials, or stale version pins.
+This catalogue covers the full 21-repository owner-listed Nexss set: `kernel`, `flow`, `srcpack`, `ai`, `transport`, `transportnats`, `testkit`, `transportai`, `transportquic`, `validation`, `storage`, `cost`, `observability`, `sandbox`, `repo`, `lang`, `ops`, `auth`, `ssh`, `db`, and `desktop`. Entries are an evidence-linked discovery aid—not proof of a package release, host registration, or runtime availability. Recheck moving source and the target host before relying on an entry; no versions or commits are pinned.
 
 Source availability does not prove that a module has a published release or that a bundle is available to a particular flow. The notes distinguish Go packages, CLI commands, Flow bundles, examples/specs, and documentation. Package paths are repository-relative unless shown as a full import path. Recheck moving source, toolchain, and release status before relying on an entry. No release tags, versions, or commit hashes are pinned here.
 
@@ -14,6 +14,7 @@ A Flow bundle is available to a flow only when loaded by the host (commonly with
 - [AI and protocol integrations](#ai-and-protocol-integrations)
 - [Validation, storage, budgets, and reliability](#validation-storage-budgets-and-reliability)
 - [Repository tools and language support](#repository-tools-and-language-support)
+- [Transport, identity, database, and desktop integrations](#transport-identity-database-and-desktop-integrations)
 - [Registry corrections and maintenance](#registry-corrections-and-maintenance)
 
 ## Runtime and source tools
@@ -235,6 +236,67 @@ Go developer toolkit for analyzing Go/NFlow source, generating routes/SDKs, and 
 | `examples/studio-incident-triage` | Walkthrough/example, **not** a separate library or bundle. |
 
 Evidence: [README](https://github.com/nexssp/ops/blob/main/README.md) · [analyzer](https://github.com/nexssp/ops/blob/main/analyzer/analyzer.go) · [backend generator](https://github.com/nexssp/ops/blob/main/backendgen/backendgen.go).
+
+## Transport, identity, database, and desktop integrations
+
+### [Nexss Transport QUIC](https://github.com/nexssp/transportquic)
+
+HTTP/3 adapter for an existing `thttp.Transport`; it reuses routes and middleware and adds Alt-Svc support. It is not a separate router.
+
+| Package/path | What it provides |
+|---|---|
+| [`tquic`](https://github.com/nexssp/transportquic/tree/main/tquic) | HTTP/3 transport wrapper and Alt-Svc middleware. |
+| [`tquic/nexssflow`](https://github.com/nexssp/transportquic/blob/main/tquic/nexssflow/library.go) | Flow bundle with `tquic.listen`; shared `:route` comes from Transport's `thttp` bundle. |
+
+README documents `go get github.com/nexssp/transportquic@latest`; no separate CLI was identified. Serving requires TLS 1.3, a certificate, and UDP reachability. [README](https://github.com/nexssp/transportquic/blob/main/README.md) · [module](https://github.com/nexssp/transportquic/blob/main/go.mod).
+
+### [Nexss Auth](https://github.com/nexssp/auth)
+
+Storage-neutral Go authentication components plus an optional Flow route bundle. It is not a complete login server: the host supplies durable stores, sessions, policy, anti-abuse controls, email delivery, and application authorization.
+
+| Package/path | What it provides |
+|---|---|
+| [`github.com/nexssp/auth`](https://github.com/nexssp/auth/blob/main/doc.go) | Auth service, provider adapters, guarded HTTP handlers, and middleware. |
+| [`github.com/nexssp/auth/nexssflow`](https://github.com/nexssp/auth/blob/main/nexssflow/README.md) | Flow bundle and host integration helpers; it does not start an HTTP server. |
+| [`nexssflow/nflows/auth.nflow`](https://github.com/nexssp/auth/blob/main/nexssflow/nflows/auth.nflow) | Importable route workflows for session, registration, login, logout, password reset, and email verification. |
+
+The README documents Go module use; load the bundle with `@require` and include its exported routes. The host supplies the HTTP listener and runtime dependencies. No auth-specific CLI was identified. [README](https://github.com/nexssp/auth/blob/main/README.md) · [host requirements](https://github.com/nexssp/auth/blob/main/HOST_INTEGRATION.md).
+
+### [Nexss SSH](https://github.com/nexssp/ssh)
+
+Local-first SSH and SFTP Go adapters with a Flow bundle. SFTP is not FTP; unknown or changed host keys fail closed, and workflows must not interpolate untrusted shell input.
+
+| Package/path | What it provides |
+|---|---|
+| [`bundles/ssh`](https://github.com/nexssp/ssh/tree/main/bundles/ssh) | Profiles, OpenSSH setup, key operations, host-key trust, and bounded remote command execution. |
+| [`bundles/sftp`](https://github.com/nexssp/ssh/tree/main/bundles/sftp) | Bounded file upload and download over SSH. |
+| [`nexssflow`](https://github.com/nexssp/ssh/blob/main/nexssflow/library.go) | Flow bundle registering SSH and SFTP actions. |
+
+The README documents `@require github.com/nexssp/ssh/nexssflow`; examples are workflows, not a product CLI. [README](https://github.com/nexssp/ssh/blob/main/README.md) · [examples](https://github.com/nexssp/ssh/tree/main/examples).
+
+### [Nexss DB](https://github.com/nexssp/db)
+
+NFlow database bundle over Go `database/sql`, with SQLite and PostgreSQL providers, migrations, SQL actions, mapped CRUD, and tenant modes.
+
+| Package/path | What it provides |
+|---|---|
+| [`github.com/nexssp/db/nexssflow`](https://github.com/nexssp/db/tree/main/nexssflow) | Bundle registration, database actions, and `@db`, `@dbmap`, and migration directives. |
+| [`spec/`](https://github.com/nexssp/db/tree/main/spec) | Acceptance fixtures, not an importable Go package. |
+| [`quickstart.nflow`](https://github.com/nexssp/db/blob/main/quickstart.nflow) | Flow example, not a CLI. |
+
+Shared-tenant mode disables raw SQL paths that cannot be safely tenant-scoped; the host must supply trusted tenant context and authorization. No standalone product CLI or published GitHub release was identified. [README](https://github.com/nexssp/db/blob/main/README.md) · [module](https://github.com/nexssp/db/blob/main/go.mod).
+
+### [Nexss Desktop](https://github.com/nexssp/desktop)
+
+App-neutral Go desktop primitives with an optional Flow adapter. The Flow bundle exposes only file/folder pickers; loopback listeners, logging, shortcuts, and window placement remain Go APIs.
+
+| Package/path | What it provides |
+|---|---|
+| [`github.com/nexssp/desktop`](https://github.com/nexssp/desktop/blob/main/doc.go) | Loopback listener, logging, picker, shortcut, and window-placement APIs. |
+| [`github.com/nexssp/desktop/nexssflow`](https://github.com/nexssp/desktop/blob/main/nexssflow/library.go) | Optional `desktop` bundle with file and folder picker actions. |
+| [`nexssflow/nflows/`](https://github.com/nexssp/desktop/tree/main/nexssflow/nflows) | Interactive picker examples, not Go packages or a CLI. |
+
+Picker support is platform-dependent; inspected docs identify native dialogs on Windows. Check the target OS and current release status before installation. [README](https://github.com/nexssp/desktop/blob/main/README.md) · [feature inventory](https://github.com/nexssp/desktop/blob/main/docs/feature-inventory.md).
 
 ## Registry corrections and maintenance
 

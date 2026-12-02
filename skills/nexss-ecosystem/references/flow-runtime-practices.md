@@ -16,7 +16,7 @@ The [Flow language reference](https://github.com/nexssp/flow/blob/main/docs/lang
 - `nflow fmt --check FILE` checks whether source is already formatted; formatting is not registry validation.
 - `nflow lint FILE` runs preprocessing, parsing, and compilation against that invocation's registries. It catches invalid syntax, unknown actions/modifiers, and compile-time errors, but does not execute actions, fetch external payloads, or prove service behavior.
 - Use `nflow run FILE` or the repository's documented fixture/test command for runtime evidence. `nflow test ./spec` runs discovered integrated scenarios through the normal Flow execution path and evaluates their `@assert` checks. The test command's discovery is one directory below its target; included helper files are not entrypoints.
-- `@test` is mounted only by `nflow test`; do not assume ordinary `nflow run` recognizes it. Prefer documented assertions or test forms for the actual command.
+- `@test` works only under `nflow test`; ordinary `nflow run` rejects it. Existing integrated specs use `@assert` and do not need `@test`.
 - Fixtures/specs should use deterministic, local actions where possible. Check for external calls, writes, messages, account changes, or other side effects before running an example.
 - A file with `@require` may cause the CLI to build/cache a harness linking Go modules. A successful lint/run still depends on the active resolver, module/toolchain requirements, and bundle exports.
 
@@ -24,10 +24,10 @@ See the current [CLI guide](https://github.com/nexssp/flow/blob/main/docs/cli.md
 
 ## Respect data and validation boundaries
 
-- Action calls use parentheses around their named argument list, and ordinary argument values may be unquoted expressions, such as `action(next: .count + 1)`. Quote literal text; use grouping parentheses only when the calculation needs them. Schema-declared capability-reference slots keep their static meaning.
+- Parenthesized action arguments such as `action(key: value)` build typed data and references; they are not a general-purpose expression block. Wrap calculations explicitly as `(expr)` or use a projection or supported condition.
 - `@func` packages a pure expression-level calculation. It does not call actions, perform I/O, or replace a schema or workflow boundary.
 - Request schemas validate and apply defaults at a pipeline input boundary, before the body. A default fills an absent field, not an explicit `null`, `0`, or empty value.
-- Response schemas validate the returned value and do not apply defaults. Prefix a schema with `!` to reject unknown fields at that schema boundary; request and response strictness are independent.
+- For `@schema`, `field!` requires key presence and `validate` tags constrain values; reject malformed validation tags (for example, a leading comma) instead of silently normalizing them. Response schemas validate the returned value and do not apply defaults. Prefix a schema with `!` to reject unknown fields at that schema boundary; request and response strictness are independent.
 - `@config:strict=true` is a runtime check for eligible typed action requests. It does not validate arbitrary maps or `any`, does not validate responses, and is not compile-time proof of dynamic values. It does not replace `@schema`.
 - Compile-time `@const` performs textual substitution during preprocessing; it is not runtime interpolation or arithmetic. `@config` provides compile-time configuration metadata, not automatic fields in runtime input. Use pipeline data or runtime capabilities such as `runtime.env` for execution-time values.
 
