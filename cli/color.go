@@ -2,6 +2,7 @@ package cli
 
 import (
 	"io"
+	"os"
 	"strings"
 
 	"github.com/nexssp/flow/internal/terminal"
@@ -20,7 +21,11 @@ const (
 )
 
 func colorEnabled(w io.Writer) bool {
-	return terminal.IsTerminal(w)
+	return colorEnabledForTerminal(terminal.IsTerminal(w), os.Getenv("NO_COLOR"))
+}
+
+func colorEnabledForTerminal(isTerminal bool, noColor string) bool {
+	return isTerminal && noColor == ""
 }
 
 func paint(s, color string, enabled bool) string {

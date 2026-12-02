@@ -7,7 +7,8 @@ nflow env
 This offline, read-only command shows only two categories:
 
 - **NFlow configuration:** `NFLOW_GO_VERBOSE`, `NFLOW_GO_TIMEOUT`,
-  `NFLOW_HARNESS_CACHE`, `NFLOW_HARNESS`, `LOG_LEVEL`, `LOG_FORMAT`.
+  `NFLOW_STDIN_WAIT`, `NFLOW_HARNESS_CACHE`, `NFLOW_HARNESS`,
+  `LOG_LEVEL`, `LOG_FORMAT`.
 - **Standard variables also read directly by NFlow:** `NO_COLOR`, `GOBIN`,
   `GOPATH`, `GOWORK`, `TEMP`, `TMP`.
 
@@ -38,10 +39,11 @@ palette and visual hierarchy: magenta banner rules, bold headings, cyan section
 markers, green configured/success states, red failures, and dim secondary details.
 The existing self-test implementation is unchanged.
 
-Colors are enabled only when output is a terminal. Redirection and pipes produce
-plain text, as does a non-empty `NO_COLOR` value. Empty `NO_COLOR` does not disable
-colors. `nflow self bench --json` and `--list --json` remain color-free JSON with
-unchanged fields. Benchmark measurements and exit codes are unchanged.
+CLI colors are enabled only when output is a terminal and `NO_COLOR` is empty.
+Redirection and pipes therefore produce plain text; any non-empty value (including
+`0`) disables color. Filesystem statistics also honor non-empty `NO_COLOR`.
+`nflow self bench --json` and `--list --json` remain color-free JSON with unchanged
+fields. Benchmark measurements and exit codes are unchanged.
 
 ## Quiet harness dependency resolution
 

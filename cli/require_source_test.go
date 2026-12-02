@@ -48,6 +48,16 @@ func TestRequireSourceCommandHelpAndUsage(t *testing.T) {
 	ktest.RequireStringContains(t, stderr, "freeze was removed")
 }
 
+func TestRequireCommandUsesNflowUsage(t *testing.T) {
+	var code int
+	_, stderr := captureIO(t, func() {
+		code = RunContext(t.Context(), []string{"require"})
+	})
+	ktest.RequireEqual(t, code, 2)
+	ktest.RequireStringContains(t, stderr, "usage: nflow require")
+	ktest.RequireCondition(t, !strings.Contains(stderr, "nexssflow require"), "usage should match the nflow command")
+}
+
 func TestRequireSourceBuiltinsIgnoreSidecars(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "flow.nflow")
 	original := "@require runtime\nruntime.noop\n"

@@ -900,7 +900,7 @@ func splitArgsWithMode(args []string, consumeTarget, parseJSONPayload bool) (tar
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case a == "--journal-dir" || a == "--execution-id" || a == "--approval":
+		case a == "--journal-dir" || a == "--execution-id" || a == "--approval" || a == "--assert":
 			if i+1 < len(args) {
 				flags = append(flags, a+"="+args[i+1])
 				i++

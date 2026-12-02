@@ -195,6 +195,28 @@ func TestSplitPayloadAndFlagsKeepsPositionalArguments(t *testing.T) {
 	ktest.RequireEqual(t, flags, []string{"42", "--json", "-x=7"})
 }
 
+func TestSplitArgs_AssertSupportsSeparatedExpression(t *testing.T) {
+	for _, args := range [][]string{
+		{"--assert", `result.ok == true`, "flow.nflow"},
+		{"flow.nflow", "--assert", `result.ok == true`},
+		{"flow.nflow", `--assert=result.ok == true`},
+	} {
+		target, _, flags, err := splitArgs(args)
+		ktest.RequireNoError(t, err)
+		ktest.RequireEqual(t, target, "flow.nflow")
+		ktest.RequireEqual(t, flagsToAsserts(flags), []string{`result.ok == true`})
+	}
+}
+
+func TestRunSourceInProcess_EvaluatesSeparatedAssert(t *testing.T) {
+	var code int
+	_, stderr := captureIO(t, func() {
+		code = runSourceInProcess(t.Context(), `"ok"`, "assert.nflow", []string{"--assert", `result == "not-ok"`})
+	})
+	ktest.RequireEqual(t, code, 1)
+	ktest.RequireStringContains(t, stderr, `result == "not-ok"`)
+}
+
 func TestSplitPositionalsAndFlagsKeepsJSONLookingString(t *testing.T) {
 	value := `{"a":1}`
 	payload, flags, err := splitPositionalsAndFlags([]string{value, "--json"})

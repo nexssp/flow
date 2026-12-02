@@ -35,7 +35,7 @@ var envGroups = []struct {
 	{
 		title: "Standard variables also read directly by NFlow",
 		vars: []envVariable{
-			{"NO_COLOR", "Any non-empty value disables env, self bench and fs statistics colors; empty/unset: env and self bench use colors on a terminal."},
+			{"NO_COLOR", "Any non-empty value disables CLI and filesystem-stat colors; empty/unset: CLI renderers use color on a terminal."},
 			{"GOBIN", "self up output directory; empty/unset: GOPATH/bin."},
 			{"GOPATH", "self up fallback output base; empty/unset: query go env GOPATH, then use the current directory if unavailable."},
 			{"GOWORK", "Workspace discovery: off disables it; an existing explicit file is used; otherwise search parent directories. Harness Go commands force off."},

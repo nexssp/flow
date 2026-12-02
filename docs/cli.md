@@ -12,6 +12,31 @@ The examples below use `nflow` directly. From a source checkout, use
 
 ---
 
+## Initialize a project
+
+```sh
+nflow init [project_dir]
+nflow init --bundle [folder]
+```
+
+`init` creates a starter Flow project in the current directory (or the supplied
+directory). With `--bundle`, it scaffolds a Go extension bundle instead; the
+default bundle folder is `./nexssflow`. Existing `workflow.nflow` and
+`library.go` files are preserved rather than overwritten.
+
+## Inspect macro expansion
+
+```sh
+nflow expand flow.nflow
+nflow expand flow.nflow --macro=fetch_and_extract
+```
+
+`expand` shows macro expansions with their definition and invocation lines; it
+does not execute the flow. Use `--macro=NAME[,NAME...]` to show only selected
+macros.
+
+---
+
 ## Run a flow
 
 ```sh
@@ -29,7 +54,7 @@ following flags:
 | Flag | Effect |
 |---|---|
 | `-v`, `-vv`, `-vvv` | Increasing verbosity: `-v` adds timing and a final trace; `-vv` prints live action names; `-vvv` adds explicit placeholders for omitted intermediate payloads. Verbose traces never show intermediate payload values. |
-| `--assert=EXPR` | Evaluated after the run; exits 1 on failure. |
+| `--assert=EXPR` or `--assert EXPR` | Evaluated after the run; exits 1 on failure. |
 | `--json` | Emit the run result (or `--info` output) as JSON on stdout. Execution errors remain human-readable on stderr with a nonzero exit code; `--assert` may fail after the result has been emitted. |
 | `--info` | Describe the pipeline instead of executing it. |
 | `--journal-dir DIR` | Persist completed capability results (and idempotency responses) below `DIR`. Prints the execution ID to stderr for later replay. |

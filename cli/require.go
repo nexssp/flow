@@ -15,7 +15,7 @@ import (
 
 // runRequire generates requires_gen.go from @require declarations in a .nflow file.
 //
-//	nexssflow require <file.nflow> [-o out.go] [-pkg main]
+//	nflow require <file.nflow> [-o out.go] [-pkg main]
 //
 // By default, it writes to the module root. Use the executable package
 // (main by default) so the generated init runs before cli.Run.
@@ -32,7 +32,7 @@ func runRequire(ctx context.Context, inv *invocation, args []string) int {
 	positional := fs.Args()
 	if len(positional) < 1 {
 		fmt.Fprintln(os.Stderr,
-			"usage: nexssflow require <file.nflow> [-o out.go] [-pkg main]")
+			"usage: nflow require <file.nflow> [-o out.go] [-pkg main]")
 		return 2
 	}
 	path := positional[0]
@@ -90,7 +90,7 @@ func runRequire(ctx context.Context, inv *invocation, args []string) int {
 	}
 	fmt.Fprintln(os.Stdout, "")
 	fmt.Fprintln(os.Stdout,
-		"→ wygenerowany harness wywoła eksportowane Bundle(nil) bez zależności od import-path registry.")
+		"→ generated harness calls the exported Bundle(nil) without relying on an import-path registry.")
 	return 0
 }
 

@@ -29,7 +29,7 @@ var helpRegistry = map[string]helpText{
 		Summary: "Run a .nflow file. Builds or reuses a harness binary when the file declares @require.",
 		Usage:   "nflow run <file.nflow> [json_payload] [flags]",
 		Flags: `  -v | -vv | -vvv     verbosity
-	  --assert=EXPR       assertion evaluated after the run
+	  --assert=EXPR | --assert EXPR  assertion evaluated after the run
 	  --json              emit the result as JSON on stdout
 	  --info              describe the pipeline instead of executing
 	  --preserve-stdin    leave piped stdin for a workflow transport
