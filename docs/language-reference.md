@@ -370,7 +370,7 @@ nflow list --flow path/to/flow.nflow
 `nflow run FILE [JSON_PAYLOAD]` executes a Flow; command help lists verbosity, post-run assertions, info-only mode, journal/resume, and approval flags. The shipped CLI also exposes `init`, `build`, `lint`, `explain`, `expand`, `catalog`, `list`, `show`, `completion`, `require`, `pin`, `info`, `self test`, and version/help commands. See [`docs/cli.md`](cli.md) and the command definitions in [`cli/help.go`](../cli/help.go).
 
 ### Explicitly unsupported or limited in this checkout
-- There is no general `if/else` block or arbitrary unbounded `while` construct in this grammar. Use the implemented ternary, `match`, bounded `loop`, `||`, or error-routing forms described above.
+- The supported `if (condition) { expr } else { expr }` form is provided by the syntax bundle and described above; the grammar has no general statement-style `if/else` block or arbitrary unbounded `while` construct. For other branching, use the implemented ternary, `match`, bounded `loop`, `||`, or error-routing forms described above.
 - The language is registry-driven: a syntax feature found in a non-default extension is not universally available. Check the active registry instead of inferring availability from a package directory or documentation example.
 - The stock schema feature does not statically type-check future request payloads, reject unknown keys, or enforce application-specific semantics that are not declared as validation tags. Keep those checks in the appropriate runtime action or business rule.
 

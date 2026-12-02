@@ -76,7 +76,7 @@ bundles.
 
 ```nflow
 @include "payments.nflow" AS billing
-@require github.com/example/transport/nexssflow v1.2.3 as transport
+@require github.com/example/transport/nexssflow@v1.2.3 as transport
 ```
 
 The `@require` example is illustrative: that package must exist and be available

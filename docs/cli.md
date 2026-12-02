@@ -645,7 +645,7 @@ standalone server and launch it from the MCP client for production.
 A `.nflow` file loads external code with `@require`:
 
 ```nflow
-@require github.com/example/fancy v1.2.3
+@require github.com/example/fancy@v1.2.3
 @require ./local/helpers { prefix: "DEMO" }
 ```
 

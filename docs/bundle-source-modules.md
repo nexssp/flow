@@ -22,7 +22,7 @@ Export paths are slash-separated paths rooted at `SourceModules`, must name exis
 The source qualifier is the local alias from `@require` (or a simple bundle ID when no alias is specified). The path after the colon is looked up in that bundle's exported-module list and filesystem:
 
 ```nflow
-@require github.com/nexssp/si-ai v1.2.3 as ai
+@require github.com/nexssp/si-ai@v1.2.3 as ai
 @include ai:nflows/lib/critic.nflow AS critic
 
 critic.pipeline.si_ai_critic

@@ -565,7 +565,7 @@ billing.pipeline.charge ( payment_id: .payment_id )
 ### Include a bundle module
 
 ```exs
-@require github.com/nexssp/si-ai v1.2.3 as ai
+@require github.com/nexssp/si-ai@v1.2.3 as ai
 @include ai:nflows/lib/critic.nflow AS critic
 
 critic.pipeline.review ( text: .text )
@@ -962,7 +962,7 @@ template.render (
 ### Require an external bundle
 
 ```exs
-@require github.com/nexssp/transport/thttp/nexssflow v0.14.0 as thttp {
+@require github.com/nexssp/transport/thttp/nexssflow@v0.14.0 as thttp {
   addr: ":8080"
 }
 @pipeline health:route="GET /health"
@@ -974,7 +974,7 @@ thttp.listen
 ### Require a bundle with an alias
 
 ```exs
-@require github.com/nexssp/transportai v0.11.0 as ai
+@require github.com/nexssp/transportai@v0.11.0 as ai
 
 ai.complete ( prompt: .prompt )
 ```
@@ -996,7 +996,7 @@ service.call :retry
 ### Run a language adapter
 
 ```exs
-@require github.com/nexssp/lang/nexssflow v0.2.0
+@require github.com/nexssp/lang/nexssflow@v0.2.0
 
 { "x": 2, "y": 3 }
 -> py"import json, sys; v=json.load(sys.stdin); print(json.dumps({'value': v['x'] + v['y']}))"
@@ -1005,7 +1005,7 @@ service.call :retry
 ### Run a language file
 
 ```exs
-@require github.com/nexssp/lang/nexssflow v0.2.0
+@require github.com/nexssp/lang/nexssflow@v0.2.0
 
 { "orders": [] }
 -> go.file "./normalize.go"
@@ -1014,7 +1014,7 @@ service.call :retry
 ### Extract source declarations
 
 ```exs
-@require github.com/nexssp/lang/nexssflow v0.2.0
+@require github.com/nexssp/lang/nexssflow@v0.2.0
 @assert: result.func_count == 1
 @assert: result.content == ""
 {
@@ -1108,7 +1108,7 @@ orders.create ( customer_id: .customer_id, items: .items )
 ### HTTP to validation to storage
 
 ```exs
-@require github.com/nexssp/storage v0.5.0
+@require github.com/nexssp/storage@v0.5.0
 
 http.request ( method: "GET", url: .url )
 -> OrderResponse.validate
@@ -1118,7 +1118,7 @@ http.request ( method: "GET", url: .url )
 ### AI to schema to business action
 
 ```exs
-@require github.com/nexssp/ai v0.1.1
+@require github.com/nexssp/ai@v0.1.1
 
 ai.complete ( prompt: .prompt )
 -> json
@@ -1129,7 +1129,7 @@ ai.complete ( prompt: .prompt )
 ### Language worker to Flow projection
 
 ```exs
-@require github.com/nexssp/lang/nexssflow v0.2.0
+@require github.com/nexssp/lang/nexssflow@v0.2.0
 
 py.file "./score.py"
 -> { customer_id: .customer_id, score: .score, tier: .tier }
@@ -1264,8 +1264,8 @@ pipeline.process_batch
 ### Host-invoked payment reconciliation
 
 ```exs
-@require github.com/nexssp/transportnats v0.5.0
-@require github.com/nexssp/storage v0.5.0
+@require github.com/nexssp/transportnats@v0.5.0
+@require github.com/nexssp/storage@v0.5.0
 
 # The host invokes this flow after authorization.
 

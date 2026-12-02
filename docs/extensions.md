@@ -416,7 +416,7 @@ resolves a name supplied in its runtime input.
 A flow can pass options to your bundle:
 
 ```nflow
-@require github.com/example/fancy v1.2.3 { endpoint: "https://api.example", retries: "3" }
+@require github.com/example/fancy@v1.2.3 { endpoint: "https://api.example", retries: "3" }
 ```
 
 If `AcceptedOptions` is `nil`, your bundle accepts any key. If it is a
@@ -433,7 +433,7 @@ func Bundle(opts map[string]string) compiler.Bundle {
 ```
 
 ```
-@require github.com/example/fancy v1.2.3 { endpont: "..." }
+@require github.com/example/fancy@v1.2.3 { endpont: "..." }
   error: @require github.com/example/fancy: unknown option "endpont"
          (accepted: [endpoint, retries])
 ```

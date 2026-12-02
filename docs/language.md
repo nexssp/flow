@@ -216,7 +216,7 @@ existing external `@require` harness; the examples pin the current released
 version `v0.2.0`. The language tag itself has no `@` prefix:
 
 ```nflow
-@require github.com/nexssp/lang/nexssflow v0.2.0
+@require github.com/nexssp/lang/nexssflow@v0.2.0
 { "x": 2, "y": 3 } -> py"import json, sys; v=json.load(sys.stdin); print(json.dumps({'value': v['x'] + v['y']}))"
 ```
 
@@ -238,7 +238,7 @@ the `.nflow` file. The script receives the current value as JSON on stdin and
 returns the next value as JSON on stdout:
 
 ```nflow
-@require github.com/nexssp/lang/nexssflow v0.2.0
+@require github.com/nexssp/lang/nexssflow@v0.2.0
 { "samples": [1.2, 1.8, 2.1] } -> py.file "./analysis.py"
 ```
 
@@ -248,7 +248,7 @@ and writes JSON to stdout. Existing files are never replaced, and without the
 option a missing script remains an error. For example:
 
 ```nflow
-@require github.com/nexssp/lang/nexssflow v0.2.0
+@require github.com/nexssp/lang/nexssflow@v0.2.0
 { "orders": [] } -> go.file "./normalize.go" :autocreate
 ```
 
@@ -801,7 +801,7 @@ check; it is a property of the expansion model.
 ```nflow
 @require github.com/nexssp/flow/extensions/macros
 @require ./local/helpers { prefix: "DEMO" }
-@require github.com/example/fancy v1.2.3 as fancy
+@require github.com/example/fancy@v1.2.3 as fancy
 ```
 
 The CLI builds or reuses a harness binary that links the requested
