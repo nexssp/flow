@@ -338,7 +338,7 @@ func lintFileWithContext(ctx context.Context, path, src string, cfg runner.Confi
 	if _, err := runner.Compile(ctx, cfg, src, path); err != nil {
 		return []LintIssue{lintIssueFromError(path, lintIssueCompile, err)}
 	}
-	return nil
+	return lintStringReduceIssues(path, src)
 }
 
 func lintIssuesExitCode(issues []LintIssue) int {
