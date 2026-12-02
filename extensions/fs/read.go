@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"io"
 	"iter"
 	"os"
 	"strconv"
@@ -104,6 +105,22 @@ func ReadOperator() action.NamedOperator {
 	return action.NewOperator("fs.read", Read)
 }
 
+func readSmallFile(reader io.Reader, scratch []byte) ([]byte, error) {
+	n, err := io.ReadFull(reader, scratch)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return bytes.Clone(scratch[:n]), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	content := bytes.Clone(scratch[:n])
+	remainder, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	return append(content, remainder...), nil
+}
+
 // readFileContent loads either the full file or the requested line
 // ranges. Full reads reuse scratch when the file fits; line-range
 // reads always allocate the result buffer.
@@ -116,9 +133,9 @@ func readFileContent(path string, ranges []lineRange, scratch []byte) ([]byte, e
 
 	if len(ranges) == 0 {
 		if info, statErr := file.Stat(); statErr == nil && info.Size() <= int64(len(scratch)) {
-			n, readErr := file.Read(scratch)
-			if readErr == nil || n > 0 {
-				return bytes.Clone(scratch[:n]), nil
+			content, readErr := readSmallFile(file, scratch)
+			if readErr == nil {
+				return content, nil
 			}
 		}
 		return os.ReadFile(path)

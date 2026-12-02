@@ -10,6 +10,14 @@ import (
 	"github.com/nexssp/kernel/xtest/ktest"
 )
 
+func TestHTTPErrorFromStatusMapsGenericServerErrorsToUnavailable(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusNotImplemented, http.StatusHTTPVersionNotSupported} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			ktest.RequireErrorKind(t, errorFromStatus(status, "https://example.test", nil), xerr.KindUnavailable)
+		})
+	}
+}
+
 func TestHTTPBackendResponseBodyLimit(t *testing.T) {
 	const prefix = `{"answers":{}}`
 	exactLimitBody := prefix + strings.Repeat(" ", responseBodyMaxBytes-len(prefix))

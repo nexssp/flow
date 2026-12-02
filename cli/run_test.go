@@ -203,6 +203,58 @@ func TestSplitPositionalsAndFlagsKeepsJSONLookingString(t *testing.T) {
 	ktest.RequireEqual(t, flags, []string{value, "--json"})
 }
 
+func TestRenderPrettyOutputKeepsProjectionMapsWithExecutionLikeKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		output map[string]any
+		want   string
+	}{
+		{name: "stdout and exit code", output: map[string]any{"stdout": "projection", "exit_code": 0}, want: `"stdout": "projection"`},
+		{name: "stderr", output: map[string]any{"stderr": "projection"}, want: `"stderr": "projection"`},
+		{name: "exit code", output: map[string]any{"exit_code": 0}, want: `"exit_code": 0`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := renderPrettyOutputString(t, tc.output)
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("rendered output = %q, want JSON projection containing %q", got, tc.want)
+			}
+			if strings.Contains(got, "EXECUTION FAILED") {
+				t.Fatalf("successful projection was rendered as an execution failure: %q", got)
+			}
+		})
+	}
+}
+
+func TestRenderPrettyOutputUsesExplicitExecutionMarker(t *testing.T) {
+	success := renderPrettyOutputString(t, map[string]any{"passed": true, "stdout": "completed", "exit_code": 0})
+	if !strings.Contains(success, "completed") || strings.Contains(success, "EXECUTION FAILED") {
+		t.Fatalf("successful execution output = %q", success)
+	}
+
+	failure := renderPrettyOutputString(t, map[string]any{"passed": false, "stderr": "failed", "exit_code": 1})
+	if !strings.Contains(failure, "EXECUTION FAILED (code 1)") || !strings.Contains(failure, "failed") {
+		t.Fatalf("failed execution output = %q", failure)
+	}
+}
+
+func renderPrettyOutputString(t *testing.T, output any) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "output.txt")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renderPrettyOutput(file, output, false)
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
+}
+
 func TestIsInlineSourceDirectValuesAndFilePrecedence(t *testing.T) {
 	for _, source := range []string{`"ok"`, `42`, `true`, `[1,2]`, `.user.name`} {
 		t.Run(source, func(t *testing.T) {

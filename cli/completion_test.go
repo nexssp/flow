@@ -52,6 +52,27 @@ func TestCompletionOmitsStandaloneServeCommand(t *testing.T) {
 	}
 }
 
+func TestCompletionIncludesRegisteredCommands(t *testing.T) {
+	for _, shell := range SupportedShells {
+		t.Run(shell, func(t *testing.T) {
+			var script bytes.Buffer
+			if err := Completion(shell, &script); err != nil {
+				t.Fatalf("Completion(%q): %v", shell, err)
+			}
+			for _, command := range []string{"fmt", "lsp", "toolchain"} {
+				if !completionIncludesCommand(shell, script.String(), command) {
+					t.Errorf("completion script for %q does not expose registered command %q", shell, command)
+				}
+			}
+			for _, unsupported := range []string{"--budget=", "--max-tokens="} {
+				if strings.Contains(script.String(), unsupported) {
+					t.Errorf("completion script for %q advertises unsupported option %q", shell, unsupported)
+				}
+			}
+		})
+	}
+}
+
 func completionIncludesCommand(shell, script, command string) bool {
 	for line := range strings.SplitSeq(script, "\n") {
 		line = strings.TrimSpace(line)

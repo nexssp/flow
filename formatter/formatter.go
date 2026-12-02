@@ -1159,7 +1159,8 @@ func braceDeltaWithCommentState(line string, inBlockComment *bool) int {
 			i++
 			continue
 		}
-		if c == '#' && parenDepth == 0 || c == '/' && i+1 < len(line) && line[i+1] == '/' {
+		if (c == '#' && parenDepth == 0 && !lexical.HashStartsIteratorExpression(line, i)) ||
+			(c == '/' && i+1 < len(line) && line[i+1] == '/') {
 			break
 		}
 		switch c {

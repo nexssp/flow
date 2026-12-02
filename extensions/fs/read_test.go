@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"io"
 	"iter"
 	"os"
 	"path/filepath"
@@ -70,6 +71,35 @@ func TestRead_WholeFile(t *testing.T) {
 	got, err := readFileContent(path, nil, scratch)
 	ktest.RequireNoError(t, err)
 	ktest.RequireEqual(t, string(got), "line1\nline2\nline3\n")
+}
+
+func TestReadSmallFileContinuesAfterShortRead(t *testing.T) {
+	reader := &chunkedReader{content: []byte("complete file"), chunkSize: 2}
+	got, err := readSmallFile(reader, make([]byte, 32))
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, string(got), "complete file")
+}
+
+func TestReadSmallFileContinuesAfterFillingScratch(t *testing.T) {
+	reader := &chunkedReader{content: []byte("complete file with remainder"), chunkSize: 2}
+	got, err := readSmallFile(reader, make([]byte, len("complete file")))
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, string(got), "complete file with remainder")
+}
+
+type chunkedReader struct {
+	content   []byte
+	chunkSize int
+}
+
+func (r *chunkedReader) Read(p []byte) (int, error) {
+	if len(r.content) == 0 {
+		return 0, io.EOF
+	}
+	n := min(len(p), r.chunkSize, len(r.content))
+	copy(p, r.content[:n])
+	r.content = r.content[n:]
+	return n, nil
 }
 
 func TestRead_YieldsOwnedContentAcrossItemsAndInvocations(t *testing.T) {

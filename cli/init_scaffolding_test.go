@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +25,13 @@ func TestInit_ProjectScaffolding(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(tempDir, "README.md")); err != nil {
 		t.Fatalf("expected README.md to exist: %v", err)
+	}
+	workflow, err := os.ReadFile(filepath.Join(tempDir, "workflow.nflow"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(workflow), `@assert: result.length == 16`) {
+		t.Fatalf("generated workflow has a stale length assertion:\n%s", workflow)
 	}
 }
 

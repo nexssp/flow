@@ -148,6 +148,10 @@ func handleHelp(args []string) int {
 }
 
 func runSelf(ctx context.Context, inv *invocation, args []string) int {
+	if wantsHelp(args) {
+		PrintCommandHelp(os.Stdout, "self")
+		return 0
+	}
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: nflow self <up|test|bench> [flags] [filter...]")
 		return 2
@@ -160,8 +164,16 @@ func runSelf(ctx context.Context, inv *invocation, args []string) int {
 		}
 		return 0
 	case "bench":
+		if wantsHelp(args[1:]) || hasHelpFlag(args[1:]) {
+			PrintCommandHelp(os.Stdout, "self")
+			return 0
+		}
 		return runSelfBench(ctx, inv, args[1:])
 	case "test":
+		if wantsHelp(args[1:]) || hasHelpFlag(args[1:]) {
+			PrintCommandHelp(os.Stdout, "self")
+			return 0
+		}
 		flags := args[1:]
 		bundles, err := inv.selftestBundles()
 		if err != nil {
@@ -181,6 +193,15 @@ func runSelf(ctx context.Context, inv *invocation, args []string) int {
 		fmt.Fprintf(os.Stderr, "unknown self command: %s\n", args[0])
 		return 2
 	}
+}
+
+func hasHelpFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == flagHelp || arg == flagHelpShort {
+			return true
+		}
+	}
+	return false
 }
 
 func parseFilters(args []string) []string {

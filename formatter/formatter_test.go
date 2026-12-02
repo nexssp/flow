@@ -478,6 +478,25 @@ func TestFormatBracedFuncIgnoresBlockCommentBraces(t *testing.T) {
 	}
 }
 
+func TestFormatBracedFuncHashIteratorDoesNotHideClosingBrace(t *testing.T) {
+	input := "@func math.pick() any { #.items[0] }\nservice.call:timeout=1s\n"
+	want := "@func math.pick() any { #.items[0] }\nservice.call :timeout=1s\n"
+	got, err := testFormatter().Format(t.Context(), input, "func-hash-iterator.nflow")
+	if err != nil {
+		t.Fatalf("Format() error = %v", err)
+	}
+	if got != want {
+		t.Fatalf("Format() =\n%s\nwant\n%s", got, want)
+	}
+	second, err := testFormatter().Format(t.Context(), got, "func-hash-iterator.nflow")
+	if err != nil {
+		t.Fatalf("Format() rejected its output: %v", err)
+	}
+	if second != got {
+		t.Fatalf("format is not idempotent:\n%s\n!=\n%s", second, got)
+	}
+}
+
 func TestFormatPreservesOnErrorDirectiveBlock(t *testing.T) {
 	input := "@on_error {\n" +
 		"  when error.kind == \"Unavailable\" -> error.info\n" +

@@ -165,6 +165,7 @@ Self bench:
 			`nflow self test operators            # only features in the Operators section`,
 			`nflow self test loop assert          # anything matching "loop" OR "assert"`,
 			`nflow self test §3.4                 # a single feature by ref`,
+			`nflow self test --help               # show self-test usage without running tests`,
 			`nflow self test --json > report.json # CI-friendly output`,
 			`nflow self test --syntax-only        # compile fixtures only; no runtime execution`,
 			`nflow self bench                    # benchmark built-in scenarios`,

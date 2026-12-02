@@ -123,8 +123,8 @@ func errorFromStatus(status int, endpoint string, body []byte) error {
 	case http.StatusBadGateway, http.StatusServiceUnavailable:
 		return xerr.Unavailable(msg)
 	default:
-		if status >= 500 {
-			return xerr.Internal(msg)
+		if status >= 500 && status < 600 {
+			return xerr.Unavailable(msg)
 		}
 		return xerr.BadRequest(msg)
 	}

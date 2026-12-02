@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xctx"
@@ -31,8 +32,12 @@ type DownloadFile struct {
 
 // DownloadRequest downloads one URL or a manifest of URLs without buffering
 // response bodies in memory. A .part file is retained on transfer failure and is
-// resumed with HTTP Range on the next run.
+// resumed with HTTP Range on the next run. Timeout is a required Go duration
+// string covering the request, and MaxBytes is a required cap on the combined
+// final size of all files in this invocation.
 type DownloadRequest struct {
+	Timeout       string            `json:"timeout"`
+	MaxBytes      int64             `json:"max_bytes"`
 	URL           string            `json:"url,omitempty"`
 	Path          string            `json:"path,omitempty"`
 	ExpectedBytes int64             `json:"expected_bytes,omitempty"`
@@ -71,14 +76,28 @@ const downloadProgressInterval int64 = 1 << 20
 // Kernel's supported xctx.ReportProgress API. It accepts either url/path fields
 // for one file or a files array for a generic manifest.
 var Download = action.New[DownloadRequest, DownloadResult]("fs.download", downloadHTTP).
-	Description("Stream HTTP downloads with byte progress, resumable Range requests, and conditional cache validation").
+	Description("Stream HTTP downloads with byte progress, resumable Range requests, conditional cache validation, and required timeout and aggregate byte limits").
 	Tag("fs", "network").
 	Build()
 
-func downloadHTTP(ctx context.Context, req DownloadRequest) (DownloadResult, error) {
+func downloadHTTP(ctx context.Context, req DownloadRequest) (result DownloadResult, retErr error) {
+	defer func() {
+		if retErr != nil {
+			retErr = xerr.From(retErr)
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		return DownloadResult{}, err
 	}
+	timeout, err := time.ParseDuration(req.Timeout)
+	if err != nil || timeout <= 0 {
+		return DownloadResult{}, xerr.Validation("fs.download: timeout must be a positive Go duration such as 30m or 2h")
+	}
+	if req.MaxBytes <= 0 {
+		return DownloadResult{}, xerr.Validation("fs.download: max_bytes must be a positive int64 byte limit")
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	if req.OutputDir == "" {
 		req.OutputDir = "."
 	}
@@ -86,21 +105,22 @@ func downloadHTTP(ctx context.Context, req DownloadRequest) (DownloadResult, err
 	if err != nil {
 		return DownloadResult{}, err
 	}
-
-	root, err := resolveDownloadRoot(req.OutputDir)
-	if err != nil {
-		return DownloadResult{}, xerr.Internal("fs.download: prepare output directory", err)
-	}
-
 	total, totalKnown, err := expectedDownloadBytes(files)
 	if err != nil {
 		return DownloadResult{}, err
+	}
+	if total > req.MaxBytes {
+		return DownloadResult{}, xerr.Validation(fmt.Sprintf("fs.download: known expected bytes %d exceed max_bytes %d", total, req.MaxBytes))
+	}
+	root, err := resolveDownloadRoot(req.OutputDir)
+	if err != nil {
+		return DownloadResult{}, xerr.Internal("fs.download: prepare output directory", err)
 	}
 	progressTotal := total
 	if !totalKnown {
 		progressTotal = 0
 	}
-	result, err := downloadFiles(ctx, files, root, total, progressTotal, req.Force)
+	result, err = downloadFiles(ctx, files, root, total, progressTotal, req.Force, req.MaxBytes)
 	if err != nil {
 		return result, err
 	}
@@ -159,7 +179,7 @@ func expectedDownloadBytes(files []DownloadFile) (total int64, totalKnown bool, 
 	return total, totalKnown, nil
 }
 
-func downloadFiles(ctx context.Context, files []DownloadFile, root string, total, progressTotal int64, force bool) (DownloadResult, error) {
+func downloadFiles(ctx context.Context, files []DownloadFile, root string, total, progressTotal int64, force bool, maxBytes int64) (DownloadResult, error) {
 	result := DownloadResult{Files: make([]DownloadFileResult, 0, len(files)), TotalBytes: total}
 	var completedBefore int64
 	reportDownloadProgress(ctx, 0, progressTotal, "Starting HTTP download manifest", "")
@@ -167,11 +187,15 @@ func downloadFiles(ctx context.Context, files []DownloadFile, root string, total
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
+		remainingBytes := maxBytes - completedBefore
+		if remainingBytes <= 0 || (file.ExpectedBytes > 0 && file.ExpectedBytes > remainingBytes) {
+			return result, xerr.Validation(fmt.Sprintf("fs.download: file %q exceeds remaining max_bytes budget of %d", file.Path, remainingBytes))
+		}
 		target, err := safeDownloadTarget(root, file.Path)
 		if err != nil {
 			return result, xerr.Validation("fs.download: " + err.Error())
 		}
-		fileResult, err := downloadOne(ctx, file, target, completedBefore, progressTotal, force)
+		fileResult, err := downloadOne(ctx, file, target, completedBefore, progressTotal, force, remainingBytes)
 		if err != nil {
 			return result, fmt.Errorf("fs.download: %s: %w", file.Path, err)
 		}
@@ -245,7 +269,7 @@ func safeDownloadTarget(root, relative string) (string, error) {
 	return filepath.Join(parent, components[len(components)-1]), nil
 }
 
-func downloadOne(ctx context.Context, file DownloadFile, target string, completedBefore, total int64, force bool) (DownloadFileResult, error) {
+func downloadOne(ctx context.Context, file DownloadFile, target string, completedBefore, total int64, force bool, maxBytes int64) (DownloadFileResult, error) {
 	partial := target + ".part"
 	if force {
 		if err := discardPartialDownload(partial); err != nil {
@@ -255,13 +279,16 @@ func downloadOne(ctx context.Context, file DownloadFile, target string, complete
 
 	if !force {
 		if cached := readDownloadCache(file, target); cached != nil {
+			if cached.Bytes > maxBytes {
+				return DownloadFileResult{Path: target}, fmt.Errorf("cached file size %d exceeds remaining max_bytes budget %d", cached.Bytes, maxBytes)
+			}
 			request, err := newDownloadRequest(ctx, file, 0, cached)
 			if err != nil {
 				return DownloadFileResult{Path: target}, err
 			}
 			response, err := downloadHTTPClient.Do(request)
 			if err != nil {
-				return DownloadFileResult{Path: target}, fmt.Errorf("request failed: %w", err)
+				return DownloadFileResult{Path: target}, fmt.Errorf("request failed: %w", xerr.MapTransportError(err))
 			}
 			if response.StatusCode == http.StatusNotModified {
 				_ = response.Body.Close()
@@ -276,7 +303,7 @@ func downloadOne(ctx context.Context, file DownloadFile, target string, complete
 				}
 			} else {
 				defer response.Body.Close()
-				return streamAndCacheDownload(ctx, response, file, target, partial, 0, completedBefore, total)
+				return streamAndCacheDownload(ctx, response, file, target, partial, 0, completedBefore, total, maxBytes)
 			}
 		}
 	}
@@ -286,8 +313,14 @@ func downloadOne(ctx context.Context, file DownloadFile, target string, complete
 		return result, err
 	}
 	if recovered {
+		if result.Bytes > maxBytes {
+			return result, fmt.Errorf("recovered file size %d exceeds remaining max_bytes budget %d", result.Bytes, maxBytes)
+		}
 		reportDownloadProgress(ctx, completedBefore+result.Bytes, total, "Recovered complete temporary file: "+file.Path, file.Path)
 		return result, nil
+	}
+	if offset >= maxBytes {
+		return result, fmt.Errorf("partial file already uses the remaining max_bytes budget of %d", maxBytes)
 	}
 
 	request, err := newDownloadRequest(ctx, file, offset, nil)
@@ -296,10 +329,10 @@ func downloadOne(ctx context.Context, file DownloadFile, target string, complete
 	}
 	response, err := downloadHTTPClient.Do(request)
 	if err != nil {
-		return result, fmt.Errorf("request failed: %w", err)
+		return result, fmt.Errorf("request failed: %w", xerr.MapTransportError(err))
 	}
 	defer response.Body.Close()
-	return streamAndCacheDownload(ctx, response, file, target, partial, offset, completedBefore, total)
+	return streamAndCacheDownload(ctx, response, file, target, partial, offset, completedBefore, total, maxBytes)
 }
 
 type downloadCacheMetadata struct {
@@ -417,13 +450,13 @@ func newDownloadRequest(ctx context.Context, file DownloadFile, offset int64, ca
 	return request, nil
 }
 
-func streamAndCacheDownload(ctx context.Context, response *http.Response, file DownloadFile, target, partial string, offset, completedBefore, total int64) (DownloadFileResult, error) {
+func streamAndCacheDownload(ctx context.Context, response *http.Response, file DownloadFile, target, partial string, offset, completedBefore, total, maxBytes int64) (DownloadFileResult, error) {
 	result := DownloadFileResult{Path: target}
-	details, err := inspectDownloadResponse(response, file, offset)
+	details, err := inspectDownloadResponse(response, file, offset, maxBytes)
 	if err != nil {
 		return result, err
 	}
-	result, err = streamDownloadResponse(ctx, response, file, target, partial, details, completedBefore, total)
+	result, err = streamDownloadResponse(ctx, response, file, target, partial, details, completedBefore, total, maxBytes)
 	if err != nil {
 		return result, err
 	}
@@ -482,14 +515,14 @@ type downloadResponseDetails struct {
 	expectedTotal int64
 }
 
-func inspectDownloadResponse(response *http.Response, file DownloadFile, offset int64) (downloadResponseDetails, error) {
+func inspectDownloadResponse(response *http.Response, file DownloadFile, offset, maxBytes int64) (downloadResponseDetails, error) {
 	details := downloadResponseDetails{offset: offset, bodyBytes: response.ContentLength, expectedTotal: file.ExpectedBytes}
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusPartialContent {
 		body, err := io.ReadAll(io.LimitReader(response.Body, 4096))
 		if err != nil {
-			return details, fmt.Errorf("HTTP %d: read error response body: %w", response.StatusCode, err)
+			return details, xerr.MapTransportError(err)
 		}
-		return details, fmt.Errorf("HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(body)))
+		return details, downloadHTTPStatusError(response.StatusCode, strings.TrimSpace(string(body)))
 	}
 	if response.StatusCode == http.StatusPartialContent {
 		if offset == 0 {
@@ -514,7 +547,43 @@ func inspectDownloadResponse(response *http.Response, file DownloadFile, offset 
 	if details.expectedTotal == 0 && response.StatusCode == http.StatusOK && response.ContentLength >= 0 {
 		details.expectedTotal = response.ContentLength
 	}
+	if details.offset > maxBytes {
+		return details, fmt.Errorf("resume offset %d exceeds max_bytes budget %d", details.offset, maxBytes)
+	}
+	if details.expectedTotal > maxBytes {
+		return details, fmt.Errorf("expected file size %d exceeds max_bytes budget %d", details.expectedTotal, maxBytes)
+	}
+	if details.bodyBytes >= 0 && details.bodyBytes > maxBytes-details.offset {
+		return details, fmt.Errorf("response body size %d exceeds remaining max_bytes budget %d", details.bodyBytes, maxBytes-details.offset)
+	}
 	return details, nil
+}
+
+func downloadHTTPStatusError(status int, body string) error {
+	message := fmt.Sprintf("fs.download: HTTP %d: %s", status, body)
+	switch status {
+	case http.StatusUnauthorized:
+		return xerr.Unauthorized(message)
+	case http.StatusForbidden:
+		return xerr.Forbidden(message)
+	case http.StatusNotFound:
+		return xerr.NotFound(message)
+	case http.StatusMethodNotAllowed:
+		return xerr.MethodNotAllowed(message)
+	case http.StatusConflict:
+		return xerr.Conflict(message)
+	case http.StatusTooManyRequests:
+		return xerr.TooManyRequests(message)
+	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+		return xerr.Timeout(message)
+	case http.StatusBadGateway, http.StatusServiceUnavailable:
+		return xerr.Unavailable(message)
+	default:
+		if status >= 500 && status < 600 {
+			return xerr.Unavailable(message)
+		}
+		return xerr.BadRequest(message)
+	}
 }
 
 func validateDownloadContentRange(header string, offset, expectedTotal int64) (bodyBytes, declaredTotal int64, err error) {
@@ -531,7 +600,7 @@ func validateDownloadContentRange(header string, offset, expectedTotal int64) (b
 	return end - start + 1, rangeTotal, nil
 }
 
-func streamDownloadResponse(ctx context.Context, response *http.Response, file DownloadFile, target, partial string, details downloadResponseDetails, completedBefore, total int64) (DownloadFileResult, error) {
+func streamDownloadResponse(ctx context.Context, response *http.Response, file DownloadFile, target, partial string, details downloadResponseDetails, completedBefore, total, maxBytes int64) (DownloadFileResult, error) {
 	result := DownloadFileResult{Path: target}
 	flags := os.O_CREATE | os.O_WRONLY
 	if details.offset > 0 {
@@ -548,13 +617,7 @@ func streamDownloadResponse(ctx context.Context, response *http.Response, file D
 		completedBefore: completedBefore, initialBytes: details.offset,
 		fileExpected: details.expectedTotal, total: total,
 	}
-	var copySource io.Reader = progress
-	if details.bodyBytes >= 0 {
-		copySource = io.LimitReader(progress, details.bodyBytes+1)
-	} else if details.expectedTotal > 0 {
-		copySource = io.LimitReader(progress, details.expectedTotal-details.offset+1)
-	}
-	written, copyErr := io.Copy(out, copySource)
+	written, copyErr := copyDownloadBody(out, progress, details, maxBytes)
 	closeErr := out.Close()
 	if copyErr != nil {
 		return result, fmt.Errorf("stream response body: %w", copyErr)
@@ -577,6 +640,34 @@ func streamDownloadResponse(ctx context.Context, response *http.Response, file D
 	result.Resumed = details.offset > 0
 	reportDownloadProgress(ctx, completedBefore+finalBytes, total, "Downloaded: "+file.Path, file.Path)
 	return result, nil
+}
+
+func copyDownloadBody(out io.Writer, progress *downloadProgressReader, details downloadResponseDetails, maxBytes int64) (int64, error) {
+	copyLimit := maxBytes - details.offset
+	if details.bodyBytes >= 0 && details.bodyBytes < copyLimit {
+		copyLimit = details.bodyBytes
+	}
+	if details.expectedTotal > 0 && details.expectedTotal-details.offset < copyLimit {
+		copyLimit = details.expectedTotal - details.offset
+	}
+	written, err := io.Copy(out, io.LimitReader(progress, copyLimit))
+	if err != nil {
+		return written, err
+	}
+	if details.bodyBytes < 0 && written == copyLimit {
+		var extra [1]byte
+		n, probeErr := progress.Read(extra[:])
+		if n > 0 {
+			if maxBytes-details.offset == written {
+				return written, xerr.Validation(fmt.Sprintf("fs.download: response exceeds max_bytes budget of %d", maxBytes))
+			}
+			return written, xerr.Validation(fmt.Sprintf("fs.download: response exceeds expected_bytes size of %d", details.expectedTotal))
+		}
+		if probeErr != nil && !errors.Is(probeErr, io.EOF) {
+			return written, probeErr
+		}
+	}
+	return written, nil
 }
 
 func parseContentRange(value string) (start, end, total int64, err error) {

@@ -830,11 +830,10 @@ func renderPrettyOutput(w *os.File, output any, useColor bool) {
 	if !hasExitCode {
 		if exitFloat, ok := m["exit_code"].(float64); ok {
 			exitCode = int(exitFloat)
-			hasExitCode = true
 		}
 	}
 
-	if !isExec && !hasStdout && !hasStderr && !hasExitCode {
+	if !isExec {
 		renderColoredJSON(w, output, useColor)
 		return
 	}

@@ -1,6 +1,7 @@
 # Modifiers
 
 For configurable retry strategies and the opt-in retry-all policy, see [Retry configuration](retry.md).
+For circuit breakers, use the `:circuit_breaker=NAME` modifier from the [resilience extension](resilience.md).
 
 A modifier is one `:name` or `:name=value` annotation on an atom. Modifiers
 mutate the atom's `*action.Builder[any, any]` in source order before the
@@ -94,12 +95,7 @@ func Bundle() compiler.Bundle {
 
 func Modifiers() []compiler.Modifier {
     return []compiler.Modifier{
-        compiler.Int("breaker_failures", func(b *action.Builder[any, any], n int) *action.Builder[any, any] {
-            return b.Juliaptive(action.JuliaptiveConfig{FailureThreshold: n})
-        }),
-        compiler.Duration("breaker_cooldown", func(b *action.Builder[any, any], d time.Duration) *action.Builder[any, any] {
-            return b.Juliaptive(action.JuliaptiveConfig{ResetTimeout: d})
-        }),
+        compiler.Duration("custom_timeout", (*action.Builder[any, any]).Timeout),
     }
 }
 ```
@@ -118,4 +114,4 @@ modifier table is constructed, not deferred until pipeline execution.
 3. One line per modifier. If a modifier needs more than five lines, the
    logic belongs inside a builder method, not inside the modifier.
 4. Modifier names are lowercase ASCII. Multi-word names use underscores
-   (`:breaker_failures`, not `:breakerFailures`).
+   (`:custom_timeout`, not `:customTimeout`).

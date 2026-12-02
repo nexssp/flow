@@ -99,7 +99,7 @@ func Bundle(opts map[string]string) compiler.Bundle {
     prefix: "DEMO"
 }
 
-@assert: result.length == 18
+@assert: result.length == 16
 @assert: result.status == "verified"
 
 # 1. Initialize state

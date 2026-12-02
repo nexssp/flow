@@ -43,7 +43,7 @@ _nflow() {
     local cur prev subcommands flags sub op
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    subcommands="init run test build lint explain expand catalog list show completion self require pin info help version env"
+    subcommands="init run test build lint explain expand catalog list show completion self require pin info help version env fmt lsp toolchain"
 
     if [ "$COMP_CWORD" -eq 1 ]; then
         COMPREPLY=($(compgen -W "$subcommands" -- "$cur"))
@@ -53,7 +53,7 @@ _nflow() {
     sub="${COMP_WORDS[1]}"
     op="${COMP_WORDS[2]}"
     case "$sub" in
-        run) flags="-v -vv -vvv --assert= --approval= --budget= --max-tokens= --journal-dir= --execution-id= --preserve-stdin --suppress-output" ;;
+        run) flags="-v -vv -vvv --assert= --approval= --journal-dir= --execution-id= --preserve-stdin --suppress-output" ;;
         build) flags="-o --output= --debug -d --no-trimpath --all-bundles" ;;
         completion) flags="bash zsh pwsh powershell" ;;
         self)
@@ -105,7 +105,7 @@ _nflow() {
             fi ;;
         pin)
             if [[ "$prev" == "--package" ]]; then COMPREPLY=(); else COMPREPLY=($(compgen -f -X '!*.nflow' -- "$cur")); fi ;;
-        run|build|lint|explain|expand|list|info)
+        run|build|lint|explain|expand|list|info|fmt)
             COMPREPLY=($(compgen -f -X '!*.nflow' -- "$cur")) ;;
     esac
 }
@@ -136,6 +136,9 @@ _nflow() {
         'version:print build info'
         'help:print usage'
         'env:show NFlow environment settings'
+        'fmt:format .nflow source'
+        'lsp:start the language server'
+        'toolchain:pin an NFlow release in nflow.lock'
     )
 
     if (( CURRENT == 2 )); then
@@ -147,7 +150,7 @@ _nflow() {
     case "$sub" in
         run)
             _arguments '1:flow file:_files -g "*.nflow"' \
-                '-v' '-vv' '-vvv' '--assert=' '--approval=' '--budget=' '--max-tokens=' \
+                '-v' '-vv' '-vvv' '--assert=' '--approval=' \
                 '--journal-dir=' '--execution-id=' '--preserve-stdin' '--suppress-output'
             ;;
         test)
@@ -159,7 +162,7 @@ _nflow() {
                 '--debug[keep debug symbols]' '-d[keep debug symbols]' \
                 '--no-trimpath[keep full source paths]' '--all-bundles[link all native extensions]'
             ;;
-        info|lint|explain|expand)
+        info|lint|explain|expand|fmt)
             _arguments '1:flow file:_files -g "*.nflow"'
             ;;
         self)
@@ -218,7 +221,7 @@ const pwshCompletion = `# nflow PowerShell completion.
 Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
 
-    $subcommands = @('init', 'run', 'test', 'build', 'lint', 'explain', 'expand', 'catalog', 'list', 'show', 'completion', 'self', 'require', 'pin', 'info', 'help', 'version', 'env')
+    $subcommands = @('init', 'run', 'test', 'build', 'lint', 'explain', 'expand', 'catalog', 'list', 'show', 'completion', 'self', 'require', 'pin', 'info', 'help', 'version', 'env', 'fmt', 'lsp', 'toolchain')
     $shells      = @('bash', 'zsh', 'pwsh', 'powershell')
 
     function emit([string[]]$values, [string]$kind) {
@@ -279,7 +282,7 @@ Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
     }
 
     $flags = switch ($sub) {
-        'run'   { @('-v', '-vv', '-vvv', '--assert=', '--approval=', '--budget=', '--max-tokens=', '--journal-dir=', '--execution-id=', '--preserve-stdin', '--suppress-output') }
+        'run'   { @('-v', '-vv', '-vvv', '--assert=', '--approval=', '--journal-dir=', '--execution-id=', '--preserve-stdin', '--suppress-output') }
         'build' { @('-o', '--output=', '--debug', '-d', '--no-trimpath', '--all-bundles') }
 			'self' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'bench') { @('--path', '--iterations', '--warmup', '--profile', '--cpu-profile', '--json', '--list') } elseif ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'test') { @('--verbose', '--json', '--no-color', '--syntax-only') } else { @() } }
 		'require' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -in @('check', 'update', 'pin')) { @('--package') } else { @() } }
@@ -292,7 +295,7 @@ Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
         return
     }
 
-    if ($sub -in @('run', 'build', 'lint', 'explain', 'expand', 'info', 'pin') -or
+    if ($sub -in @('run', 'build', 'lint', 'explain', 'expand', 'info', 'pin', 'fmt') -or
 		($sub -eq 'require' -and $tokens.Count -ge 3 -and $tokens[2].ToString() -in @('check', 'update', 'pin', 'reset'))) {
         $pattern = if ($wordToComplete) { "$wordToComplete*.nflow" } else { "*.nflow" }
         Get-ChildItem -Filter $pattern -File -ErrorAction SilentlyContinue | ForEach-Object {

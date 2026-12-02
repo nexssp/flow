@@ -111,13 +111,8 @@ func TestEnvHelpAndCompletion(t *testing.T) {
 		out.Reset()
 		ktest.RequireNoError(t, Completion(shell, &out))
 		text := out.String()
-		switch shell {
-		case "bash":
-			ktest.RequireStringContains(t, text, " info help version env\"")
-		case "zsh":
-			ktest.RequireStringContains(t, text, "'env:show NFlow environment settings'")
-		default:
-			ktest.RequireStringContains(t, text, "'version', 'env')")
+		if !completionIncludesCommand(shell, text, "env") {
+			t.Errorf("completion script for %q does not expose env", shell)
 		}
 	}
 }

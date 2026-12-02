@@ -297,21 +297,15 @@ even though the source line had content. See `extensions/scope/directive.go`.
 
 ## 6. Modifiers
 
-A modifier is a `:name` or `:name=value` annotation.
+A modifier is a `:name` or `:name=value` annotation. Prefer the typed
+constructors in `compiler/modifier.go`; for example, a bundle can register a
+custom timeout modifier with:
 
 ```go
-compiler.Modifier{
-    Name:    "budget_usd",
-    Owner:   compiler.OwnerBundle,   // default; required for bundle-owned names
-    Apply: func(b *action.Builder[any, any], raw string) error {
-        limit, err := strconv.ParseFloat(raw, 64)
-        if err != nil {
-            return err
-        }
-        return b.Juliaptive(action.JuliaptiveConfig{Budget: limit})
-    },
-}
+compiler.Duration("custom_timeout", (*action.Builder[any, any]).Timeout)
 ```
+
+For the current circuit-breaker API, see the [resilience extension](resilience.md).
 
 ### 6.1 Use the typed constructors
 
@@ -319,10 +313,10 @@ Every modifier should parse its payload through a constructor from
 `compiler/modifier.go`. `compiler.Duration`, `compiler.Int`, `compiler.Int32`,
 `compiler.Int64`, `compiler.Float64`, `compiler.String`, `compiler.StringList`,
 `compiler.Flag`. These set `ValueKind` automatically, so the linter can
-catch `:budget=abc` statically.
+catch `:custom_timeout=abc` statically.
 
 ```go
-compiler.Duration("budget", func(b *action.Builder[any, any], d time.Duration) *action.Builder[any, any] {
+compiler.Duration("custom_timeout", func(b *action.Builder[any, any], d time.Duration) *action.Builder[any, any] {
     return b.Timeout(d)
 })
 ```

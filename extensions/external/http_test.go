@@ -33,7 +33,9 @@ func TestErrorFromStatus(t *testing.T) {
 		{http.StatusGatewayTimeout, xerr.KindTimeout},
 		{http.StatusBadGateway, xerr.KindUnavailable},
 		{http.StatusServiceUnavailable, xerr.KindUnavailable},
-		{http.StatusInternalServerError, xerr.KindInternal},
+		{http.StatusInternalServerError, xerr.KindUnavailable},
+		{http.StatusNotImplemented, xerr.KindUnavailable},
+		{http.StatusHTTPVersionNotSupported, xerr.KindUnavailable},
 		{http.StatusTeapot, xerr.KindBadRequest}, // 4xx unknown → BadRequest
 	}
 	for _, c := range cases {

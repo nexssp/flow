@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xctx"
+	"github.com/nexssp/kernel/xerr"
 )
 
 func TestDownloadStreamsAndReportsByteProgress(t *testing.T) {
@@ -362,6 +364,193 @@ func TestDownloadCancellationRetainsPartialFile(t *testing.T) {
 	}
 }
 
+func TestDownloadRequiresExplicitBounds(t *testing.T) {
+	_, err := downloadHTTP(t.Context(), DownloadRequest{URL: "https://example.com", Path: "file.bin"})
+	if err == nil || !strings.Contains(err.Error(), "timeout must be") {
+		t.Fatalf("missing timeout error = %v, want timeout validation", err)
+	}
+	_, err = downloadHTTP(t.Context(), DownloadRequest{
+		Timeout: "1m", URL: "https://example.com", Path: "file.bin",
+	})
+	if err == nil || !strings.Contains(err.Error(), "max_bytes must be") {
+		t.Fatalf("missing max_bytes error = %v, want byte-limit validation", err)
+	}
+}
+
+func TestDownloadTransportErrorsAreUnavailable(t *testing.T) {
+	originalClient := downloadHTTPClient
+	downloadHTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("connection refused")
+	})}
+	defer func() { downloadHTTPClient = originalClient }()
+
+	const url = "https://example.test/assets/file.bin"
+	for _, tc := range []struct {
+		name   string
+		cached bool
+	}{
+		{name: "main transfer"},
+		{name: "cache revalidation", cached: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outputDir := t.TempDir()
+			path := "fresh.bin"
+			if tc.cached {
+				path = "cached.bin"
+				target := filepath.Join(outputDir, path)
+				body := []byte("cached")
+				if err := os.WriteFile(target, body, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				metadata, err := json.Marshal(downloadCacheMetadata{URL: url, ETag: `"v1"`, Bytes: int64(len(body))})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(downloadCachePath(target), metadata, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			_, err := invokeDownload(t.Context(), map[string]any{
+				"url": url, "path": path, "output_dir": outputDir,
+			})
+			if got := xerr.KindFrom(err); got != xerr.KindUnavailable {
+				t.Fatalf("download transport error kind = %q, want %q (err = %v)", got, xerr.KindUnavailable, err)
+			}
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
+
+func TestDownloadHTTPStatusErrorsHaveResilienceKinds(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   xerr.Kind
+	}{
+		{status: http.StatusNotFound, want: xerr.KindNotFound},
+		{status: http.StatusTooManyRequests, want: xerr.KindTooManyRequests},
+		{status: http.StatusGatewayTimeout, want: xerr.KindTimeout},
+		{status: http.StatusInternalServerError, want: xerr.KindUnavailable},
+		{status: http.StatusNotImplemented, want: xerr.KindUnavailable},
+		{status: http.StatusHTTPVersionNotSupported, want: xerr.KindUnavailable},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			if got := xerr.KindFrom(downloadHTTPStatusError(tc.status, "temporary")); got != tc.want {
+				t.Fatalf("status %d kind = %q, want %q", tc.status, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDownloadCapsUnknownLengthResponse(t *testing.T) {
+	body := strings.Repeat("x", 64)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, body[:16])
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("flush response: %v", err)
+			return
+		}
+		_, _ = io.WriteString(w, body[16:])
+	}))
+	defer server.Close()
+
+	outputDir := t.TempDir()
+	_, err := invokeDownload(t.Context(), map[string]any{
+		"url": server.URL, "path": "unknown.bin", "output_dir": outputDir, "max_bytes": int64(32),
+	})
+	if err == nil || !strings.Contains(err.Error(), "max_bytes") {
+		t.Fatalf("unknown-length download error = %v, want max_bytes limit", err)
+	}
+	partial, err := os.Stat(filepath.Join(outputDir, "unknown.bin.part"))
+	if err != nil || partial.Size() != 32 {
+		t.Fatalf("partial file = %#v, err = %v; want exactly the 32-byte cap", partial, err)
+	}
+	if _, err := os.Stat(filepath.Join(outputDir, "unknown.bin")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("oversized target exists: %v", err)
+	}
+}
+
+func TestDownloadRejectsKnownLengthAboveLimitBeforeWriting(t *testing.T) {
+	var requested atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requested.Store(true)
+		w.Header().Set("Content-Length", "64")
+		_, _ = io.WriteString(w, strings.Repeat("x", 64))
+	}))
+	defer server.Close()
+
+	outputDir := t.TempDir()
+	_, err := invokeDownload(t.Context(), map[string]any{
+		"url": server.URL, "path": "large.bin", "output_dir": outputDir, "max_bytes": int64(32),
+	})
+	if err == nil || !strings.Contains(err.Error(), "max_bytes") {
+		t.Fatalf("known-length download error = %v, want max_bytes limit", err)
+	}
+	if !requested.Load() {
+		t.Fatal("server was not contacted")
+	}
+	if _, err := os.Stat(filepath.Join(outputDir, "large.bin.part")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial file exists despite rejecting the response before streaming: %v", err)
+	}
+}
+
+func TestDownloadAppliesAggregateManifestBudget(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = io.WriteString(w, "four")
+	}))
+	defer server.Close()
+	outputDir := t.TempDir()
+	_, err := invokeDownload(t.Context(), map[string]any{
+		"output_dir": outputDir,
+		"max_bytes":  int64(7),
+		"files": []map[string]any{
+			{"url": server.URL, "path": "one.bin", "expected_bytes": int64(4)},
+			{"url": server.URL, "path": "two.bin", "expected_bytes": int64(4)},
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "exceed max_bytes") {
+		t.Fatalf("manifest error = %v, want aggregate byte-limit validation", err)
+	}
+	if requests.Load() != 0 {
+		t.Fatalf("request count = %d, want preflight rejection before HTTP", requests.Load())
+	}
+}
+
+func TestDownloadTimeoutCancelsStalledResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, "x")
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			return
+		}
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	outputDir := t.TempDir()
+	_, err := invokeDownload(t.Context(), map[string]any{
+		"url": server.URL, "path": "slow.bin", "output_dir": outputDir,
+		"timeout": "200ms", "max_bytes": int64(100),
+	})
+	if err == nil || !strings.Contains(err.Error(), "deadline exceeded") {
+		t.Fatalf("stalled response error = %v, want timeout cancellation", err)
+	}
+	if got := xerr.KindFrom(err); got != xerr.KindTimeout {
+		t.Fatalf("stalled response kind = %q, want %q", got, xerr.KindTimeout)
+	}
+	partial, statErr := os.Stat(filepath.Join(outputDir, "slow.bin.part"))
+	if statErr != nil || partial.Size() != 1 {
+		t.Fatalf("partial file = %#v, err = %v; want the one byte received before timeout", partial, statErr)
+	}
+}
+
 func TestDownloadRejectsTraversalAndSymlinkPaths(t *testing.T) {
 	var requested atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -504,7 +693,14 @@ func TestDownloadManifestWritesProvenanceReceipt(t *testing.T) {
 }
 
 func invokeDownload(ctx context.Context, input map[string]any) (DownloadResult, error) {
-	raw, err := action.InvokeAny(ctx, Download, input)
+	boundedInput := maps.Clone(input)
+	if _, ok := boundedInput["timeout"]; !ok {
+		boundedInput["timeout"] = "30s"
+	}
+	if _, ok := boundedInput["max_bytes"]; !ok {
+		boundedInput["max_bytes"] = int64(64 << 20)
+	}
+	raw, err := action.InvokeAny(ctx, Download, boundedInput)
 	if err != nil {
 		return DownloadResult{}, err
 	}
