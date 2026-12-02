@@ -278,6 +278,8 @@ jobs:
   installers:
     name: Installer validation (${{ matrix.os }})
     strategy:
+      # Keep every platform result visible if one matrix leg fails.
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -434,7 +436,8 @@ jobs:
             local check_id="$1"
             local result="$2"
             if [[ "$result" != "success" ]]; then
-              printf '::error::Required check %s result: %s\n' "$check_id" "${result:-unknown}"
+              printf 'Required check %s result: %q (expected success)\n' "$check_id" "${result:-unknown}"
+              printf '::error title=Required check failed::%s result: %q (expected success)\n' "$check_id" "${result:-unknown}"
               failed=1
             fi
           }
