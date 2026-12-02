@@ -111,27 +111,32 @@ func (f *Formatter) Format(ctx context.Context, source, file string) (string, er
 func (f *Formatter) opaqueDirectiveLines(lines []string) map[int]bool {
 	protected := make(map[int]bool)
 	depth := 0
-	inBlockComment := false
+	var scanState braceScanState
 	for index, line := range lines {
 		if depth > 0 {
 			protected[index] = true
-			depth += braceDeltaWithCommentState(line, &inBlockComment)
+			depth += braceDeltaWithCommentState(line, &scanState)
 			if depth <= 0 {
 				depth = 0
+				scanState = braceScanState{}
 			}
 			continue
 		}
 		if f.isRawBlockDirective(strings.TrimSpace(line)) {
 			protected[index] = true
-			depth = max(braceDeltaWithCommentState(line, &inBlockComment), 0)
+			scanState = braceScanState{}
+			depth = max(braceDeltaWithCommentState(line, &scanState), 0)
+			if depth == 0 {
+				scanState = braceScanState{}
+			}
 		}
 	}
 	return protected
 }
 
 type formatState struct {
-	rawDepth       int
-	inBlockComment bool
+	rawDepth  int
+	scanState braceScanState
 }
 
 func (f *Formatter) formatLines(lines []string, file string, opaqueLines map[int]bool) ([]string, error) {
@@ -153,9 +158,10 @@ func (f *Formatter) formatLine(lines []string, index int, file string, opaqueLin
 	trimmed := strings.TrimSpace(line)
 	indent := leadingWhitespace(line)
 	if state.rawDepth > 0 {
-		state.rawDepth += braceDeltaWithCommentState(line, &state.inBlockComment)
+		state.rawDepth += braceDeltaWithCommentState(line, &state.scanState)
 		if state.rawDepth <= 0 {
 			state.rawDepth = 0
+			state.scanState = braceScanState{}
 		}
 		return []string{line}, index + 1, nil
 	}
@@ -214,7 +220,11 @@ func (f *Formatter) formatDirectiveLine(lines []string, index int, file, trimmed
 		return f.formatRequireDirective(lines, index, file)
 	}
 	if f.isRawBlockDirective(trimmed) {
-		state.rawDepth = max(braceDeltaWithCommentState(line, &state.inBlockComment), 0)
+		state.scanState = braceScanState{}
+		state.rawDepth = max(braceDeltaWithCommentState(line, &state.scanState), 0)
+		if state.rawDepth == 0 {
+			state.scanState = braceScanState{}
+		}
 	}
 	return []string{line}, index + 1, nil
 }
@@ -337,7 +347,7 @@ type validationState struct {
 	pipelineScopeDepth int
 	rawDepth           int
 	rawDirective       string
-	inBlockComment     bool
+	scanState          braceScanState
 }
 
 func (state *validationState) flush(ctx context.Context, operators *compiler.OperatorTable, primaries *compiler.PrimaryExtensionTable, file string) error {
@@ -427,9 +437,11 @@ func (f *Formatter) validateLine(ctx context.Context, lines []string, index int,
 		return f.validateDeclaration(ctx, lines, index, file, "profile", state)
 	}
 	if state.pipeline && strings.HasPrefix(trimmed, "@scope") {
-		state.pipelineScopeDepth = braceDelta(line)
+		state.scanState = braceScanState{}
+		state.pipelineScopeDepth = braceDeltaWithCommentState(line, &state.scanState)
 		if state.pipelineScopeDepth <= 0 {
 			state.pipelineScopeDepth = 0
+			state.scanState = braceScanState{}
 			state.addLine(index, line)
 		}
 		return index + 1, nil
@@ -469,10 +481,11 @@ func (f *Formatter) validateEndLine(ctx context.Context, index int, file string,
 }
 
 func (f *Formatter) validateRawBlockLine(index int, line string, state *validationState) (int, error) {
-	state.rawDepth += braceDeltaWithCommentState(line, &state.inBlockComment)
+	state.rawDepth += braceDeltaWithCommentState(line, &state.scanState)
 	if state.rawDepth <= 0 {
 		state.rawDepth = 0
 		state.rawDirective = ""
+		state.scanState = braceScanState{}
 	}
 	return index + 1, nil
 }
@@ -482,9 +495,10 @@ func (f *Formatter) validatePipelineScopeLine(index int, line, trimmed string, s
 		state.addLine(index, line)
 		return index + 1, nil
 	}
-	state.pipelineScopeDepth += braceDelta(line)
+	state.pipelineScopeDepth += braceDeltaWithCommentState(line, &state.scanState)
 	if state.pipelineScopeDepth <= 0 {
 		state.pipelineScopeDepth = 0
+		state.scanState = braceScanState{}
 		return index + 1, nil
 	}
 	state.addLine(index, line)
@@ -536,9 +550,12 @@ func (f *Formatter) validateDirective(ctx context.Context, lines []string, index
 		}
 	}
 	if f.isRawBlockDirective(trimmed) {
-		state.rawDepth = braceDeltaWithCommentState(line, &state.inBlockComment)
+		state.scanState = braceScanState{}
+		state.rawDepth = braceDeltaWithCommentState(line, &state.scanState)
 		if state.rawDepth > 0 {
 			state.rawDirective = directiveName(trimmed)
+		} else {
+			state.scanState = braceScanState{}
 		}
 	}
 	return index + 1, nil
@@ -1052,14 +1069,7 @@ func hasSourceComment(text string) bool {
 			return true
 		}
 		if c == '#' {
-			lineStart := true
-			for j := i - 1; j >= 0 && text[j] != '\n'; j-- {
-				if !isSpace(text[j]) {
-					lineStart = false
-					break
-				}
-			}
-			if lineStart || i+1 < len(text) && isSpace(text[i+1]) {
+			if lexical.HashStartsComment(text, i) {
 				return true
 			}
 		}
@@ -1119,24 +1129,28 @@ func (f *Formatter) isRawBlockDirective(line string) bool {
 }
 
 func braceDelta(line string) int {
-	inBlockComment := false
-	return braceDeltaWithCommentState(line, &inBlockComment)
+	var scanState braceScanState
+	return braceDeltaWithCommentState(line, &scanState)
+}
+
+type braceScanState struct {
+	inBlockComment bool
+	parenDepth     int
 }
 
 // braceDeltaWithCommentState counts braces outside quoted strings and comments.
-// The comment state is retained across lines while scanning opaque raw blocks.
+// Comment and parenthesis state are retained across lines in opaque raw blocks.
 //
 //nolint:gocyclo // The scanner must keep all delimiter and comment states synchronized in one pass.
-func braceDeltaWithCommentState(line string, inBlockComment *bool) int {
+func braceDeltaWithCommentState(line string, state *braceScanState) int {
 	delta := 0
-	parenDepth := 0
 	var quote byte
 	for i := 0; i < len(line); i++ {
 		c := line[i]
-		if *inBlockComment {
+		if state.inBlockComment {
 			if c == '*' && i+1 < len(line) && line[i+1] == '/' {
 				i++
-				*inBlockComment = false
+				state.inBlockComment = false
 			}
 			continue
 		}
@@ -1155,20 +1169,20 @@ func braceDeltaWithCommentState(line string, inBlockComment *bool) int {
 			continue
 		}
 		if c == '/' && i+1 < len(line) && line[i+1] == '*' {
-			*inBlockComment = true
+			state.inBlockComment = true
 			i++
 			continue
 		}
-		if (c == '#' && parenDepth == 0 && !lexical.HashStartsIteratorExpression(line, i)) ||
+		if (c == '#' && state.parenDepth == 0 && lexical.HashStartsComment(line, i)) ||
 			(c == '/' && i+1 < len(line) && line[i+1] == '/') {
 			break
 		}
 		switch c {
 		case '(':
-			parenDepth++
+			state.parenDepth++
 		case ')':
-			if parenDepth > 0 {
-				parenDepth--
+			if state.parenDepth > 0 {
+				state.parenDepth--
 			}
 		case '{':
 			delta++

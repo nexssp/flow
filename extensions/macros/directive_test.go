@@ -55,6 +55,41 @@ func TestDirective_MultiLineBody(t *testing.T) {
 	ktest.RequireEqual(t, decls[0].Body, `$v`)
 }
 
+func TestDirective_MultiLineBodyKeepsHashIteratorClosingBrace(t *testing.T) {
+	t.Parallel()
+	lines := []string{
+		`@macro project() {`,
+		`  { values: items | filter(`,
+		`    # > 0) }`,
+		`}`,
+	}
+	out, res, err := runDirective(t, lines...)
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, res.Next, len(lines))
+
+	decls, _ := out[DeclarationKey].([]Declaration)
+	ktest.RequireEqual(t, len(decls), 1)
+	ktest.RequireEqual(t, decls[0].Body, "{ values: items | filter(\n    # > 0) }")
+}
+
+func TestDirective_MultiLineBodyUsesLexerHashCommentBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, hashValue := range []string{"value#name", "value #name"} {
+		lines := []string{
+			`@macro label() {`,
+			"  { label: " + hashValue + " }",
+			`}`,
+		}
+		out, res, err := runDirective(t, lines...)
+		ktest.RequireNoError(t, err)
+		ktest.RequireEqual(t, res.Next, len(lines))
+
+		decls, _ := out[DeclarationKey].([]Declaration)
+		ktest.RequireEqual(t, len(decls), 1)
+		ktest.RequireEqual(t, decls[0].Body, "{ label: "+hashValue+" }")
+	}
+}
+
 func TestDirective_ExactTypedParamKindSet(t *testing.T) {
 	t.Parallel()
 	out, _, err := runDirective(t, `@macro pair(key: Identifier, label: String, count: Integer, value: Expr, action: ActionRef) { $key: $value }`)

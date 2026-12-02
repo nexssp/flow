@@ -7,6 +7,7 @@ import (
 
 	compiler "github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/internal/identifier"
+	"github.com/nexssp/flow/internal/lexical"
 )
 
 const (
@@ -319,9 +320,10 @@ func readBody(lines []string, start, openBrace int) (body string, bodyLine, next
 	}
 
 	depth := 1
+	var scanState bodyScanState
 	for j := start + 1; j < len(lines); j++ {
 		currentLine := lines[j]
-		delta := lineBraceDelta(currentLine)
+		delta := lineBraceDelta(currentLine, &scanState)
 		if depth+delta <= 0 && strings.TrimSpace(currentLine) == "}" {
 			bodyLine := start + 2
 			if inline {
@@ -335,7 +337,11 @@ func readBody(lines []string, start, openBrace int) (body string, bodyLine, next
 	return "", 0, 0, errors.New("unclosed '{'")
 }
 
-func lineBraceDelta(line string) int {
+type bodyScanState struct {
+	parenDepth int
+}
+
+func lineBraceDelta(line string, state *bodyScanState) int {
 	delta := 0
 	var quote byte
 	for i := 0; i < len(line); i++ {
@@ -350,10 +356,17 @@ func lineBraceDelta(line string) int {
 			}
 			continue
 		}
-		if c == '#' || (c == '/' && i+1 < len(line) && line[i+1] == '/') {
+		if (c == '#' && state.parenDepth == 0 && lexical.HashStartsComment(line, i)) ||
+			(c == '/' && i+1 < len(line) && line[i+1] == '/') {
 			break
 		}
 		switch c {
+		case '(':
+			state.parenDepth++
+		case ')':
+			if state.parenDepth > 0 {
+				state.parenDepth--
+			}
 		case '"', '\'', '`':
 			quote = c
 		case '{':

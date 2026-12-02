@@ -20,6 +20,31 @@ func TestLexerKeepsNumericSeparatorsInNumberTokens(t *testing.T) {
 	}
 }
 
+func TestLexerHashCommentBoundaries(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		source string
+		want   []TokenType
+	}{
+		{name: "hash joined to identifiers", source: "foo#bar", want: []TokenType{TokIdent, TokHash, TokIdent, TokEOF}},
+		{name: "spaced hash before identifier", source: "foo #bar", want: []TokenType{TokIdent, TokHash, TokIdent, TokEOF}},
+		{name: "hash followed by whitespace", source: "foo# bar\nbaz", want: []TokenType{TokIdent, TokIdent, TokEOF}},
+		{name: "line-leading hash", source: "  #comment\nbaz", want: []TokenType{TokIdent, TokEOF}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			lexer := NewLexer(tc.source)
+			for i, want := range tc.want {
+				if got := lexer.Next().Type; got != want {
+					t.Fatalf("token %d = %v, want %v", i, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestLexerBacktickStringEndingWithBackslash(t *testing.T) {
 	t.Parallel()
 

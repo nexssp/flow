@@ -1,6 +1,7 @@
 package lexical
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nexssp/kernel/xtest/ktest"
@@ -22,6 +23,29 @@ func TestIsHeaderComment(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ktest.RequireEqual(t, IsHeaderComment(tc.text), tc.want)
+		})
+	}
+}
+
+func TestHashStartsCommentMatchesLexerBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		source string
+		want   bool
+	}{
+		{name: "hash followed by whitespace", source: "foo# bar", want: true},
+		{name: "line-leading hash", source: "  #comment", want: true},
+		{name: "hash followed by identifier", source: "foo#bar"},
+		{name: "spaced hash followed by identifier", source: "foo #bar"},
+		{name: "line-leading hash on later line", source: "foo\n  #comment", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			index := strings.LastIndexByte(tc.source, '#')
+			if got := HashStartsComment(tc.source, index); got != tc.want {
+				t.Errorf("HashStartsComment(%q, %d) = %t, want %t", tc.source, index, got, tc.want)
+			}
 		})
 	}
 }

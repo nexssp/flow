@@ -94,18 +94,7 @@ func (b *braceScanner) commentStarts() bool {
 }
 
 func (b *braceScanner) hashStartsComment() bool {
-	if b.pos+1 < len(b.src) {
-		next := b.src[b.pos+1]
-		if next == ' ' || next == '\t' || next == '\r' || next == '\n' {
-			return true
-		}
-	}
-	for i := b.pos - 1; i >= 0 && b.src[i] != '\n'; i-- {
-		if b.src[i] != ' ' && b.src[i] != '\t' && b.src[i] != '\r' {
-			return false
-		}
-	}
-	return true
+	return lexical.HashStartsComment(b.src, b.pos)
 }
 
 func (b *braceScanner) parseEntries(dst map[string]*Value, spreads *[]*Value) error {

@@ -157,3 +157,26 @@ func hashIdentifierContinue(character byte) bool {
 	return character == '_' || character >= 'a' && character <= 'z' ||
 		character >= 'A' && character <= 'Z' || character >= '0' && character <= '9'
 }
+
+// HashStartsComment reports whether source[index] starts a # line comment,
+// using the same conditions as the Flow lexer.
+func HashStartsComment(source string, index int) bool {
+	if index < 0 || index >= len(source) || source[index] != '#' {
+		return false
+	}
+	if index+1 < len(source) {
+		switch source[index+1] {
+		case ' ', '\t', '\r', '\n':
+			return true
+		}
+	}
+	lineStart := strings.LastIndexByte(source[:index], '\n') + 1
+	for i := lineStart; i < index; i++ {
+		switch source[i] {
+		case ' ', '\t', '\r':
+		default:
+			return false
+		}
+	}
+	return true
+}

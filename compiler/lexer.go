@@ -282,7 +282,7 @@ func (l *Lexer) skipSpaceAndComments() (Token, bool) {
 			l.pos++
 			l.line++
 		case '#':
-			if l.peek() == ' ' || l.peek() == '\t' || l.peek() == '\r' || l.peek() == '\n' || l.isAtLineStart() {
+			if lexical.HashStartsComment(l.src, l.pos) {
 				for l.pos < len(l.src) && l.src[l.pos] != '\n' {
 					l.pos++
 				}
@@ -316,27 +316,8 @@ func (l *Lexer) skipSpaceAndComments() (Token, bool) {
 	return Token{}, false
 }
 
-func (l *Lexer) isAtLineStart() bool {
-	for i := l.pos - 1; i >= 0; i-- {
-		c := l.src[i]
-		if c == '\n' {
-			return true
-		}
-		if c != ' ' && c != '\t' && c != '\r' {
-			return false
-		}
-	}
-	return true
-}
-
 func (l *Lexer) hashStartsComment() bool {
-	if l.pos+1 < len(l.src) {
-		next := l.src[l.pos+1]
-		if next == ' ' || next == '\t' || next == '\r' || next == '\n' {
-			return true
-		}
-	}
-	return l.isAtLineStart()
+	return lexical.HashStartsComment(l.src, l.pos)
 }
 
 func (l *Lexer) peek() byte {

@@ -214,6 +214,64 @@ func TestHashCommentDetectionMatchesCompilerLexer(t *testing.T) {
 	}
 }
 
+func TestBraceDeltaHashCommentBoundariesMatchLexer(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		line string
+		want int
+	}{
+		{line: "@macro rewrite() { value#name }", want: 0},
+		{line: "@macro rewrite() { value #name }", want: 0},
+		{line: "@macro rewrite() { value# comment }", want: 1},
+		{line: "@func math.pick() any { #.items[0] }", want: 0},
+	} {
+		if got := braceDelta(tc.line); got != tc.want {
+			t.Errorf("braceDelta(%q) = %d, want %d", tc.line, got, tc.want)
+		}
+	}
+}
+
+func TestBraceDeltaPreservesBracesAfterMultilineHashIterator(t *testing.T) {
+	state := braceScanState{}
+	for _, tc := range []struct {
+		line string
+		want int
+	}{
+		{line: "@macro rewrite() {", want: 1},
+		{line: "  { values: items | filter(", want: 1},
+		{line: "    # > 0) }", want: -1},
+		{line: "}", want: -1},
+	} {
+		if got := braceDeltaWithCommentState(tc.line, &state); got != tc.want {
+			t.Errorf("braceDeltaWithCommentState(%q) = %d, want %d", tc.line, got, tc.want)
+		}
+	}
+}
+
+func TestFormatOpaqueBlockHashDoesNotHideClosingBrace(t *testing.T) {
+	input := "@macro rewrite() { value#name }\nservice.call:timeout=1s\n"
+	want := "@macro rewrite() { value#name }\nservice.call :timeout=1s\n"
+	got, err := testFormatter().Format(t.Context(), input, "macro-hash-boundary.nflow")
+	if err != nil {
+		t.Fatalf("Format() error = %v", err)
+	}
+	if got != want {
+		t.Fatalf("Format() = %q, want %q", got, want)
+	}
+}
+
+func TestFormatOpaqueBlockKeepsMultilineHashIteratorClosingBrace(t *testing.T) {
+	input := "@macro rewrite() {\n  { values: items | filter(\n    # > 0) }\n}\nservice.call:timeout=1s\n"
+	want := "@macro rewrite() {\n  { values: items | filter(\n    # > 0) }\n}\nservice.call :timeout=1s\n"
+	got, err := testFormatter().Format(t.Context(), input, "macro-multiline-hash-iterator.nflow")
+	if err != nil {
+		t.Fatalf("Format() error = %v", err)
+	}
+	if got != want {
+		t.Fatalf("Format() = %q, want %q", got, want)
+	}
+}
+
 func TestFormatPreservesTernarySeparator(t *testing.T) {
 	input := "wrap(value: (condition ? yes : no)) -> pick(field: \"value\")\n"
 	got, err := testFormatter().Format(t.Context(), input, "ternary.nflow")
