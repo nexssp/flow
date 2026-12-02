@@ -55,6 +55,7 @@ var defaultRunAction = compiler.RunAction()
 
 func withExecutionContext(ctx context.Context, cfg Config, resolver compiler.CapabilityResolver, meta map[string]any) context.Context {
 	cfg.Resolver = resolver
+	ctx = compiler.WithExpressionMemoryBudget(ctx, cfg.ExpressionMemoryBudget)
 	ctx = flowevents.InstallPublisher(ctx, meta)
 	if cfg.secretScrubber != nil {
 		ctx = secretScrubberContextKey.With(ctx, cfg.secretScrubber)

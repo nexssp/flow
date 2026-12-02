@@ -1,6 +1,7 @@
 package data
 
 import (
+	"context"
 	"iter"
 	"maps"
 	"slices"
@@ -59,7 +60,7 @@ func Where(cfg whereConfig) action.StreamOp[any, any] {
 					}
 					continue
 				}
-				result, runErr := expr.Run(program, expressionEnv(row))
+				result, runErr := compiler.RunExpression(context.Background(), program, expressionEnv(row))
 				if runErr != nil {
 					if !yield(nil, xerr.BadRequest("data.where: expression failed: "+runErr.Error())) {
 						return

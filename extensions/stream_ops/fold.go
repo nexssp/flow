@@ -1,6 +1,7 @@
 package stream_ops
 
 import (
+	"context"
 	"iter"
 	"strings"
 
@@ -34,7 +35,7 @@ func Fold(cfg FoldConfig) action.StreamOp[any, any] {
 	}
 
 	return stream.Reduce[any, any](cfg.Initial, func(acc, item any) (any, error) {
-		result, runErr := expr.Run(program, map[string]any{
+		result, runErr := compiler.RunExpression(context.Background(), program, map[string]any{
 			"acc":  acc,
 			"item": item,
 		})

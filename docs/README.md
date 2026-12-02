@@ -24,6 +24,7 @@ This folder documents Flow as a domainless orchestration language. Flow provides
 
 - [Requirements and `@require`](requirements.md) — external bundle loading and harness behavior.
 - [Extension model](extensions.md) — actions, directives, operators, modifiers, schemas, hooks, and bundle contracts.
+- [Expression memory budgets](expression-memory-budget.md) — runner configuration and per-VM expression limits.
 - [Durable execution](runner-durability.md) — journals, execution IDs, replay, idempotency, and resume.
 - [Approval pause/resume](approval-resume.md) — durable approval gates.
 - [Environment](environment.md) — CLI environment inspection.

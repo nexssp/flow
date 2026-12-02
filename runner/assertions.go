@@ -241,7 +241,7 @@ func evaluateAssertion(ctx context.Context, src string, env map[string]any, expr
 	if err != nil {
 		return nil, "syntax", err
 	}
-	output, err := expr.Run(program, env)
+	output, err := compiler.RunExpression(ctx, program, env)
 	if err != nil {
 		return nil, "runtime", err
 	}

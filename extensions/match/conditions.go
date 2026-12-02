@@ -36,7 +36,13 @@ func CompileCondition(source string) (*vm.Program, error) {
 
 // EvaluateProgram runs a compiled condition or subject expression.
 func EvaluateProgram(program *vm.Program, env map[string]any) (any, error) {
-	return expr.Run(program, env)
+	return EvaluateProgramContext(context.Background(), program, env)
+}
+
+// EvaluateProgramContext evaluates a compiled condition with the caller's
+// expression budget and cancellation context.
+func EvaluateProgramContext(ctx context.Context, program *vm.Program, env map[string]any) (any, error) {
+	return compiler.RunExpression(ctx, program, env)
 }
 
 // FirstMatchingCase returns the first condition that evaluates to true, or
@@ -62,7 +68,7 @@ func FirstMatchingCaseContext(ctx context.Context, cases []ConditionCase, env ma
 		if current.Expression != nil {
 			value, err = current.Expression.EvaluateEnvironment(ctx, env)
 		} else {
-			value, err = EvaluateProgram(current.Program, env)
+			value, err = EvaluateProgramContext(ctx, current.Program, env)
 		}
 		if err == nil && isTruthy(value) {
 			return i

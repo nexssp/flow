@@ -135,6 +135,99 @@ func TestFuncSupportsForwardReferencesAndNestedCalls(t *testing.T) {
 	}
 }
 
+func TestExpressionMemoryBudgetAppliesToProjectionsAndNestedFunctions(t *testing.T) {
+	t.Parallel()
+	items := strings.TrimSuffix(strings.Repeat("1,", 1000), ",")
+	largeMap := "len(map([" + items + "], #))"
+	cases := []struct {
+		name   string
+		source string
+	}{
+		{
+			name:   "projection",
+			source: `{ count: ` + largeMap + ` }`,
+		},
+		{
+			name:   "nested @func",
+			source: "@func list.count() int = " + largeMap + "\n{ count: list.count() }",
+		},
+		{
+			name:   "two-level @func-to-@func",
+			source: "@func list.count() int = list.countInner()\n@func list.countInner() int = " + largeMap + "\n{ count: list.count() }",
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := nativeConfig(t)
+			compiled, err := runner.Compile(t.Context(), cfg, test.source, "expression-budget.nflow")
+			if err != nil {
+				t.Fatalf("compile: %v", err)
+			}
+
+			if _, err := runner.ExecuteCompiled(t.Context(), cfg, compiled, test.source, "expression-budget.nflow", nil); err != nil {
+				t.Fatalf("default budget should allow the expression: %v", err)
+			}
+
+			cfg.ExpressionMemoryBudget = 100
+			_, err = runner.ExecuteCompiled(t.Context(), cfg, compiled, test.source, "expression-budget.nflow", nil)
+			if err == nil || !strings.Contains(err.Error(), "memory budget exceeded") {
+				t.Fatalf("low configured budget error = %v, want memory budget exceeded", err)
+			}
+		})
+	}
+}
+
+func TestExpressionMemoryBudgetAllowsReportedStringReductions(t *testing.T) {
+	cases := []struct {
+		name       string
+		totalBytes int
+		blockCount int
+	}{
+		{name: "ky about 1.3 MiB across 113 files", totalBytes: 1_363_149, blockCount: 113},
+		{name: "monolog about 1.2 MiB across 264 files", totalBytes: 1_258_291, blockCount: 264},
+	}
+	const source = `{ content: reduce(.blocks, #acc + #, ""), items: len(.blocks) }`
+
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			blocks := make([]any, test.blockCount)
+			var want strings.Builder
+			want.Grow(test.totalBytes)
+			baseSize, remainder := test.totalBytes/test.blockCount, test.totalBytes%test.blockCount
+			for i := range blocks {
+				size := baseSize
+				if i < remainder {
+					size++
+				}
+				block := strings.Repeat("x", size)
+				blocks[i] = block
+				want.WriteString(block)
+			}
+
+			cfg := nativeConfig(t)
+			execution, err := runner.Execute(t.Context(), cfg, source, "expression-budget-large-string.nflow", map[string]any{"blocks": blocks})
+			if err != nil {
+				t.Fatalf("default budget rejected reported string reduction: %v", err)
+			}
+			output, ok := execution.Output.(map[string]any)
+			if !ok {
+				t.Fatalf("output = %T, want map[string]any", execution.Output)
+			}
+			content, ok := output["content"].(string)
+			if !ok {
+				t.Fatalf("content = %T, want string", output["content"])
+			}
+			if content != want.String() {
+				t.Fatalf("content bytes = %d, want exact %d-byte concatenation", len(content), want.Len())
+			}
+			if items, ok := output["items"].(int); !ok || items != test.blockCount {
+				t.Fatalf("items = %T (%v), want %d", output["items"], output["items"], test.blockCount)
+			}
+		})
+	}
+}
+
 func TestFuncSupportsMultilineAndInlineBracedBodies(t *testing.T) {
 	t.Parallel()
 	cfg := nativeConfig(t)

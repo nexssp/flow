@@ -6,7 +6,53 @@ import (
 
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/vm"
+	"github.com/nexssp/kernel/xctx"
 )
+
+var expressionMemoryBudgetKey = xctx.NewKey[uint]("flow.expression.memory_budget")
+
+// DefaultExpressionMemoryBudget is Flow's explicit per-VM estimated-allocation
+// limit. It matches expr v1.17.8's default, whose meter counts selected
+// allocation estimates rather than bytes or general heap usage.
+const DefaultExpressionMemoryBudget uint = 1_000_000
+
+// WithExpressionMemoryBudget sets expr-lang's per-VM estimated-allocation
+// budget. Zero selects Flow's DefaultExpressionMemoryBudget.
+func WithExpressionMemoryBudget(ctx context.Context, budget uint) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return expressionMemoryBudgetKey.With(ctx, budget)
+}
+
+// ExpressionMemoryBudgetFromContext returns the configured per-VM budget, or
+// Flow's DefaultExpressionMemoryBudget when the context has no nonzero override.
+func ExpressionMemoryBudgetFromContext(ctx context.Context) uint {
+	if ctx == nil {
+		return DefaultExpressionMemoryBudget
+	}
+	budget, ok := expressionMemoryBudgetKey.From(ctx)
+	if !ok || budget == 0 {
+		return DefaultExpressionMemoryBudget
+	}
+	return budget
+}
+
+// RunExpression evaluates one compiled expr-lang program with the budget
+// carried by ctx. The budget counts estimated allocations; it is not bytes or
+// a total-workflow heap limit.
+func RunExpression(ctx context.Context, program *vm.Program, environment any) (any, error) {
+	if program == nil {
+		return nil, errors.New("expression program is unavailable")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	runner := vm.VM{MemoryBudget: ExpressionMemoryBudgetFromContext(ctx)}
+	return runner.Run(program, environment)
+}
 
 // ExpressionProgram is a compiled, source-local expression that can be evaluated
 // against one input value. Extensions may implement it to bind compile-time
@@ -98,7 +144,7 @@ func (p runtimeExpressionProgram) EvaluateEnvironment(ctx context.Context, envir
 		return nil, err
 	}
 	env := MergeSymbolNamespaces(ctx, environment)
-	return expr.Run(p.program, env)
+	return RunExpression(ctx, p.program, env)
 }
 
 // CompileExpression compiles one runtime expression using this build's

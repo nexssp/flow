@@ -1,6 +1,7 @@
 package stream_ops
 
 import (
+	"context"
 	"iter"
 	"strings"
 
@@ -106,7 +107,7 @@ func compileTransform(operation, source string) (*vm.Program, error) {
 }
 
 func evaluateTransform(operation string, program *vm.Program, item any) (any, error) {
-	result, err := expr.Run(program, map[string]any{"item": item})
+	result, err := compiler.RunExpression(context.Background(), program, map[string]any{"item": item})
 	if err != nil {
 		return nil, xerr.BadRequest(operation + ": expression evaluation failed: " + err.Error())
 	}

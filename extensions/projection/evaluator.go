@@ -92,7 +92,7 @@ func NewExprEvaluator() Evaluator {
 			return nil, conflictErr
 		}
 
-		output, err := expr.Run(program, env)
+		output, err := compiler.RunExpression(ctx, program, env)
 		if err != nil {
 			return nil, xerr.BadRequest(fmt.Sprintf("%s: %v", projectionEvaluationMessage(req.Raw), err))
 		}

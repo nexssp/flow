@@ -75,17 +75,40 @@ func (*composedProjection) DescribeActionGraph() compiler.ActionGraphDescription
 	return compiler.ActionGraphDescription{Kind: "projection", Name: "projection.project"}
 }
 
-func (p *composedProjection) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.AnyAction, error) {
-	options := []expr.Option{expr.AllowUndefinedVariables(), spreadMergeOption}
+func (p *composedProjection) expressionContextName() string {
+	if p.ctxName != "" {
+		return p.ctxName
+	}
 	if p.functions != nil {
-		if err := p.functions.prepare(); err != nil {
-			return nil, err
-		}
-		functionOptions, err := p.functions.expressionOptions()
-		if err != nil {
-			return nil, err
-		}
-		options = append(options, functionOptions...)
+		return p.functions.contextNameFor(p.raw)
+	}
+	return ""
+}
+
+func (p *composedProjection) expressionOptions(contextName string) ([]expr.Option, error) {
+	options := []expr.Option{expr.AllowUndefinedVariables(), spreadMergeOption}
+	if contextName != "" {
+		options = append([]expr.Option{expr.Env(map[string]any{contextName: context.Background()})}, options...)
+	}
+	if p.functions == nil {
+		return options, nil
+	}
+	if err := p.functions.prepare(); err != nil {
+		return nil, err
+	}
+	functionOptions, err := p.functions.expressionOptions()
+	if err != nil {
+		return nil, err
+	}
+	return append(options, functionOptions...), nil
+}
+
+func (p *composedProjection) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.AnyAction, error) {
+	contextName := p.expressionContextName()
+	//nolint:contextcheck // Function callbacks receive the runtime context through a hidden expression argument.
+	options, err := p.expressionOptions(contextName)
+	if err != nil {
+		return nil, err
 	}
 	viewCache := newExpressionViewTypeCache()
 	children := make([]action.IntrospectionChild, 0, len(p.bindings))
@@ -94,7 +117,7 @@ func (p *composedProjection) Build(ctx context.Context, bCtx *compiler.BuildCont
 		if err != nil {
 			return nil, err
 		}
-		options = append(options, expr.Function(binding.name, func(params ...any) (any, error) { //nolint:contextcheck // Execution context is supplied by expr.Run, never the build context.
+		options = append(options, expr.Function(binding.name, func(params ...any) (any, error) { //nolint:contextcheck // Execution context is supplied by compiler.RunExpression, never the build context.
 			callCtx, ok := params[0].(context.Context)
 			if !ok {
 				return nil, xerr.Internal("projection: missing execution context")
@@ -112,7 +135,7 @@ func (p *composedProjection) Build(ctx context.Context, bCtx *compiler.BuildCont
 	programs := newProgramCache()
 	rewriteFunctions := func(source string) string {
 		if p.functions != nil {
-			source, _ = p.functions.rewriteCalls(source)
+			source, _ = p.functions.rewriteCallsWithContext(source, contextName)
 		}
 		return source
 	}
@@ -128,7 +151,9 @@ func (p *composedProjection) Build(ctx context.Context, bCtx *compiler.BuildCont
 		if err := rejectUnavailableProjectionBindings(p.raw, compiler.ExpressionUnavailableBindingNames(callCtx), env); err != nil {
 			return nil, xerr.Validation(err.Error())
 		}
-		env[p.ctxName] = callCtx
+		if contextName != "" {
+			env[contextName] = callCtx
+		}
 		visibleNames := projectionRuntimeVisibleNames(callCtx)
 		for name := range env {
 			visibleNames[name] = struct{}{}
@@ -143,7 +168,7 @@ func (p *composedProjection) Build(ctx context.Context, bCtx *compiler.BuildCont
 		if compileErr != nil {
 			return nil, compileErr
 		}
-		out, runErr := expr.Run(program, env)
+		out, runErr := compiler.RunExpression(callCtx, program, env)
 		if runErr != nil {
 			appErr, classified := errors.AsType[*xerr.AppError](runErr)
 			if classified && appErr != nil ||

@@ -34,6 +34,9 @@ type Config struct {
 	Primaries     *compiler.PrimaryExtensionTable
 	Materializers []compiler.Materializer
 	CompileOpts   []compiler.CompileOption
+	// ExpressionMemoryBudget is Flow's per-VM estimated-allocation budget.
+	// Zero uses compiler.DefaultExpressionMemoryBudget (1,000,000).
+	ExpressionMemoryBudget uint
 	// Journal, when non-nil, makes the completed top-level result and each
 	// source-positioned capability call durable through Kernel's middleware.
 	Journal action.Journal
@@ -134,6 +137,7 @@ func RunSource(ctx context.Context, cfg Config, src, name string, payload map[st
 	if opts.ApprovalToken != "" {
 		ctx = xctx.WithApprovalToken(ctx, opts.ApprovalToken)
 	}
+	ctx = compiler.WithExpressionMemoryBudget(ctx, cfg.ExpressionMemoryBudget)
 	ctx = flowconsole.WithStderrWriter(ctx, stderr)
 
 	if opts.Info {

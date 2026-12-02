@@ -43,6 +43,7 @@ type FunctionSet struct {
 	definitions []FunctionDefinition
 	byName      map[string]FunctionDefinition
 	internal    map[string]string
+	contextName string
 
 	once       sync.Once
 	programs   map[string]*vm.Program
@@ -62,6 +63,7 @@ func NewFunctionSet(definitions []FunctionDefinition) *FunctionSet {
 		definitions: copied,
 		byName:      make(map[string]FunctionDefinition, len(copied)),
 		internal:    make(map[string]string, len(copied)),
+		contextName: functionContextName(copied),
 		programs:    make(map[string]*vm.Program, len(copied)),
 	}
 	for i, definition := range copied {
@@ -69,6 +71,43 @@ func NewFunctionSet(definitions []FunctionDefinition) *FunctionSet {
 		set.internal[definition.Name] = fmt.Sprintf("__nflow_func_%d", i)
 	}
 	return set
+}
+
+func functionContextName(definitions []FunctionDefinition) string {
+	name := "__nflow_execution_context__"
+	for {
+		collision := false
+		for _, definition := range definitions {
+			if strings.Contains(definition.Name, name) || strings.Contains(definition.Body, name) {
+				collision = true
+				break
+			}
+			for _, parameter := range definition.Parameters {
+				if parameter.Name == name {
+					collision = true
+					break
+				}
+			}
+			if collision {
+				break
+			}
+		}
+		if !collision {
+			return name
+		}
+		name += "_"
+	}
+}
+
+func (s *FunctionSet) contextNameFor(source string) string {
+	name := s.contextName
+	if name == "" {
+		name = "__nflow_execution_context__"
+	}
+	for strings.Contains(source, name) {
+		name += "_"
+	}
+	return name
 }
 
 // PrimaryWithFunctions returns a projection primary carrying this file-local
@@ -133,21 +172,27 @@ func (s *FunctionSet) Compile(source string, position compiler.Position) (compil
 	if err := s.prepare(); err != nil {
 		return nil, err
 	}
-	rewritten, _ := s.rewriteCalls(source)
+	contextName := s.contextNameFor(source)
+	rewritten, _ := s.rewriteCallsWithContext(source, contextName)
 	options, err := s.expressionOptions()
 	if err != nil {
 		return nil, err
 	}
-	compileOptions := append([]expr.Option{expr.AllowUndefinedVariables(), expr.DisableBuiltin("now")}, options...)
+	compileOptions := append([]expr.Option{
+		expr.Env(map[string]any{contextName: context.Background()}),
+		expr.AllowUndefinedVariables(),
+		expr.DisableBuiltin("now"),
+	}, options...)
 	program, err := compiler.CompileExpression(rewritten, compileOptions...)
 	if err != nil {
 		return nil, compiler.SourceError(position, "invalid expression: %v", err)
 	}
-	return functionExpressionProgram{program: program}, nil
+	return functionExpressionProgram{program: program, contextName: contextName}, nil
 }
 
 type functionExpressionProgram struct {
-	program *vm.Program
+	program     *vm.Program
+	contextName string
 }
 
 func (p functionExpressionProgram) Evaluate(ctx context.Context, input any) (any, error) {
@@ -159,7 +204,8 @@ func (p functionExpressionProgram) EvaluateEnvironment(ctx context.Context, envi
 		return nil, err
 	}
 	env := compiler.MergeSymbolNamespaces(ctx, environment)
-	result, err := expr.Run(p.program, env)
+	env[p.contextName] = ctx
+	result, err := compiler.RunExpression(ctx, p.program, env)
 	if err != nil {
 		return nil, xerr.BadRequest("expression evaluation failed", err)
 	}
@@ -233,11 +279,12 @@ func (s *FunctionSet) compileFunctions() error {
 	}
 	for _, definition := range s.definitions {
 		rewritten, _ := s.rewriteCalls(definition.Body)
-		env := make(map[string]any, len(definition.Parameters))
+		env := make(map[string]any, len(definition.Parameters)+1)
 		for _, parameter := range definition.Parameters {
 			typeOf, _ := functionType(parameter.Type)
 			env[parameter.Name] = reflect.Zero(typeOf).Interface()
 		}
+		env[s.contextName] = context.Background()
 		compileOptions := append([]expr.Option{expr.Env(env), expr.DisableBuiltin("now")}, options...)
 		compileOptions = append(compileOptions, resultTypeOption(definition.Result))
 		program, compileErr := compiler.CompileExpression(rewritten, compileOptions...)
@@ -275,13 +322,14 @@ func validateFunctionSignature(definition FunctionDefinition) error {
 func (s *FunctionSet) expressionOptions() ([]expr.Option, error) {
 	options := make([]expr.Option, 0, len(s.definitions))
 	for _, definition := range s.definitions {
-		parameterTypes := make([]reflect.Type, len(definition.Parameters))
+		parameterTypes := make([]reflect.Type, len(definition.Parameters)+1)
+		parameterTypes[0] = reflect.TypeFor[context.Context]()
 		for i, parameter := range definition.Parameters {
 			typeOf, ok := functionType(parameter.Type)
 			if !ok {
 				return nil, compiler.SourceError(definition.Position, "@func %s: unsupported parameter type %q", definition.Name, parameter.Type)
 			}
-			parameterTypes[i] = typeOf
+			parameterTypes[i+1] = typeOf
 		}
 		resultType, ok := functionType(definition.Result)
 		if !ok {
@@ -299,23 +347,28 @@ func (s *FunctionSet) expressionOptions() ([]expr.Option, error) {
 
 func (s *FunctionSet) makeInvoker(definition FunctionDefinition) func(...any) (any, error) {
 	return func(arguments ...any) (any, error) {
-		if len(arguments) != len(definition.Parameters) {
-			return nil, xerr.Validation(fmt.Sprintf("@func %s: expected %d arguments, got %d", definition.Name, len(definition.Parameters), len(arguments)))
+		if len(arguments) != len(definition.Parameters)+1 {
+			return nil, xerr.Internal("@func " + definition.Name + ": compiled call is missing its execution context")
+		}
+		executionContext, ok := arguments[0].(context.Context)
+		if !ok || executionContext == nil {
+			return nil, xerr.Internal("@func " + definition.Name + ": missing execution context")
 		}
 		program := s.programs[definition.Name]
 		if program == nil {
 			return nil, xerr.Internal("@func " + definition.Name + ": compiled body is unavailable")
 		}
 		env := make(map[string]any, len(arguments))
+		env[s.contextName] = executionContext
 		for i, parameter := range definition.Parameters {
 			typeOf, _ := functionType(parameter.Type)
-			value, err := coerceFunctionValue(arguments[i], typeOf)
+			value, err := coerceFunctionValue(arguments[i+1], typeOf)
 			if err != nil {
 				return nil, xerr.Validation(fmt.Sprintf("@func %s: parameter %q: %v", definition.Name, parameter.Name, err))
 			}
 			env[parameter.Name] = value
 		}
-		result, err := expr.Run(program, env)
+		result, err := compiler.RunExpression(executionContext, program, env)
 		if err != nil {
 			return nil, xerr.BadRequest("@func "+definition.Name+" evaluation failed", err)
 		}
@@ -363,8 +416,18 @@ func (s *FunctionSet) rejectRecursion() error {
 }
 
 func (s *FunctionSet) rewriteCalls(source string) (rewritten string, calls []string) {
+	if s == nil {
+		return source, nil
+	}
+	return s.rewriteCallsWithContext(source, s.contextName)
+}
+
+func (s *FunctionSet) rewriteCallsWithContext(source, contextName string) (rewritten string, calls []string) {
 	if s == nil || len(s.definitions) == 0 {
 		return source, nil
+	}
+	if contextName == "" {
+		contextName = s.contextName
 	}
 	var output strings.Builder
 	output.Grow(len(source))
@@ -373,24 +436,48 @@ func (s *FunctionSet) rewriteCalls(source string) (rewritten string, calls []str
 			index = copyFunctionQuoted(&output, source, index)
 			continue
 		}
-		if identifier.IsStartByte(source[index]) && (index == 0 || source[index-1] != '.' && !identifier.IsContinueByte(source[index-1])) {
-			end := scanQualifiedIdentifier(source, index)
-			name := source[index:end]
-			next := end
-			for next < len(source) && isFunctionWhitespace(source[next]) {
-				next++
-			}
-			if internal, ok := s.internal[name]; ok && next < len(source) && source[next] == '(' {
-				output.WriteString(internal)
-				calls = append(calls, name)
-				index = end
-				continue
-			}
+		if replacement, next, name, ok := s.rewriteCallAt(source, index, contextName); ok {
+			output.WriteString(replacement)
+			calls = append(calls, name)
+			index = next
+			continue
 		}
 		output.WriteByte(source[index])
 		index++
 	}
 	return output.String(), calls
+}
+
+func (s *FunctionSet) rewriteCallAt(source string, index int, contextName string) (rewritten string, nextIndex int, functionName string, ok bool) {
+	if !identifier.IsStartByte(source[index]) || (index > 0 && (source[index-1] == '.' || identifier.IsContinueByte(source[index-1]))) {
+		return "", index, "", false
+	}
+	end := scanQualifiedIdentifier(source, index)
+	name := source[index:end]
+	internal, ok := s.internal[name]
+	if !ok {
+		return "", index, "", false
+	}
+	next := end
+	for next < len(source) && isFunctionWhitespace(source[next]) {
+		next++
+	}
+	if next >= len(source) || source[next] != '(' {
+		return "", index, "", false
+	}
+	var replacement strings.Builder
+	replacement.WriteString(internal)
+	replacement.WriteString(source[end:next])
+	replacement.WriteByte('(')
+	replacement.WriteString(contextName)
+	argumentStart := next + 1
+	for argumentStart < len(source) && isFunctionWhitespace(source[argumentStart]) {
+		argumentStart++
+	}
+	if argumentStart < len(source) && source[argumentStart] != ')' {
+		replacement.WriteByte(',')
+	}
+	return replacement.String(), next + 1, name, true
 }
 
 func copyFunctionQuoted(output *strings.Builder, source string, index int) int {

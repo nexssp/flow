@@ -28,6 +28,20 @@ type projectionBindingType struct {
 	typeOf compiler.TypeDescriptor
 }
 
+func rewriteFunctionCallsForTypeAnalysis(source string, functions *FunctionSet, contextName string) (rewritten, executionContextName string, err error) {
+	if functions == nil {
+		return source, contextName, nil
+	}
+	if err := functions.prepare(); err != nil {
+		return "", "", err
+	}
+	if contextName == "" {
+		contextName = functions.contextNameFor(source)
+	}
+	source, _ = functions.rewriteCallsWithContext(source, contextName)
+	return source, contextName, nil
+}
+
 func analyzeProjectionTypes(
 	raw string,
 	pos compiler.Position,
@@ -49,18 +63,16 @@ func analyzeProjectionTypes(
 		return compiler.TypeDescriptor{}, err
 	}
 	source = rewriteProjectionLetsForTypeAnalysis(source)
-	if functions != nil {
-		if err := functions.prepare(); err != nil {
-			return compiler.TypeDescriptor{}, compiler.SourceError(pos, "projection: %v", err)
-		}
-		source, _ = functions.rewriteCalls(source)
+	source, functionContextName, functionErr := rewriteFunctionCallsForTypeAnalysis(source, functions, ctxName)
+	if functionErr != nil {
+		return compiler.TypeDescriptor{}, compiler.SourceError(pos, "projection: %v", functionErr)
 	}
 
 	proxyDepth := projectionExpressionProxyDepth(source)
 	env, staticTypes := typedProjectionEnvironment(ctx, proxyDepth)
-	if ctxName != "" {
-		env[ctxName] = context.Background()
-		staticTypes[ctxName] = reflect.TypeFor[context.Context]()
+	if functionContextName != "" {
+		env[functionContextName] = context.Background()
+		staticTypes[functionContextName] = reflect.TypeFor[context.Context]()
 	}
 	if err := validateTypedExpressionPaths(source, pos, staticTypes, true); err != nil {
 		return compiler.TypeDescriptor{}, err
@@ -370,7 +382,10 @@ func compileTypedExpression(source string, env map[string]any, staticTypes map[s
 		if err := functions.prepare(); err != nil {
 			return nil, err
 		}
-		source, _ = functions.rewriteCalls(source)
+		contextName := functions.contextNameFor(source)
+		source, _ = functions.rewriteCallsWithContext(source, contextName)
+		env[contextName] = context.Background()
+		staticTypes[contextName] = reflect.TypeFor[context.Context]()
 	}
 	if err := validateTypedExpressionPaths(source, pos, staticTypes, true); err != nil {
 		return nil, err
