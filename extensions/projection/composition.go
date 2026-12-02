@@ -170,9 +170,14 @@ func (p *composedProjection) Build(ctx context.Context, bCtx *compiler.BuildCont
 		}
 		out, runErr := compiler.RunExpression(callCtx, program, env)
 		if runErr != nil {
+			if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
+				return nil, runErr
+			}
+			if isProjectionMemoryBudgetError(runErr) {
+				return nil, newProjectionMemoryBudgetError(runErr)
+			}
 			appErr, classified := errors.AsType[*xerr.AppError](runErr)
-			if classified && appErr != nil ||
-				errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
+			if classified && appErr != nil {
 				return nil, runErr
 			}
 			return nil, xerr.BadRequest(projectionEvaluationMessage(p.raw), runErr)

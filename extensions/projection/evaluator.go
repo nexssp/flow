@@ -94,6 +94,9 @@ func NewExprEvaluator() Evaluator {
 
 		output, err := compiler.RunExpression(ctx, program, env)
 		if err != nil {
+			if isProjectionMemoryBudgetError(err) {
+				return nil, newProjectionMemoryBudgetError(err)
+			}
 			return nil, xerr.BadRequest(fmt.Sprintf("%s: %v", projectionEvaluationMessage(req.Raw), err))
 		}
 		return output, nil

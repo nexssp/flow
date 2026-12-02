@@ -1,9 +1,56 @@
 package projection
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
+
+	exprfile "github.com/expr-lang/expr/file"
+	"github.com/nexssp/kernel/xerr"
 )
+
+// expr v1.17.8 has no budget sentinel; its VM reports exhaustion as a
+// source-positioned *expr/file.Error with this message.
+const (
+	expressionMemoryBudgetExceeded = "memory budget exceeded"
+	projectionMemoryBudgetMessage  = "projection expression exceeded its configured memory budget"
+	projectionMemoryBudgetHint     = "Reduce allocations in the projection, or increase runner.Config.ExpressionMemoryBudget (an estimated-allocation limit, not bytes)."
+)
+
+type projectionMemoryBudgetError struct {
+	cause error
+}
+
+func (e projectionMemoryBudgetError) Error() string {
+	return e.cause.Error()
+}
+
+func (e projectionMemoryBudgetError) Unwrap() error {
+	return e.cause
+}
+
+func (projectionMemoryBudgetError) FlowDiagnosticHint() string {
+	return projectionMemoryBudgetHint
+}
+
+func isProjectionMemoryBudgetError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var expressionError *exprfile.Error
+	if errors.As(err, &expressionError) && expressionError != nil && expressionError.Message == expressionMemoryBudgetExceeded {
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		return slices.ContainsFunc(joined.Unwrap(), isProjectionMemoryBudgetError)
+	}
+	return isProjectionMemoryBudgetError(errors.Unwrap(err))
+}
+
+func newProjectionMemoryBudgetError(cause error) error {
+	return xerr.BadRequest(projectionMemoryBudgetMessage, projectionMemoryBudgetError{cause: cause})
+}
 
 func projectionEvaluationMessage(raw string) string {
 	return fmt.Sprintf(
