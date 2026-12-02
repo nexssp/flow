@@ -177,7 +177,10 @@ func stageBuildDir(
 	reqs []require.Requirement,
 	opts buildOptions,
 ) (string, error) {
-	driverRoot, driverVersion := resolveDriverInfo()
+	driverRoot, driverVersion := resolveDriverInfoForSource(filepath.Dir(nflowPath))
+	if err := validateDriverInfo(driverRoot, driverVersion); err != nil {
+		return "", err
+	}
 	goworkPath := findGoWork(filepath.Dir(nflowPath))
 
 	buildDir, err := os.MkdirTemp("", "nflow-build-*")

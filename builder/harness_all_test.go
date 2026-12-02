@@ -534,6 +534,65 @@ func TestHarnessGoModUsesBuildToolchainWithoutDriverSource(t *testing.T) {
 	}
 }
 
+func TestResolveDriverVersionDoesNotInventDevelopmentRelease(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		linkerVersion string
+		buildVersion  string
+		want          string
+	}{
+		{name: "linker version", linkerVersion: "v1.2.3", buildVersion: "v9.9.9", want: "v1.2.3"},
+		{name: "module version", linkerVersion: "dev", buildVersion: "v1.2.3", want: "v1.2.3"},
+		{name: "development metadata", linkerVersion: "dev", buildVersion: "(devel)"},
+		{name: "missing metadata"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveDriverVersion(tc.linkerVersion, tc.buildVersion); got != tc.want {
+				t.Fatalf("resolveDriverVersion() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if err := validateDriverInfo("", ""); err == nil || !strings.Contains(err.Error(), "version is unavailable") {
+		t.Fatalf("validateDriverInfo() error = %v, want clear missing-version error", err)
+	}
+	if err := validateDriverInfo(t.TempDir(), ""); err != nil {
+		t.Fatalf("local source checkout should not require a release version: %v", err)
+	}
+}
+
+func TestResolveDriverInfoWithSourceUsesOnlyFlowModules(t *testing.T) {
+	flowRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(flowRoot, "go.mod"), []byte("module "+flowRootModulePath+"\ngo 1.27.4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if root, version := resolveDriverInfoWithSource("", "", flowRoot); root != flowRoot || version != "" {
+		t.Fatalf("Flow source resolution = (%q, %q), want (%q, empty)", root, version, flowRoot)
+	}
+
+	otherRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(otherRoot, "go.mod"), []byte("module example.invalid/app\ngo 1.27.4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if root, version := resolveDriverInfoWithSource("", "", otherRoot); root != "" || version != "" {
+		t.Fatalf("unrelated source resolution = (%q, %q), want both empty", root, version)
+	}
+}
+
+func TestHarnessGoModDoesNotInventFlowVersionWithoutSource(t *testing.T) {
+	mod := harnessGoMod("", "", "", nil)
+	if strings.Contains(mod, "\t"+flowRootModulePath+" v0.0.0\n") {
+		t.Fatalf("generated harness go.mod invented a Flow v0.0.0 requirement:\n%s", mod)
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module github.com/nexssp/flow\ngo 1.27.4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mod = harnessGoMod(root, "", "", nil)
+	if !strings.Contains(mod, "\t"+flowRootModulePath+" v0.0.0\n") || !strings.Contains(mod, "replace "+flowRootModulePath+" => "+root) {
+		t.Fatalf("local source replacement should retain its v0.0.0 placeholder:\n%s", mod)
+	}
+}
+
 func TestGoDirectiveForToolchainTracksVersionChanges(t *testing.T) {
 	tests := []struct {
 		name      string

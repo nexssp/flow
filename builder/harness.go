@@ -101,7 +101,10 @@ func ensureHarnessContext(ctx context.Context, mode harnessMode, reqs []require.
 		sources = append(sources, fragments...)
 	}
 
-	driverRoot, driverVersion := resolveDriverInfo()
+	driverRoot, driverVersion := resolveDriverInfoForSource(flowDir)
+	if err := validateDriverInfo(driverRoot, driverVersion); err != nil {
+		return "", err
+	}
 	goworkPath := findGoWork(flowDir)
 
 	resolved, err := resolveRequirementPackagesWithContext(ctx, external, driverRoot, driverVersion, goworkPath, flowDir)
@@ -118,7 +121,7 @@ func ensureHarnessContext(ctx context.Context, mode harnessMode, reqs []require.
 	if err != nil {
 		return "", err
 	}
-	key := harnessKeyForDriverWithBuildConfig(external, goworkPath, driverRoot, driverVersion, goBuildConfig, usedNative...) + "-" + string(mode)
+	key := harnessKeyForDriverWithBuildConfig(external, goworkPath, driverRoot, driverVersion, goBuildConfig, flowDir, usedNative...) + "-" + string(mode)
 	prepareDuration := time.Since(prepareStart)
 
 	dir, err := harnessCacheDir(key)
@@ -612,7 +615,7 @@ func harnessKey(reqs []require.Requirement, goworkPath string, usedNative ...nat
 }
 
 func harnessKeyForDriver(reqs []require.Requirement, goworkPath, driverRoot, driverVersion string, usedNative ...nativeBundleInfo) string {
-	return harnessKeyForDriverWithBuildConfig(reqs, goworkPath, driverRoot, driverVersion, "", usedNative...)
+	return harnessKeyForDriverWithBuildConfig(reqs, goworkPath, driverRoot, driverVersion, "", "", usedNative...)
 }
 
 var harnessGoBuildConfigFields = []string{
@@ -680,7 +683,7 @@ func fingerprintGoBuildConfig(values map[string]string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func harnessKeyForDriverWithBuildConfig(reqs []require.Requirement, goworkPath, driverRoot, driverVersion, goBuildConfig string, usedNative ...nativeBundleInfo) string {
+func harnessKeyForDriverWithBuildConfig(reqs []require.Requirement, goworkPath, driverRoot, driverVersion, goBuildConfig, sourceDir string, usedNative ...nativeBundleInfo) string {
 	sorted := append([]require.Requirement(nil), reqs...)
 	sort.Slice(sorted, func(i, j int) bool {
 		if sorted[i].Import != sorted[j].Import {
@@ -694,6 +697,7 @@ func harnessKeyForDriverWithBuildConfig(reqs []require.Requirement, goworkPath, 
 
 	h := sha256.New()
 	fmt.Fprintln(h, "resolver=go-package-provider-v1")
+	fingerprintedRoots := make(map[string]struct{}, len(sorted)+1)
 	for i := range sorted {
 		r := &sorted[i]
 		fmt.Fprintf(h, "%s@%s\n", r.Import, r.Version)
@@ -708,7 +712,11 @@ func harnessKeyForDriverWithBuildConfig(reqs []require.Requirement, goworkPath, 
 			if r.IsLoose || root == "" {
 				root = r.LocalPath
 			}
+			root = normalizedModuleRoot(root)
 			fmt.Fprintf(h, "  fingerprint=%s\n", moduleSourceFingerprint(root))
+			if root != "" {
+				fingerprintedRoots[root] = struct{}{}
+			}
 		}
 	}
 	native := append([]nativeBundleInfo(nil), usedNative...)
@@ -726,11 +734,17 @@ func harnessKeyForDriverWithBuildConfig(reqs []require.Requirement, goworkPath, 
 	fmt.Fprintf(h, "nflow=%s\n", Version)
 	fmt.Fprintf(h, "driver_version=%s\n", driverVersion)
 	if driverRoot != "" {
-		if absolute, err := filepath.Abs(driverRoot); err == nil {
-			driverRoot = absolute
-		}
-		fmt.Fprintf(h, "driver_root=%s\n", filepath.Clean(driverRoot))
+		driverRoot = normalizedModuleRoot(driverRoot)
+		fmt.Fprintf(h, "driver_root=%s\n", driverRoot)
 		fmt.Fprintf(h, "driver_source=%s\n", moduleSourceFingerprint(driverRoot))
+		fingerprintedRoots[driverRoot] = struct{}{}
+	}
+	if _, sourceRoot := currentModuleRequirement(sourceDir, sorted); sourceRoot != "" {
+		sourceRoot = normalizedModuleRoot(sourceRoot)
+		if _, alreadyFingerprinted := fingerprintedRoots[sourceRoot]; !alreadyFingerprinted {
+			fmt.Fprintf(h, "source_module=%s\n", sourceRoot)
+			fmt.Fprintf(h, "source_module_source=%s\n", moduleSourceFingerprint(sourceRoot))
+		}
 	}
 
 	if goworkPath != "" {
@@ -1012,6 +1026,16 @@ func moduleSourceFingerprint(root string) string {
 		fmt.Fprintf(h, "unreadable=%s\n", rand.Text())
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func normalizedModuleRoot(root string) string {
+	if root == "" {
+		return ""
+	}
+	if absolute, err := filepath.Abs(root); err == nil {
+		root = absolute
+	}
+	return filepath.Clean(root)
 }
 
 type moduleScan struct {
@@ -2223,12 +2247,14 @@ func harnessGoMod(driverRoot, driverVersion, goworkPath string, reqs []require.R
 }
 
 func writeRequires(b *strings.Builder, reqs []require.Requirement, driverVersion, driverRoot string) {
-	flowVersion := driverVersion
-	if flowVersion == "" || flowVersion == "dev" {
-		flowVersion = "v0.0.0"
+	versions := make(map[string]string)
+	if usableDriverVersion(driverVersion) {
+		versions[flowRootModulePath] = driverVersion
+	} else if driverRoot != "" {
+		// A local replacement makes this placeholder valid without claiming that
+		// an unavailable development build is a released v0.0.0 module.
+		versions[flowRootModulePath] = "v0.0.0"
 	}
-
-	versions := map[string]string{flowRootModulePath: flowVersion}
 	if driverRoot != "" {
 		if dependencies, err := readModuleRequirements(filepath.Join(driverRoot, "go.mod")); err == nil {
 			for _, dependency := range dependencies {
@@ -2648,15 +2674,56 @@ func resolveDriverInfo() (root, version string) {
 	if r, err := selfModuleRoot(); err == nil {
 		return r, ""
 	}
-	if Version != "" && Version != "dev" {
-		return "", Version
-	}
+	buildVersion := ""
 	if bi, ok := debug.ReadBuildInfo(); ok {
-		if bi.Main.Version != "" && bi.Main.Version != "(devel)" {
-			return "", bi.Main.Version
-		}
+		buildVersion = bi.Main.Version
 	}
-	return "", "v0.0.0"
+	return "", resolveDriverVersion(Version, buildVersion)
+}
+
+func resolveDriverInfoForSource(sourceDir string) (root, version string) {
+	root, version = resolveDriverInfo()
+	return resolveDriverInfoWithSource(root, version, sourceDir)
+}
+
+func resolveDriverInfoWithSource(driverRoot, driverVersion, sourceDir string) (resolvedRoot, resolvedVersion string) {
+	if driverRoot != "" || usableDriverVersion(driverVersion) || sourceDir == "" {
+		return driverRoot, driverVersion
+	}
+	abs, err := filepath.Abs(sourceDir)
+	if err != nil {
+		return driverRoot, driverVersion
+	}
+	resolvedRoot = FindModuleRoot(abs)
+	if resolvedRoot == "" {
+		return "", driverVersion
+	}
+	modulePath, err := require.ReadModuleLine(filepath.Join(resolvedRoot, "go.mod"))
+	if err != nil || modulePath != flowRootModulePath {
+		return "", driverVersion
+	}
+	return resolvedRoot, ""
+}
+
+func resolveDriverVersion(linkerVersion, buildVersion string) string {
+	if usableDriverVersion(linkerVersion) {
+		return linkerVersion
+	}
+	if usableDriverVersion(buildVersion) {
+		return buildVersion
+	}
+	return ""
+}
+
+func usableDriverVersion(version string) bool {
+	return version != "" && version != "dev" && version != "(devel)"
+}
+
+func validateDriverInfo(root, version string) error {
+	if root != "" || usableDriverVersion(version) {
+		return nil
+	}
+	return errors.New("harness: Flow module version is unavailable outside the source tree; run from a Flow source checkout or use a versioned build")
 }
 
 func selfModuleRoot() (string, error) {

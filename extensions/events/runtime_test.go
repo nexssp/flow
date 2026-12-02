@@ -266,13 +266,16 @@ func TestClassifyEventErrorPreservesExistingKindsAndContext(t *testing.T) {
 	}
 
 	for _, test := range []struct {
-		cause error
-		want  xerr.Kind
+		cause        error
+		fallbackKind xerr.Kind
+		want         xerr.Kind
 	}{
-		{cause: context.Canceled, want: xerr.KindCanceled},
-		{cause: context.DeadlineExceeded, want: xerr.KindTimeout},
+		{cause: context.Canceled, fallbackKind: xerr.KindInternal, want: xerr.KindCanceled},
+		{cause: context.DeadlineExceeded, fallbackKind: xerr.KindInternal, want: xerr.KindTimeout},
+		{cause: errors.New("handler failure"), fallbackKind: xerr.KindInternal, want: xerr.KindInternal},
+		{cause: errors.New("publisher failure"), fallbackKind: xerr.KindUnavailable, want: xerr.KindUnavailable},
 	} {
-		err := classifyEventError(test.cause, "event handler stopped", xerr.KindInternal)
+		err := classifyEventError(test.cause, "event handler stopped", test.fallbackKind)
 		if got := xerr.KindFrom(err); got != test.want {
 			t.Errorf("error kind = %q, want %q: %v", got, test.want, err)
 		}

@@ -71,3 +71,19 @@ func PositionOf(err error) (Position, bool) {
 	}
 	return Position{}, false
 }
+
+// UnresolvedCapabilityError preserves the capability name separately from its
+// diagnostic so callers can reason about dependencies without parsing text.
+type UnresolvedCapabilityError struct {
+	capability string
+	cause      error
+}
+
+func NewUnresolvedCapabilityError(capability string, cause error) *UnresolvedCapabilityError {
+	return &UnresolvedCapabilityError{capability: capability, cause: cause}
+}
+
+func (e *UnresolvedCapabilityError) Error() string { return e.cause.Error() }
+func (e *UnresolvedCapabilityError) Unwrap() error { return e.cause }
+
+func (e *UnresolvedCapabilityError) CapabilityName() string { return e.capability }

@@ -164,8 +164,10 @@ formatted source to stdout. Conflicting or ambiguous modes are rejected.
 Parser failures include a file, line, and column when available; invalid files
 are never rewritten. LSP-based editors receive the same source-positioned errors
 as diagnostics. Formatting preserves comments, strings, opaque expression text,
-and modifier order. It is not a substitute for `nflow lint`: use lint to validate
-the fully preprocessed source, active registries, atom names, and modifiers.
+and modifier order. Formatted output uses LF (`\n`) line endings; `--write` also
+normalizes CRLF and lone-CR input to LF. It is not a substitute for `nflow lint`:
+use lint to validate the fully preprocessed source, active registries, atom names,
+and modifiers.
 
 ---
 

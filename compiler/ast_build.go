@@ -41,7 +41,7 @@ func (a *Atom) Build(ctx context.Context, bCtx *BuildContext) (action.AnyAction,
 
 	act, ok := bCtx.Resolver.Action(a.Name)
 	if !ok {
-		return nil, xerr.NotFound("capability " + a.Name + " not registered")
+		return nil, NewUnresolvedCapabilityError(a.Name, xerr.NotFound("capability "+a.Name+" not registered"))
 	}
 	if a.ConfigInject {
 		return nil, xerr.Validation(

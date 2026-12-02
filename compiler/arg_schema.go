@@ -269,8 +269,8 @@ func resolveCapabilityValue(resolver CapabilityResolver, v *Value, atomName, fie
 		return "", xerr.Validation(fmt.Sprintf(
 			"%s.%s: %q is an operator, expected an action", atomName, fieldName, name))
 	}
-	return "", xerr.Validation(fmt.Sprintf(
-		"%s.%s: unknown capability %q", atomName, fieldName, name))
+	return "", NewUnresolvedCapabilityError(name, xerr.Validation(fmt.Sprintf(
+		"%s.%s: unknown capability %q", atomName, fieldName, name)))
 }
 
 func kindName(k ValueKind) string {

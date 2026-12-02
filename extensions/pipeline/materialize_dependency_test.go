@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/nexssp/kernel/action"
@@ -23,7 +24,10 @@ func TestMaterializePipelinesResolvesForwardLocalReferences(t *testing.T) {
 			compileOrder = append(compileOrder, name)
 			if name == "pipeline.local_chain" {
 				if _, ok := resolver.Action("pipeline.local_support"); !ok {
-					return nil, xerr.Validation(`distribute.map.action: unknown capability "pipeline.local_support"`)
+					return nil, compiler.NewUnresolvedCapabilityError(
+						"pipeline.local_support",
+						xerr.Validation(`distribute.map.action: unresolved action`),
+					)
 				}
 			}
 			return action.New("pipeline.test_body", func(_ context.Context, input any) (any, error) {
@@ -48,5 +52,25 @@ func TestMaterializePipelinesResolvesForwardLocalReferences(t *testing.T) {
 		if _, ok := resolver.Action(name); !ok {
 			t.Errorf("materialized action %q is not registered", name)
 		}
+	}
+}
+
+func TestIsPendingPipelineDependencyUsesStructuredCapabilityName(t *testing.T) {
+	pending := map[string]struct{}{"pipeline.local_support": {}}
+	err := fmt.Errorf("compile pipeline: %w", compiler.NewUnresolvedCapabilityError(
+		"pipeline.local_support",
+		xerr.Validation("diagnostic wording is independent of the dependency name"),
+	))
+	if !isPendingPipelineDependency(err, pending) {
+		t.Fatal("structured unresolved capability was not recognized as pending")
+	}
+	if isPendingPipelineDependency(compiler.NewUnresolvedCapabilityError(
+		"pipeline.other",
+		xerr.Validation(`unknown capability "pipeline.local_support"`),
+	), pending) {
+		t.Fatal("pending dependency was inferred from diagnostic text instead of its structured name")
+	}
+	if isPendingPipelineDependency(xerr.Validation(`unknown capability "pipeline.local_support"`), pending) {
+		t.Fatal("unstructured validation text was treated as a pending dependency")
 	}
 }

@@ -327,9 +327,20 @@ func classifyEventError(err error, message string, fallbackKind xerr.Kind) error
 		return xerr.Canceled(message, context.Canceled)
 	}
 	if fallbackKind == xerr.KindUnavailable {
-		return xerr.Unavailable(message)
+		return &classifiedEventCauseError{classification: xerr.Unavailable(message), cause: err}
 	}
-	return xerr.Internal(message)
+	return &classifiedEventCauseError{classification: xerr.Internal(message), cause: err}
+}
+
+type classifiedEventCauseError struct {
+	classification error
+	cause          error
+}
+
+func (e *classifiedEventCauseError) Error() string { return e.classification.Error() }
+
+func (e *classifiedEventCauseError) Unwrap() []error {
+	return []error{e.classification, e.cause}
 }
 
 func publishToDelegate(ctx context.Context, delegate xctx.EventPublisher, bundleID, subject string, payload any, routeHandled bool) error {

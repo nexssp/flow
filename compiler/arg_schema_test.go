@@ -1,9 +1,49 @@
 package compiler
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/nexssp/kernel/xerr"
 )
+
+func TestUnresolvedCapabilityErrorCarriesNameAndClassification(t *testing.T) {
+	resolver, err := NewDynamicResolver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	atom := &Atom{
+		Name: "distribute.map",
+		Args: map[string]*Value{"action": {Kind: ValueBare, Str: "pipeline.local_support"}},
+	}
+	err = resolveArgSchema(resolver, atom, []ArgFieldSpec{{Name: "action", Kind: ArgCapabilityRef}})
+	assertUnresolvedCapabilityError(t, err, "pipeline.local_support", xerr.KindValidation)
+	if got := err.Error(); got != `[Validation] distribute.map.action: unknown capability "pipeline.local_support"` {
+		t.Fatalf("ArgCapabilityRef diagnostic = %q", got)
+	}
+
+	_, err = (&Atom{Name: "pipeline.local_support"}).Build(context.Background(), &BuildContext{Resolver: resolver})
+	assertUnresolvedCapabilityError(t, err, "pipeline.local_support", xerr.KindNotFound)
+	if got := err.Error(); got != "[NotFound] capability pipeline.local_support not registered" {
+		t.Fatalf("action diagnostic = %q", got)
+	}
+}
+
+func assertUnresolvedCapabilityError(t *testing.T, err error, name string, kind xerr.Kind) {
+	t.Helper()
+	var unresolved *UnresolvedCapabilityError
+	if !errors.As(err, &unresolved) {
+		t.Fatalf("error %v does not expose an UnresolvedCapabilityError", err)
+	}
+	if got := unresolved.CapabilityName(); got != name {
+		t.Fatalf("capability name = %q, want %q", got, name)
+	}
+	if got := xerr.KindFrom(err); got != kind {
+		t.Fatalf("error kind = %q, want %q: %v", got, kind, err)
+	}
+}
 
 func TestResolveArgSchemaChecksPrimitiveLiteralTypes(t *testing.T) {
 	t.Parallel()

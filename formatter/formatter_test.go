@@ -31,6 +31,31 @@ func TestFormatIsIdempotentAndNormalizesModifiers(t *testing.T) {
 	}
 }
 
+func TestFormatNormalizesLineEndingsToLF(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "CRLF", input: "action:timeout=1s\r\n", want: "action :timeout=1s\n"},
+		{name: "lone CR", input: "action:timeout=1s\r", want: "action :timeout=1s\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := testFormatter().Format(t.Context(), tc.input, "line-endings.nflow")
+			if err != nil {
+				t.Fatalf("Format() error = %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("Format() = %q, want %q", got, tc.want)
+			}
+			second, err := testFormatter().Format(t.Context(), got, "line-endings.nflow")
+			if err != nil || second != got {
+				t.Fatalf("format is not idempotent: second=%q err=%v", second, err)
+			}
+		})
+	}
+}
+
 func TestFormatSplitsPipelineArrowsDeterministically(t *testing.T) {
 	input := "source->action:timeout=2s->finish\n"
 	want := "source\n  -> action :timeout=2s\n  -> finish\n"
