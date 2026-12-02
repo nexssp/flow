@@ -894,12 +894,23 @@ io.stdin
 ### Walk and read files
 
 ```exs
-fs.walk ( root: "./incoming" )
--> fs.read
--> fs.filter ( expression: ".size > 0" )
--> fs.sort ( by: "name" )
--> out.file ( path: "./out/records.jsonl" )
+fs.walk ( dir: "./incoming" )
+  -> fs.filter ( ext: "jsonl" )
+  -> fs.read
+  -> out.file ( path: "./out/records.jsonl" )
 ```
+
+`out.file` writes each file as it arrives and concatenates bytes without adding
+separators, so include the needed newlines in each source file. It also passes
+each `FileContent` downstream; because no explicit boundary follows, Flow adds
+an implicit `collect` that retains every item and its bytes in the result. So
+although `fs.read` materializes one whole file per item and the sink writes
+incrementally, retained file bytes grow with the sum of all input sizes, not
+just the largest file (plus collection overhead and the sink’s 64 KiB buffer).
+Add `stream.fold` after the sink when only a compact summary is needed. For
+sorted output, put `fs.sort ( by: "rel_path" )` before `fs.read`; sorting
+buffers file metadata (up to `max_items`, default 100,000) and is not an
+incremental step.
 
 ### Download files with byte progress and resume
 

@@ -498,15 +498,29 @@ expression-aware; their exact request fields are visible in the live catalog.
 
 Use the source/operator schemas shown by `nflow catalog --flow FILE`; stream argument shapes are action-specific.
 
-Filesystem examples:
+Filesystem example:
 
 ```nflow
-fs.walk(root: "./data")
--> fs.read
--> fs.filter(expression: ".size > 0")
--> fs.sort(by: "name")
--> out.file(path: "./out/results.jsonl")
+fs.walk ( dir: "./data" )
+  -> fs.filter ( ext: "jsonl" )
+  -> fs.read
+  -> out.file ( path: "./out/results.jsonl" )
 ```
+
+`out.file` writes each `FileContent` byte-for-byte through a 64 KiB buffer as it
+arrives; it does not add separators, so include newlines in source files when
+the output format needs record boundaries. The sink is a pass-through stream
+operator, though: with no explicit boundary after it, Flow adds an implicit
+`collect`, retaining every yielded `FileContent` (including its bytes) in the
+returned `[]any`. Since `fs.read` materializes each file as one whole
+`FileContent`, retained file bytes grow with the sum of all matched file sizes,
+not just the largest file; the sink also uses its 64 KiB buffer and the
+collection has per-item overhead. Add `stream.fold` after `out.file` if the
+caller only needs a compact summary; the fold retains its accumulator instead
+of all file contents. `fs.sort` buffers file metadata before yielding (up to
+`max_items`, default 100,000); omit it for incremental output, or place it
+before `fs.read` and set an appropriate `max_items` when sorted output is
+required.
 
 Filesystem, stdout, clipboard, and rendering actions remain domain capabilities. They use the host’s configured resolver and filesystem policy.
 

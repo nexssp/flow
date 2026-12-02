@@ -1,0 +1,7 @@
+@description "Stream file contents directly to one output file"
+@assert: len(result) >= 2
+
+fs.walk ( dir: "./input" )
+  -> fs.filter ( ext: "txt" )
+  -> fs.read
+  -> out.file ( path: "./out/records.txt" )
