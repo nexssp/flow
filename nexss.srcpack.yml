@@ -1,6 +1,7 @@
 # Nexss source context for Flow and the wider ecosystem.
-# Keep views flat; compose only task-relevant views at invocation time. Add the
-# active local package as a separate selector with #with-tests when behavior needs it.
+# Keep views flat: srcpack expands top-level views, not nested view references.
+# Combine task-relevant views at invocation, then add the active package with
+# #with-tests when behavioral context is needed.
 options:
   strip_comments: true
   remove_body_func: true
