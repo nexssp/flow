@@ -30,8 +30,9 @@ func (cache *programCache) rootViewSelection(
 	pipelineInputNames map[string]struct{},
 	rootBindings map[string]struct{},
 	root map[string]any,
+	programKey string,
 ) (*expressionRootViewSelection, bool) {
-	cacheKey := projectionRootPathPlanCacheKey(raw, visibleNames, pipelineInputNames, rootBindings)
+	cacheKey := projectionRootPathPlanCacheKey(programKey, rootBindings)
 	planValue, exists := cache.rootPathPlans.Load(cacheKey)
 	if !exists {
 		source, err := buildProgramSourceWithVisibleNames(raw, visibleNames, pipelineInputNames)
@@ -119,13 +120,13 @@ func mergeExpressionRootViewSelections(left, right *expressionRootViewSelection)
 	return left
 }
 
-func projectionRootPathPlanCacheKey(raw string, visibleNames, pipelineInputNames, rootBindings map[string]struct{}) string {
+func projectionRootPathPlanCacheKey(programKey string, rootBindings map[string]struct{}) string {
 	bindings := make([]string, 0, len(rootBindings))
 	for name := range rootBindings {
 		bindings = append(bindings, name)
 	}
 	sort.Strings(bindings)
-	return projectionProgramCacheKey(raw, visibleNames, pipelineInputNames) + "\x00root-bindings\x00" + strings.Join(bindings, "\x00")
+	return programKey + "\x00root-bindings\x00" + strings.Join(bindings, "\x00")
 }
 
 func analyzeProjectionCurrentRootPaths(source string, rootBindings map[string]struct{}) ([][]string, bool) {

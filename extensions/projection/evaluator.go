@@ -50,6 +50,7 @@ func NewExprEvaluator() Evaluator {
 		environment := compiler.MergeSymbolNamespaces(ctx, buildEnv(req.Input))
 		var rootSelection *expressionRootViewSelection
 		var selectionVisibleNames map[string]struct{}
+		var selectionProgramKey string
 		if root, ok := environment[expressionRootName].(expressionEnvironmentRoot); ok {
 			if rootMap, ok := root.value.(map[string]any); ok {
 				rootBindings := expressionRootMapVisibleBindings(rootMap, pipelineInputNames)
@@ -60,7 +61,8 @@ func NewExprEvaluator() Evaluator {
 				for name := range rootBindings {
 					selectionVisibleNames[name] = struct{}{}
 				}
-				rootSelection, _ = cache.rootViewSelection(body, selectionVisibleNames, pipelineInputNames, rootBindings, rootMap)
+				selectionProgramKey = projectionProgramCacheKey(body, selectionVisibleNames, pipelineInputNames)
+				rootSelection, _ = cache.rootViewSelection(body, selectionVisibleNames, pipelineInputNames, rootBindings, rootMap, selectionProgramKey)
 			}
 		}
 
@@ -84,7 +86,13 @@ func NewExprEvaluator() Evaluator {
 		if err := rejectUnavailableProjectionBindings(body, compiler.ExpressionUnavailableBindingNames(ctx), env); err != nil {
 			return nil, xerr.Validation(err.Error())
 		}
-		program, err := cache.compileScoped(body, visibleNames, pipelineInputNames)
+		var program *vm.Program
+		var err error
+		if selectionProgramKey != "" && sameProjectionVisibleNames(selectionVisibleNames, visibleNames) {
+			program, err = cache.compileScopedWithKey(body, visibleNames, pipelineInputNames, selectionProgramKey)
+		} else {
+			program, err = cache.compileScoped(body, visibleNames, pipelineInputNames)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -136,6 +144,11 @@ func (c *programCache) compileScoped(raw string, visibleNames, pipelineInputName
 	return c.compileWithOptions(raw, visibleNames, pipelineInputNames, nil, expr.AllowUndefinedVariables(), spreadMergeOption)
 }
 
+// compileScopedWithKey reuses a key built from the same visible-name sets.
+func (c *programCache) compileScopedWithKey(raw string, visibleNames, pipelineInputNames map[string]struct{}, key string) (*vm.Program, error) {
+	return c.compileWithKey(raw, key, visibleNames, pipelineInputNames, nil, expr.AllowUndefinedVariables(), spreadMergeOption)
+}
+
 func (c *programCache) compileWithOptions(
 	raw string,
 	visibleNames map[string]struct{},
@@ -144,6 +157,17 @@ func (c *programCache) compileWithOptions(
 	options ...expr.Option,
 ) (*vm.Program, error) {
 	key := projectionProgramCacheKey(raw, visibleNames, pipelineInputNames)
+	return c.compileWithKey(raw, key, visibleNames, pipelineInputNames, sourceRewrite, options...)
+}
+
+func (c *programCache) compileWithKey(
+	raw string,
+	key string,
+	visibleNames map[string]struct{},
+	pipelineInputNames map[string]struct{},
+	sourceRewrite func(string) string,
+	options ...expr.Option,
+) (*vm.Program, error) {
 	if cached, ok := c.entries.Load(key); ok {
 		if program, ok := cached.(*vm.Program); ok {
 			return program, nil
