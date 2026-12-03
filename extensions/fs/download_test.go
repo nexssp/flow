@@ -592,6 +592,75 @@ func TestDownloadRejectsTraversalAndSymlinkPaths(t *testing.T) {
 	}
 }
 
+func TestDownloadCannotEscapeWhenParentDirectoryIsReplacedBySymlink(t *testing.T) {
+	outputDir := t.TempDir()
+	parent := filepath.Join(outputDir, "swap")
+	outside := t.TempDir()
+	requestReceived := make(chan struct{})
+	responseRelease := make(chan struct{})
+	var requestOnce sync.Once
+	var releaseOnce sync.Once
+	releaseResponse := func() { releaseOnce.Do(func() { close(responseRelease) }) }
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requestOnce.Do(func() { close(requestReceived) })
+		<-responseRelease
+		_, _ = io.WriteString(w, "payload")
+	}))
+	defer server.Close()
+
+	done := make(chan struct{})
+	var downloadErr error
+	downloadCtx, cancelDownload := context.WithCancel(t.Context())
+	go func() {
+		_, downloadErr = invokeDownload(downloadCtx, map[string]any{
+			"url":            server.URL,
+			"path":           "swap/payload.bin",
+			"output_dir":     outputDir,
+			"expected_bytes": int64(len("payload")),
+			"force":          true,
+		})
+		close(done)
+	}()
+	defer func() {
+		cancelDownload()
+		releaseResponse()
+		<-done
+	}()
+	select {
+	case <-requestReceived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("HTTP response was not held after download path validation")
+	}
+
+	info, err := os.Lstat(parent)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("checked parent = %#v, err = %v; want a real directory", info, err)
+	}
+	if err := os.Remove(parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, parent); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	releaseResponse()
+
+	select {
+	case <-done:
+		if downloadErr == nil {
+			t.Fatal("fs.download succeeded after its checked parent was replaced by an outside symlink")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("fs.download did not finish after the HTTP response was released")
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("outside directory contains files after rejected download: %v", entries)
+	}
+}
+
 func TestDownloadReplacesExactTargetSymlink(t *testing.T) {
 	const contents = "new"
 	var requested atomic.Bool
