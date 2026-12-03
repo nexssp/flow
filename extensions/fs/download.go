@@ -33,12 +33,12 @@ type DownloadFile struct {
 
 // DownloadRequest downloads one URL or a manifest of URLs without buffering
 // response bodies in memory. A .part file is retained on transfer failure and is
-// resumed with HTTP Range on the next run. Timeout is a required Go duration
-// string covering the request, and MaxBytes is a required cap on the combined
-// final size of all files in this invocation.
+// resumed with HTTP Range on the next run. Timeout defaults to 30 minutes and
+// MaxBytes defaults to 10 GiB for the combined final size of all files in this
+// invocation.
 type DownloadRequest struct {
-	Timeout       string            `json:"timeout"`
-	MaxBytes      int64             `json:"max_bytes"`
+	Timeout       string            `json:"timeout,omitempty"`
+	MaxBytes      int64             `json:"max_bytes,omitempty"`
 	URL           string            `json:"url,omitempty"`
 	Path          string            `json:"path,omitempty"`
 	ExpectedBytes int64             `json:"expected_bytes,omitempty"`
@@ -73,11 +73,18 @@ var downloadHTTPClient = &http.Client{}
 
 const downloadProgressInterval int64 = 1 << 20
 
+const (
+	defaultDownloadTimeout  = 30 * time.Minute
+	defaultDownloadMaxBytes = int64(10 << 30)
+)
+
+var errDownloadActionTimeout = errors.New("fs.download action timeout")
+
 // Download streams HTTP bodies to disk, reporting real byte progress through
 // Kernel's supported xctx.ReportProgress API. It accepts either url/path fields
 // for one file or a files array for a generic manifest.
 var Download = action.New[DownloadRequest, DownloadResult]("fs.download", downloadHTTP).
-	Description("Stream HTTP downloads with byte progress, resumable Range requests, conditional cache validation, and required timeout and aggregate byte limits").
+	Description("Stream HTTP downloads with byte progress, resumable Range requests, conditional cache validation, and defaulted timeout and aggregate byte limits").
 	Tag("fs", "network").
 	Build()
 
@@ -90,15 +97,18 @@ func downloadHTTP(ctx context.Context, req DownloadRequest) (result DownloadResu
 	if err := ctx.Err(); err != nil {
 		return DownloadResult{}, err
 	}
-	timeout, err := time.ParseDuration(req.Timeout)
-	if err != nil || timeout <= 0 {
-		return DownloadResult{}, xerr.Validation("fs.download: timeout must be a positive Go duration such as 30m or 2h")
+	timeout, err := resolveDownloadTimeout(req.Timeout)
+	if err != nil {
+		return DownloadResult{}, err
 	}
-	if req.MaxBytes <= 0 {
-		return DownloadResult{}, xerr.Validation("fs.download: max_bytes must be a positive int64 byte limit")
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	actionCtx, cancel := context.WithTimeoutCause(ctx, timeout, errDownloadActionTimeout)
 	defer cancel()
+	ctx = actionCtx
+	defer func() {
+		if retErr != nil && errors.Is(context.Cause(actionCtx), errDownloadActionTimeout) {
+			retErr = xerr.Timeout(fmt.Sprintf("fs.download: action timed out after %s; change timeout in this fs.download call, for example: timeout: \"1h\"", timeout))
+		}
+	}()
 	if req.OutputDir == "" {
 		req.OutputDir = "."
 	}
@@ -110,8 +120,12 @@ func downloadHTTP(ctx context.Context, req DownloadRequest) (result DownloadResu
 	if err != nil {
 		return DownloadResult{}, err
 	}
-	if total > req.MaxBytes {
-		return DownloadResult{}, xerr.Validation(fmt.Sprintf("fs.download: known expected bytes %d exceed max_bytes %d", total, req.MaxBytes))
+	maxBytes, err := resolveDownloadMaxBytes(req.MaxBytes, total, totalKnown)
+	if err != nil {
+		return DownloadResult{}, err
+	}
+	if total > maxBytes {
+		return DownloadResult{}, xerr.Validation(fmt.Sprintf("fs.download: known expected bytes %d exceed max_bytes %d", total, maxBytes))
 	}
 	rootPath, err := resolveDownloadRoot(req.OutputDir)
 	if err != nil {
@@ -130,7 +144,7 @@ func downloadHTTP(ctx context.Context, req DownloadRequest) (result DownloadResu
 	if !totalKnown {
 		progressTotal = 0
 	}
-	result, err = downloadFiles(ctx, files, root, rootPath, total, progressTotal, req.Force, req.MaxBytes)
+	result, err = downloadFiles(ctx, files, root, rootPath, total, progressTotal, req.Force, maxBytes)
 	if err != nil {
 		return result, err
 	}
@@ -187,6 +201,31 @@ func expectedDownloadBytes(files []DownloadFile) (total int64, totalKnown bool, 
 		total += file.ExpectedBytes
 	}
 	return total, totalKnown, nil
+}
+
+func resolveDownloadTimeout(requested string) (time.Duration, error) {
+	if requested == "" {
+		return defaultDownloadTimeout, nil
+	}
+	timeout, err := time.ParseDuration(requested)
+	if err != nil || timeout <= 0 {
+		return 0, xerr.Validation("fs.download: timeout must be a positive Go duration such as 30m or 2h")
+	}
+	return timeout, nil
+}
+
+func resolveDownloadMaxBytes(requested, total int64, totalKnown bool) (int64, error) {
+	if requested < 0 {
+		return 0, xerr.Validation("fs.download: max_bytes must be a positive int64 byte limit")
+	}
+	if requested > 0 {
+		return requested, nil
+	}
+	maxBytes := defaultDownloadMaxBytes
+	if totalKnown && total > maxBytes {
+		maxBytes = total
+	}
+	return maxBytes, nil
 }
 
 func downloadFiles(ctx context.Context, files []DownloadFile, root *xfs.Root, rootPath string, total, progressTotal int64, force bool, maxBytes int64) (DownloadResult, error) {

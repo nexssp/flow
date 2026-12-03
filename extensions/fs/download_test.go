@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -352,6 +351,9 @@ func TestDownloadCancellationRetainsPartialFile(t *testing.T) {
 	if err == nil {
 		t.Fatal("fs.download succeeded after request cancellation")
 	}
+	if strings.Contains(err.Error(), "action timed out") {
+		t.Fatalf("parent cancellation was reported as an action timeout: %v", err)
+	}
 	if !canceled.Load() {
 		t.Fatal("progress callback did not cancel the request")
 	}
@@ -364,16 +366,87 @@ func TestDownloadCancellationRetainsPartialFile(t *testing.T) {
 	}
 }
 
-func TestDownloadRequiresExplicitBounds(t *testing.T) {
-	_, err := downloadHTTP(t.Context(), DownloadRequest{URL: "https://example.com", Path: "file.bin"})
-	if err == nil || !strings.Contains(err.Error(), "timeout must be") {
-		t.Fatalf("missing timeout error = %v, want timeout validation", err)
+func TestDownloadOptionDefaultsAndOverrides(t *testing.T) {
+	timeout, err := resolveDownloadTimeout("")
+	if err != nil || timeout != 30*time.Minute {
+		t.Fatalf("default timeout = %s, err = %v; want 30m", timeout, err)
 	}
-	_, err = downloadHTTP(t.Context(), DownloadRequest{
-		Timeout: "1m", URL: "https://example.com", Path: "file.bin",
+	timeout, err = resolveDownloadTimeout("1h")
+	if err != nil || timeout != time.Hour {
+		t.Fatalf("overridden timeout = %s, err = %v; want 1h", timeout, err)
+	}
+	for _, requested := range []string{"0s", "not-a-duration"} {
+		if _, err := resolveDownloadTimeout(requested); err == nil {
+			t.Errorf("timeout %q was accepted", requested)
+		}
+	}
+
+	tests := []struct {
+		name       string
+		requested  int64
+		total      int64
+		totalKnown bool
+		want       int64
+		wantError  bool
+	}{
+		{name: "default", want: defaultDownloadMaxBytes},
+		{name: "known total raises default", total: defaultDownloadMaxBytes + 1, totalKnown: true, want: defaultDownloadMaxBytes + 1},
+		{name: "unknown total keeps safety cap", total: defaultDownloadMaxBytes + 1, want: defaultDownloadMaxBytes},
+		{name: "explicit max overrides known total", requested: 17, total: defaultDownloadMaxBytes + 1, totalKnown: true, want: 17},
+		{name: "negative max rejected", requested: -1, wantError: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveDownloadMaxBytes(tc.requested, tc.total, tc.totalKnown)
+			if tc.wantError {
+				if err == nil {
+					t.Fatal("expected invalid max_bytes error")
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("max_bytes = %d, err = %v; want %d", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestDownloadWorksWithoutTimeoutOrMaxBytes(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "payload")
+	}))
+	defer server.Close()
+	outputDir := t.TempDir()
+	result, err := invokeDownload(t.Context(), map[string]any{
+		"url": server.URL, "path": "file.bin", "output_dir": outputDir,
 	})
-	if err == nil || !strings.Contains(err.Error(), "max_bytes must be") {
-		t.Fatalf("missing max_bytes error = %v, want byte-limit validation", err)
+	if err != nil {
+		t.Fatalf("fs.download without optional bounds returned error: %v", err)
+	}
+	if result.TotalBytes != int64(len("payload")) {
+		t.Fatalf("download result = %#v, want 7 bytes", result)
+	}
+}
+
+func TestDownloadDefaultMaxBytesRaisesForFullySizedManifest(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = io.WriteString(w, "x")
+	}))
+	defer server.Close()
+	_, err := invokeDownload(t.Context(), map[string]any{
+		"output_dir": t.TempDir(),
+		"files": []map[string]any{
+			{"url": server.URL, "path": "first.bin", "expected_bytes": defaultDownloadMaxBytes},
+			{"url": server.URL, "path": "second.bin", "expected_bytes": int64(1)},
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "incomplete transfer") {
+		t.Fatalf("manifest error = %v, want transfer to start under the raised known-size budget", err)
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("request count = %d, want first request after the default budget was raised", requests.Load())
 	}
 }
 
@@ -539,8 +612,8 @@ func TestDownloadTimeoutCancelsStalledResponse(t *testing.T) {
 		"url": server.URL, "path": "slow.bin", "output_dir": outputDir,
 		"timeout": "200ms", "max_bytes": int64(100),
 	})
-	if err == nil || !strings.Contains(err.Error(), "deadline exceeded") {
-		t.Fatalf("stalled response error = %v, want timeout cancellation", err)
+	if err == nil || !strings.Contains(err.Error(), "action timed out after 200ms") || !strings.Contains(err.Error(), `timeout: "1h"`) {
+		t.Fatalf("stalled response error = %v, want actionable 200ms timeout guidance", err)
 	}
 	if got := xerr.KindFrom(err); got != xerr.KindTimeout {
 		t.Fatalf("stalled response kind = %q, want %q", got, xerr.KindTimeout)
@@ -762,14 +835,7 @@ func TestDownloadManifestWritesProvenanceReceipt(t *testing.T) {
 }
 
 func invokeDownload(ctx context.Context, input map[string]any) (DownloadResult, error) {
-	boundedInput := maps.Clone(input)
-	if _, ok := boundedInput["timeout"]; !ok {
-		boundedInput["timeout"] = "30s"
-	}
-	if _, ok := boundedInput["max_bytes"]; !ok {
-		boundedInput["max_bytes"] = int64(64 << 20)
-	}
-	raw, err := action.InvokeAny(ctx, Download, boundedInput)
+	raw, err := action.InvokeAny(ctx, Download, input)
 	if err != nil {
 		return DownloadResult{}, err
 	}

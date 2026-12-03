@@ -921,18 +921,20 @@ Last-Modified metadata beside the file and conditionally revalidates a matching
 local file on later runs. It redownloads when the remote resource changed; set
 `force: true` to bypass the cache and start a fresh transfer. `expected_bytes`
 is optional and, when supplied, validates the completed size rather than serving
-as a cache key. Every invocation must set `timeout` (a positive Go duration
-string) and `max_bytes` (a positive byte limit for the combined final sizes of
-all files). The timeout covers the whole manifest, and the byte budget includes
-cached and resumed files. Choose a limit large enough for the intended downloads;
-there is no fixed small-file cap. Interrupted `.part` files are retained and
+as a cache key. `timeout` and `max_bytes` are optional: the defaults are 30 minutes
+for the whole manifest and 10 GiB for the combined final sizes of all files. If
+every selected file has `expected_bytes` and their sum is larger than 10 GiB, the
+default byte limit automatically rises to that known sum. A caller-supplied
+positive `max_bytes` overrides the default; when sizes are not all known, the
+10 GiB default remains the safety cap for unknown-size downloads. The byte budget
+includes cached and resumed files. Interrupted `.part` files are retained and
 resumed with HTTP Range; an optional JSON receipt can include caller-provided
-provenance. Requests with custom headers are not cached.
+provenance. Requests with custom headers are not cached. For larger or slower
+transfers, set an explicit limit or duration, such as `max_bytes: 50000000000`
+or `timeout: "1h"`.
 
 ```nflow
 fs.download (
-  timeout: "2h",
-  max_bytes: 5000000000,
   output_dir: "./models/LFM3-1.7B",
   files: [
     { url: .config_url, path: "config.json", expected_bytes: .config_bytes },
