@@ -77,18 +77,28 @@ func newExecutionResolverWithScrubber(base compiler.CapabilityResolver, hooks []
 	}
 	if lister, ok := base.(interface{ Actions() []action.AnyAction }); ok {
 		for _, act := range lister.Actions() {
-			if act != nil && act.Describe() != nil {
-				r.owners[act.Describe().Name] = executionOwner{kind: "action", library: baseResolverOwner}
+			if act == nil {
+				continue
 			}
+			meta := act.Describe()
+			if meta == nil {
+				continue
+			}
+			r.owners[meta.Name] = executionOwner{kind: "action", library: baseResolverOwner}
 		}
 	}
 	if lister, ok := base.(interface {
 		Streams() []action.AnyStreamAction
 	}); ok {
 		for _, src := range lister.Streams() {
-			if src != nil && src.Describe() != nil {
-				r.owners[src.Describe().Name] = executionOwner{kind: "source", library: baseResolverOwner}
+			if src == nil {
+				continue
 			}
+			meta := src.Describe()
+			if meta == nil {
+				continue
+			}
+			r.owners[meta.Name] = executionOwner{kind: "source", library: baseResolverOwner}
 		}
 	}
 	if lister, ok := base.(interface{ Operators() []action.NamedOperator }); ok {

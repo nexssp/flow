@@ -84,10 +84,14 @@ func (r *DynamicResolver) Actions() []action.AnyAction {
 
 	byName := make(map[string]action.AnyAction, len(r.actions))
 	for _, act := range r.actions {
-		if act == nil || act.Describe() == nil {
+		if act == nil {
 			continue
 		}
-		byName[act.Describe().Name] = act
+		meta := act.Describe()
+		if meta == nil {
+			continue
+		}
+		byName[meta.Name] = act
 	}
 
 	names := make([]string, 0, len(byName))
