@@ -164,3 +164,95 @@ func TestHTTPRequestBearerRequiresSecret(t *testing.T) {
 	ktest.RequireErrorKind(t, err, xerr.KindBadRequest)
 	ktest.RequireStringNotContains(t, err.Error(), token)
 }
+
+func TestHTTPRequestRejectsEmptyBearer(t *testing.T) {
+	t.Parallel()
+	called := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		called <- struct{}{}
+	}))
+	defer server.Close()
+
+	_, err := action.InvokeAny(t.Context(), HTTPRequest, map[string]any{
+		"url": server.URL, "bearer": secret.New(""),
+	})
+	ktest.RequireErrorKind(t, err, xerr.KindBadRequest)
+	select {
+	case <-called:
+		t.Fatal("request with an empty bearer secret reached the server")
+	default:
+	}
+}
+
+func TestHTTPRequestAuthorizationRequiresSecret(t *testing.T) {
+	t.Parallel()
+	const authorization = "Bearer exact-authorization-canary"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != authorization {
+			t.Errorf("Authorization header was not forwarded exactly")
+		}
+		_, _ = w.Write([]byte(`{"echo":"` + authorization + `"}`))
+	}))
+	defer server.Close()
+
+	raw, err := action.InvokeAny(t.Context(), HTTPRequest, map[string]any{
+		"url": server.URL, "authorization": secret.New(authorization),
+	})
+	ktest.RequireNoError(t, err)
+	result, ok := raw.(HTTPResult)
+	ktest.RequireCondition(t, ok, "result type = %T, want HTTPResult", raw)
+	body, ok := result.Body.(map[string]any)
+	ktest.RequireCondition(t, ok, "body type = %T, want map[string]any", result.Body)
+	ktest.RequireEqual(t, body["echo"], secret.Redacted)
+
+	_, err = action.InvokeAny(t.Context(), HTTPRequest, map[string]any{
+		"url": server.URL, "authorization": authorization,
+	})
+	ktest.RequireErrorKind(t, err, xerr.KindBadRequest)
+	ktest.RequireStringNotContains(t, err.Error(), authorization)
+
+	for _, headerName := range []string{"Authorization", "authorization", "AUTHORIZATION", "aUtHoRiZaTiOn", " Authorization "} {
+		for _, headers := range []any{
+			map[string]any{headerName: authorization},
+			map[string]string{headerName: authorization},
+		} {
+			_, err = action.InvokeAny(t.Context(), HTTPRequest, map[string]any{
+				"url": server.URL, "headers": headers,
+			})
+			ktest.RequireErrorKind(t, err, xerr.KindBadRequest)
+			ktest.RequireStringNotContains(t, err.Error(), authorization)
+		}
+	}
+
+	_, err = action.InvokeAny(t.Context(), HTTPRequest, map[string]any{
+		"url": server.URL, "bearer": secret.New("token"), "authorization": secret.New(authorization),
+	})
+	ktest.RequireErrorKind(t, err, xerr.KindBadRequest)
+	ktest.RequireStringNotContains(t, err.Error(), authorization)
+
+	_, err = action.InvokeAny(t.Context(), HTTPRequest, map[string]any{
+		"url": server.URL, "authorization": secret.New(""),
+	})
+	ktest.RequireErrorKind(t, err, xerr.KindBadRequest)
+}
+
+func TestHTTPRequestHeadersAcceptStringMapAndRejectUnsupportedType(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("X-Request-ID"); got != "request-123" {
+			t.Errorf("X-Request-ID = %q, want request-123", got)
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+
+	_, err := action.InvokeAny(t.Context(), HTTPRequest, map[string]any{
+		"url": server.URL, "headers": map[string]string{"X-Request-ID": "request-123"},
+	})
+	ktest.RequireNoError(t, err)
+
+	_, err = action.InvokeAny(t.Context(), HTTPRequest, map[string]any{
+		"url": server.URL, "headers": []string{"X-Request-ID"},
+	})
+	ktest.RequireErrorKind(t, err, xerr.KindBadRequest)
+}

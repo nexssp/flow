@@ -772,9 +772,10 @@ func (*ProjectionExpr) Analyze(CapabilityResolver) error { return nil }
 
 func (p *ProjectionExpr) Build(ctx context.Context, bCtx *BuildContext) (action.AnyAction, error) {
 	return (&Atom{
-		Name:   "projection.project",
-		Params: map[string]string{"raw": p.Raw},
-		Pos:    p.Pos,
+		Name:                 "projection.project",
+		Params:               map[string]string{"raw": p.Raw},
+		Pos:                  p.Pos,
+		preserveInputSecrets: p.TypeCheck != nil,
 	}).Build(ctx, bCtx)
 }
 
@@ -1197,10 +1198,16 @@ func resolveConfigRefsInValue(cfg map[string]string, cliArgs []string, value *Va
 func buildPayload(ctx context.Context, in any, a *Atom) (map[string]any, error) {
 	m, _ := in.(map[string]any)
 	merged := make(map[string]any, len(m)+len(a.Params)+len(a.Args)+4)
-	if m != nil {
+	if a.preserveInputSecrets {
 		maps.Copy(merged, m)
+	} else {
+		for key, value := range m {
+			if !secret.Contains(value) {
+				merged[key] = value
+			}
+		}
 	}
-	if m == nil && in != nil {
+	if m == nil && in != nil && (a.preserveInputSecrets || !secret.Contains(in)) {
 		merged["__root__"] = in
 	}
 	for k, v := range a.Params {

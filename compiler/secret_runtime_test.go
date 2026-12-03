@@ -28,7 +28,10 @@ func TestBuildValueExprRetainsTypedSecretForFinalOutput(t *testing.T) {
 func TestAnalyzeTypedAtomValuesRequiresSecretTypeForArgSecret(t *testing.T) {
 	ctx := TypeAnalysisContext{
 		ArgSchemas: map[string][]ArgFieldSpec{
-			"http.request": {{Name: "bearer", Kind: ArgSecret}},
+			"http.request": {
+				{Name: "bearer", Kind: ArgSecret},
+				{Name: "authorization", Kind: ArgSecret},
+			},
 		},
 		CheckExpression: func(string, TypeAnalysisContext, Position) (TypeDescriptor, error) {
 			return TypeDescriptor{Type: reflect.TypeFor[secret.Value]()}, nil
@@ -46,6 +49,22 @@ func TestAnalyzeTypedAtomValuesRequiresSecretTypeForArgSecret(t *testing.T) {
 	}
 	if err := analyzeTypedAtomValues(ctx, atom); err == nil {
 		t.Fatal("ordinary string expression was accepted for ArgSecret")
+	}
+	authorizationAtom := &Atom{
+		Name: "http.request",
+		Args: map[string]*Value{"authorization": {Kind: ValueExpression, Expression: "api_key"}},
+	}
+	ctx.CheckExpression = func(string, TypeAnalysisContext, Position) (TypeDescriptor, error) {
+		return TypeDescriptor{Type: reflect.TypeFor[secret.Value]()}, nil
+	}
+	if err := analyzeTypedAtomValues(ctx, authorizationAtom); err != nil {
+		t.Fatalf("typed authorization Secret was rejected: %v", err)
+	}
+	ctx.CheckExpression = func(string, TypeAnalysisContext, Position) (TypeDescriptor, error) {
+		return TypeDescriptor{Type: reflect.TypeFor[string]()}, nil
+	}
+	if err := analyzeTypedAtomValues(ctx, authorizationAtom); err == nil {
+		t.Fatal("ordinary string expression was accepted for ArgSecret authorization")
 	}
 }
 
@@ -121,24 +140,31 @@ func TestAnalyzeTypedAtomValuesAllowsOnlyExactSecretPipelineDirectInput(t *testi
 	}
 }
 
-func TestBuildPayloadPreservesSecretsForFinalOutputSanitization(t *testing.T) {
+func TestBuildPayloadOmitsInheritedSecretsButKeepsExplicitTypedArgument(t *testing.T) {
 	payload, err := buildPayload(context.Background(), map[string]any{
 		"api_key":           secret.New("sensitive-canary"),
 		"sensitive_bundle":  map[string]any{"nested": []any{secret.New("nested-canary")}},
 		"visible":           "safe",
 		"visible_container": map[string]any{"label": "safe"},
-	}, &Atom{Name: "probe.echo"})
+	}, &Atom{
+		Name: "probe.echo",
+		Args: map[string]*Value{
+			"authorization": {Kind: ValueTyped, Typed: secret.New("explicit-canary")},
+		},
+	})
 	if err != nil {
 		t.Fatalf("buildPayload: %v", err)
 	}
-	if _, ok := payload["api_key"].(secret.Value); !ok {
-		t.Fatalf("inherited Secret was not preserved: %#v", payload)
+	if _, ok := payload["api_key"]; ok {
+		t.Fatalf("inherited Secret was copied: %#v", payload)
 	}
-	bundle, ok := payload["sensitive_bundle"].(map[string]any)
-	if !ok || !secret.Contains(bundle) {
-		t.Fatalf("field containing a nested Secret was not preserved: %#v", payload)
+	if _, ok := payload["sensitive_bundle"]; ok {
+		t.Fatalf("inherited field containing a nested Secret was copied: %#v", payload)
 	}
 	if payload["visible"] != "safe" || payload["visible_container"] == nil {
 		t.Fatalf("ordinary inherited fields were changed: %#v", payload)
+	}
+	if value, ok := payload["authorization"].(secret.Value); !ok || secret.IsEmpty(value) {
+		t.Fatalf("explicit typed secret argument = %#v, want non-empty secret.Value", payload["authorization"])
 	}
 }

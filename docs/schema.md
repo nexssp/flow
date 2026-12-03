@@ -168,7 +168,12 @@ strings. At a request boundary, Flow wraps the incoming wire string in an
 opaque Secret value; it is not an ordinary Flow string and cannot be used in
 concatenation, formatting, conversions, or other expressions. A secret can be
 passed through unchanged only to an action parameter explicitly declared as
-`secret`. For example, `http.request` declares its `bearer` parameter that way:
+`secret`. `http.request` declares both `bearer` and `authorization` this way:
+`bearer` adds the `Bearer ` scheme prefix, while `authorization` sends the
+secret's value exactly as the Authorization header. Both must be non-empty and
+are mutually exclusive. Other string-keyed headers can be supplied through
+`headers`, but the raw `Authorization` field is forbidden there (case-insensitively),
+so credentials must use one of the typed parameters.
 
 ```nflow
 @schema ApiRequest {
@@ -186,10 +191,12 @@ do not support additional `validate` constraints. Use `APIKey!` to require the
 key; the legacy `validate:"required"` rule remains supported with its
 non-zero-value semantics. Pipeline request schemas preserve their nominal Secret
 type for checking; a plain string cannot be substituted at an action boundary.
-Secret-bearing fields are not implicitly copied into later action arguments,
-and runtime guards reject Secret values sent to untyped parameters. Flow redacts
-typed Secret values in JSON, execution traces, and event sinks; the existing
-key-based redactor remains a fallback for untyped payloads.
+Compile-time checks require typed Secret expressions to target secret-typed
+parameters. When Flow builds an injected action's argument payload, inherited
+fields containing Secret values are omitted; a Secret is passed only through an
+explicit typed argument. Flow redacts typed Secret values in JSON, execution
+traces, and event sinks; the existing key-based redactor remains a fallback for
+untyped payloads.
 
 ## Nested schemas
 

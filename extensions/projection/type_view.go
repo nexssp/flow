@@ -13,6 +13,7 @@ import (
 	"github.com/expr-lang/expr/builtin"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/compiler/secret"
 )
 
 const (
@@ -194,6 +195,15 @@ func expressionValueViewDepth(value reflect.Value, state *expressionViewState) a
 			return nil
 		}
 		value = value.Elem()
+	}
+	if value.CanInterface() && secret.IsValue(value.Interface()) {
+		for value.Kind() == reflect.Pointer {
+			if value.IsNil() {
+				return nil
+			}
+			value = value.Elem()
+		}
+		return value.Interface()
 	}
 	key, tracked := expressionViewReferenceKey(value)
 	activeIndex := -1

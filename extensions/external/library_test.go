@@ -17,8 +17,9 @@ func TestBundle_WiresLibrary(t *testing.T) {
 	ktest.RequireCondition(t, b.Fixtures != nil, "Fixtures is nil")
 	ktest.RequireCondition(t, b.SelfTest == nil, "duplicate inline SelfTest remains")
 	args := b.ArgSchemas["http.request"]
-	ktest.RequireEqual(t, len(args), 1)
+	ktest.RequireEqual(t, len(args), 2)
 	ktest.RequireEqual(t, args[0], compiler.ArgFieldSpec{Name: "bearer", Kind: compiler.ArgSecret})
+	ktest.RequireEqual(t, args[1], compiler.ArgFieldSpec{Name: "authorization", Kind: compiler.ArgSecret})
 }
 
 func TestLibrary_ActionNames(t *testing.T) {

@@ -34,7 +34,10 @@ func Bundle(_ map[string]string) compiler.Bundle {
 		Libraries: []action.Library{Library()},
 		Fixtures:  fixturesFS,
 		ArgSchemas: map[string][]compiler.ArgFieldSpec{
-			"http.request": {{Name: "bearer", Kind: compiler.ArgSecret}},
+			"http.request": {
+				{Name: "bearer", Kind: compiler.ArgSecret},
+				{Name: "authorization", Kind: compiler.ArgSecret},
+			},
 		},
 	}
 }

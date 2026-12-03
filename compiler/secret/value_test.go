@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/nexssp/kernel/xerr"
 )
 
 type testRequest struct {
@@ -75,6 +77,56 @@ func TestSanitizeErrorRedactsSecretContents(t *testing.T) {
 	err := SanitizeError(fmt.Errorf("request failed with %s", token), New(token))
 	if err == nil || strings.Contains(err.Error(), token) || !strings.Contains(err.Error(), Redacted) {
 		t.Fatalf("sanitized error = %v, want the token redacted", err)
+	}
+}
+
+func TestSanitizeErrorPreservesKindWhenSecretIsNotEchoed(t *testing.T) {
+	original := xerr.Unauthorized("invalid API key")
+	sanitized := SanitizeError(original, New("sensitive-canary"))
+	if sanitized.Error() != original.Error() {
+		t.Fatalf("sanitized error = %v, want original message %v", sanitized, original)
+	}
+	if got := xerr.From(sanitized).Kind; got != xerr.KindUnauthorized {
+		t.Fatalf("sanitized error kind = %q, want %q", got, xerr.KindUnauthorized)
+	}
+}
+
+func TestSanitizeErrorRedactsEchoAndPreservesKindWithoutCause(t *testing.T) {
+	const token = "sensitive-canary"
+	original := &xerr.AppError{
+		Kind:    xerr.KindUnauthorized,
+		Message: "key rejected: " + token,
+		Cause:   fmt.Errorf("nested error also includes %s", token),
+	}
+	sanitized := SanitizeError(original, New(token))
+	if strings.Contains(sanitized.Error(), token) || !strings.Contains(sanitized.Error(), Redacted) {
+		t.Fatalf("sanitized error = %v, want echoed token redacted", sanitized)
+	}
+	classified := xerr.From(sanitized)
+	if classified.Kind != xerr.KindUnauthorized {
+		t.Fatalf("sanitized error kind = %q, want %q", classified.Kind, xerr.KindUnauthorized)
+	}
+	if classified.Cause != nil {
+		t.Fatalf("sanitized error retained original cause: %v", classified.Cause)
+	}
+}
+
+func TestSanitizeErrorFallsBackToRedactedErrorWhenMessageIsEmpty(t *testing.T) {
+	const token = "sensitive-canary"
+	original := &xerr.AppError{
+		Kind:  xerr.KindUnauthorized,
+		Cause: fmt.Errorf("remote service echoed %s", token),
+	}
+	if !strings.Contains(original.Error(), token) {
+		t.Fatalf("test error = %v, want the cause to echo the token", original)
+	}
+
+	sanitized := SanitizeError(original, New(token))
+	if strings.Contains(sanitized.Error(), token) || !strings.Contains(sanitized.Error(), Redacted) {
+		t.Fatalf("sanitized error = %v, want the redacted fallback message", sanitized)
+	}
+	if got := xerr.From(sanitized).Kind; got != xerr.KindUnauthorized {
+		t.Fatalf("sanitized error kind = %q, want %q", got, xerr.KindUnauthorized)
 	}
 }
 

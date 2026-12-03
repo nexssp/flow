@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+
+	"github.com/nexssp/kernel/xerr"
 )
 
 const Redacted = "[REDACTED]"
@@ -848,23 +850,28 @@ func SanitizeError(err error, values ...any) error {
 	if err == nil {
 		return nil
 	}
-	contains := false
+	changed := false
 	message := err.Error()
+	var secrets []string
 	for _, value := range values {
 		if !Contains(value) {
 			continue
 		}
-		contains = true
 		for _, raw := range secretStrings(reflect.ValueOf(value)) {
-			if raw != "" {
+			if raw == "" {
+				continue
+			}
+			secrets = append(secrets, raw)
+			if strings.Contains(message, raw) {
 				message = strings.ReplaceAll(message, raw, Redacted)
+				changed = true
 			}
 		}
 	}
-	if !contains {
+	if !changed {
 		return err
 	}
-	return safeError{message: message}
+	return sanitizedClassifiedError(err, message, secrets...)
 }
 
 // SanitizeErrorWithSecretValues removes raw wire Secret strings from an error
@@ -885,7 +892,20 @@ func SanitizeErrorWithSecretValues(err error, secrets ...string) error {
 	if !changed {
 		return err
 	}
-	return safeError{message: message}
+	return sanitizedClassifiedError(err, message, secrets...)
+}
+
+func sanitizedClassifiedError(err error, message string, secrets ...string) error {
+	classified := xerr.From(err)
+	if appErr, ok := errors.AsType[*xerr.AppError](err); ok && appErr != nil && appErr.Message != "" {
+		message = appErr.Message
+	}
+	for _, secretValue := range secrets {
+		if secretValue != "" {
+			message = strings.ReplaceAll(message, secretValue, Redacted)
+		}
+	}
+	return &xerr.AppError{Kind: classified.Kind, Message: message}
 }
 
 type safeError struct {

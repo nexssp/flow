@@ -65,9 +65,11 @@ type Atom struct {
 	// NamedPipelineArgs marks a named pipeline argument object as the complete
 	// request. The pipeline extension sets this; values resolve against state at runtime.
 	NamedPipelineArgs bool
-	Prompt            string
-	Targets           []string
-	Excludes          []string
+	// preserveInputSecrets is set only for statically checked projection expressions.
+	preserveInputSecrets bool
+	Prompt               string
+	Targets              []string
+	Excludes             []string
 	// ConfigInject marks an atom written as `op @config`. For stream
 	// sources and operators, fields matching @config.<json_name> values
 	// are injected into their parameters at build time.

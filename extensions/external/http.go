@@ -52,33 +52,21 @@ var HTTPRequest = action.New("http.request", func(ctx context.Context, in map[st
 		return HTTPResult{}, xerr.Internal("http.request: build request", err)
 	}
 
-	if headers, ok := in["headers"].(map[string]any); ok {
-		for k, v := range headers {
-			req.Header.Set(k, fmt.Sprint(v))
-		}
+	err = applyHTTPHeaders(req, in["headers"])
+	if err != nil {
+		return HTTPResult{}, err
 	}
-	var bearer secret.Value
-	var hasBearer bool
-	if rawBearer, present := in["bearer"]; present && rawBearer != nil {
-		var ok bool
-		bearer, ok = rawBearer.(secret.Value)
-		if !ok {
-			return HTTPResult{}, xerr.BadRequest("http.request: 'bearer' parameter must be a secret")
-		}
-		hasBearer = true
-		if secretErr := secret.WithValue(bearer, func(value []byte) error {
-			req.Header.Set("Authorization", "Bearer "+string(value))
-			return nil
-		}); secretErr != nil {
-			return HTTPResult{}, xerr.Internal("http.request: invalid bearer secret", secret.SanitizeError(secretErr, bearer))
-		}
+	auth, err := applyHTTPAuthorization(req, in)
+	if err != nil {
+		return HTTPResult{}, err
 	}
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		safeErr := secret.SanitizeError(err, in)
 		return HTTPResult{}, xerr.Unavailable(
 			fmt.Sprintf("http.request: %s %s failed", method, reqURL),
-			secret.SanitizeError(err, in),
+			safeErr,
 		)
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -92,8 +80,8 @@ var HTTPRequest = action.New("http.request", func(ctx context.Context, in map[st
 	}
 
 	result := HTTPResult{Status: resp.StatusCode, Body: decodeBody(raw)}
-	if hasBearer {
-		result.Body = secret.SanitizeWithSources(result.Body, bearer)
+	if auth.hasBearer || auth.hasAuthorization {
+		result.Body = secret.SanitizeWithSources(result.Body, auth.bearer, auth.authorization)
 	}
 
 	if resp.StatusCode >= 400 {
@@ -104,6 +92,92 @@ var HTTPRequest = action.New("http.request", func(ctx context.Context, in map[st
 	Description("Send HTTP request and decode result").
 	Tag("external", "http", "network").
 	Build()
+
+type httpAuthorization struct {
+	bearer           secret.Value
+	authorization    secret.Value
+	hasBearer        bool
+	hasAuthorization bool
+}
+
+func applyHTTPHeaders(req *http.Request, raw any) error {
+	switch headers := raw.(type) {
+	case nil:
+		return nil
+	case map[string]any:
+		for name, value := range headers {
+			if err := setHTTPHeader(req, name, fmt.Sprint(value)); err != nil {
+				return err
+			}
+		}
+	case map[string]string:
+		for name, value := range headers {
+			if err := setHTTPHeader(req, name, value); err != nil {
+				return err
+			}
+		}
+	default:
+		return xerr.BadRequest("http.request: 'headers' parameter must be a string-keyed map")
+	}
+	return nil
+}
+
+func setHTTPHeader(req *http.Request, name, value string) error {
+	if strings.EqualFold(strings.TrimSpace(name), "Authorization") {
+		return xerr.BadRequest("http.request: use the typed 'authorization' parameter for Authorization")
+	}
+	req.Header.Set(name, value)
+	return nil
+}
+
+func applyHTTPAuthorization(req *http.Request, input map[string]any) (httpAuthorization, error) {
+	var auth httpAuthorization
+	var err error
+	auth.bearer, auth.hasBearer, err = readHTTPSecret(input, "bearer")
+	if err != nil {
+		return auth, err
+	}
+	auth.authorization, auth.hasAuthorization, err = readHTTPSecret(input, "authorization")
+	if err != nil {
+		return auth, err
+	}
+	if auth.hasBearer && auth.hasAuthorization {
+		return auth, xerr.BadRequest("http.request: 'bearer' and 'authorization' are mutually exclusive")
+	}
+	if auth.hasBearer {
+		if setErr := setHTTPAuthorization(req, auth.bearer, "Bearer "); setErr != nil {
+			return auth, xerr.Internal("http.request: invalid bearer secret", secret.SanitizeError(setErr, auth.bearer))
+		}
+	}
+	if auth.hasAuthorization {
+		if setErr := setHTTPAuthorization(req, auth.authorization, ""); setErr != nil {
+			return auth, xerr.Internal("http.request: invalid authorization secret", secret.SanitizeError(setErr, auth.authorization))
+		}
+	}
+	return auth, nil
+}
+
+func readHTTPSecret(input map[string]any, name string) (secret.Value, bool, error) {
+	raw, present := input[name]
+	if !present || raw == nil {
+		return secret.Value{}, false, nil
+	}
+	value, ok := raw.(secret.Value)
+	if !ok {
+		return secret.Value{}, false, xerr.BadRequest("http.request: '" + name + "' parameter must be a secret")
+	}
+	if secret.IsEmpty(value) {
+		return secret.Value{}, false, xerr.BadRequest("http.request: '" + name + "' secret must not be empty")
+	}
+	return value, true, nil
+}
+
+func setHTTPAuthorization(req *http.Request, value secret.Value, prefix string) error {
+	return secret.WithValue(value, func(raw []byte) error {
+		req.Header.Set("Authorization", prefix+string(raw))
+		return nil
+	})
+}
 
 func buildBody(raw any) (io.Reader, error) {
 	if raw == nil {
