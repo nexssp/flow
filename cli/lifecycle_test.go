@@ -377,6 +377,49 @@ func TestInvocationAdoptsDynamicBundleBeforeOptionValidationFailure(t *testing.T
 	}
 }
 
+func TestInvocationExplicitRequirementReplacesSuppliedNativeBundle(t *testing.T) {
+	const id = "lifecycle_optional_native_required"
+	var factoryOptions map[string]string
+	compiler.Register(id, func(options map[string]string) compiler.Bundle {
+		factoryOptions = options
+		return compiler.Bundle{ID: id, AcceptedOptions: []string{"mode"}}
+	})
+	factory, ok := compiler.Lookup(id)
+	if !ok {
+		t.Fatal("registered optional native factory is missing")
+	}
+
+	inv, err := newInvocation(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.nativeFactory = func() []compiler.Bundle {
+		return append(native.Bundles(), factory(nil))
+	}
+	inv.replaceRequiredNative = true
+	requirement := require.Requirement{
+		Import: id, Alias: "yaml", Options: map[string]string{"mode": "strict"},
+	}
+	var configErr error
+	shutdownErr := inv.host.Run(t.Context(), func(context.Context) error {
+		_, configErr = inv.buildConfig([]require.Requirement{requirement})
+		return configErr
+	})
+	if shutdownErr != nil {
+		t.Fatalf("invocation run: %v", shutdownErr)
+	}
+	if configErr != nil {
+		t.Fatalf("buildConfig: %v", configErr)
+	}
+	if factoryOptions["mode"] != "strict" {
+		t.Fatalf("bundle factory options = %#v, want mode=strict", factoryOptions)
+	}
+	configured, ok := inv.required[sourceRequirementKey(requirement)]
+	if !ok || configured.Alias != "yaml" {
+		t.Fatalf("resolved required bundle = %#v, want alias yaml", configured)
+	}
+}
+
 func TestInvocationDynamicFactoryPanicClosesPreviouslyReturnedBundles(t *testing.T) {
 	var closed atomic.Int32
 	var factoryRolledBack atomic.Bool

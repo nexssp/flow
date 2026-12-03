@@ -17,21 +17,22 @@ import (
 )
 
 type invocation struct {
-	host             *runner.Host
-	toolchainEnabled bool
-	injected         []compiler.Bundle
-	modeBundles      []compiler.Bundle
-	targets          map[string]struct{}
-	nativeFactory    func() []compiler.Bundle
-	native           []compiler.Bundle
-	nativeErr        error
-	nativeMade       bool
-	directives       *compiler.DirectiveTable
-	selftest         []compiler.Bundle
-	selftestFactory  func([]compiler.Bundle) []compiler.Bundle
-	selfErr          error
-	selfMade         bool
-	required         map[string]compiler.Bundle
+	host                  *runner.Host
+	toolchainEnabled      bool
+	injected              []compiler.Bundle
+	modeBundles           []compiler.Bundle
+	targets               map[string]struct{}
+	nativeFactory         func() []compiler.Bundle
+	replaceRequiredNative bool
+	native                []compiler.Bundle
+	nativeErr             error
+	nativeMade            bool
+	directives            *compiler.DirectiveTable
+	selftest              []compiler.Bundle
+	selftestFactory       func([]compiler.Bundle) []compiler.Bundle
+	selfErr               error
+	selfMade              bool
+	required              map[string]compiler.Bundle
 }
 
 func newInvocation(bundles []compiler.Bundle, targets []string) (*invocation, error) {
@@ -342,6 +343,10 @@ func (inv *invocation) buildConfig(reqs []require.Requirement) (runner.Config, e
 		return runner.Config{}, xerr.Conflict("@require resilience and @require retry cannot be used together; resilience includes retry policy options")
 	}
 	baseBundles := nativeBundles
+	// A harness factory can supply optional native roots selected from this
+	// source graph. An explicit @require replaces that instance so its options
+	// and alias are honored without registering the same bundle ID twice.
+	baseBundles = replaceRequiredNativeBundles(baseBundles, required, inv.replaceRequiredNative)
 	// An explicit resilience requirement selects its configured bundle instead
 	// of any linked default; resilience also replaces the native retry policy.
 	if hasBundleID(required, "resilience") {
@@ -382,6 +387,16 @@ func withoutBundleID(bundles []compiler.Bundle, id string) []compiler.Bundle {
 		}
 	}
 	return out
+}
+
+func replaceRequiredNativeBundles(nativeBundles, required []compiler.Bundle, replace bool) []compiler.Bundle {
+	if !replace {
+		return nativeBundles
+	}
+	for i := range required {
+		nativeBundles = withoutBundleID(nativeBundles, required[i].ID)
+	}
+	return nativeBundles
 }
 
 func (inv *invocation) isAlreadyInjected(r require.Requirement) bool {

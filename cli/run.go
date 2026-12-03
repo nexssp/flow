@@ -72,6 +72,7 @@ func RunWithBundleFactoriesAndNative(
 	return withSignalContext(context.Background(), registerProcessSignals, func(ctx context.Context) int {
 		return runWithBundleFactories(ctx, targets, construct, func(inv *invocation, runCtx context.Context) int {
 			inv.nativeFactory = nativeFactory
+			inv.replaceRequiredNative = true
 			return runCLI(runCtx, inv, args)
 		})
 	})
