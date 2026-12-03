@@ -32,3 +32,31 @@ func TestRunSourceMarksActionAssertionsUnavailableAfterHistoryTruncation(t *test
 		t.Fatalf("action-dependent assertion did not report truncated history:\n%s", stderr.String())
 	}
 }
+
+func TestRunSourceCollectsActionAssertionsWithoutVerbosity(t *testing.T) {
+	cfg := observerTestConfig(t)
+	var stdout, stderr bytes.Buffer
+	code := runner.RunSource(t.Context(), cfg,
+		"@assert: len(actions) == 1\n\"ok\"\n  -> probe.echo",
+		"action-history-quiet.nflow", nil, runner.Opts{
+			Stdout: &stdout,
+			Stderr: &stderr,
+		},
+	)
+	if code != 0 {
+		t.Fatalf("RunSource returned %d with a satisfied action-history assertion; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestRunSourceVerbosePreprocessErrorDoesNotPanic(t *testing.T) {
+	cfg := observerTestConfig(t)
+	var stdout, stderr bytes.Buffer
+	code := runner.RunSource(t.Context(), cfg, "@assert:\n\"ok\"", "invalid-assert.nflow", nil, runner.Opts{
+		Verbosity: 1,
+		Stdout:    &stdout,
+		Stderr:    &stderr,
+	})
+	if code == 0 || !strings.Contains(stderr.String(), "expression is required") {
+		t.Fatalf("RunSource returned %d; expected a positioned assertion preprocessing error, stderr=%s", code, stderr.String())
+	}
+}

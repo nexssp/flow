@@ -474,7 +474,9 @@ func runSourceInInvocation(ctx context.Context, inv *invocation, src, name strin
 		ctx = xctx.WithApprovalToken(ctx, approvalToken)
 	}
 
+	prepareStart := time.Now()
 	clean, meta, cfg, err := inv.prepareRequiredSource(ctx, src, name)
+	prepareDuration := time.Since(prepareStart)
 	if err != nil {
 		return fatalSourceError("preprocess/config", err, src, name)
 	}
@@ -489,7 +491,10 @@ func runSourceInInvocation(ctx context.Context, inv *invocation, src, name strin
 	if hasFlag(flags, "-info") || hasFlag(flags, "--info") {
 		return printSourceInfo(ctx, cfg, src, name, clean, meta, hasFlag(flags, "--json"))
 	}
-	return runPreparedSource(ctx, cfg, src, name, payload, flags, durability, suppressOutput)
+	preparedStart := time.Now()
+	prepared := compiler.PreparedSourceFromPreprocessed(src, name, clean, meta, cfg.CompileOpts...)
+	prepareDuration += time.Since(preparedStart)
+	return runPreparedSource(ctx, cfg, src, name, prepared, prepareDuration, payload, flags, durability, suppressOutput)
 }
 
 func printSourceInfo(ctx context.Context, cfg runner.Config, src, name, clean string, meta map[string]any, wantJSON bool) int {
@@ -508,7 +513,7 @@ func printSourceInfo(ctx context.Context, cfg runner.Config, src, name, clean st
 	return runner.PrintInfo(os.Stderr, name, src, meta, ast)
 }
 
-func runPreparedSource(ctx context.Context, cfg runner.Config, src, name string, payload map[string]any, flags []string, durability runner.DurabilityOptions, suppressOutput bool) int {
+func runPreparedSource(ctx context.Context, cfg runner.Config, src, name string, prepared *compiler.PreparedSource, preparationDuration time.Duration, payload map[string]any, flags []string, durability runner.DurabilityOptions, suppressOutput bool) int {
 	useColorErr := colorEnabled(os.Stderr)
 	useColorOut := colorEnabled(os.Stdout)
 	wantJSON := hasFlag(flags, "--json")
@@ -523,11 +528,27 @@ func runPreparedSource(ctx context.Context, cfg runner.Config, src, name string,
 	}
 
 	verbosity := countVerbosity(flags)
-	observer := runner.NewObserver(os.Stderr, verbosity)
-	cfg.Hooks = append(cfg.Hooks, observer.Hook())
+	extraAsserts := flagsToAsserts(flags)
+	var asserts []string
+	var positions []compiler.Position
+	if prepared != nil {
+		asserts, positions = runner.CollectAsserts(prepared.Metadata(), extraAsserts)
+	}
+	var observer *runner.Observer
+	if prepared == nil || verbosity > 0 || runner.AssertionsReferenceActionHistory(asserts) {
+		observer = runner.NewObserver(os.Stderr, verbosity)
+		cfg.Hooks = append(cfg.Hooks, observer.Hook())
+	}
 
 	ctx = flowconsole.WithStderrWriter(ctx, os.Stderr)
-	ex, execErr := runner.Execute(ctx, cfg, src, name, payload)
+	var ex runner.Execution
+	var execErr error
+	if prepared != nil {
+		ex, execErr = runner.ExecutePreparedSource(ctx, cfg, prepared, payload)
+		ex.CompileDuration += preparationDuration
+	} else {
+		ex, execErr = runner.Execute(ctx, cfg, src, name, payload)
+	}
 	total := ex.CompileDuration + ex.RunDuration
 	if cfg.Journal != nil && ex.ExecutionID != "" {
 		fmt.Fprintf(os.Stderr, "Execution ID: %s\n", ex.ExecutionID)
@@ -546,14 +567,22 @@ func runPreparedSource(ctx context.Context, cfg runner.Config, src, name string,
 
 	emitPreparedOutput(ex.Output, suppressOutput || ex.SuppressOutput, wantJSON, isTerm, useColorOut)
 
-	asserts, positions := runner.CollectAsserts(ex.Meta, flagsToAsserts(flags))
+	if prepared == nil {
+		asserts, positions = runner.CollectAsserts(ex.Meta, extraAsserts)
+	}
+	var actions []string
+	actionHistoryComplete := true
+	if observer != nil {
+		actions = observer.ActionNames()
+		actionHistoryComplete = observer.ActionNamesComplete()
+	}
 	return runner.RunAssertionsContextWithPositionsAndActionHistory(
 		ctx,
 		os.Stderr,
 		ex.Output,
 		total.Milliseconds(),
-		observer.ActionNames(),
-		observer.ActionNamesComplete(),
+		actions,
+		actionHistoryComplete,
 		asserts,
 		positions,
 		verbosity,

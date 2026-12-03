@@ -151,6 +151,27 @@ func TestAssertionReferencesBareActionsDistinguishesPropertiesAndLookups(t *test
 	}
 }
 
+func TestAssertionsReferenceActionHistory(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		assertions []string
+		want       bool
+	}{
+		{name: "bare variable", assertions: []string{`len(actions) == 1`}, want: true},
+		{name: "result property", assertions: []string{`result.actions == "actions"`}},
+		{name: "string literal", assertions: []string{`result.text == "actions"`}},
+		{name: "no assertions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := AssertionsReferenceActionHistory(tc.assertions); got != tc.want {
+				t.Fatalf("AssertionsReferenceActionHistory(%#v) = %t, want %t", tc.assertions, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestEvaluateAssertionsWithPositions_IncludesSourceLine(t *testing.T) {
 	t.Parallel()
 	failures := EvaluateAssertionsContextWithPositions(

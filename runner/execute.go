@@ -365,6 +365,38 @@ func eventSpecsForConfig(cfg Config) []compiler.MountedEventSpec {
 }
 
 func Execute(ctx context.Context, cfg Config, src, name string, payload map[string]any) (Execution, error) {
+	return executeWithCompileMetadataHook(ctx, cfg, src, name, payload, nil)
+}
+
+// ExecutePreparedSource executes a complete Flow source that has already
+// completed preprocessing, avoiding a second preprocessing pass.
+func ExecutePreparedSource(ctx context.Context, cfg Config, prepared *compiler.PreparedSource, payload map[string]any) (Execution, error) {
+	if prepared == nil {
+		return Execution{}, errPreparedSourceRequired
+	}
+	return executeSource(ctx, cfg, prepared.SourceText(), prepared.SourceName(), payload, prepared, nil)
+}
+
+// executeWithCompileMetadataHook lets the run wrapper add per-run hooks after
+// preprocessing exposes directive metadata, without preprocessing the source twice.
+func executeWithCompileMetadataHook(
+	ctx context.Context,
+	cfg Config,
+	src, name string,
+	payload map[string]any,
+	beforeCompile func(*Config, map[string]any),
+) (Execution, error) {
+	return executeSource(ctx, cfg, src, name, payload, nil, beforeCompile)
+}
+
+func executeSource(
+	ctx context.Context,
+	cfg Config,
+	src, name string,
+	payload map[string]any,
+	prepared *compiler.PreparedSource,
+	beforeCompile func(*Config, map[string]any),
+) (Execution, error) {
 	if cfg.secretScrubber == nil {
 		cfg.secretScrubber = secret.NewScrubber()
 	}
@@ -380,7 +412,17 @@ func Execute(ctx context.Context, cfg Config, src, name string, payload map[stri
 		readMemStats(&startStats)
 	}
 
-	compiled, err := Compile(ctx, cfg, src, name)
+	var compiled Compilation
+	var err error
+	if prepared == nil {
+		prepared, err = Preflight(ctx, cfg, src, name)
+	}
+	if err == nil {
+		if beforeCompile != nil {
+			beforeCompile(&cfg, prepared.Metadata())
+		}
+		compiled, err = compilePrepared(ctx, cfg, prepared)
+	}
 	compileDuration := time.Since(compileStart)
 	if cfg.MeasureAllocs {
 		readMemStats(&compileStats)

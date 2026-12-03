@@ -11,6 +11,7 @@ import (
 
 	"github.com/nexssp/kernel/xtest/ktest"
 
+	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/native"
 	"github.com/nexssp/flow/runner"
 )
@@ -88,13 +89,58 @@ func TestRunPreparedSourceInjectsConsoleStderrWriter(t *testing.T) {
 	}
 	var code int
 	_, stderr := captureIO(t, func() {
-		code = runPreparedSource(t.Context(), cfg, `console.stderr(message: "cli stderr")`, "stderr.nflow", nil, nil, runner.DurabilityOptions{}, false)
+		code = runPreparedSource(t.Context(), cfg, `console.stderr(message: "cli stderr")`, "stderr.nflow", nil, 0, nil, nil, runner.DurabilityOptions{}, false)
 	})
 	if code != 0 {
 		t.Fatalf("runPreparedSource exit code = %d; stderr: %s", code, stderr)
 	}
 	if !strings.Contains(stderr, "cli stderr") {
 		t.Fatalf("stderr = %q, want console.stderr output", stderr)
+	}
+}
+
+func TestReportPreparedExecutionFailureWithNilObserver(t *testing.T) {
+	var code int
+	_, stderr := captureIO(t, func() {
+		code = reportPreparedExecutionFailure(
+			runner.Execution{}, errors.New("compile failure"), `"ok"`, "nil-observer.nflow",
+			runner.DurabilityOptions{}, false, 1, nil,
+		)
+	})
+	if code != 2 {
+		t.Fatalf("reportPreparedExecutionFailure returned %d, want 2; stderr=%s", code, stderr)
+	}
+	if !strings.Contains(stderr, "Pipeline Execution Failed") {
+		t.Fatalf("failure report missing heading: %s", stderr)
+	}
+}
+
+func TestRunSourceInInvocationPreprocessesOnlyOnce(t *testing.T) {
+	calls := 0
+	bundle := compiler.Bundle{
+		ID: "cli-run-preprocess-once",
+		Directives: []compiler.Directive{{
+			Name: "count",
+			Handler: func(_ context.Context, req compiler.DirectiveReq) (compiler.DirectiveRes, error) {
+				calls++
+				return compiler.DirectiveRes{Next: req.I + 1}, nil
+			},
+		}},
+	}
+	inv, err := newNativeInvocation([]compiler.Bundle{bundle}, nil)
+	if err != nil {
+		t.Fatalf("newNativeInvocation: %v", err)
+	}
+
+	var code int
+	_, stderr := captureIO(t, func() {
+		code = runSourceInInvocation(t.Context(), inv, "@count\n\"ok\"", "preprocess-once.nflow", nil, []string{"--preserve-stdin"})
+	})
+	if code != 0 {
+		t.Fatalf("runSourceInInvocation returned %d; stderr=%s", code, stderr)
+	}
+	if calls != 1 {
+		t.Fatalf("preprocess directive calls = %d, want one", calls)
 	}
 }
 
@@ -215,6 +261,16 @@ func TestRunSourceInProcess_EvaluatesSeparatedAssert(t *testing.T) {
 	})
 	ktest.RequireEqual(t, code, 1)
 	ktest.RequireStringContains(t, stderr, `result == "not-ok"`)
+}
+
+func TestRunSourceInProcess_EvaluatesActionHistoryAssertWithoutVerbosity(t *testing.T) {
+	var code int
+	_, stderr := captureIO(t, func() {
+		code = runSourceInProcess(t.Context(), "@assert: len(actions) > 0\nconsole.stderr(message: \"observed\")", "action-assert.nflow", nil)
+	})
+	if code != 0 {
+		t.Fatalf("run returned %d for a satisfied action-history assertion; stderr=%s", code, stderr)
+	}
 }
 
 func TestSplitPositionalsAndFlagsKeepsJSONLookingString(t *testing.T) {

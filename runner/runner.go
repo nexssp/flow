@@ -117,8 +117,8 @@ func Run(ctx context.Context, cfg Config, path string, payload map[string]any, o
 
 // RunSource executes workflow DSL directly from in-memory text.
 //
-// It is a thin wrapper over Execute: it handles --info, installs the
-// observer, prints the result, and evaluates @assert: directives.
+// It is a thin wrapper over Execute: it handles --info, conditionally installs
+// the observer, prints the result, and evaluates @assert: directives.
 // Every other piece of orchestration lives in Execute so the same
 // pipeline runs across cli, selftest, and embedded binaries.
 func RunSource(ctx context.Context, cfg Config, src, name string, payload map[string]any, opts Opts) int {
@@ -162,14 +162,22 @@ func RunSource(ctx context.Context, cfg Config, src, name string, payload map[st
 		ctx = xctx.WithExecutionID(ctx, opts.ExecutionID)
 	}
 
-	observer := NewObserver(verboseOutput, opts.Verbosity)
+	var observer *Observer
+	if opts.Verbosity >= 1 {
+		observer = NewObserver(verboseOutput, opts.Verbosity)
+		cfg.Hooks = append(cfg.Hooks, observer.Hook())
+	}
 	if cfg.secretScrubber == nil {
 		cfg.secretScrubber = secret.NewScrubber()
 	}
 	defer cfg.secretScrubber.Clear()
-	cfg.Hooks = append(cfg.Hooks, observer.Hook())
 
-	ex, err := Execute(ctx, cfg, src, name, payload)
+	var asserts []string
+	var positions []compiler.Position
+	ex, err := executeWithCompileMetadataHook(ctx, cfg, src, name, payload, func(runCfg *Config, meta map[string]any) {
+		asserts, positions = CollectAsserts(meta, opts.Asserts)
+		observer = installObserverForActionAssertions(runCfg, observer, verboseOutput, opts.Verbosity, asserts)
+	})
 	total := ex.CompileDuration + ex.RunDuration
 	if cfg.Journal != nil && ex.ExecutionID != "" {
 		fmt.Fprintf(stderr, "Execution ID: %s\n", ex.ExecutionID)
@@ -179,9 +187,42 @@ func RunSource(ctx context.Context, cfg Config, src, name string, payload map[st
 		return reportRunSourceError(ex, err, src, name, stderr, observer, opts.Verbosity)
 	}
 
-	if opts.Verbosity >= 1 {
+	printRunSourceSuccess(ex, stdout, verboseOutput, opts.Verbosity, opts.VerboseToStderr, observer)
+
+	var actions []string
+	actionHistoryComplete := true
+	if observer != nil {
+		actions = observer.ActionNames()
+		actionHistoryComplete = observer.ActionNamesComplete()
+	}
+	return RunAssertionsContextWithExpressionCompilerAndActionHistory(
+		ctx,
+		stderr,
+		ex.Output,
+		total.Milliseconds(),
+		actions,
+		actionHistoryComplete,
+		asserts,
+		positions,
+		compiler.ExpressionCompilerFromMeta(ex.Meta),
+		opts.Verbosity,
+		compiler.SymbolsFromMeta(ex.Meta),
+	)
+}
+
+func installObserverForActionAssertions(cfg *Config, observer *Observer, output io.Writer, verbosity int, asserts []string) *Observer {
+	if observer != nil || !AssertionsReferenceActionHistory(asserts) {
+		return observer
+	}
+	observer = NewObserver(output, verbosity)
+	cfg.Hooks = append(cfg.Hooks, observer.Hook())
+	return observer
+}
+
+func printRunSourceSuccess(ex Execution, stdout, verboseOutput io.Writer, verbosity int, verboseToStderr bool, observer *Observer) {
+	if verbosity >= 1 {
 		if !ex.SuppressOutput {
-			if opts.VerboseToStderr {
+			if verboseToStderr {
 				fmt.Fprintln(stdout, formatOutput(ex.Output))
 			} else {
 				fmt.Fprintf(stdout, "✓ %v\n", ex.Output)
@@ -190,24 +231,11 @@ func RunSource(ctx context.Context, cfg Config, src, name string, payload map[st
 		fmt.Fprintf(verboseOutput, "  compile: %s\n", FormatDuration(ex.CompileDuration))
 		fmt.Fprintf(verboseOutput, "  run:     %s\n", FormatDuration(ex.RunDuration))
 		observer.PrintSummary(verboseOutput)
-	} else if !ex.SuppressOutput {
+		return
+	}
+	if !ex.SuppressOutput {
 		fmt.Fprintln(stdout, formatOutput(ex.Output))
 	}
-
-	asserts, positions := CollectAsserts(ex.Meta, opts.Asserts)
-	return RunAssertionsContextWithExpressionCompilerAndActionHistory(
-		ctx,
-		stderr,
-		ex.Output,
-		total.Milliseconds(),
-		observer.ActionNames(),
-		observer.ActionNamesComplete(),
-		asserts,
-		positions,
-		compiler.ExpressionCompilerFromMeta(ex.Meta),
-		opts.Verbosity,
-		compiler.SymbolsFromMeta(ex.Meta),
-	)
 }
 
 func reportRunSourceError(ex Execution, err error, src, name string, stderr io.Writer, observer *Observer, verbosity int) int {

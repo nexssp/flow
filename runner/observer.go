@@ -180,6 +180,9 @@ func (o *Observer) record(event observe.Event, err error) {
 }
 
 func (o *Observer) Records() []Record {
+	if o == nil {
+		return nil
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	out := make([]Record, len(o.records))
@@ -188,6 +191,9 @@ func (o *Observer) Records() []Record {
 }
 
 func (o *Observer) ActionNames() []string {
+	if o == nil {
+		return nil
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return append([]string(nil), o.actions...)
@@ -195,12 +201,18 @@ func (o *Observer) ActionNames() []string {
 
 // ActionNamesComplete reports whether ActionNames contains the complete run history.
 func (o *Observer) ActionNamesComplete() bool {
+	if o == nil {
+		return false
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.droppedActions == 0
 }
 
 func (o *Observer) PrintSummary(w io.Writer) {
+	if o == nil {
+		return
+	}
 	records := o.Records()
 	if len(records) == 0 {
 		return

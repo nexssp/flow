@@ -185,6 +185,9 @@ func assertionReferencesBareActions(src string, actionsShadowed bool) bool {
 	if actionsShadowed {
 		return false
 	}
+	if !strings.Contains(src, "actions") {
+		return false
+	}
 	cleanExpr := strings.TrimSpace(compiler.StripExprComments(src))
 	if strings.HasPrefix(cleanExpr, ".") {
 		cleanExpr = compiler.PreprocessDots(cleanExpr)
@@ -197,6 +200,17 @@ func assertionReferencesBareActions(src string, actionsShadowed bool) bool {
 		identifier, ok := node.(*ast.IdentifierNode)
 		return ok && identifier.Value == "actions"
 	}) != nil
+}
+
+// AssertionsReferenceActionHistory reports whether any assertion reads the
+// runner-provided actions history variable rather than a result field.
+func AssertionsReferenceActionHistory(asserts []string) bool {
+	for _, assertion := range asserts {
+		if assertionReferencesBareActions(assertion, false) {
+			return true
+		}
+	}
+	return false
 }
 
 func assertionEnvironment(ctx context.Context, result any, durationMS int64, actions []string, localSymbols map[string]compiler.SymbolNamespace) map[string]any {

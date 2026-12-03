@@ -29,7 +29,7 @@ func TestRunPreparedSourceSuppressesMarkedOutputAndPreservesAssertions(t *testin
 	source := "@assert: result.ok == true\nrepopeek_cli_test.suppress"
 	for _, flags := range [][]string{nil, {"-v"}} {
 		output := captureStdout(t, func() {
-			code := runPreparedSource(t.Context(), cfg, source, "suppressed.nflow", nil, flags, runner.DurabilityOptions{}, false)
+			code := runPreparedSource(t.Context(), cfg, source, "suppressed.nflow", nil, 0, nil, flags, runner.DurabilityOptions{}, false)
 			if code != 0 {
 				t.Fatalf("runPreparedSource returned %d for flags %v", code, flags)
 			}

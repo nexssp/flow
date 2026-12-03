@@ -241,6 +241,26 @@ func TestExecute_ConfigEventSinkReceivesKernelLifecycleEvents(t *testing.T) {
 	t.Fatalf("Config.EventSink did not receive probe.echo lifecycle event: %+v", sink.Events())
 }
 
+func TestRunSourceWithoutActionAssertionsPreservesConfigEventSink(t *testing.T) {
+	cfg := observerTestConfig(t)
+	sink := &eventCollector{}
+	cfg.EventSink = sink
+	var stdout, stderr bytes.Buffer
+	code := runner.RunSource(t.Context(), cfg, observerTestSource, "observer-explicit-sink.nflow", nil, runner.Opts{
+		Stdout: &stdout,
+		Stderr: &stderr,
+	})
+	if code != 0 {
+		t.Fatalf("RunSource returned %d; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	for _, event := range sink.Events() {
+		if event.Action == "probe.echo" && event.Kind == observe.KindSuccess {
+			return
+		}
+	}
+	t.Fatalf("explicit Config.EventSink did not receive probe.echo lifecycle event: %+v", sink.Events())
+}
+
 func TestRunSourcePreservesLegacyVerbosityAndOmitsIntermediatePayloads(t *testing.T) {
 	cfg := observerTestConfig(t)
 	for _, tc := range []struct {
@@ -321,4 +341,24 @@ func (c *eventCollector) Events() []observe.Event {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]observe.Event(nil), c.events...)
+}
+
+func TestObserverNilReceiverMethodsAreSafe(t *testing.T) {
+	var observer *runner.Observer
+
+	if got := observer.Records(); got != nil {
+		t.Fatalf("nil Observer.Records() = %#v, want nil", got)
+	}
+	if got := observer.ActionNames(); got != nil {
+		t.Fatalf("nil Observer.ActionNames() = %#v, want nil", got)
+	}
+	if observer.ActionNamesComplete() {
+		t.Fatal("nil Observer.ActionNamesComplete() = true, want false")
+	}
+
+	var summary bytes.Buffer
+	observer.PrintSummary(&summary)
+	if summary.Len() != 0 {
+		t.Fatalf("nil Observer.PrintSummary wrote %q, want no output", summary.String())
+	}
 }
