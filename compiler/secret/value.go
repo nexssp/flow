@@ -147,12 +147,36 @@ func typeContains(t reflect.Type, seen map[reflect.Type]bool) bool {
 }
 
 func Contains(value any) bool {
-	return valueContains(reflect.ValueOf(value), make(map[visit]bool))
+	t := reflect.TypeOf(value)
+	if t == nil {
+		return false
+	}
+	if IsSecretType(t) {
+		return true
+	}
+	//nolint:exhaustive // Only containers can hold nested secret values.
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Array, reflect.Struct:
+	default:
+		return false
+	}
+	return valueContains(reflect.ValueOf(value), nil)
 }
 
 type visit struct {
 	t reflect.Type
 	p uintptr
+}
+
+func markVisited(seen map[visit]bool, key visit) (map[visit]bool, bool) {
+	if seen == nil {
+		seen = make(map[visit]bool)
+	}
+	if seen[key] {
+		return seen, true
+	}
+	seen[key] = true
+	return seen, false
 }
 
 //nolint:gocyclo // Reflective traversal handles cycles and each container shape explicitly.
@@ -176,20 +200,22 @@ func valueContains(value reflect.Value, seen map[visit]bool) bool {
 			return false
 		}
 		key := visit{t: value.Type(), p: value.Pointer()}
-		if seen[key] {
+		var visited bool
+		seen, visited = markVisited(seen, key)
+		if visited {
 			return false
 		}
-		seen[key] = true
 		return valueContains(value.Elem(), seen)
 	case reflect.Map:
 		if value.IsNil() {
 			return false
 		}
 		key := visit{t: value.Type(), p: uintptr(value.UnsafePointer())}
-		if seen[key] {
+		var visited bool
+		seen, visited = markVisited(seen, key)
+		if visited {
 			return false
 		}
-		seen[key] = true
 		iter := value.MapRange()
 		for iter.Next() {
 			if valueContains(iter.Key(), seen) || valueContains(iter.Value(), seen) {
@@ -202,10 +228,11 @@ func valueContains(value reflect.Value, seen map[visit]bool) bool {
 				return false
 			}
 			key := visit{t: value.Type(), p: value.Pointer()}
-			if seen[key] {
+			var visited bool
+			seen, visited = markVisited(seen, key)
+			if visited {
 				return false
 			}
-			seen[key] = true
 		}
 		for index := range value.Len() {
 			if valueContains(value.Index(index), seen) {

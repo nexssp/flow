@@ -195,3 +195,132 @@ func TestScrubberCapturesAndClearsTypedSecretValues(t *testing.T) {
 		t.Fatalf("cleared scrubber retained values: %#v", got)
 	}
 }
+
+type containsCycleNode struct {
+	Next  *containsCycleNode
+	Token Value
+}
+
+type containsPlainCycleNode struct {
+	Next *containsPlainCycleNode
+}
+
+type containsPlainRequest struct {
+	Message string
+}
+
+type containsNamedString string
+
+func TestContainsPreservesSecretDetectionAndCycles(t *testing.T) {
+	var typedNilSecret *Value
+	var typedNilSecretPointerPointer **Value
+	secretValue := New("secret")
+	secretPointer := &secretValue
+	secretPointerPointer := &secretPointer
+	mapCycle := map[string]any{}
+	mapCycle["cycle"] = mapCycle
+	sliceCycle := make([]any, 1)
+	sliceCycle[0] = sliceCycle
+	secretMapCycle := map[string]any{}
+	secretMapCycle["cycle"] = secretMapCycle
+	secretMapCycle["token"] = New("nested-secret")
+	secretSliceCycle := make([]any, 2)
+	secretSliceCycle[0] = secretSliceCycle
+	secretSliceCycle[1] = New("nested-secret")
+	pointerCycle := &containsCycleNode{}
+	pointerCycle.Next = pointerCycle
+	pointerCycle.Token = New("secret")
+	plainPointerCycle := &containsPlainCycleNode{}
+	plainPointerCycle.Next = plainPointerCycle
+
+	tests := []struct {
+		name  string
+		value any
+		want  bool
+	}{
+		{name: "nil"},
+		{name: "string", value: "ordinary", want: false},
+		{name: "bool", value: true, want: false},
+		{name: "number", value: int64(42), want: false},
+		{name: "named scalar", value: containsNamedString("ordinary"), want: false},
+		{name: "secret value", value: New("secret"), want: true},
+		{name: "typed nil secret pointer", value: typedNilSecret, want: true},
+		{name: "typed nil **Value", value: typedNilSecretPointerPointer, want: true},
+		{name: "secret pointer", value: func() *Value { value := New("secret"); return &value }(), want: true},
+		{name: "**Value secret", value: secretPointerPointer, want: true},
+		{name: "secret in struct", value: testRequest{APIKey: New("secret")}, want: true},
+		{name: "empty typed secret field", value: testRequest{}, want: true},
+		{name: "secret map key", value: map[Value]string{New("secret"): "ordinary"}, want: true},
+		{name: "nested secret", value: map[string]any{"items": []any{New("secret")}}, want: true},
+		{name: "secret in array", value: [1]any{New("secret")}, want: true},
+		{name: "nil non-secret pointer", value: (*containsPlainCycleNode)(nil), want: false},
+		{name: "nil map", value: map[string]any(nil), want: false},
+		{name: "nil slice", value: []any(nil), want: false},
+		{name: "plain struct", value: containsPlainRequest{Message: "ordinary"}, want: false},
+		{name: "map cycle", value: mapCycle, want: false},
+		{name: "slice cycle", value: sliceCycle, want: false},
+		{name: "pointer cycle", value: plainPointerCycle, want: false},
+		{name: "secret in map cycle", value: secretMapCycle, want: true},
+		{name: "secret in slice cycle", value: secretSliceCycle, want: true},
+		{name: "secret in pointer cycle", value: pointerCycle, want: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Contains(tc.value); got != tc.want {
+				t.Fatalf("Contains(%#v) = %t, want %t", tc.value, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestContainsScalarValuesDoNotAllocate(t *testing.T) {
+	var typedNilSecret *Value
+	var typedNilSecretPointerPointer **Value
+	secretValue := New("secret")
+	secretPointer := &secretValue
+	secretPointerPointer := &secretPointer
+	tests := []struct {
+		name  string
+		value any
+		want  bool
+	}{
+		{name: "nil"},
+		{name: "string", value: "ordinary"},
+		{name: "bool", value: true},
+		{name: "int", value: int(1)},
+		{name: "int8", value: int8(1)},
+		{name: "int16", value: int16(1)},
+		{name: "int32", value: int32(1)},
+		{name: "int64", value: int64(1)},
+		{name: "uint", value: uint(1)},
+		{name: "uint8", value: uint8(1)},
+		{name: "uint16", value: uint16(1)},
+		{name: "uint32", value: uint32(1)},
+		{name: "uint64", value: uint64(1)},
+		{name: "uintptr", value: uintptr(1)},
+		{name: "float32", value: float32(1)},
+		{name: "float64", value: float64(1)},
+		{name: "complex64", value: complex64(1)},
+		{name: "complex128", value: complex128(1)},
+		{name: "secret value", value: New("secret"), want: true},
+		{name: "typed nil secret pointer", value: typedNilSecret, want: true},
+		{name: "**Value secret", value: secretPointerPointer, want: true},
+		{name: "typed nil **Value", value: typedNilSecretPointerPointer, want: true},
+		{name: "named scalar", value: containsNamedString("ordinary")},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var got bool
+			if allocations := testing.AllocsPerRun(100, func() {
+				got = Contains(tc.value)
+			}); allocations != 0 {
+				t.Fatalf("Contains(%T) allocations = %g, want 0", tc.value, allocations)
+			}
+			if got != tc.want {
+				t.Fatalf("Contains(%T) = %t, want %t", tc.value, got, tc.want)
+			}
+		})
+	}
+}
