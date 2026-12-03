@@ -361,7 +361,7 @@ func expressionStringAnyMapView(value map[string]any, state *expressionViewState
 	if value == nil {
 		return nil
 	}
-	var smallAliases [8]expressionMapAlias
+	var smallAliases [32]expressionMapAlias
 	aliases := smallAliases[:0]
 	out := maps.Clone(value)
 	state.setActiveView(activeIndex, out)
