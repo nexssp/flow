@@ -12,6 +12,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"hash"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -795,6 +796,9 @@ func isModulePackageGoSource(rel string) bool {
 }
 
 func goEmbedPatterns(filename string, source []byte) ([]string, error) {
+	if !bytes.Contains(source, []byte("//go:embed")) {
+		return nil, nil
+	}
 	parsed, err := parser.ParseFile(token.NewFileSet(), filename, source, parser.ParseComments|parser.AllErrors)
 	if err != nil {
 		return nil, err
@@ -865,10 +869,10 @@ func parseGoEmbedPatterns(input string) ([]string, error) {
 	return patterns, nil
 }
 
-func embeddedModuleFiles(packageDir string, patterns []string, files map[string]fs.FileInfo, directories, skippedDirectories map[string]struct{}) ([]string, error) {
+func embeddedModuleFiles(packageDir string, patterns []string, scan *moduleScan) ([]string, error) {
 	included := make(map[string]struct{})
 	for _, rawPattern := range patterns {
-		matched, err := embeddedFilesForPattern(packageDir, rawPattern, files, directories, skippedDirectories)
+		matched, err := embeddedFilesForPattern(packageDir, rawPattern, scan)
 		if err != nil {
 			return nil, err
 		}
@@ -886,23 +890,23 @@ func embeddedModuleFiles(packageDir string, patterns []string, files map[string]
 	return result, nil
 }
 
-func embeddedFilesForPattern(packageDir, rawPattern string, files map[string]fs.FileInfo, directories, skippedDirectories map[string]struct{}) (map[string]struct{}, error) {
+func embeddedFilesForPattern(packageDir, rawPattern string, scan *moduleScan) (map[string]struct{}, error) {
 	includeHidden := strings.HasPrefix(rawPattern, "all:")
 	pattern := strings.TrimPrefix(rawPattern, "all:")
 	if !fs.ValidPath(pattern) {
 		return nil, fmt.Errorf("invalid //go:embed pattern %q", rawPattern)
 	}
-	for directory := range skippedDirectories {
+	for directory := range scan.skippedDirectories {
 		rel, ok := relativeModulePath(packageDir, directory)
 		if ok && (includeHidden || !modulePathHasHiddenComponent(rel)) && embedPatternMayContainDirectory(pattern, rel) {
 			return nil, fmt.Errorf("//go:embed pattern %q may include excluded directory %q", rawPattern, directory)
 		}
 	}
-	matched, err := matchEmbeddedFiles(packageDir, pattern, includeHidden, files)
+	matched, err := matchEmbeddedFiles(packageDir, pattern, includeHidden, scan)
 	if err != nil {
 		return nil, fmt.Errorf("invalid //go:embed pattern %q: %w", rawPattern, err)
 	}
-	directoryFiles, err := matchEmbeddedDirectories(packageDir, pattern, includeHidden, files, directories, skippedDirectories, rawPattern)
+	directoryFiles, err := matchEmbeddedDirectories(packageDir, pattern, includeHidden, scan, rawPattern)
 	if err != nil {
 		return nil, err
 	}
@@ -912,9 +916,9 @@ func embeddedFilesForPattern(packageDir, rawPattern string, files map[string]fs.
 	return matched, nil
 }
 
-func matchEmbeddedFiles(packageDir, pattern string, includeHidden bool, files map[string]fs.FileInfo) (map[string]struct{}, error) {
+func matchEmbeddedFiles(packageDir, pattern string, includeHidden bool, scan *moduleScan) (map[string]struct{}, error) {
 	matched := make(map[string]struct{})
-	for file := range files {
+	for file := range scan.files {
 		rel, ok := relativeModulePath(packageDir, file)
 		if !ok || (!includeHidden && modulePathHasHiddenComponent(rel)) {
 			continue
@@ -924,15 +928,19 @@ func matchEmbeddedFiles(packageDir, pattern string, includeHidden bool, files ma
 			return nil, err
 		}
 		if match {
-			matched[file] = struct{}{}
+			if _, included, infoErr := scan.fileInfo(file); infoErr != nil {
+				return nil, infoErr
+			} else if included {
+				matched[file] = struct{}{}
+			}
 		}
 	}
 	return matched, nil
 }
 
-func matchEmbeddedDirectories(packageDir, pattern string, includeHidden bool, files map[string]fs.FileInfo, directories, skippedDirectories map[string]struct{}, rawPattern string) (map[string]struct{}, error) {
+func matchEmbeddedDirectories(packageDir, pattern string, includeHidden bool, scan *moduleScan, rawPattern string) (map[string]struct{}, error) {
 	matched := make(map[string]struct{})
-	for directory := range directories {
+	for directory := range scan.directories {
 		rel, ok := relativeModulePath(packageDir, directory)
 		if !ok || (!includeHidden && modulePathHasHiddenComponent(rel)) {
 			continue
@@ -944,16 +952,20 @@ func matchEmbeddedDirectories(packageDir, pattern string, includeHidden bool, fi
 		if !match {
 			continue
 		}
-		if skipped, ok := skippedDirectoryUnder(directory, skippedDirectories, includeHidden); ok {
+		if skipped, ok := skippedDirectoryUnder(directory, scan.skippedDirectories, includeHidden); ok {
 			return nil, fmt.Errorf("//go:embed pattern %q may include excluded directory %q", rawPattern, skipped)
 		}
-		for file := range files {
+		for file := range scan.files {
 			if !moduleDirectoryContainsFile(directory, file) {
 				continue
 			}
 			fileRel, ok := relativeModulePath(packageDir, file)
 			if ok && (includeHidden || !modulePathHasHiddenComponent(fileRel)) {
-				matched[file] = struct{}{}
+				if _, included, infoErr := scan.fileInfo(file); infoErr != nil {
+					return nil, infoErr
+				} else if included {
+					matched[file] = struct{}{}
+				}
 			}
 		}
 	}
@@ -1015,7 +1027,7 @@ func modulePathHasHiddenComponent(file string) bool {
 // explicitly consumes them through //go:embed.
 func moduleSourceFingerprint(root string) string {
 	h := sha256.New()
-	fmt.Fprintln(h, "module-build-inputs-v3")
+	fmt.Fprintln(h, "module-build-inputs-v4")
 	if err := writeModuleSourceFingerprint(h, root); err != nil {
 		slog.Warn(
 			"harness: source fingerprint scan failed; cache reuse disabled",
@@ -1039,9 +1051,80 @@ func normalizedModuleRoot(root string) string {
 }
 
 type moduleScan struct {
-	files              map[string]fs.FileInfo
+	files              map[string]fs.DirEntry
+	fileInfos          map[string]moduleFileMetadata
 	directories        map[string]struct{}
 	skippedDirectories map[string]struct{}
+}
+
+type moduleFileMetadata struct {
+	info     fs.FileInfo
+	included bool
+}
+
+func (scan *moduleScan) fileInfo(rel string) (fs.FileInfo, bool, error) {
+	if scan.fileInfos == nil {
+		scan.fileInfos = make(map[string]moduleFileMetadata)
+	}
+	if metadata, checked := scan.fileInfos[rel]; checked {
+		return metadata.info, metadata.included, nil
+	}
+	entry, ok := scan.files[rel]
+	if !ok {
+		return nil, false, nil
+	}
+	info, err := entry.Info()
+	if err != nil {
+		return nil, false, err
+	}
+	included := info.Mode().IsRegular() || info.Mode()&fs.ModeSymlink != 0
+	scan.fileInfos[rel] = moduleFileMetadata{info: info, included: included}
+	return info, included, nil
+}
+
+type moduleFingerprintReader struct {
+	buffer     []byte
+	source     bytes.Buffer
+	hasher     hash.Hash
+	sourceHash io.Writer
+}
+
+func newModuleFingerprintReader() *moduleFingerprintReader {
+	reader := &moduleFingerprintReader{hasher: sha256.New()}
+	reader.sourceHash = io.MultiWriter(&reader.source, reader.hasher)
+	return reader
+}
+
+func (reader *moduleFingerprintReader) copyBuffer() []byte {
+	if reader.buffer == nil {
+		reader.buffer = make([]byte, 32*1024)
+	}
+	return reader.buffer
+}
+
+func (reader *moduleFingerprintReader) readSource(source io.Reader) (contents []byte, digest [sha256.Size]byte, err error) {
+	reader.source.Reset()
+	reader.hasher.Reset()
+	_, copyErr := io.CopyBuffer(reader.sourceHash, struct{ io.Reader }{source}, reader.copyBuffer())
+	if copyErr != nil {
+		return nil, [sha256.Size]byte{}, copyErr
+	}
+	return reader.source.Bytes(), reader.digest(), nil
+}
+
+func (reader *moduleFingerprintReader) digestReader(source io.Reader) ([sha256.Size]byte, error) {
+	reader.hasher.Reset()
+	_, err := io.CopyBuffer(reader.hasher, struct{ io.Reader }{source}, reader.copyBuffer())
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	return reader.digest(), nil
+}
+
+func (reader *moduleFingerprintReader) digest() [sha256.Size]byte {
+	var digest [sha256.Size]byte
+	reader.hasher.Sum(digest[:0])
+	return digest
 }
 
 func writeModuleSourceFingerprint(h io.Writer, root string) error {
@@ -1069,16 +1152,18 @@ func writeModuleSourceFingerprint(h io.Writer, root string) error {
 	if err != nil {
 		return err
 	}
-	inputs, err := collectModuleBuildInputs(canonical, confined, scan)
+	reader := newModuleFingerprintReader()
+	inputs, sourceDigests, err := collectModuleBuildInputs(canonical, confined, &scan, reader)
 	if err != nil {
 		return err
 	}
-	return hashModuleBuildInputs(h, confined, scan.files, inputs)
+	return hashModuleBuildInputs(h, confined, &scan, inputs, sourceDigests, reader)
 }
 
 func walkModuleFiles(root, cacheRoot string) (moduleScan, error) {
 	scan := moduleScan{
-		files:              make(map[string]fs.FileInfo),
+		files:              make(map[string]fs.DirEntry),
+		fileInfos:          make(map[string]moduleFileMetadata),
 		directories:        map[string]struct{}{".": {}},
 		skippedDirectories: make(map[string]struct{}),
 	}
@@ -1116,90 +1201,100 @@ func skipModuleDirectory(root, directory string, skippedDirectories map[string]s
 	return fs.SkipDir
 }
 
-func addModuleFile(root, filePath string, entry fs.DirEntry, files map[string]fs.FileInfo) error {
-	info, err := entry.Info()
-	if err != nil {
-		return err
-	}
-	// Keep symlink entries for input selection, but do not resolve unrelated links
-	// during the tree walk. Selected inputs are opened through the confined root.
-	if !info.Mode().IsRegular() && info.Mode()&fs.ModeSymlink == 0 {
-		return nil
-	}
+func addModuleFile(root, filePath string, entry fs.DirEntry, files map[string]fs.DirEntry) error {
 	rel, err := filepath.Rel(root, filePath)
 	if err != nil {
 		return err
 	}
-	files[filepath.ToSlash(rel)] = info
+	files[filepath.ToSlash(rel)] = entry
 	return nil
 }
 
-func collectModuleBuildInputs(root string, confined *xfs.Root, scan moduleScan) (map[string]struct{}, error) {
+func collectModuleBuildInputs(root string, confined *xfs.Root, scan *moduleScan, reader *moduleFingerprintReader) (buildInputs map[string]struct{}, goSourceDigests map[string][sha256.Size]byte, err error) {
 	inputs := make(map[string]struct{})
+	sourceDigests := make(map[string][sha256.Size]byte)
 	for rel := range scan.files {
 		if isModuleBuildInput(rel) {
-			inputs[rel] = struct{}{}
+			if _, included, err := scan.fileInfo(rel); err != nil {
+				return nil, nil, err
+			} else if included {
+				inputs[rel] = struct{}{}
+			}
 		}
 		if filepath.Ext(rel) != ".go" || strings.HasSuffix(filepath.Base(rel), "_test.go") {
 			continue
 		}
-		patterns, err := moduleGoEmbedPatterns(root, confined, rel, !isModulePackageGoSource(rel))
-		if err != nil {
-			return nil, err
+		if _, isInput := inputs[rel]; !isInput {
+			continue
 		}
-		embedded, err := embeddedModuleFiles(filepath.ToSlash(filepath.Dir(rel)), patterns, scan.files, scan.directories, scan.skippedDirectories)
+		patterns, digest, err := moduleGoEmbedPatterns(root, confined, rel, !isModulePackageGoSource(rel), reader)
+		if err != nil {
+			return nil, nil, err
+		}
+		sourceDigests[rel] = digest
+		embedded, err := embeddedModuleFiles(filepath.ToSlash(filepath.Dir(rel)), patterns, scan)
 		if err != nil && len(patterns) > 0 && isModulePackageGoSource(rel) {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, file := range embedded {
 			inputs[file] = struct{}{}
 		}
 	}
-	return inputs, nil
+	return inputs, sourceDigests, nil
 }
 
-func moduleGoEmbedPatterns(root string, confined *xfs.Root, rel string, ignoreParseErrors bool) ([]string, error) {
-	file, err := confined.Open(filepath.FromSlash(rel))
-	if err != nil {
-		return nil, err
+func moduleGoEmbedPatterns(root string, confined *xfs.Root, rel string, ignoreParseErrors bool, reader *moduleFingerprintReader) (patterns []string, digest [sha256.Size]byte, err error) {
+	file, openErr := confined.Open(filepath.FromSlash(rel))
+	if openErr != nil {
+		return nil, [sha256.Size]byte{}, openErr
 	}
-	source, readErr := io.ReadAll(file)
+	source, digest, readErr := reader.readSource(file)
 	closeErr := file.Close()
 	if readErr != nil {
-		return nil, readErr
+		return nil, [sha256.Size]byte{}, readErr
 	}
 	if closeErr != nil {
-		return nil, closeErr
+		return nil, [sha256.Size]byte{}, closeErr
 	}
-	patterns, err := goEmbedPatterns(filepath.Join(root, filepath.FromSlash(rel)), source)
-	if err != nil && ignoreParseErrors {
-		return nil, nil
+	parsedPatterns, parseErr := goEmbedPatterns(filepath.Join(root, filepath.FromSlash(rel)), source)
+	if parseErr != nil && ignoreParseErrors {
+		return nil, digest, nil
 	}
-	return patterns, err
+	return parsedPatterns, digest, parseErr
 }
 
-func hashModuleBuildInputs(h io.Writer, confined *xfs.Root, files map[string]fs.FileInfo, inputs map[string]struct{}) error {
+func hashModuleBuildInputs(h io.Writer, confined *xfs.Root, scan *moduleScan, inputs map[string]struct{}, sourceDigests map[string][sha256.Size]byte, reader *moduleFingerprintReader) error {
 	ordered := make([]string, 0, len(inputs))
 	for rel := range inputs {
 		ordered = append(ordered, rel)
 	}
 	sort.Strings(ordered)
 	for _, rel := range ordered {
-		info := files[rel]
-		file, err := confined.Open(filepath.FromSlash(rel))
+		info, included, err := scan.fileInfo(rel)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(h, "file=%q size=%d\n", rel, info.Size())
-		_, copyErr := io.Copy(h, file)
-		closeErr := file.Close()
-		if copyErr != nil {
-			return copyErr
+		if !included {
+			continue
 		}
-		if closeErr != nil {
-			return closeErr
+		digest, hasDigest := sourceDigests[rel]
+		if !hasDigest {
+			file, openErr := confined.Open(filepath.FromSlash(rel))
+			if openErr != nil {
+				return openErr
+			}
+			digest, err = reader.digestReader(file)
+			closeErr := file.Close()
+			if err != nil {
+				return err
+			}
+			if closeErr != nil {
+				return closeErr
+			}
 		}
-		fmt.Fprintln(h)
+		if _, err := fmt.Fprintf(h, "file=%q size=%d sha256=%x\n", rel, info.Size(), digest); err != nil {
+			return err
+		}
 	}
 	return nil
 }

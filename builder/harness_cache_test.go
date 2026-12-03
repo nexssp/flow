@@ -73,7 +73,8 @@ func TestModuleSourceFingerprintAllowsWildcardEmbedWithGitDirectory(t *testing.T
 	ktest.RequireNoError(t, os.MkdirAll(filepath.Join(root, ".git"), 0o700))
 	before := moduleSourceFingerprint(root)
 	ktest.RequireEqual(t, moduleSourceFingerprint(root), before)
-	if _, err := embeddedFilesForPattern(".", "all:*", nil, nil, map[string]struct{}{".git": {}}); err == nil {
+	scan := &moduleScan{skippedDirectories: map[string]struct{}{".git": {}}}
+	if _, err := embeddedFilesForPattern(".", "all:*", scan); err == nil {
 		t.Fatal("all:* must still fail closed when a hidden directory was excluded from scanning")
 	}
 }
@@ -102,6 +103,18 @@ func TestModuleSourceFingerprintKeepsInvalidIgnoredGoSourcesCacheable(t *testing
 	ktest.RequireCondition(t, moduleSourceFingerprint(root) != before, "ignored Go files remain conservatively fingerprinted as possible explicit package inputs")
 }
 
+func TestModuleSourceFingerprintTracksMalformedGoWithoutEmbedDirective(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "library.go")
+	ktest.RequireNoError(t, os.WriteFile(path, []byte("package sample\nfunc broken( {\n"), 0o600))
+
+	before := moduleSourceFingerprint(root)
+	ktest.RequireEqual(t, moduleSourceFingerprint(root), before)
+	ktest.RequireNoError(t, os.WriteFile(path, []byte("package sample\nfunc stillBroken( {\n"), 0o600))
+	ktest.RequireCondition(t, moduleSourceFingerprint(root) != before, "malformed Go source content must still invalidate the fingerprint")
+}
+
 func TestModuleSourceFingerprintIgnoresUnembeddedRuntimeFiles(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -119,6 +132,26 @@ func TestModuleSourceFingerprintIgnoresUnembeddedRuntimeFiles(t *testing.T) {
 		ktest.RequireNoError(t, os.WriteFile(path, []byte(contents), 0o600))
 	}
 	ktest.RequireEqual(t, moduleSourceFingerprint(root), before)
+}
+
+func TestWalkModuleFilesDefersUnselectedFileMetadata(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ktest.RequireNoError(t, os.WriteFile(filepath.Join(root, "library.go"), []byte("package sample\n"), 0o600))
+	ktest.RequireNoError(t, os.WriteFile(filepath.Join(root, "README.md"), []byte("documentation\n"), 0o600))
+
+	scan, err := walkModuleFiles(root, filepath.Join(root, "cache"))
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, len(scan.fileInfos), 0)
+	// A partially constructed scan may not have initialized its metadata cache.
+	scan.fileInfos = nil
+	_, included, err := scan.fileInfo("library.go")
+	ktest.RequireNoError(t, err)
+	ktest.RequireCondition(t, included, "regular Go source must remain selectable as a build input")
+	ktest.RequireEqual(t, len(scan.fileInfos), 1)
+	if _, statted := scan.fileInfos["README.md"]; statted {
+		t.Fatal("unselected documentation file was statted")
+	}
 }
 
 func TestModuleSourceFingerprintTracksOnlyMatchedEmbedAssets(t *testing.T) {

@@ -80,6 +80,29 @@ func BenchmarkHarnessWarmRuns(b *testing.B) {
 	}
 }
 
+// BenchmarkHarnessEnsureCacheHit measures resolving requirements and hashing
+// module sources when a compatible runner is already cached.
+func BenchmarkHarnessEnsureCacheHit(b *testing.B) {
+	flowPath, reqs := benchmarkHarnessFixture(b)
+	cacheRoot := b.TempDir()
+	b.Setenv(harnessCacheEnv, cacheRoot)
+	bin, err := ensureHarnessContext(context.Background(), harnessModeThin, reqs, flowPath)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		got, ensureErr := ensureHarnessContext(context.Background(), harnessModeThin, reqs, flowPath)
+		if ensureErr != nil {
+			b.Fatal(ensureErr)
+		}
+		if got != bin {
+			b.Fatalf("cache hit path = %q, want %q", got, bin)
+		}
+	}
+}
+
 func benchmarkHarnessFixture(b *testing.B) (string, []require.Requirement) {
 	b.Helper()
 	workDir := b.TempDir()
