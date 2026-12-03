@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -686,13 +687,13 @@ func readPipedStdin(current map[string]any) (map[string]any, error) {
 		return current, nil
 	}
 
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
 		return current, nil
 	}
 
 	var parsed map[string]any
-	if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
+	if err := json.Unmarshal(trimmed, &parsed); err == nil {
 		for k, v := range parsed {
 			if _, exists := current[k]; !exists {
 				current[k] = v
@@ -703,10 +704,10 @@ func readPipedStdin(current map[string]any) (map[string]any, error) {
 
 	if len(current) == 0 {
 		var anyVal any
-		if err := json.Unmarshal([]byte(trimmed), &anyVal); err == nil {
+		if err := json.Unmarshal(trimmed, &anyVal); err == nil {
 			current["input"] = anyVal
 		} else {
-			current["input"] = trimmed
+			current["input"] = string(trimmed)
 		}
 	}
 	return current, nil
