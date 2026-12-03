@@ -28,6 +28,9 @@ func TestPreparedSourceMetadataClonesSourceScopeContainers(t *testing.T) {
 	original := &sourceScope{
 		declarations: map[string]Position{"schema\x00original": {File: "source.nflow", Line: 1}},
 		imports:      []SourceImport{{Namespace: "original"}},
+		pipelineSignatures: []PipelineSignature{{
+			Name: "pipeline.original", Input: PipelineSchemaSelection{Name: "Request"},
+		}},
 		index: SourceIndex{
 			Declarations: []SourceDeclaration{{Kind: "schema", Name: "original"}},
 			References:   []SourceReference{{Kind: "identifier", Name: "original"}},
@@ -51,6 +54,7 @@ func TestPreparedSourceMetadataClonesSourceScopeContainers(t *testing.T) {
 	copied.index.Declarations[0].Name = "changed"
 	copied.index.References[0].Name = "changed"
 	copied.index.Blocks[0].Kind = "changed"
+	copied.pipelineSignatures[0].Input.Name = "changed"
 	copied.index.Imports[0].Namespace = "changed"
 	copied.index.Tokens[0].Text = "changed"
 
@@ -73,6 +77,9 @@ func TestPreparedSourceMetadataClonesSourceScopeContainers(t *testing.T) {
 	}
 	if got := secondScope.index.Blocks[0].Kind; got != "schema" {
 		t.Fatalf("source-index block after snapshot mutation = %q, want schema", got)
+	}
+	if got := secondScope.pipelineSignatures[0].Input.Name; got != "Request" {
+		t.Fatalf("pipeline signature after snapshot mutation = %q, want Request", got)
 	}
 	if got := secondScope.index.Imports[0].Namespace; got != "original-index" {
 		t.Fatalf("source-index import after snapshot mutation = %q, want original-index", got)

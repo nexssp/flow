@@ -20,9 +20,10 @@ type SourceImport struct {
 const sourceScopeKey = "compiler.source.scope"
 
 type sourceScope struct {
-	declarations map[string]Position
-	imports      []SourceImport
-	index        SourceIndex
+	declarations       map[string]Position
+	imports            []SourceImport
+	pipelineSignatures []PipelineSignature
+	index              SourceIndex
 }
 
 // Declare records a declaration at the directive's source position. Handlers
@@ -94,6 +95,13 @@ func (req DirectiveReq) RecordReference(reference SourceReference) {
 func (req DirectiveReq) RecordBlock(block SourceBlock) {
 	if scope := req.sourceScope(); scope != nil {
 		scope.index.Blocks = append(scope.index.Blocks, block)
+	}
+}
+
+// RecordPipelineSignature records a parsed signature for PreparedSource tooling.
+func (req DirectiveReq) RecordPipelineSignature(signature PipelineSignature) {
+	if scope := req.sourceScope(); scope != nil {
+		scope.pipelineSignatures = append(scope.pipelineSignatures, signature)
 	}
 }
 

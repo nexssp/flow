@@ -95,6 +95,7 @@ func cloneSourceScope(scope *sourceScope) *sourceScope {
 	cloned := *scope
 	cloned.declarations = maps.Clone(scope.declarations)
 	cloned.imports = slices.Clone(scope.imports)
+	cloned.pipelineSignatures = slices.Clone(scope.pipelineSignatures)
 	cloned.index = cloneSourceIndex(scope.index)
 	return &cloned
 }

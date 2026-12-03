@@ -5,7 +5,14 @@ import (
 	"testing"
 
 	compiler "github.com/nexssp/flow/compiler"
+	includeext "github.com/nexssp/flow/extensions/include"
 )
+
+type pipelineSignatureTestLoader string
+
+func (loader pipelineSignatureTestLoader) Load(_, target string) (data []byte, resolvedPath string, err error) {
+	return []byte(loader), target, nil
+}
 
 func TestParsePipelineDeclarationHeaderSignatures(t *testing.T) {
 	tests := []struct {
@@ -87,6 +94,83 @@ func TestParsePipelineDeclarationHeaderSignatures(t *testing.T) {
 				t.Fatalf("header span end = %d, want original header length %d", header.HeaderSpan.End, len(tc.header))
 			}
 		})
+	}
+}
+
+func TestPreparedSourceExposesPipelineSignatures(t *testing.T) {
+	const source = `@pipeline zeta(req: ![]Request): []Response
+  noop
+@end
+@pipeline empty()
+  noop
+@end
+@pipeline legacy
+  noop
+@end
+`
+	prepared, err := compiler.PrepareSource(
+		t.Context(), compiler.NewDirectiveTable(Directive, EndDirective), source, "signatures.nflow",
+	)
+	if err != nil {
+		t.Fatalf("PrepareSource() error = %v", err)
+	}
+
+	signatures := prepared.PipelineSignatures()
+	if len(signatures) != 2 {
+		t.Fatalf("pipeline signatures = %#v, want typed declarations only", signatures)
+	}
+	want := []compiler.PipelineSignature{
+		{
+			Name:      "pipeline.zeta",
+			InputName: "req",
+			Input:     compiler.PipelineSchemaSelection{Name: "Request", Array: true, Strict: true},
+			Output:    compiler.PipelineSchemaSelection{Name: "Response", Array: true},
+		},
+		{Name: "pipeline.empty"},
+	}
+	for i := range want {
+		if got := signatures[i]; got != want[i] {
+			t.Fatalf("pipeline signature[%d] = %#v, want %#v", i, got, want[i])
+		}
+	}
+
+	signatures[0].Input.Name = "changed"
+	if got := prepared.PipelineSignatures()[0].Input.Name; got != "Request" {
+		t.Fatalf("mutating returned signatures changed prepared signature name to %q, want Request", got)
+	}
+}
+
+func TestNilPreparedSourcePipelineSignatures(t *testing.T) {
+	var prepared *compiler.PreparedSource
+	if got := prepared.PipelineSignatures(); got != nil {
+		t.Fatalf("nil PreparedSource.PipelineSignatures() = %#v, want nil", got)
+	}
+}
+
+func TestIncludedPreparedSourceExposesPipelineSignatures(t *testing.T) {
+	const child = `@pipeline child(req: Request): !Response
+  noop
+@end
+`
+	directives := compiler.NewDirectiveTable(includeext.Directive, Directive, EndDirective)
+	ctx := compiler.WithSourceLoader(t.Context(), pipelineSignatureTestLoader(child))
+	prepared, err := compiler.PrepareSource(ctx, directives, `@include "child.nflow" AS child`, "root.nflow")
+	if err != nil {
+		t.Fatalf("PrepareSource() error = %v", err)
+	}
+
+	imports := prepared.SourceIndex().Imports
+	if len(imports) != 1 || imports[0].Source == nil {
+		t.Fatalf("source imports = %#v, want one prepared child", imports)
+	}
+	signatures := imports[0].Source.PipelineSignatures()
+	want := []compiler.PipelineSignature{{
+		Name: "pipeline.child", InputName: "req",
+		Input:  compiler.PipelineSchemaSelection{Name: "Request"},
+		Output: compiler.PipelineSchemaSelection{Name: "Response", Strict: true},
+	}}
+	if len(signatures) != len(want) || signatures[0] != want[0] {
+		t.Fatalf("included pipeline signatures = %#v, want %#v", signatures, want)
 	}
 }
 

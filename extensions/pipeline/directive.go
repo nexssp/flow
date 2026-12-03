@@ -106,6 +106,7 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 			req.Out[pipelineSignaturesMetaKey] = signatures
 		}
 		signatures[name] = signature
+		req.RecordPipelineSignature(sourcePipelineSignature(canonical, signature))
 	}
 
 	if len(applied) > 0 {
@@ -144,6 +145,21 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 	}
 
 	return compiler.DirectiveRes{Next: next}, nil
+}
+
+func sourcePipelineSignature(name string, signature pipelineSignature) compiler.PipelineSignature {
+	recorded := compiler.PipelineSignature{Name: name, InputName: signature.inputName}
+	if signature.input != nil {
+		recorded.Input = compiler.PipelineSchemaSelection{
+			Name: signature.input.name, Array: signature.input.array, Strict: signature.input.strict,
+		}
+	}
+	if signature.output != nil {
+		recorded.Output = compiler.PipelineSchemaSelection{
+			Name: signature.output.name, Array: signature.output.array, Strict: signature.output.strict,
+		}
+	}
+	return recorded
 }
 
 // expandProfiles replaces every `:profile=NAME` entry with the profile's

@@ -45,6 +45,27 @@ type SourceBlock struct {
 	BodySpan   SourceSpan
 }
 
+// PipelineSchemaSelection describes a schema selector in a pipeline signature.
+// Name is a schema name or scalar item type; Array and Strict preserve the
+// corresponding signature modifiers.
+type PipelineSchemaSelection struct {
+	Name   string
+	Array  bool
+	Strict bool
+}
+
+// PipelineSignature describes the typed signature parsed from an @pipeline
+// declaration. Name is the canonical pipeline action name. InputName is empty
+// when the signature has no named input; zero-value Input and Output selections
+// indicate that the corresponding schema type is absent. An entry is present
+// only when the source declared a signature, including an empty signature.
+type PipelineSignature struct {
+	Name      string
+	InputName string
+	Input     PipelineSchemaSelection
+	Output    PipelineSchemaSelection
+}
+
 // SourceToken is a token emitted by Flow's lexer, with its original byte span.
 type SourceToken struct {
 	Type TokenType
@@ -108,6 +129,20 @@ func (p *PreparedSource) SourceIndex() SourceIndex {
 		return SourceIndex{}
 	}
 	return BuildSourceIndex(p.source, p.meta)
+}
+
+// PipelineSignatures returns signatures parsed from @pipeline declarations in
+// source order. It returns an independent slice without reparsing the source,
+// and returns nil when the receiver is nil or no signature was declared.
+func (p *PreparedSource) PipelineSignatures() []PipelineSignature {
+	if p == nil {
+		return nil
+	}
+	scope, _ := p.meta[sourceScopeKey].(*sourceScope)
+	if scope == nil {
+		return nil
+	}
+	return append([]PipelineSignature(nil), scope.pipelineSignatures...)
 }
 
 // SourceText returns the original source captured during preparation.
