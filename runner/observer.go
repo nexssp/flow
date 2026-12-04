@@ -54,8 +54,8 @@ type Observer struct {
 
 	mu             sync.Mutex
 	outputMu       sync.Mutex
-	records        []Record
-	actions        []string
+	records        observerHistory[Record]
+	actions        observerHistory[string]
 	droppedRecords uint64
 	droppedActions uint64
 	events         *observe.MemorySink
@@ -185,9 +185,7 @@ func (o *Observer) Records() []Record {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	out := make([]Record, len(o.records))
-	copy(out, o.records)
-	return out
+	return o.records.snapshot()
 }
 
 func (o *Observer) ActionNames() []string {
@@ -196,7 +194,11 @@ func (o *Observer) ActionNames() []string {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return append([]string(nil), o.actions...)
+	out := o.actions.snapshot()
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // ActionNamesComplete reports whether ActionNames contains the complete run history.
@@ -248,16 +250,32 @@ func (o *Observer) PrintSummary(w io.Writer) {
 	fmt.Fprintln(w, "")
 }
 
-func appendObserverHistory[T any](history []T, value T, capacity int) ([]T, bool) {
+type observerHistory[T any] struct {
+	values []T
+	start  int
+}
+
+func appendObserverHistory[T any](history observerHistory[T], value T, capacity int) (observerHistory[T], bool) {
 	if capacity <= 0 {
 		return history, true
 	}
-	if len(history) < capacity {
-		return append(history, value), false
+	if len(history.values) < capacity {
+		history.values = append(history.values, value)
+		return history, false
 	}
-	copy(history, history[1:])
-	history[len(history)-1] = value
+	history.values[history.start] = value
+	history.start = (history.start + 1) % capacity
 	return history, true
+}
+
+func (history observerHistory[T]) snapshot() []T {
+	out := make([]T, len(history.values))
+	if len(out) == 0 {
+		return out
+	}
+	copied := copy(out, history.values[history.start:])
+	copy(out[copied:], history.values[:history.start])
+	return out
 }
 
 // FormatDuration handles Windows clock resolution limits cleanly without misleading '0ns' outputs.
