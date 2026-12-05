@@ -4,6 +4,10 @@ Use this page to find the current owner of a capability, then verify its
 contract in the implementation and tests. This is a navigation aid, not a
 substitute for current source or package documentation.
 
+## Search beyond Flow
+
+Do not treat a Flow extension, bundle, or application-local helper as the default owner. Search the existing owner-listed Nexss repositories first, using the [package catalogue](../skills/nexss-ecosystem/references/package-catalogue.md) and [repository architecture index](../skills/nexss-ecosystem/references/repository-architecture.md) to identify likely owners. These indexes are discovery aids: verify the candidate's current API, implementation, tests, and Flow adapter/host wiring. Reuse or extend the owning repository; expose and consume it through an appropriate bundle and `@require` when NFlow needs it. Keep orchestration and workflow policy in NFlow, and propose a new focused `nexss_*` bundle/repository only if no existing owner fits. Never duplicate capability logic in an application or service.
+
 ## Reusable foundations
 
 - **Domainless runtime primitives:** [Nexss Kernel](https://github.com/nexssp/kernel) owns actions, registries, streams, retries, timeouts, caching, hooks, classified errors, typed context, and rooted filesystem operations. Check its current package API and tests before adding a Flow-local primitive.

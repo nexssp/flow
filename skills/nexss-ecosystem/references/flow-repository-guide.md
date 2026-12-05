@@ -4,7 +4,16 @@ Read this reference when changing `github.com/nexssp/flow` or giving repository-
 
 ## Reuse and architecture
 
-Search for an existing contract before adding code. Follow this order: Kernel for domainless runtime behavior; Flow for DSL/compiler/registry/runner behavior; a focused Nexss package for its domain; then a Flow extension only for Flow-specific behavior. Use `docs/REUSE_INDEX.md` as the navigation index, then verify the real signature and behavior in current source and tests. Do not duplicate Kernel primitives or introduce a second registry, parser, runner, or hook system.
+Before adding a capability, search the existing owner-listed `nexssp/**` repositories—not only Kernel and Flow. Use [`docs/REUSE_INDEX.md`](../../../docs/REUSE_INDEX.md), the [package catalogue](package-catalogue.md), and the [repository architecture index](repository-architecture.md) as discovery maps, then verify the candidate owner's current API, implementation, tests, and any Flow adapter/host wiring.
+
+Follow this order:
+
+1. Reuse an existing capability in its owning repository, or extend that repository when its behavior belongs there. Kernel owns domainless runtime primitives; Flow owns its language/compiler/runner and genuinely Flow-specific behavior; focused Nexss packages own their domains.
+2. When NFlow needs an owned capability, use or extend the owner's Flow adapter/bundle and consume it through `@require` where appropriate. A Go package or repository alone is not registered as an NFlow capability.
+3. Keep workflow composition, application orchestration, and workflow policy in NFlow. Use `@include` for NFlow source and `@require` for Go bundles.
+4. Propose a focused new `nexss_*` bundle/repository only when no existing owner fits. Never duplicate capability logic in application- or service-local code.
+
+Do not duplicate Kernel primitives or introduce a second registry, parser, runner, or hook system.
 
 Keep architecture boundaries intact. The compiler owns language/compiler contracts; extensions own pluggable DSL features and adapters; the runner assembles execution and lifecycle; the builder handles standalone and external-module builds; transports, storage, AI, cost, and provider-specific policy belong in their appropriate packages, not in the compiler core. If a reusable domainless primitive is missing from Kernel, write a short RFC covering the contract, alternatives, and why Flow or an existing extension cannot solve it before proposing a core change.
 
@@ -21,6 +30,10 @@ For an embedded `.nflow` fixture that is intentionally expected to fail compilat
 Registration must fail visibly rather than silently overwrite or lose entries. Prefer one canonical, qualified capability name; do not add new short aliases to `action.Library.Aliases` or make new code depend on existing aliases. When changing registration, test duplicate canonical names, duplicate aliases, alias/canonical collisions, aliases with missing targets, repeated mounts, and preservation of caller-owned libraries.
 
 For composed workflows, choose examples/specs by purpose: extension `nflows/` for one extension's conformance; root `spec/` for deterministic integration across extensions and scenario-local actions; the central examples repository for tutorial walkthroughs. Keep test inputs deterministic and offline. Do not send messages, change accounts, or mutate external systems in fixtures.
+
+### Standalone application host boundary
+
+Before proposing an app-specific Go host, resolver, or source-preparation path, inspect the current CLI requirement discovery, generated harness, and smoke tests (`cli/run.go`, `cli/invocation.go`, `builder/harness.go`, and `cli/harness_smoke_test.go`). For a standalone app, use the standard `nflow` CLI/generated harness whenever it meets the verified requirements; do not create a per-app Go host merely to load `@require` bundles. A custom host is justified only for an embedded Go service or a demonstrated CLI limitation. Keep any host wrapper thin: wire existing owner APIs/bundles, and do not duplicate capability logic or move workflow policy out of NFlow.
 
 ## Focused-first verification
 

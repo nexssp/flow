@@ -1,19 +1,18 @@
 # AGENTS.md — Nexss Flow
 
-## 1. Kernel-first development
+## 1. Nexss ecosystem-first reuse
 
-Before adding code, search `github.com/nexssp/kernel`, this repository, and other Nexss packages for an existing primitive. Reuse the existing contract instead of copying it.
+Before adding capability code, search the existing owner-listed `nexssp/**` repositories for a current contract—not only Kernel and Flow. Use [`docs/REUSE_INDEX.md`](docs/REUSE_INDEX.md) for Flow-owned behavior and the Nexss [package catalogue](skills/nexss-ecosystem/references/package-catalogue.md) and [repository architecture index](skills/nexss-ecosystem/references/repository-architecture.md) to find likely owners; these are discovery maps, not proof. Use `rg` for known symbols or phrases in a bounded checkout, then verify candidates in the owning repository's current source, tests, and any Flow adapter or host wiring.
 
-Search Kernel and repository source/tests for reusable primitives; use the [extension architecture guide](docs/extensions.md) to navigate extension points, then verify the actual signature in source and tests.
+Follow this order:
 
-Prefer, in this order:
+1. Find the existing owner for the capability across `nexssp/**`; Kernel is the owner for domainless runtime primitives, Flow for its language/compiler/runner behavior, and focused Nexss packages for their domains.
+2. Reuse the existing API or extend its owning repository. Do not move ownership into Flow or an application just because it is the current consumer.
+3. When NFlow needs the capability, reuse or extend the owner's Flow adapter/bundle (for example, its `nexssflow` package) and consume it through `@require` where appropriate. Verify that the target host resolves and registers the bundle; a Go package or repository alone is not an NFlow capability.
+4. Keep workflow composition, application orchestration, and workflow policy in NFlow. Use `@include` for NFlow source modules and `@require` for Go bundles.
+5. Propose a focused new `nexss_*` bundle/repository only when no existing owner fits. Never duplicate capability logic in an application- or service-local implementation; an embedded host should wire the owning APIs/bundles rather than copy their behavior.
 
-1. `nexssp/kernel` for domainless runtime behavior;
-2. `nexssp/flow` for DSL, compilation, registry, runner, and transport composition;
-3. a focused Nexss package (`cost`, `validation`, `transport`, etc.) for its own domain;
-4. a Flow extension only when the behavior is genuinely Flow/domain-specific.
-
-Use Kernel primitives whenever available:
+Use Kernel primitives whenever available for the domainless contracts it owns:
 
 - `action.New`, `action.NewStream`, `action.NewOperator`;
 - `action.Dynamic`, `action.InvokeAny`, typed action builders;
@@ -26,7 +25,7 @@ Use Kernel primitives whenever available:
 - `stream` and `ai/dag` instead of local stream/DAG implementations;
 - `xtest` / `xtest/ktest` instead of local assertion or synchronization helpers.
 
-Do not duplicate Kernel behavior in Flow nodes, runner code, transports, or extensions. If Kernel is missing a reusable domainless primitive, propose the smallest Kernel change first.
+Do not duplicate an existing owner's behavior in Flow nodes, runner code, transports, extensions, or app/service code. If a reusable domainless primitive is missing from Kernel, first verify that no other existing Nexss owner fits; then propose the smallest Kernel change or RFC.
 
 ## 2. Architecture boundaries
 

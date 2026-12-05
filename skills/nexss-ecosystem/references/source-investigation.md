@@ -4,6 +4,10 @@ Use srcpack to build focused, provenance-preserving source context; it reads sou
 
 The installed CLI is the contract: inspect `srcpack --help`, `srcpack list`, and `srcpack cookbook` before relying on flags or config syntax. Moving `main` documentation may describe features not present in an installed release.
 
+## Use `rg` and srcpack for different jobs
+
+Use `rg` when a symbol or phrase is known and the search can be bounded to a likely checkout or directory; it is a fast locator, not a cross-repository architecture map. For capabilities outside the current repository, use the Nexss [repository architecture index](repository-architecture.md) and [package catalogue](package-catalogue.md) to identify candidate `nexssp/**` owners, then use srcpack remote selectors or saved views for focused cross-repository context. Use srcpack for package maps and provenance-preserving multi-file source/test packs. After an owner map or `rg` identifies likely candidates, pack only their relevant implementation, tests, and Flow adapter/host wiring. Do not treat catalogue entries or package presence as proof of behavior or NFlow registration.
+
 ## Choose a small source slice
 
 1. Map only the likely subsystem before reading bodies:
