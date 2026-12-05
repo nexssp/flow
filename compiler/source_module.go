@@ -3,6 +3,7 @@ package compiler
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -132,15 +133,47 @@ func (req DirectiveReq) Offset(line, column int) int {
 			return 0
 		}
 		last := line - 1
-		if last < len(req.lineOffsets) {
-			return req.lineOffsets[last] + len(req.Lines[last])
-		}
-		return sourceLineStartOffset(req.Lines, last) + len(req.Lines[last])
+		return req.Offset(last, len(req.Lines[last]))
 	}
 	if line < len(req.lineOffsets) {
-		return req.lineOffsets[line] + min(max(column, 0), len(req.Lines[line]))
+		return req.lineOffsets[line] + req.sourceColumn(line, column)
 	}
 	return sourceLineStartOffset(req.Lines, line) + min(max(column, 0), len(req.Lines[line]))
+}
+
+func (req DirectiveReq) sourceColumn(line, column int) int {
+	column = min(max(column, 0), len(req.Lines[line]))
+	if line < len(req.lineColumnOffsets) && column < len(req.lineColumnOffsets[line]) {
+		return req.lineColumnOffsets[line][column]
+	}
+	return column
+}
+
+// SourceOffset maps a byte offset in the expanded request lines to the
+// corresponding offset in the original source.
+func (req DirectiveReq) SourceOffset(offset int) int {
+	if len(req.Lines) == 0 {
+		return 0
+	}
+	lineOffsets := req.expandedLineOffsets
+	if len(lineOffsets) != len(req.Lines) {
+		lineOffsets = sourceLineOffsets(req.Lines)
+	}
+	last := len(req.Lines) - 1
+	end := lineOffsets[last] + len(req.Lines[last])
+	offset = min(max(offset, 0), end)
+	line := sort.Search(len(req.Lines), func(line int) bool {
+		return lineOffsets[line]+len(req.Lines[line]) >= offset
+	})
+	if line == len(req.Lines) {
+		line = last
+	}
+	return req.Offset(line, offset-lineOffsets[line])
+}
+
+// OriginalSpan maps a span in the expanded request lines back to source.
+func (req DirectiveReq) OriginalSpan(span SourceSpan) SourceSpan {
+	return SourceSpan{Start: req.SourceOffset(span.Start), End: req.SourceOffset(span.End)}
 }
 
 // LineSpan returns the span of one source line without its line ending.

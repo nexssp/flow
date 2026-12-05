@@ -28,7 +28,9 @@ type DirectiveReq struct {
 	// namespace. Directive handlers should prefer it when source offsets exist.
 	ImportAt func(target, namespace string, span, targetSpan, namespaceSpan SourceSpan) error
 
-	lineOffsets []int
+	lineOffsets         []int
+	expandedLineOffsets []int
+	lineColumnOffsets   [][]int
 }
 
 type DirectiveRes struct {

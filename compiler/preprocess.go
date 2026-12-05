@@ -88,10 +88,6 @@ func preprocessWithMetaMode(ctx context.Context, dt *DirectiveTable, source, fil
 		}
 		return "", nil, err
 	}
-	if dt == nil {
-		observePreprocess(ctx, PreprocessEvent{File: file, Original: source, Source: source, Clean: source, Metadata: meta})
-		return source, meta, nil
-	}
 	stack := &includeStack{seen: make(map[string]bool, 8)}
 	if file != "" {
 		stack.push(file)
@@ -142,7 +138,7 @@ func preprocess(
 		meta = make(map[string]any)
 	}
 	if dt == nil {
-		return source, meta, nil
+		return preprocessWithoutDirectives(ctx, file, source, meta)
 	}
 
 	loader := sourceLoaderFrom(ctx)
@@ -153,7 +149,12 @@ func preprocess(
 	}
 
 	lines := strings.Split(source, "\n")
+	// Source spans are in original-source coordinates, so compute line starts
+	// before built-in substitutions can change line lengths.
 	lineOffsets := sourceLineOffsets(lines)
+	version := compileVersionValue(Version)
+	lineColumnOffsets := compileVersionColumnOffsets(lines, version)
+	applyCompileVersionConstant(source, lines, version)
 	body := make([]string, len(lines))
 	embedded := make(map[int][]SourceLine)
 	blanked := make(map[int]bool)
@@ -185,16 +186,19 @@ func preprocess(
 			continue
 		}
 
+		expandedLineOffsets := sourceLineOffsets(lines)
 		req := DirectiveReq{
-			Lines:       lines,
-			Body:        body,
-			I:           i,
-			Out:         meta,
-			File:        file,
-			BaseDir:     baseDir,
-			Table:       dt,
-			lineOffsets: lineOffsets,
-			embedSource: func(clean string, lineage []SourceLine) { body[i] = clean; embedded[i] = lineage },
+			Lines:               lines,
+			Body:                body,
+			I:                   i,
+			Out:                 meta,
+			File:                file,
+			BaseDir:             baseDir,
+			Table:               dt,
+			lineOffsets:         lineOffsets,
+			expandedLineOffsets: expandedLineOffsets,
+			lineColumnOffsets:   lineColumnOffsets,
+			embedSource:         func(clean string, lineage []SourceLine) { body[i] = clean; embedded[i] = lineage },
 			Recurse: func(target string) (string, map[string]any, error) {
 				data, resolvedPath, loadErr := loader.Load(file, target)
 				if loadErr != nil {
@@ -250,6 +254,67 @@ func preprocess(
 		Clean: clean, Metadata: meta, Directives: directives,
 	})
 	return clean, meta, errors.Join(partialErrors...)
+}
+
+func preprocessWithoutDirectives(ctx context.Context, file, source string, meta map[string]any) (clean string, out map[string]any, err error) {
+	clean = source
+	out = meta
+	if strings.Contains(source, compileVersionPlaceholder) {
+		lines := strings.Split(source, "\n")
+		applyCompileVersionConstant(source, lines, Version)
+		clean = strings.Join(lines, "\n")
+	}
+	observePreprocess(ctx, PreprocessEvent{File: file, Original: source, Source: clean, Clean: clean, Metadata: meta})
+	return clean, out, nil
+}
+
+func applyCompileVersionConstant(source string, lines []string, version string) {
+	if !strings.Contains(source, compileVersionPlaceholder) {
+		return
+	}
+	version = compileVersionValue(version)
+	ApplyConstants(lines, 0, map[string]string{CompileVersionConstant: version})
+}
+
+func compileVersionColumnOffsets(lines []string, version string) [][]int {
+	version = compileVersionValue(version)
+	var offsets [][]int
+	for i, line := range lines {
+		if !strings.Contains(line, compileVersionPlaceholder) {
+			continue
+		}
+		if offsets == nil {
+			offsets = make([][]int, len(lines))
+		}
+		offsets[i] = sourceColumnOffsets(line, version)
+	}
+	return offsets
+}
+
+func sourceColumnOffsets(source, version string) []int {
+	version = compileVersionValue(version)
+	offsets := make([]int, 1, len(source)+1)
+	for column := 0; column < len(source); {
+		if strings.HasPrefix(source[column:], compileVersionPlaceholder) {
+			end := column + len(compileVersionPlaceholder)
+			for range len(version) {
+				offsets = append(offsets, column)
+			}
+			offsets[len(offsets)-1] = end
+			column = end
+			continue
+		}
+		column++
+		offsets = append(offsets, column)
+	}
+	return offsets
+}
+
+func compileVersionValue(version string) string {
+	if version == "" {
+		return VersionUnknown
+	}
+	return version
 }
 
 func preprocessAbort(meta map[string]any, partial bool, priorErrors []error, err error) (clean string, resultMeta map[string]any, resultErr error) {

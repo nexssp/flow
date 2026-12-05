@@ -112,6 +112,24 @@ func TestDirectiveParsesDirectSinkSymbolAndPositions(t *testing.T) {
 	}
 }
 
+func TestDirectivePositionsSurviveCompileVersionExpansion(t *testing.T) {
+	line := "  observe sample.events.ready -> sample.sink"
+	source := `{"version":"${nflow.compile.version}"}` + "\n" + "@events {\n" + line + "\n}\n"
+	_, meta, err := compiler.Preprocess(t.Context(), compiler.NewDirectiveTable(events.Directive), source, "routes.nflow")
+	if err != nil {
+		t.Fatalf("preprocess: %v", err)
+	}
+	routes := events.RoutesFromMeta(meta)
+	if len(routes) != 1 {
+		t.Fatalf("routes = %#v, want one route", routes)
+	}
+	wantRoute := compiler.Position{File: "routes.nflow", Line: 3, Col: strings.Index(line, "observe") + 1}
+	wantSink := compiler.Position{File: "routes.nflow", Line: 3, Col: strings.Index(line, "sample.sink") + 1}
+	if routes[0].Position != wantRoute || routes[0].SinkPosition != wantSink {
+		t.Fatalf("route positions = (%#v, %#v), want (%#v, %#v)", routes[0].Position, routes[0].SinkPosition, wantRoute, wantSink)
+	}
+}
+
 func TestDirectiveRejectsExactExpressionRouteProposal(t *testing.T) {
 	source := `@events {
   observe thttp.events.listener_ready as listener_ready -> console.stderr(message: listener_ready.service_id + " listening at " + listener_ready.advertised_url + " (bound " + listener_ready.bind_address + ")")

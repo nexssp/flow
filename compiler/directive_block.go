@@ -119,6 +119,18 @@ func ReadBlockWithSpans(lines []string, start int) (BlockRead, error) {
 	return block, errors.New("unclosed '{'")
 }
 
+// ReadBlockWithSpans reads an expanded directive block and maps its spans back
+// to the request's original source coordinates.
+func (req DirectiveReq) ReadBlockWithSpans(start int) (BlockRead, error) {
+	block, err := ReadBlockWithSpans(req.Lines, start)
+	block.Span = req.OriginalSpan(block.Span)
+	block.BodySpan = req.OriginalSpan(block.BodySpan)
+	for i := range block.Entries {
+		block.Entries[i].Span = req.OriginalSpan(block.Entries[i].Span)
+	}
+	return block, err
+}
+
 //nolint:gocyclo // A single pass keeps quote, comment, parenthesis, and brace state aligned to source offsets.
 func scanBlockLine(line string, depth int) (nextDepth, closeAt, comment int) {
 	var quote byte

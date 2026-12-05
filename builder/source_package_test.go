@@ -96,6 +96,26 @@ func TestPackagedSourcesRewriteAbsoluteIncludesToRelativePaths(t *testing.T) {
 	ktest.RequireEqual(t, string(data), files["parts/child.nflow"])
 }
 
+func TestPackagedSourcesKeepIncludeSpansAfterCompileVersionExpansion(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	flow := filepath.Join(root, "main.nflow")
+	child := filepath.Join(root, compiler.Version, "child.nflow")
+	includeTarget := filepath.ToSlash(filepath.Join(root, "${nflow.compile.version}", "child.nflow"))
+	source := `{"version":"${nflow.compile.version}"}` + "\n" + `@include "` + includeTarget + `"` + "\n"
+	writeSourceGraphFixture(t, flow, source)
+	writeSourceGraphFixture(t, child, "child.marker\n")
+
+	_, files, err := packageBuildSources(t.Context(), flow, source, nil)
+	ktest.RequireNoError(t, err)
+	ktest.RequireStringContains(t, files["main.nflow"], `${nflow.compile.version}`)
+	relativeTarget := filepath.ToSlash(filepath.Join(compiler.Version, "child.nflow"))
+	ktest.RequireStringContains(t, files["main.nflow"], `@include "`+relativeTarget+`"`)
+	if _, ok := files[filepath.ToSlash(filepath.Join(compiler.Version, "child.nflow"))]; !ok {
+		t.Fatalf("relative child source missing from packaged files: %#v", files)
+	}
+}
+
 func TestPackagedSourcesRejectParentDirectoryInclude(t *testing.T) {
 	t.Parallel()
 	workspace := t.TempDir()

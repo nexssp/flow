@@ -42,6 +42,18 @@ func TestDirective_RejectsInvalidSymbolName(t *testing.T) {
 	ktest.RequireErrorContains(t, err, `invalid symbol name "needs-review"`)
 }
 
+func TestDirectivePositionsSurviveCompileVersionExpansion(t *testing.T) {
+	t.Parallel()
+	source := `{"version":"${nflow.compile.version}"}` + "\n@symbols route {\n  needs-review: \"review\"\n}\n"
+	_, _, err := compiler.Preprocess(
+		t.Context(), compiler.NewDirectiveTable(Directive), source, "versioned-symbols.nflow",
+	)
+	ktest.RequireErrorContains(t, err, `invalid symbol name "needs-review"`)
+	position, ok := compiler.PositionOf(err)
+	ktest.RequireCondition(t, ok, "symbols diagnostic has no source position: %v", err)
+	ktest.RequireEqual(t, position, compiler.Position{File: "versioned-symbols.nflow", Line: 3, Col: 3})
+}
+
 func TestDirective_AcceptsUniqueSymbols(t *testing.T) {
 	out, err := runSymbols(t, []string{
 		"@symbols route {",

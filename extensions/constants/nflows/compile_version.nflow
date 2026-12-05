@@ -1,0 +1,3 @@
+@description "Read the compiler version at compile time"
+@assert: result == "${nflow.compile.version}"
+"${nflow.compile.version}"

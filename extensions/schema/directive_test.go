@@ -516,6 +516,20 @@ func TestCompiler_PreprocessParsesRequiredFieldMarker(t *testing.T) {
 	ktest.RequireCondition(t, !fields[1].Required, "Note should remain optional after preprocessing")
 }
 
+func TestCompiler_PreprocessPreservesFieldPositionAfterCompileVersionExpansion(t *testing.T) {
+	t.Parallel()
+	source := `{"version":"${nflow.compile.version}"}` + "\n" + "@schema Shifted {\n  Name string\n}\n"
+	_, meta, err := compiler.Preprocess(
+		t.Context(), compiler.NewDirectiveTable(Directive), source, "versioned-schema.nflow",
+	)
+	ktest.RequireNoError(t, err)
+	field := SchemasFromMap(meta)[0].Fields[0]
+	want := compiler.Position{File: "versioned-schema.nflow", Line: 3, Col: 3}
+	if field.Position != want {
+		t.Fatalf("schema field position = %#v, want %#v", field.Position, want)
+	}
+}
+
 func TestCompiler_PreprocessRejectsEmptyValidationTagSegmentsAtFieldPosition(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

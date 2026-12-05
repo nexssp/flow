@@ -1,5 +1,11 @@
 package compiler
 
+// CompileVersionConstant is the reserved compile-time constant name for the
+// compiler version exposed during preprocessing.
+const CompileVersionConstant = "nflow.compile.version"
+
+const compileVersionPlaceholder = "${" + CompileVersionConstant + "}"
+
 // Version is the compiler version string that the @nflow_version
 // directive compares against. It is populated by the CLI at init time
 // from its linker-injected build metadata. When a test or embedded

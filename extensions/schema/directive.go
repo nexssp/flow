@@ -54,7 +54,7 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 		req.RecordDeclaration(compiler.SourceDeclaration{Kind: "schema", Name: name, KeywordSpan: keywordSpan, NameSpan: nameSpan, Span: headerSpan})
 	}
 
-	block, err := compiler.ReadBlockWithSpans(req.Lines, req.I)
+	block, err := req.ReadBlockWithSpans(req.I)
 	blockStart := req.Offset(req.I, keywordStart)
 	req.RecordBlock(compiler.SourceBlock{
 		Kind:       "schema",

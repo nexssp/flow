@@ -40,6 +40,12 @@ func handleConst(_ context.Context, req compiler.DirectiveReq) (compiler.Directi
 
 	cleanKey := strings.TrimSpace(key)
 	cleanVal := compiler.TrimQuotes(strings.TrimSpace(val))
+	if cleanKey == compiler.CompileVersionConstant {
+		return compiler.DirectiveRes{}, compiler.SourceError(
+			compiler.Position{File: req.File, Line: req.I + 1},
+			"@const: %q is reserved", cleanKey,
+		)
+	}
 
 	if err := req.Declare("const", cleanKey); err != nil {
 		return compiler.DirectiveRes{}, err
@@ -85,6 +91,10 @@ func handleConstLoad(ctx context.Context, req compiler.DirectiveReq) (compiler.D
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
+		if key == compiler.CompileVersionConstant {
+			return compiler.DirectiveRes{}, compiler.SourceError(pos,
+				"@const.load: %q is reserved", key)
+		}
 		if err := req.Declare("const", key); err != nil {
 			return compiler.DirectiveRes{}, err
 		}

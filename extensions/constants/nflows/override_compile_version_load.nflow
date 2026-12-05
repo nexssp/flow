@@ -1,0 +1,3 @@
+# @expect-compile-error @const.load: "nflow.compile.version" is reserved
+@const.load "settings.json" as nflow
+"unreachable"

@@ -82,7 +82,7 @@ type routeSegment struct {
 func parseRoutes(source string, sourceOffset int, req compiler.DirectiveReq) ([]Route, error) {
 	segments, err := splitRouteSegments(source)
 	if err != nil {
-		return nil, compiler.SourceError(req.PositionAt(sourceOffset), "@events: %v", err)
+		return nil, compiler.SourceError(req.PositionAt(req.SourceOffset(sourceOffset)), "@events: %v", err)
 	}
 	var routes []Route
 	for _, segment := range segments {
@@ -95,10 +95,10 @@ func parseRoutes(source string, sourceOffset int, req compiler.DirectiveReq) ([]
 		routeOffset := sourceOffset + segment.start + leading
 		route, sinkOffset, parseErr := parseRoute(raw)
 		if parseErr != nil {
-			return nil, compiler.SourceError(req.PositionAt(routeOffset), "@events: %v", parseErr)
+			return nil, compiler.SourceError(req.PositionAt(req.SourceOffset(routeOffset)), "@events: %v", parseErr)
 		}
-		route.Position = req.PositionAt(routeOffset)
-		route.SinkPosition = req.PositionAt(routeOffset + sinkOffset)
+		route.Position = req.PositionAt(req.SourceOffset(routeOffset))
+		route.SinkPosition = req.PositionAt(req.SourceOffset(routeOffset + sinkOffset))
 		routes = append(routes, route)
 	}
 	return routes, nil

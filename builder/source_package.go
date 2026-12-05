@@ -102,7 +102,11 @@ func rewriteAbsoluteIncludePaths(source, root string, metadata map[string]any) (
 		if !filepath.IsAbs(target) {
 			continue
 		}
-		absoluteTarget, err := filepath.Abs(target)
+		resolvedTarget := imported.Source.SourceName()
+		if resolvedTarget == "" {
+			resolvedTarget = target
+		}
+		absoluteTarget, err := filepath.Abs(resolvedTarget)
 		if err != nil {
 			return "", err
 		}

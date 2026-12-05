@@ -58,7 +58,7 @@ func handleEnumDirective(_ context.Context, req compiler.DirectiveReq) (compiler
 	headerSpan := compiler.SourceSpan{Start: keywordSpan.Start, End: req.Offset(req.I, openBrace+1)}
 	req.RecordDeclaration(compiler.SourceDeclaration{Kind: "enum", Name: name, KeywordSpan: keywordSpan, NameSpan: nameSpan, Span: headerSpan})
 
-	block, err := compiler.ReadBlockWithSpans(req.Lines, req.I)
+	block, err := req.ReadBlockWithSpans(req.I)
 	blockStart := req.Offset(req.I, keywordStart)
 	req.RecordBlock(compiler.SourceBlock{
 		Kind:       "enum",

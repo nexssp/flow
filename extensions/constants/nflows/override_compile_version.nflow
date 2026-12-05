@@ -1,0 +1,3 @@
+# @expect-compile-error @const: "nflow.compile.version" is reserved
+@const nflow.compile.version = "spoofed"
+"unreachable"

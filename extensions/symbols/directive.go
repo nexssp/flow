@@ -51,7 +51,7 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 			"@symbols: invalid namespace name %q", name)
 	}
 
-	block, err := compiler.ReadBlockWithSpans(req.Lines, req.I)
+	block, err := req.ReadBlockWithSpans(req.I)
 	if err != nil {
 		return compiler.DirectiveRes{}, compiler.SourceError(pos, "@symbols: %v", err)
 	}
