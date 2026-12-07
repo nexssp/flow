@@ -1,6 +1,7 @@
 package projection
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
@@ -90,5 +91,58 @@ func TestProjectionUsedBindingReferencesContinuesAfterHashInsideCall(t *testing.
 	references := projectionUsedBindingReferences(`map(fn(#, tool.name))`, []string{"tool"})
 	if len(references) != 1 || references[0].name != "tool" {
 		t.Fatalf("projectionUsedBindingReferences() = %#v, want one tool reference", references)
+	}
+}
+
+func TestDashedProjectionPathsCompileAndEvaluate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		raw    string
+		input  map[string]any
+		source string
+		want   map[string]any
+	}{
+		{
+			name:   "nested dashed key",
+			raw:    `.meta.trace-id`,
+			input:  map[string]any{"meta": map[string]any{"trace-id": "nested"}},
+			source: `{ "trace-id": meta["trace-id"] }`,
+			want:   map[string]any{"trace-id": "nested"},
+		},
+		{
+			name:   "root dashed key",
+			raw:    `.trace-id`,
+			input:  map[string]any{"trace-id": "root"},
+			source: `{ "trace-id": __root__["trace-id"] }`,
+			want:   map[string]any{"trace-id": "root"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, err := buildProgramSource(tc.raw)
+			if err != nil {
+				t.Fatalf("buildProgramSource: %v", err)
+			}
+			if source != tc.source {
+				t.Fatalf("buildProgramSource = %q, want %q", source, tc.source)
+			}
+			got, err := NewExprEvaluator()(context.Background(), Request{Raw: tc.raw, Input: tc.input})
+			if err != nil {
+				t.Fatalf("projection evaluation: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("projection result = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBuildProgramSource_DashedPathUsesMapSelector(t *testing.T) {
+	got, err := buildProgramSource(`.meta.trace-id`)
+	if err != nil {
+		t.Fatalf("buildProgramSource: %v", err)
+	}
+	if got != `{ "trace-id": meta["trace-id"] }` {
+		t.Fatalf("buildProgramSource = %q", got)
 	}
 }

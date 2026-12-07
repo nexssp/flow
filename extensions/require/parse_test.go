@@ -196,3 +196,43 @@ func TestParseBlockOptions_Unclosed(t *testing.T) {
 		t.Fatalf("unclosed block options error = %v, want Validation", err)
 	}
 }
+
+func TestParseOptionsQuotedBraceAndTrailingTokens(t *testing.T) {
+	t.Parallel()
+	got, _, err := parseInlineOptions(`{ text: "}" }`, nil, 0)
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, got["text"], "}")
+	_, _, err = parseInlineOptions(`{ id: "x" } trailing`, nil, 0)
+	ktest.RequireErrorContains(t, err, "unexpected content")
+	_, _, err = parseBlockOptions([]string{`{`, `id: "x" } extra`}, 0)
+	ktest.RequireErrorContains(t, err, "unexpected content")
+}
+
+func TestParseOptionsAllowTrailingComments(t *testing.T) {
+	t.Parallel()
+	for _, comment := range []string{"# trailing comment", "// trailing comment"} {
+		t.Run(comment, func(t *testing.T) {
+			t.Parallel()
+			inline, _, err := parseInlineOptions(`{ id: "x" } `+comment, nil, 0)
+			ktest.RequireNoError(t, err)
+			ktest.RequireEqual(t, inline["id"], "x")
+
+			block, _, err := parseBlockOptions([]string{`{`, `id: "x" } ` + comment}, 0)
+			ktest.RequireNoError(t, err)
+			ktest.RequireEqual(t, block["id"], "x")
+		})
+	}
+}
+
+func TestParseDirectiveOptionsLeavesObjectActionForParser(t *testing.T) {
+	t.Parallel()
+	lines := []string{`@require example.com/foo`, `{} -> helpers.echo`}
+
+	options, nextLine, err := ParseDirectiveOptions(lines, 0, "test.nflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(options) != 0 || nextLine != 1 {
+		t.Fatalf("options/nextLine = %#v/%d, want empty options and 1", options, nextLine)
+	}
+}

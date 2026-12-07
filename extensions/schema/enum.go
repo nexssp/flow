@@ -223,6 +223,7 @@ func resolveEnumFieldTypes(fields []Field, enums []Enum) error {
 		if field.Slice {
 			typeName = strings.TrimSpace(strings.TrimPrefix(typeName, "[]"))
 		}
+		typeName = strings.TrimSpace(strings.TrimPrefix(typeName, "*"))
 		enum, ok := byName[typeName]
 		if !ok {
 			if aliasErr := missingEnumAlias(typeName, enums); aliasErr != nil {

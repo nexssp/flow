@@ -463,3 +463,12 @@ func TestBundle_WiresAdvise(t *testing.T) {
 	ktest.RequireCondition(t, bundle.AtomAdvise != nil, "AtomAdvise is nil")
 	ktest.RequireEqual(t, bundle.AcceptedOptions, acceptedOptions)
 }
+
+func TestAdviseDuplicateRetryUsesLastValue(t *testing.T) {
+	cfg := Config{DefaultMax: 5, MinBackoff: time.Nanosecond, MaxBackoff: time.Nanosecond}
+	atom := &compiler.Atom{Name: "probe", Modifiers: []string{"retry=3", "retry=2"}}
+	builder := newBuilder()
+	ktest.RequireNoError(t, advise(cfg, atom, builder))
+	ktest.RequireEqual(t, builder.Describe().RetryMax, 2)
+	ktest.RequireEqual(t, atom.Modifiers, []string{})
+}

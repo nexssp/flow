@@ -181,3 +181,16 @@ func TestRunChildSkipsCompileWhenContextCanceled(t *testing.T) {
 		t.Fatalf("CompilePipeline calls = %d, want 0", got)
 	}
 }
+
+type panicCompileSupervisorCompiler struct{}
+
+func (panicCompileSupervisorCompiler) CompilePipeline(string) (action.Executable, error) {
+	panic("child compile panic")
+}
+
+func TestRunChildPanicReturnsTaskIDAndError(t *testing.T) {
+	got := runChild(t.Context(), panicCompileSupervisorCompiler{}, ChildTask{ID: "panic-child"})
+	if got.TaskID != "panic-child" || got.Error == "" {
+		t.Fatalf("panic result = %#v, want task id and error", got)
+	}
+}

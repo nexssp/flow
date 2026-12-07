@@ -6,19 +6,21 @@ import (
 	"errors"
 	"io"
 	"iter"
-	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
+	"github.com/nexssp/kernel/xfs"
 )
 
 const (
 	readBufferSize      = 64 * 1024
 	maxTextLineBytes    = 16 * 1024 * 1024
 	maxTextScannerBytes = maxTextLineBytes + 2 // allow the CRLF delimiter
+	maxTextFileBytes    = int64(256 << 20)
 )
 
 // readBufferPool amortizes the read buffer across Read invocations.
@@ -38,6 +40,7 @@ type FileContent struct {
 
 // ReadConfig controls fs.read.
 type ReadConfig struct {
+	RootDir string `json:"root_dir,omitempty"`
 	// Lines restricts the content to line ranges. Accepted forms:
 	//
 	//	"10"       single line
@@ -85,7 +88,11 @@ func Read(cfg ReadConfig) action.StreamOp[FileMeta, FileContent] {
 					return
 				}
 
-				content, readErr := readFileContent(meta.Path, ranges, buf)
+				path, rootDir := meta.Path, cfg.RootDir
+				if meta.RootPath != "" {
+					path, rootDir = meta.RelPath, meta.RootPath
+				}
+				content, readErr := readFileContentAt(path, rootDir, ranges, buf)
 				if readErr != nil {
 					if !yield(FileContent{}, xerr.Internal("fs.read: "+meta.RelPath, readErr)) {
 						return
@@ -125,7 +132,28 @@ func readSmallFile(reader io.Reader, scratch []byte) ([]byte, error) {
 // ranges. Full reads reuse scratch when the file fits; line-range
 // reads always allocate the result buffer.
 func readFileContent(path string, ranges []lineRange, scratch []byte) ([]byte, error) {
-	file, err := os.Open(path)
+	return readFileContentAt(path, "", ranges, scratch)
+}
+
+func readFileContentAt(path, trustedRoot string, ranges []lineRange, scratch []byte) ([]byte, error) {
+	rootDir, rel := trustedRoot, path
+	if rootDir == "" {
+		abs, e := filepath.Abs(path)
+		if e != nil {
+			return nil, e
+		}
+		rootDir, rel = filepath.Dir(abs), filepath.Base(abs)
+	}
+	clean, err := xfs.Rel(rel)
+	if err != nil {
+		return nil, err
+	}
+	root, err := xfs.OpenRoot(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	file, err := root.Open(clean)
 	if err != nil {
 		return nil, err
 	}
@@ -133,25 +161,34 @@ func readFileContent(path string, ranges []lineRange, scratch []byte) ([]byte, e
 
 	if len(ranges) == 0 {
 		if info, statErr := file.Stat(); statErr == nil && info.Size() <= int64(len(scratch)) {
-			content, readErr := readSmallFile(file, scratch)
-			if readErr == nil {
-				return content, nil
+			content, readErr := readSmallFile(io.LimitReader(file, maxTextFileBytes+1), scratch)
+			if readErr != nil {
+				return nil, readErr
 			}
+			if int64(len(content)) > maxTextFileBytes {
+				return nil, errors.New("file exceeds 256 MiB limit")
+			}
+			return content, nil
 		}
-		return os.ReadFile(path)
+		return readBounded(file, maxTextFileBytes)
 	}
 
 	var result bytes.Buffer
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, readBufferSize), maxTextScannerBytes)
+	scanner, consumed := newBoundedScanner(file, maxTextFileBytes)
 	lineNo := 0
 	for scanner.Scan() {
+		if consumed.bytes > maxTextFileBytes {
+			return nil, errors.New("file exceeds 256 MiB limit")
+		}
 		lineNo++
 		line := scanner.Bytes()
 		if err := checkTextLineLimit(line); err != nil {
 			return nil, err
 		}
 		if isLineIncluded(lineNo, ranges) {
+			if int64(result.Len())+int64(len(line))+1 > maxTextFileBytes {
+				return nil, errors.New("selected lines exceed 256 MiB limit")
+			}
 			result.Write(line)
 			result.WriteByte('\n')
 		}
@@ -159,7 +196,39 @@ func readFileContent(path string, ranges []lineRange, scratch []byte) ([]byte, e
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
+	if consumed.bytes > maxTextFileBytes {
+		return nil, errors.New("file exceeds 256 MiB limit")
+	}
 	return result.Bytes(), nil
+}
+
+func readBounded(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, errors.New("file exceeds 256 MiB limit")
+	}
+	return b, nil
+}
+
+type countedReader struct {
+	reader io.Reader
+	bytes  int64
+}
+
+func (r *countedReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	r.bytes += int64(n)
+	return n, err
+}
+
+func newBoundedScanner(reader io.Reader, limit int64) (*bufio.Scanner, *countedReader) {
+	consumed := &countedReader{reader: io.LimitReader(reader, limit+1)}
+	scanner := bufio.NewScanner(consumed)
+	scanner.Buffer(make([]byte, readBufferSize), maxTextScannerBytes)
+	return scanner, consumed
 }
 
 func checkTextLineLimit(line []byte) error {

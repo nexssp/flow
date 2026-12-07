@@ -234,3 +234,11 @@ func TestLookupDottedPath(t *testing.T) {
 	ktest.RequireCondition(t, ok, "root type = %T, want map[string]any", root)
 	ktest.RequireEqual(t, rootMap, in)
 }
+
+func TestJSONCleanPassesThroughMapsWithoutStringContent(t *testing.T) {
+	for _, input := range []map[string]any{{"metadata": true}, {"content": 42, "metadata": true}} {
+		got, err := run(t, JSONClean, input)
+		ktest.RequireNoError(t, err)
+		ktest.RequireEqual[any](t, got, input)
+	}
+}

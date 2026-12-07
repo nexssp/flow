@@ -1,9 +1,12 @@
 package pipeline_test
 
 import (
+	"context"
 	"io/fs"
 	"strings"
 	"testing"
+
+	"github.com/nexssp/kernel/action"
 
 	"github.com/nexssp/flow/compiler"
 	assertbundle "github.com/nexssp/flow/extensions/assert"
@@ -42,16 +45,25 @@ func TestNamedPipelineArgumentAdviser(t *testing.T) {
 		testName   string
 		actionName string
 		withArgs   bool
+		declared   bool
 		wantNamed  bool
 	}{
-		{testName: "local pipeline", actionName: "pipeline.lookup", withArgs: true, wantNamed: true},
-		{testName: "imported pipeline", actionName: "billing.pipeline.lookup", withArgs: true, wantNamed: true},
+		{testName: "local pipeline declaration", actionName: "pipeline.lookup", withArgs: true, declared: true, wantNamed: true},
+		{testName: "arbitrary dotted pipeline declaration", actionName: "jobs.process", withArgs: true, declared: true, wantNamed: true},
+		{testName: "unmarked dotted pipeline-looking action", actionName: "billing.pipeline.lookup", withArgs: true},
+		{testName: "unrelated dotted action", actionName: "billing.pipeline-tools.lookup", withArgs: true},
 		{testName: "generic action", actionName: "runtime.noop", withArgs: true},
-		{testName: "pipeline without argument object", actionName: "pipeline.lookup"},
+		{testName: "pipeline without argument object", actionName: "jobs.process", declared: true},
 	} {
 		t.Run(tc.testName, func(t *testing.T) {
 			atom := &compiler.Atom{Name: tc.actionName, HasArgumentObject: tc.withArgs}
-			if err := advise(atom, nil); err != nil {
+			builder := action.New[any, any](tc.actionName, func(_ context.Context, input any) (any, error) {
+				return input, nil
+			})
+			if tc.declared {
+				builder.Tag("flow.pipeline.declared")
+			}
+			if err := advise(atom, builder); err != nil {
 				t.Fatalf("advise %q: %v", tc.actionName, err)
 			}
 			if atom.NamedPipelineArgs != tc.wantNamed {

@@ -1,8 +1,12 @@
 package external
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -12,6 +16,43 @@ import (
 
 	"github.com/nexssp/flow/compiler/secret"
 )
+
+func TestCheckHTTPRedirectHeaderAndInternalHostPolicy(t *testing.T) {
+	t.Run("same origin preserves headers", func(t *testing.T) {
+		from, _ := url.Parse("https://api.example.test/start")
+		to, _ := url.Parse("https://API.example.test/next")
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, to.String(), http.NoBody)
+		req.Header.Set("X-Api-Key", "keep-me")
+		if err := checkHTTPRedirect(req, []*http.Request{{URL: from}}); err != nil {
+			t.Fatalf("checkHTTPRedirect: %v", err)
+		}
+		if got := req.Header.Get("X-Api-Key"); got != "keep-me" {
+			t.Fatalf("same-origin custom header = %q, want preserved", got)
+		}
+	})
+
+	t.Run("cross origin removes headers", func(t *testing.T) {
+		from, _ := url.Parse("https://api.example.test/start")
+		to, _ := url.Parse("https://8.8.8.8/next")
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, to.String(), http.NoBody)
+		req.Header.Set("X-Api-Key", "do-not-forward")
+		if err := checkHTTPRedirect(req, []*http.Request{{URL: from}}); err != nil {
+			t.Fatalf("checkHTTPRedirect: %v", err)
+		}
+		if len(req.Header) != 0 {
+			t.Fatalf("cross-origin headers = %v, want none", req.Header)
+		}
+	})
+
+	t.Run("cross-origin internal target is rejected", func(t *testing.T) {
+		from, _ := url.Parse("https://api.example.test/start")
+		to, _ := url.Parse("http://127.0.0.1:8080/secret")
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, to.String(), http.NoBody)
+		if err := checkHTTPRedirect(req, []*http.Request{{URL: from}}); err == nil {
+			t.Fatal("redirect to loopback target was allowed")
+		}
+	})
+}
 
 // TestErrorFromStatus covers the status→kind mapping in isolation.
 // The HTTP round-trip itself is httptest territory and would duplicate
@@ -255,4 +296,36 @@ func TestHTTPRequestHeadersAcceptStringMapAndRejectUnsupportedType(t *testing.T)
 		"url": server.URL, "headers": []string{"X-Request-ID"},
 	})
 	ktest.RequireErrorKind(t, err, xerr.KindBadRequest)
+}
+
+func TestCheckHTTPRedirectLimitReturnsError(t *testing.T) {
+	from, _ := url.Parse("https://api.example.test/start")
+	to, _ := url.Parse("https://api.example.test/next")
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, to.String(), http.NoBody)
+	via := make([]*http.Request, 10)
+	for i := range via {
+		via[i] = &http.Request{URL: from}
+	}
+	err := checkHTTPRedirect(req, via)
+	if err == nil || errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("redirect limit error = %v, want a blocking error", err)
+	}
+	if !strings.Contains(err.Error(), "too many redirects") {
+		t.Fatalf("redirect limit error = %q, want too many redirects", err)
+	}
+}
+
+func TestIsInternalHTTPHostRejectsIPv4MappedIPv6(t *testing.T) {
+	for _, host := range []string{"::ffff:127.0.0.1", "::ffff:169.254.169.254"} {
+		if !isInternalHTTPHost(context.Background(), host) {
+			t.Errorf("mapped internal address %q was accepted", host)
+		}
+	}
+	public, err := netip.ParseAddr("::ffff:8.8.8.8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isInternalHTTPAddr(public) {
+		t.Fatal("mapped public IPv4 address was classified as internal")
+	}
 }

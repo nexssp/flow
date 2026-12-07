@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/nexssp/kernel/xtest/ktest"
@@ -77,6 +78,35 @@ func TestConfig_Accumulates(t *testing.T) {
 	)
 	ktest.RequireEqual(t, cfg["strict"], "true")
 	ktest.RequireEqual(t, cfg["silent"], "coverage")
+}
+
+func TestConfigRejectsUnclosedBlockDespiteQuotedBrace(t *testing.T) {
+	t.Parallel()
+	_, err := handleConfig(context.Background(), compiler.DirectiveReq{Lines: []string{`@config {`, `  label: "}"`}, I: 0, Out: map[string]any{}, File: "config.nflow"})
+	ktest.RequireErrorContains(t, err, "config.nflow:1")
+	ktest.RequireErrorContains(t, err, "unclosed")
+}
+
+func TestConfigRejectsMalformedAndReservedKeys(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{`@config:=value`, `@config:@reserved=value`, `@config:bad key=value`} {
+		_, err := handleConfig(context.Background(), compiler.DirectiveReq{Lines: []string{line}, I: 0, Out: map[string]any{}, File: "config.nflow"})
+		ktest.RequireCondition(t, err != nil, "accepted malformed config line %q", line)
+	}
+}
+
+func TestConfigBlockErrorUsesOnlyOuterSourcePosition(t *testing.T) {
+	_, err := handleConfig(context.Background(), compiler.DirectiveReq{
+		Lines: []string{`@config {`, `  bad key: value`, `}`},
+		I:     0,
+		Out:   map[string]any{},
+		File:  "config.nflow",
+	})
+	ktest.RequireErrorContains(t, err, "config.nflow:1")
+	ktest.RequireErrorContains(t, err, "invalid key")
+	if strings.Contains(err.Error(), "<input>:") {
+		t.Fatalf("config diagnostic contains nested dummy source position: %v", err)
+	}
 }
 
 func TestStripInlineModifiers(t *testing.T) {

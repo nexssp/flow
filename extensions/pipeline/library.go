@@ -16,7 +16,6 @@ import (
 	"embed"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/nexssp/kernel/action"
 
@@ -24,6 +23,8 @@ import (
 )
 
 const ID = "pipeline"
+
+const namedPipelineDeclarationTag = "flow.pipeline.declared"
 
 //go:embed nflows
 var fixturesFS embed.FS
@@ -75,12 +76,14 @@ func Bundle(_ map[string]string) compiler.Bundle {
 	}
 }
 
-func adviseNamedPipelineArgs(atom *compiler.Atom, _ *action.Builder[any, any]) error {
-	if !atom.HasArgumentObject {
+func adviseNamedPipelineArgs(atom *compiler.Atom, builder *action.Builder[any, any]) error {
+	if !atom.HasArgumentObject || builder == nil {
 		return nil
 	}
-	if strings.HasPrefix(atom.Name, ID+".") || strings.Contains(atom.Name, "."+ID+".") {
-		atom.NamedPipelineArgs = true
+	meta := builder.Describe()
+	if meta == nil || !slices.Contains(meta.Tags, namedPipelineDeclarationTag) {
+		return nil
 	}
+	atom.NamedPipelineArgs = true
 	return nil
 }

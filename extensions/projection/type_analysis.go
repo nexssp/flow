@@ -62,14 +62,14 @@ func analyzeProjectionTypes(
 	if err := validateStaticProjectionBindingConflict(raw, pos, ctx); err != nil {
 		return compiler.TypeDescriptor{}, err
 	}
-	source = rewriteProjectionLetsForTypeAnalysis(source)
+	proxyDepth := projectionExpressionProxyDepth(source)
+	env, staticTypes := typedProjectionEnvironment(ctx, proxyDepth)
+	source = rewriteProjectionLetsForTypeAnalysis(source, staticTypes)
 	source, functionContextName, functionErr := rewriteFunctionCallsForTypeAnalysis(source, functions, ctxName)
 	if functionErr != nil {
 		return compiler.TypeDescriptor{}, compiler.SourceError(pos, "projection: %v", functionErr)
 	}
 
-	proxyDepth := projectionExpressionProxyDepth(source)
-	env, staticTypes := typedProjectionEnvironment(ctx, proxyDepth)
 	if functionContextName != "" {
 		env[functionContextName] = context.Background()
 		staticTypes[functionContextName] = reflect.TypeFor[context.Context]()
@@ -226,7 +226,7 @@ func (visitor *secretExpressionVisitor) Visit(node *ast.Node) {
 	}
 }
 
-func rewriteProjectionLetsForTypeAnalysis(source string) string {
+func rewriteProjectionLetsForTypeAnalysis(source string, staticTypes map[string]reflect.Type) string {
 	_, body, bindings, err := splitLeadingProjectionLets(source)
 	if err != nil || len(bindings) == 0 {
 		return source
@@ -244,6 +244,11 @@ func rewriteProjectionLetsForTypeAnalysis(source string) string {
 		}
 		name := prefix + strconv.Itoa(index) + "__"
 		fmt.Fprintf(&rewritten, "let %s = %s; ", name, value)
+		if parsed, parseErr := parser.Parse(value); parseErr == nil {
+			if valueType, known, typeErr := projectionASTNodeType(parsed.Node, staticTypes); typeErr == nil && known && valueType != nil {
+				staticTypes[name] = valueType
+			}
+		}
 		renamed = append(renamed, struct{ from, to string }{from: binding.name, to: name})
 	}
 	for _, current := range renamed {
@@ -970,6 +975,9 @@ func projectionSchemaFields(valueType reflect.Type) ([]reflect.StructField, bool
 			Type: field.Type,
 			Tag:  reflect.StructTag("expr:" + strconv.Quote(alias) + " flow_projection:\"true\""),
 		})
+	}
+	if len(fields) == 0 {
+		return nil, false
 	}
 	return fields, true
 }

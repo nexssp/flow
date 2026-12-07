@@ -37,6 +37,31 @@ func TestDirective_InlineBody(t *testing.T) {
 	ktest.RequireEqual(t, decls[0].DefFile, "<test>")
 }
 
+func TestDirective_InlineBodyBalancesNestedBraces(t *testing.T) {
+	t.Parallel()
+	out, res, err := runDirective(t, `@macro map() { { value: "}" } }`)
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, res.Next, 1)
+	decls, _ := out[DeclarationKey].([]Declaration)
+	ktest.RequireEqual(t, decls[0].Body, `{ value: "}" }`)
+}
+
+func TestDirective_HeaderRemainderCountsTowardBodyClose(t *testing.T) {
+	t.Parallel()
+	lines := []string{`@macro body() { runtime.noop`, `}`, `source.next`}
+	out, res, err := runDirective(t, lines...)
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, res.Next, 2)
+	decls, _ := out[DeclarationKey].([]Declaration)
+	ktest.RequireEqual(t, decls[0].Body, `runtime.noop`)
+}
+
+func TestDirective_InlineBodyRejectsTrailingTokens(t *testing.T) {
+	t.Parallel()
+	_, _, err := runDirective(t, `@macro body() { runtime.noop } unexpected`)
+	ktest.RequireErrorContains(t, err, "unexpected tokens after closing")
+}
+
 func TestDirective_MultiLineBody(t *testing.T) {
 	t.Parallel()
 	lines := []string{

@@ -8,11 +8,12 @@ import (
 
 // FileMeta is the item type that flows through the fs pipeline.
 type FileMeta struct {
-	Path    string    `json:"path"`
-	RelPath string    `json:"rel_path"`
-	Size    int64     `json:"size"`
-	ModTime time.Time `json:"mod_time"`
-	Lang    string    `json:"lang"`
+	Path     string    `json:"path"`
+	RootPath string    `json:"-"`
+	RelPath  string    `json:"rel_path"`
+	Size     int64     `json:"size"`
+	ModTime  time.Time `json:"mod_time"`
+	Lang     string    `json:"lang"`
 }
 
 // detectLang maps a file extension to a canonical language name used by

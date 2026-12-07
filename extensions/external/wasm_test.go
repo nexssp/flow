@@ -6,12 +6,63 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/nexssp/kernel/action"
+	"github.com/nexssp/kernel/xfs"
 	"github.com/tetratelabs/wazero"
 )
+
+func TestWASMConcurrentCacheMissesShareEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "empty.wasm")
+	if err := os.WriteFile(path, []byte("\x00asm\x01\x00\x00\x00"), 0o600); err != nil {
+		t.Fatalf("write wasm fixture: %v", err)
+	}
+	const callers = 8
+	entries := make([]*wasmEntry, callers)
+	errs := make([]error, callers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range callers {
+		wg.Go(func() {
+			<-start
+			entries[i], errs[i] = acquireWASM(t.Context(), path)
+		})
+	}
+	close(start)
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("acquireWASM caller %d: %v", i, err)
+		}
+	}
+	for i := 1; i < callers; i++ {
+		if entries[i] != entries[0] {
+			t.Fatalf("caller %d received a different cache entry", i)
+		}
+	}
+	for range callers {
+		releaseWASM(t.Context(), entries[0])
+	}
+	t.Cleanup(func() {
+		wasmMu.Lock()
+		entry := wasmCache[path]
+		delete(wasmCache, path)
+		if entry != nil {
+			if entry.lru != nil {
+				wasmLRU.Remove(entry.lru)
+				entry.lru = nil
+			}
+			entry.retired = true
+		}
+		wasmMu.Unlock()
+		if entry != nil && entry.active == 0 {
+			_ = entry.runtime.Close(context.WithoutCancel(t.Context()))
+		}
+	})
+}
 
 func TestWASMOutputCaptureLimit(t *testing.T) {
 	for _, stream := range []string{"stdout", "stderr"} {
@@ -299,5 +350,32 @@ func TestWASMCacheBoundedAndDoesNotCloseInFlightRuntime(t *testing.T) {
 	released[0] = true
 	if _, err := entries[0].runtime.CompileModule(t.Context(), []byte(wasmEmpty)); err == nil {
 		t.Fatal("evicted runtime remains open after its final lease was released")
+	}
+}
+
+func TestWASMModuleReadIsRootedAndBounded(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "module.wasm"), []byte("12345"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := xfs.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := readWASMModuleFromRoot(root, "module.wasm", 4); err == nil || !strings.Contains(err.Error(), "4-byte limit") {
+		t.Fatalf("oversized module read error = %v, want 4-byte limit", err)
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside.wasm")
+	if err := os.WriteFile(outside, []byte("module"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "escape.wasm")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	if _, err := readWASMModule(link); err == nil {
+		t.Fatal("rooted WASM read accepted a symlink escaping its root")
 	}
 }

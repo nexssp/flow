@@ -87,6 +87,43 @@ func TestReadSmallFileContinuesAfterFillingScratch(t *testing.T) {
 	ktest.RequireEqual(t, string(got), "complete file with remainder")
 }
 
+func TestReadBoundedRejectsContentAboveTotalByteLimit(t *testing.T) {
+	got, err := readBounded(strings.NewReader("123456"), 5)
+	if err == nil {
+		t.Fatal("readBounded accepted content larger than the byte limit")
+	}
+	if got != nil {
+		t.Fatalf("readBounded returned partial content on limit error: %q", got)
+	}
+}
+
+func TestBoundedScannerTracksTotalBytes(t *testing.T) {
+	scanner, consumed := newBoundedScanner(strings.NewReader("first\nsecond\n"), 5)
+	for scanner.Scan() {
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if consumed.bytes <= 5 || consumed.bytes > 6 {
+		t.Fatalf("bounded scanner consumed %d bytes, want at most limit+1 (6) and more than limit (5)", consumed.bytes)
+	}
+}
+
+func TestReadFileContentAtRejectsSymlinkEscape(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link.txt")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+	if _, err := readFileContentAt("link.txt", root, nil, make([]byte, readBufferSize)); err == nil {
+		t.Fatal("readFileContentAt followed a symlink outside the trusted root")
+	}
+}
+
 type chunkedReader struct {
 	content   []byte
 	chunkSize int

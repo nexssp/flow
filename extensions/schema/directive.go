@@ -32,7 +32,10 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 	}
 
 	header := strings.TrimSpace(before)
-	header = strings.TrimSuffix(header, "struct")
+	headerParts := strings.Fields(header)
+	if len(headerParts) > 0 && headerParts[len(headerParts)-1] == "struct" {
+		header = strings.TrimSpace(strings.TrimSuffix(header, headerParts[len(headerParts)-1]))
+	}
 	name := strings.TrimSpace(header)
 
 	if name == "" {
@@ -97,7 +100,9 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 	if err != nil {
 		return compiler.DirectiveRes{Next: next}, err
 	}
-	resolveNestedSchemaTypes(fields, existing)
+	if err := resolveNestedSchemaTypes(fields, existing, req.Lines[next:]); err != nil {
+		return compiler.DirectiveRes{Next: next}, err
+	}
 
 	req.Out["schemas"] = append(existing, Schema{Name: name, Fields: fields})
 	return compiler.DirectiveRes{Next: next}, nil
@@ -170,21 +175,37 @@ func wrapSchemaResolutionError(pos compiler.Position, name string, err error) er
 // resolveNestedSchemaTypes links named @schema types to earlier declarations.
 // This preserves declaration ordering while enabling recursive validation for
 // both `Child` and `[]Child` fields.
-func resolveNestedSchemaTypes(fields []Field, declared []Schema) {
+func resolveNestedSchemaTypes(fields []Field, declared []Schema, laterLines []string) error {
 	byName := make(map[string]Schema, len(declared))
 	for _, schema := range declared {
 		byName[schema.Name] = schema
 	}
 	for index := range fields {
 		field := &fields[index]
-		if field.Map || field.ElemType == "" {
+		if field.Map || field.ElemType == "" || field.EnumType != "" || field.Kind != KindStruct {
 			continue
 		}
 		if nested, ok := byName[field.ElemType]; ok {
 			nestedSchema := nested
 			field.NestedSchema = &nestedSchema
+			continue
+		}
+		if classifyScalar(field.ElemType) == KindStruct && !hasLaterEnumDeclaration(laterLines, field.ElemType) {
+			return compiler.SourceError(field.Position,
+				"@schema: field %q references unknown schema type %q", field.Name, field.ElemType)
 		}
 	}
+	return nil
+}
+
+func hasLaterEnumDeclaration(lines []string, name string) bool {
+	for _, line := range lines {
+		parts := strings.Fields(strings.TrimSpace(line))
+		if len(parts) >= 2 && parts[0] == "@enum" && parts[1] == name {
+			return true
+		}
+	}
+	return false
 }
 
 func parseSchemaEntries(entries []compiler.BlockEntry, body []string, req compiler.DirectiveReq, pos compiler.Position, schemaName string) ([]Field, []compiler.SourceReference, error) {

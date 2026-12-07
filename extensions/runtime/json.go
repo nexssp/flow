@@ -32,6 +32,9 @@ var JSONClean = action.New("json.clean", func(_ context.Context, in any) (any, e
 	}
 
 	if source == nil {
+		if _, isMap := in.(map[string]any); isMap {
+			return in, nil
+		}
 		return cleanJSONString(raw), nil
 	}
 

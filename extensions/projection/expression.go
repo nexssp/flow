@@ -984,9 +984,13 @@ func (s *projectionShorthandScanner) rewriteAt(index int) int {
 				}
 			}
 			if end, key, ok := projectionNamedPathAt(s.raw, index, s.typedInputs); ok && projectionEntryEndsAt(s.raw, end, s.parenDepth) {
-				s.writeString(key)
+				s.writeString(projectionEntryKey(key))
 				s.writeString(": ")
-				s.writeString(s.raw[index:end])
+				path := s.raw[index:end]
+				if strings.Contains(path, "-") {
+					path = projectionDashedPathToIndexes(path)
+				}
+				s.writeString(path)
 				s.lastSignificant = s.raw[end-1]
 				return end
 			}
@@ -1046,9 +1050,13 @@ func (s *projectionShorthandScanner) copyPathShorthand(index int) int {
 	if !ok || !projectionEntryEndsAt(s.raw, end, s.parenDepth) {
 		return s.copyByte(index)
 	}
-	s.writeString(key)
+	s.writeString(projectionEntryKey(key))
 	s.writeString(": ")
-	s.writeString(s.raw[index:end])
+	path := s.raw[index:end]
+	if strings.Contains(path, "-") {
+		path = projectionDashedPathToIndexes(path)
+	}
+	s.writeString(path)
 	s.lastSignificant = s.raw[end-1]
 	return end
 }
@@ -1104,6 +1112,41 @@ func projectionEntryEndsAt(raw string, index, parenDepth int) bool {
 		return c == ',' || c == '}'
 	}
 	return true // EOF is the closing edge of the outer projection object.
+}
+
+func projectionEntryKey(key string) string {
+	if strings.Contains(key, "-") {
+		return strconv.Quote(key)
+	}
+	return key
+}
+
+func projectionDashedPathToIndexes(path string) string {
+	var out strings.Builder
+	for i := 0; i < len(path); {
+		if path[i] == '.' {
+			start, end := i+1, i+1
+			for end < len(path) && (isProjectionIdentifierContinue(path[end]) || path[end] == '-') {
+				end++
+			}
+			segment := path[start:end]
+			if strings.Contains(segment, "-") {
+				if i == 0 {
+					out.WriteString("__root__")
+				}
+				out.WriteByte('[')
+				out.WriteString(strconv.Quote(segment))
+				out.WriteByte(']')
+			} else {
+				out.WriteString(path[i:end])
+			}
+			i = end
+			continue
+		}
+		out.WriteByte(path[i])
+		i++
+	}
+	return out.String()
 }
 
 func projectionPathAt(raw string, index int) (end int, key string, ok bool) {

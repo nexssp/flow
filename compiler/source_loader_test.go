@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -67,6 +69,77 @@ func TestSourceLoader_HappyPath(t *testing.T) {
 	ktest.RequireStringContains(t, clean, "included content")
 	ktest.RequireStringContains(t, clean, "before")
 	ktest.RequireStringContains(t, clean, "after")
+}
+
+func TestDefaultFilesystemLoaderKeepsNestedIncludesWithinOriginalRoot(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "parts"), 0o700); err != nil {
+		t.Fatalf("create parts directory: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "parts", "child.nflow"), []byte("@test_include ../shared.nflow\nchild"), 0o600); err != nil {
+		t.Fatalf("write child source: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "shared.nflow"), []byte("shared content"), 0o600); err != nil {
+		t.Fatalf("write shared source: %v", err)
+	}
+
+	clean, _, err := Preprocess(t.Context(), NewDirectiveTable(testIncludeDirective()), "@test_include parts/child.nflow", filepath.Join(root, "main.nflow"))
+	if err != nil {
+		t.Fatalf("Preprocess in-root nested includes: %v", err)
+	}
+	ktest.RequireStringContains(t, clean, "child")
+	ktest.RequireStringContains(t, clean, "shared content")
+}
+
+func TestDefaultFilesystemLoaderRejectsAbsoluteAndParentEscapes(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatalf("create source root: %v", err)
+	}
+	outside := filepath.Join(base, "outside.nflow")
+	if err := os.WriteFile(outside, []byte("outside content"), 0o600); err != nil {
+		t.Fatalf("write outside source: %v", err)
+	}
+
+	tests := []struct {
+		name   string
+		target string
+	}{
+		{name: "parent traversal", target: "../outside.nflow"},
+		{name: "absolute path", target: outside},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, _, err := Preprocess(t.Context(), NewDirectiveTable(testIncludeDirective()), "@test_include "+test.target, filepath.Join(root, "main.nflow"))
+			if err == nil {
+				t.Fatalf("Preprocess unexpectedly loaded %q outside source root %q", test.target, root)
+			}
+		})
+	}
+}
+
+func TestTrustedFilesystemIncludesAllowParentTraversal(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	root := filepath.Join(base, "root")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatalf("create source root: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "shared.nflow"), []byte("trusted shared content"), 0o600); err != nil {
+		t.Fatalf("write trusted source: %v", err)
+	}
+	ctx := WithTrustedFilesystemIncludes(t.Context())
+	clean, _, err := Preprocess(ctx, NewDirectiveTable(testIncludeDirective()), "@test_include ../shared.nflow", filepath.Join(root, "main.nflow"))
+	if err != nil {
+		t.Fatalf("Preprocess with trusted filesystem includes: %v", err)
+	}
+	ktest.RequireStringContains(t, clean, "trusted shared content")
 }
 
 func TestSourceLoader_ErrorPropagates(t *testing.T) {

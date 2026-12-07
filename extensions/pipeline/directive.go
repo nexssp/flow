@@ -62,6 +62,9 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 		bodyLines = append(bodyLines, req.Lines[next])
 		next++
 	}
+	if endLine < 0 {
+		return compiler.DirectiveRes{Next: next}, compiler.SourceError(pos, "@pipeline %q: missing @end", name)
+	}
 	blockEnd := req.Offset(len(req.Lines), 0)
 	bodyEnd := blockEnd
 	if endLine >= 0 {

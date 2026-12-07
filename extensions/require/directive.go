@@ -169,7 +169,7 @@ func ParseDirectiveOptions(lines []string, start int, file string) (options map[
 		}
 		opts = parsed
 		next = after
-	} else if start+1 < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[start+1]), "{") {
+	} else if start+1 < len(lines) && strings.TrimSpace(stripRequirementComment(lines[start+1])) == "{" {
 		parsed, after, err := parseBlockOptions(lines, start+1)
 		if err != nil {
 			return nil, start + 1, compiler.SourceError(

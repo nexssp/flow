@@ -124,10 +124,6 @@ func runnerAtomAdvisor(journal action.Journal, idempotencyStore action.Idempoten
 
 func runnerStepMiddleware(journal action.Journal, staticStepName string) action.Middleware[any, any] {
 	return func(next action.Fn[any, any]) action.Fn[any, any] {
-		var (
-			mu       sync.Mutex
-			handlers = make(map[uint64]action.Fn[any, any])
-		)
 		return func(ctx context.Context, req any) (any, error) {
 			if flowevents.IsRouteInvocation(ctx) {
 				return next(ctx, req)
@@ -143,13 +139,7 @@ func runnerStepMiddleware(journal action.Journal, staticStepName string) action.
 				return next(stepCtx, req)
 			}
 
-			mu.Lock()
-			handler := handlers[ordinal]
-			if handler == nil {
-				handler = action.Durable[any, any](journal, stepName)(next)
-				handlers[ordinal] = handler
-			}
-			mu.Unlock()
+			handler := action.Durable[any, any](journal, stepName)(next)
 			return handler(stepCtx, req)
 		}
 	}

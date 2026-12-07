@@ -10,11 +10,13 @@ import (
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
+	"github.com/nexssp/kernel/xfs"
 )
 
 // OutFileConfig controls out.file.
 type OutFileConfig struct {
 	Path      string `json:"path"       cli:"o,output"`
+	Dir       string `json:"dir,omitempty" cli:"dir"`
 	Append    bool   `json:"append"     cli:"append"`
 	FlushEach bool   `json:"flush_each"`
 }
@@ -55,9 +57,25 @@ func OutFileOperator() action.NamedOperator {
 }
 
 func openOutFile(cfg OutFileConfig) (*os.File, error) {
-	if dir := filepath.Dir(cfg.Path); dir != "." && dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, xerr.Internal("out.file: mkdir", err)
+	dir := cfg.Dir
+	if dir == "" {
+		dir = "."
+	}
+	rel, err := xfs.Rel(cfg.Path)
+	if err != nil {
+		return nil, xerr.Validation("out.file: invalid output path", err)
+	}
+	if mkdirErr := os.MkdirAll(dir, 0o755); mkdirErr != nil {
+		return nil, xerr.Internal("out.file: mkdir", mkdirErr)
+	}
+	root, err := xfs.OpenRoot(dir)
+	if err != nil {
+		return nil, xerr.Internal("out.file: root", err)
+	}
+	defer root.Close()
+	if parent := filepath.Dir(rel); parent != "." {
+		if mkdirErr := root.MkdirAll(parent, 0o755); mkdirErr != nil {
+			return nil, xerr.Internal("out.file: mkdir", mkdirErr)
 		}
 	}
 	flags := os.O_CREATE | os.O_WRONLY
@@ -66,7 +84,7 @@ func openOutFile(cfg OutFileConfig) (*os.File, error) {
 	} else {
 		flags |= os.O_TRUNC
 	}
-	file, err := os.OpenFile(cfg.Path, flags, 0o600)
+	file, err := root.OpenFile(rel, flags, 0o600)
 	if err != nil {
 		return nil, xerr.Internal("out.file: open", err)
 	}

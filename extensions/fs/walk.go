@@ -170,11 +170,12 @@ func visitEntry(
 	}
 
 	meta := FileMeta{
-		Path:    path,
-		RelPath: filepath.ToSlash(relPath),
-		Size:    info.Size(),
-		ModTime: info.ModTime(),
-		Lang:    detectLang(path),
+		Path:     path,
+		RootPath: root,
+		RelPath:  filepath.ToSlash(relPath),
+		Size:     info.Size(),
+		ModTime:  info.ModTime(),
+		Lang:     detectLang(path),
 	}
 	if !yield(meta, nil) {
 		*stop = true

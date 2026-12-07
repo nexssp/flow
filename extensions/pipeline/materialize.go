@@ -24,7 +24,7 @@ func materialize(req compiler.MaterializeReq) error {
 	if len(pipelines) == 0 {
 		return nil
 	}
-	if req.Compile == nil && req.CompileValues == nil && req.CompileWithAnalysisInput == nil {
+	if req.Compile == nil && req.CompileValues == nil && req.CompileWithAnalysisInput == nil && req.CompileWithAnalysisBindings == nil {
 		return errors.New("@pipeline: compiler is not available")
 	}
 
@@ -167,6 +167,7 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 		act = wrapWithSchemaBoundary(act, requestSelection, requestSchema, responseSelection, responseSchema, schemaext.VisibleSchemasFromMeta(req.Meta))
 	}
 	act = compiler.WithExpressionScopeAction(act)
+	act = action.Dynamic(act).Tag(namedPipelineDeclarationTag).Build()
 	if req.Introspection {
 		act = action.WithComposition(act, action.IntrospectionComposition{
 			Kind: ID,
@@ -372,10 +373,27 @@ func noProgressError(deferredErrors, terminalErrors []error) error {
 }
 
 func rejectResponseSchemaDefaults(pipelineName string, responseSchema schemaext.Schema, selection schemaSelection) error {
+	return rejectResponseSchemaFields(pipelineName, responseSchema, selection, make(map[string]bool))
+}
+
+func rejectResponseSchemaFields(pipelineName string, responseSchema schemaext.Schema, selection schemaSelection, visiting map[string]bool) error {
+	if visiting[responseSchema.Name] {
+		return nil
+	}
+	visiting[responseSchema.Name] = true
+	defer delete(visiting, responseSchema.Name)
 	for i := range responseSchema.Fields {
 		field := responseSchema.Fields[i]
 		if _, hasDefault := field.Tags["default"]; hasDefault {
 			return fmt.Errorf("@pipeline %q: :%s=%s: field %q declares a default; response schemas must not declare defaults", pipelineName, selection.modifierName, selection.value(), field.JSONName)
+		}
+		if field.Kind == schemaext.KindSecret || strings.TrimSpace(strings.TrimPrefix(field.Type, "*")) == "secret" || strings.TrimSpace(field.ElemType) == "secret" {
+			return fmt.Errorf("@pipeline %q: :%s=%s: field %q is secret; response schemas must not declare secret fields", pipelineName, selection.modifierName, selection.value(), field.JSONName)
+		}
+		if field.NestedSchema != nil {
+			if err := rejectResponseSchemaFields(pipelineName, *field.NestedSchema, selection, visiting); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

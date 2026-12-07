@@ -1,14 +1,15 @@
 package fs
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
+	"github.com/nexssp/kernel/xfs"
 )
 
 // ReadLinesRequest identifies a text file and an optional inline comment marker.
@@ -32,7 +33,16 @@ func readLines(ctx context.Context, req ReadLinesRequest) (out []string, err err
 		return nil, ctxErr
 	}
 
-	file, err := os.Open(path)
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, xerr.Internal("fs.read_lines: resolve path", err)
+	}
+	root, err := xfs.OpenRoot(filepath.Dir(abs))
+	if err != nil {
+		return nil, xerr.Internal("fs.read_lines: open root", err)
+	}
+	defer root.Close()
+	file, err := root.Open(filepath.Base(abs))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, xerr.NotFound("fs.read_lines: file not found", err)
@@ -46,9 +56,11 @@ func readLines(ctx context.Context, req ReadLinesRequest) (out []string, err err
 	}()
 
 	lines := make([]string, 0)
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, readBufferSize), maxTextScannerBytes)
+	scanner, consumed := newBoundedScanner(file, maxTextFileBytes)
 	for scanner.Scan() {
+		if consumed.bytes > maxTextFileBytes {
+			return nil, xerr.Internal("fs.read_lines: could not scan file", errors.New("file exceeds 256 MiB limit"))
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -67,6 +79,9 @@ func readLines(ctx context.Context, req ReadLinesRequest) (out []string, err err
 	}
 	if scanErr := scanner.Err(); scanErr != nil {
 		return nil, xerr.Internal("fs.read_lines: could not scan file", scanErr)
+	}
+	if consumed.bytes > maxTextFileBytes {
+		return nil, xerr.Internal("fs.read_lines: could not scan file", errors.New("file exceeds 256 MiB limit"))
 	}
 	return lines, nil
 }

@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	compiler "github.com/nexssp/flow/compiler"
@@ -21,20 +22,15 @@ func handleConfig(_ context.Context, req compiler.DirectiveReq) (compiler.Direct
 	cfg := metaConfig(req.Out)
 	line := strings.TrimSpace(req.Lines[req.I])
 
-	if openIndex := strings.IndexByte(line, '{'); openIndex >= 0 {
-		if closeIndex := strings.IndexByte(line[openIndex+1:], '}'); closeIndex >= 0 {
-			parseConfigPairs(line[openIndex+1:openIndex+1+closeIndex], cfg)
-			return compiler.DirectiveRes{Next: req.I + 1}, nil
+	if _, _, ok := strings.Cut(line, "{"); ok {
+		body, next, err := compiler.ReadBlock(req.Lines, req.I)
+		if err != nil {
+			return compiler.DirectiveRes{}, compiler.SourceError(compiler.Position{File: req.File, Line: req.I + 1}, "@config: %v", err)
 		}
-		next := req.I + 1
-		for next < len(req.Lines) {
-			current := strings.TrimSpace(req.Lines[next])
-			if current == "}" || strings.HasPrefix(current, "}") {
-				next++
-				break
+		for _, entry := range body {
+			if err := parseConfigLine(entry, cfg); err != nil {
+				return compiler.DirectiveRes{}, compiler.SourceError(compiler.Position{File: req.File, Line: req.I + 1}, "@config: %v", err)
 			}
-			parseConfigLine(current, cfg)
-			next++
 		}
 		return compiler.DirectiveRes{Next: next}, nil
 	}
@@ -43,34 +39,42 @@ func handleConfig(_ context.Context, req compiler.DirectiveReq) (compiler.Direct
 	if eq := strings.IndexByte(rest, '='); eq > 0 {
 		key := strings.TrimSpace(rest[:eq])
 		value := strings.Trim(strings.TrimSpace(rest[eq+1:]), `"'`)
-		if key != "" {
-			cfg[key] = value
+		if !validConfigKey(key) {
+			return compiler.DirectiveRes{}, compiler.SourceError(compiler.Position{File: req.File, Line: req.I + 1}, "@config: invalid key %q", key)
 		}
+		cfg[key] = value
+	} else {
+		return compiler.DirectiveRes{}, compiler.SourceError(compiler.Position{File: req.File, Line: req.I + 1}, "@config: expected :key=value")
 	}
 	return compiler.DirectiveRes{Next: req.I + 1}, nil
 }
 
-func parseConfigPairs(body string, cfg map[string]string) {
-	for _, pair := range compiler.SplitTopLevel(body, ',') {
-		parseConfigLine(pair, cfg)
-	}
-}
-
 // parseConfigLine parses one `key: value` pair. Inline modifiers of the
 // form ` :cli="..."` are stripped before the value is stored.
-func parseConfigLine(line string, cfg map[string]string) {
+func parseConfigLine(line string, cfg map[string]string) error {
 	line = strings.TrimSuffix(strings.TrimSpace(line), ",")
+	if line == "" {
+		return nil
+	}
 	colonIndex := strings.IndexByte(line, ':')
 	if colonIndex <= 0 {
-		return
+		return fmt.Errorf("expected key: value, got %q", line)
 	}
 	key := strings.TrimSpace(line[:colonIndex])
-	if key == "" || strings.HasPrefix(key, "@") {
-		return
+	if !validConfigKey(key) {
+		return fmt.Errorf("invalid key %q", key)
 	}
 	raw := stripInlineModifiers(strings.TrimSpace(line[colonIndex+1:]))
 	raw = strings.TrimSuffix(strings.TrimSpace(raw), ",")
 	cfg[key] = strings.Trim(strings.TrimSpace(raw), `"', `)
+	return nil
+}
+
+func validConfigKey(key string) bool {
+	if key == "" || strings.HasPrefix(key, "@") || strings.ContainsAny(key, "{}:,= \t\"'`") {
+		return false
+	}
+	return true
 }
 
 // stripInlineModifiers truncates a value at the first ` :` outside

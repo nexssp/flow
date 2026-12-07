@@ -260,3 +260,14 @@ func TestPrint_WriteOutput(t *testing.T) {
 	writePrintOutput(&buf, "", "{}")
 	ktest.RequireEqual(t, buf.String(), "{}\n")
 }
+
+func TestPrintBufferTruncatesAtUTF8Boundary(t *testing.T) {
+	b := &printBuffer{limit: 2}
+	b.write("界x")
+	if got := b.sb.String(); got != "" {
+		t.Fatalf("partial UTF-8 output %q", got)
+	}
+	if got := truncatePrintString("界x", 2); got != "..." {
+		t.Fatalf("truncated string = %q", got)
+	}
+}

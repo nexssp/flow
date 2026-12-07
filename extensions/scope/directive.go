@@ -18,6 +18,8 @@ package scope
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	compiler "github.com/nexssp/flow/compiler"
@@ -68,7 +70,10 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 			"@scope: body must start on the line after the opening '{'")
 	}
 
-	mods := parseScopeHeader(header)
+	mods, err := parseScopeHeader(header)
+	if err != nil {
+		return compiler.DirectiveRes{}, compiler.SourceError(pos, "@scope: %v", err)
+	}
 
 	endLine := -1
 	depth := 1
@@ -99,21 +104,28 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 
 // parseScopeHeader extracts `:mod` and `:mod=value` tokens from the
 // text before `{`.
-func parseScopeHeader(header string) []string {
-	header = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(header), "@scope"))
+func parseScopeHeader(header string) ([]string, error) {
+	header = strings.TrimSpace(header)
+	if !strings.HasPrefix(header, "@scope") || (len(header) > len("@scope") && header[len("@scope")] != ' ' && header[len("@scope")] != '\t' && header[len("@scope")] != ':') {
+		return nil, errors.New("malformed header")
+	}
+	header = strings.TrimSpace(strings.TrimPrefix(header, "@scope"))
 	var mods []string
 	rest := header
 	for rest != "" {
-		i := strings.IndexByte(rest, ':')
-		if i < 0 {
+		rest = strings.TrimSpace(rest)
+		if rest == "" {
 			break
 		}
-		rest = rest[i+1:]
+		if rest[0] != ':' {
+			return nil, fmt.Errorf("unexpected header token %q", rest)
+		}
+		rest = rest[1:]
 
 		key, remaining := readModKey(rest)
 		rest = remaining
 		if key == "" {
-			continue
+			return nil, errors.New("empty modifier name")
 		}
 
 		if rest == "" || rest[0] != '=' {
@@ -123,14 +135,17 @@ func parseScopeHeader(header string) []string {
 		}
 
 		value, remaining := readModValue(rest[1:])
+		if value == "" || strings.TrimSpace(remaining) != "" && !strings.HasPrefix(strings.TrimSpace(remaining), ":") {
+			return nil, fmt.Errorf("invalid value for modifier %q", key)
+		}
 		rest = strings.TrimSpace(remaining)
 		mods = append(mods, key+"="+value)
 	}
-	return mods
+	return mods, nil
 }
 
 func readModKey(rest string) (key, remaining string) {
-	i := strings.IndexAny(rest, "=: \t")
+	i := strings.IndexAny(rest, "= \t")
 	if i < 0 {
 		return strings.TrimSpace(rest), ""
 	}
@@ -144,7 +159,7 @@ func readModValue(rest string) (value, remaining string) {
 	if rest[0] == '"' || rest[0] == '\'' {
 		return readQuotedModValue(rest)
 	}
-	i := strings.IndexAny(rest, " \t:")
+	i := strings.IndexAny(rest, " \t")
 	if i < 0 {
 		return rest, ""
 	}

@@ -76,3 +76,11 @@ func writeTestFile(root, relativePath string, overwrite bool, content string) er
 	}
 	return nil
 }
+
+func TestOutFileRejectsAbsoluteAndTraversalPaths(t *testing.T) {
+	for _, path := range []string{"../escape.txt", filepath.Join(t.TempDir(), "absolute.txt")} {
+		if _, err := openOutFile(OutFileConfig{Path: path, Dir: t.TempDir()}); err == nil {
+			t.Errorf("accepted unsafe output path %q", path)
+		}
+	}
+}

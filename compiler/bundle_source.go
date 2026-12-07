@@ -84,6 +84,17 @@ func (loader *bundleSourceLoader) withFallback(fallback SourceLoader) SourceLoad
 	return &bundleSourceLoader{byName: loader.byName, bundles: loader.bundles, fallback: fallback}
 }
 
+func (loader *bundleSourceLoader) withSourceRoot(file string) SourceLoader {
+	fallback := loader.fallback
+	if fallback == nil {
+		fallback = fileSystemLoader{}
+	}
+	if binder, ok := fallback.(sourceRootBinder); ok {
+		fallback = binder.withSourceRoot(file)
+	}
+	return &bundleSourceLoader{byName: loader.byName, bundles: loader.bundles, fallback: fallback}
+}
+
 func (loader *bundleSourceLoader) Load(currentFile, target string) (data []byte, resolvedPath string, err error) {
 	if qualifier, modulePath, ok := splitBundleSourceTarget(target); ok {
 		matches := loader.byName[qualifier]

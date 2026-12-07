@@ -35,3 +35,19 @@ func TestScopeBodyKeepsProjectionBoundaryAfterRawBacktick(t *testing.T) {
 	ktest.RequireEqual(t, len(spans), 1)
 	ktest.RequireEqual(t, spans[0].end, 6)
 }
+
+func TestParseScopeHeaderRejectsUnconsumedTokensAndAcceptsColonValues(t *testing.T) {
+	t.Parallel()
+	if _, err := parseScopeHeader(`@scope junk :timeout=5s`); err == nil {
+		t.Fatal("expected unconsumed header token to be rejected")
+	}
+	mods, err := parseScopeHeader(`@scope:timeout=5s`)
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, mods, []string{"timeout=5s"})
+	if _, err := parseScopeHeader(`@scoped :timeout=5s`); err == nil {
+		t.Fatal("expected @scoped prefix to be rejected")
+	}
+	mods, err = parseScopeHeader(`@scope :route=POST :path=/a:b`)
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, mods, []string{"route=POST", "path=/a:b"})
+}

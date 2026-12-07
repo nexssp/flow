@@ -12,7 +12,11 @@ import (
 // parseInlineOptions reads a `{ ... }` block whose opening brace is
 // inside a line that already carries the module spec.
 func parseInlineOptions(inline string, lines []string, startLine int) (opts map[string]string, next int, err error) {
-	if closeIndex := strings.IndexByte(inline, '}'); closeIndex >= 0 {
+	inline = stripRequirementComment(inline)
+	if closeIndex := optionCloseBrace(inline); closeIndex >= 0 {
+		if trailing := strings.TrimSpace(inline[closeIndex+1:]); trailing != "" {
+			return nil, 0, xerr.Validation(fmt.Sprintf("unexpected content after options block: %q", trailing))
+		}
 		options, err := splitOptions(inline[1:closeIndex])
 		return options, startLine + 1, err
 	}
@@ -22,12 +26,16 @@ func parseInlineOptions(inline string, lines []string, startLine int) (opts map[
 	buffer.WriteByte(' ')
 
 	for i := startLine + 1; i < len(lines); i++ {
-		if closeIndex := strings.IndexByte(lines[i], '}'); closeIndex >= 0 {
-			buffer.WriteString(lines[i][:closeIndex])
+		line := stripRequirementComment(lines[i])
+		if closeIndex := optionCloseBrace(line); closeIndex >= 0 {
+			if trailing := strings.TrimSpace(line[closeIndex+1:]); trailing != "" {
+				return nil, 0, xerr.Validation(fmt.Sprintf("unexpected content after options block: %q", trailing))
+			}
+			buffer.WriteString(line[:closeIndex])
 			options, err := splitOptions(buffer.String())
 			return options, i + 1, err
 		}
-		buffer.WriteString(lines[i])
+		buffer.WriteString(line)
 		buffer.WriteByte('\n')
 	}
 	return nil, 0, xerr.Validation("unclosed `{`")
@@ -37,13 +45,16 @@ func parseInlineOptions(inline string, lines []string, startLine int) (opts map[
 func parseBlockOptions(lines []string, start int) (opts map[string]string, next int, err error) {
 	var buffer strings.Builder
 	for i := start; i < len(lines); i++ {
-		line := lines[i]
+		line := stripRequirementComment(lines[i])
 		if i == start {
 			if openIndex := strings.IndexByte(line, '{'); openIndex >= 0 {
 				line = line[openIndex+1:]
 			}
 		}
-		if closeIndex := strings.IndexByte(line, '}'); closeIndex >= 0 {
+		if closeIndex := optionCloseBrace(line); closeIndex >= 0 {
+			if trailing := strings.TrimSpace(line[closeIndex+1:]); trailing != "" {
+				return nil, 0, xerr.Validation(fmt.Sprintf("unexpected content after options block: %q", trailing))
+			}
 			buffer.WriteString(line[:closeIndex])
 			options, err := splitOptions(buffer.String())
 			return options, i + 1, err
@@ -78,4 +89,30 @@ func splitOptions(raw string) (map[string]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// optionCloseBrace finds a structural '}' while ignoring braces inside quoted values.
+func optionCloseBrace(s string) int {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' || c == '`' {
+			quote = c
+			continue
+		}
+		if c == '}' {
+			return i
+		}
+	}
+	return -1
 }

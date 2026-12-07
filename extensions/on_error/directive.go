@@ -73,7 +73,7 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 			continue
 		}
 
-		if strings.HasPrefix(line, "else") {
+		if line == "else" || strings.HasPrefix(line, "else ") || strings.HasPrefix(line, "else\t") || strings.HasPrefix(line, "else->") {
 			_, target, ok := strings.Cut(line, "->")
 			if !ok {
 				return compiler.DirectiveRes{}, compiler.SourceError(pos, "invalid else clause: %q", line)
@@ -82,7 +82,7 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 			continue
 		}
 
-		if after, ok := strings.CutPrefix(line, "when"); ok {
+		if after, ok := strings.CutPrefix(line, "when"); ok && after != "" && (after[0] == ' ' || after[0] == '\t') {
 			rest := strings.TrimSpace(after)
 			condition, target, ok := strings.Cut(rest, "->")
 			if !ok {

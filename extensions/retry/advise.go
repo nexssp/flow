@@ -20,6 +20,13 @@ func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) 
 		return nil
 	}
 	remaining := make([]string, 0, len(atom.Modifiers))
+	lastRetry := -1
+	for i, raw := range atom.Modifiers {
+		name, _ := splitModifier(raw)
+		if name == "retry" {
+			lastRetry = i
+		}
+	}
 	var remainingValues []compiler.ModifierValue
 	if atom.ModifierValues != nil {
 		remainingValues = make([]compiler.ModifierValue, 0, len(atom.ModifierValues))
@@ -41,6 +48,9 @@ func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) 
 			continue
 		}
 
+		if i != lastRetry {
+			continue
+		}
 		maxRetries := cfg.DefaultMax
 		if value != "" {
 			parsed, err := strconv.Atoi(value)

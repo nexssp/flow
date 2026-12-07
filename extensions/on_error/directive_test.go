@@ -165,3 +165,11 @@ func TestDirective_TrailingCommentOnRule(t *testing.T) {
 	ktest.RequireEqual(t, cfg.Rules[0].Target, "runtime.noop")
 	ktest.RequireEqual(t, cfg.ElseTarget, "error.info")
 }
+
+func TestDirectiveRejectsKeywordPrefixes(t *testing.T) {
+	t.Parallel()
+	for _, rule := range []string{`elsewhere -> runtime.noop`, `whenx error.kind -> runtime.noop`} {
+		_, err := runDirective(t, `@on_error {`, rule, `}`)
+		ktest.RequireCondition(t, err != nil, "accepted clause keyword prefix %q", rule)
+	}
+}

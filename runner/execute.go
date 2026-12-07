@@ -42,6 +42,13 @@ type Compilation struct {
 	sourceHash string
 }
 
+func topLevelDurableStep(journal action.Journal, meta map[string]any, sourceName, entryName string) (string, bool) {
+	if journal == nil || len(flowapproval.DeclarationsFromMeta(meta)) != 0 {
+		return "", false
+	}
+	return fmt.Sprintf("flow|%s|%s", sourceName, entryName), true
+}
+
 type EntryPoint struct {
 	Name    string
 	Payload any
@@ -159,8 +166,7 @@ func ExecutePrepared(
 	runProgram := func(runCtx context.Context, input any) (any, error) {
 		return action.InvokeAny(runCtx, entryAction, input)
 	}
-	if cfg.Journal != nil && len(flowapproval.DeclarationsFromMeta(compiled.Meta)) == 0 {
-		stepName := fmt.Sprintf("flow|%s|%s", preparedName, entry.Name)
+	if stepName, ok := topLevelDurableStep(cfg.Journal, compiled.Meta, preparedName, entry.Name); ok {
 		runProgram = action.Durable[any, any](cfg.Journal, stepName)(runProgram)
 	}
 	output, suspension, runErr := runApprovalAware(
@@ -500,8 +506,7 @@ func executeCompiled(
 		})
 		return runRes.Output, runErr
 	}
-	if cfg.Journal != nil {
-		stepName := fmt.Sprintf("flow|%s|main", name)
+	if stepName, ok := topLevelDurableStep(cfg.Journal, compiled.Meta, name, "main"); ok {
 		runProgram = action.Durable[any, any](cfg.Journal, stepName)(runProgram)
 	}
 	runStart := time.Now()

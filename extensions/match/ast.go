@@ -151,7 +151,7 @@ func (m *Expr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.A
 
 	var subjectProgram compiler.ExpressionProgram
 	if m.Subject != "" {
-		prog, err := bCtx.CompileExpression(m.Subject, compiler.Position{})
+		prog, err := bCtx.CompileExpression(m.Subject, m.Pos)
 		if err != nil {
 			return nil, xerr.Validation("match: invalid subject expression: "+m.Subject, err)
 		}
@@ -173,7 +173,7 @@ func (m *Expr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.A
 		if !c.IsDefault {
 			condText := matchConditionExpression(m.Subject, c.Condition)
 
-			prog, err := bCtx.CompileExpression(condText, compiler.Position{})
+			prog, err := bCtx.CompileExpression(condText, m.Pos)
 			if err != nil {
 				return nil, xerr.Validation("match: invalid case condition: "+c.Condition, err)
 			}

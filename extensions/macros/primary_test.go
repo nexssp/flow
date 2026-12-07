@@ -170,6 +170,32 @@ func TestArgumentMapMacroSplicesEntries(t *testing.T) {
 	ktest.RequireEqual(t, atom.Args["full_tree"].Ref, "config.stats_full_tree")
 }
 
+func TestArgumentMapMacroRejectsEmptyArgumentSlots(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{
+		`runtime.noop ( @pair(one,,three) )`,
+		`runtime.noop ( @pair(one,) )`,
+		`runtime.noop ( @pair(,two) )`,
+	} {
+		_, err := newTestParser(t, map[string]Declaration{
+			"pair": {Name: "pair", Params: []string{"first", "second", "third"}, Body: "$first: 1"},
+		}, source).Parse()
+		ktest.RequireErrorContains(t, err, "empty argument in macro call")
+	}
+}
+
+func TestArgumentMapMacroBindsArgumentsPositionally(t *testing.T) {
+	t.Parallel()
+	byName := map[string]Declaration{
+		"pair": {Name: "pair", Params: []string{"first", "second"}, Body: "$first: $second"},
+	}
+	parsed, err := newTestParser(t, byName, `runtime.noop ( @pair(left, "right") )`).Parse()
+	ktest.RequireNoError(t, err)
+	atom, ok := parsed.(*compiler.Atom)
+	ktest.RequireCondition(t, ok, "expected atom, got %T", parsed)
+	ktest.RequireEqual(t, atom.Args["left"].Str, "right")
+}
+
 func TestArgumentMapQualifiedMacroSplicesEntries(t *testing.T) {
 	t.Parallel()
 	byName := map[string]Declaration{

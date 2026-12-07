@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 // SourceLoader resolves a directive-referenced source fragment such as
 // the target of @include. CurrentFile is the path of the file that
 // issued the reference; Target is the raw path from the directive.
+// Implementations may enforce an application-specific source boundary.
 //
 // The returned resolvedPath is used for cycle detection and error
 // reporting. Its only requirement is stability for the same file
@@ -22,13 +24,21 @@ type SourceLoader interface {
 
 type sourceLoaderContextKey struct{}
 
-// WithSourceLoader installs a loader for directive-referenced sources.
-// The default loader reads from the filesystem.
+// WithSourceLoader installs a loader for directive-referenced sources. A
+// custom loader owns its source boundary; the default filesystem loader
+// confines includes to the directory containing the original source file.
 func WithSourceLoader(ctx context.Context, loader SourceLoader) context.Context {
 	if loader == nil {
 		return ctx
 	}
 	return context.WithValue(ctx, sourceLoaderContextKey{}, loader)
+}
+
+// WithTrustedFilesystemIncludes opts into the legacy filesystem include
+// behavior, which permits absolute paths and parent traversal. Use this only
+// when all included sources are trusted.
+func WithTrustedFilesystemIncludes(ctx context.Context) context.Context {
+	return WithSourceLoader(ctx, fileSystemLoader{trusted: true})
 }
 
 func sourceLoaderFrom(ctx context.Context) SourceLoader {
@@ -38,12 +48,92 @@ func sourceLoaderFrom(ctx context.Context) SourceLoader {
 	return fileSystemLoader{}
 }
 
-type fileSystemLoader struct{}
+type sourceRootBinder interface {
+	withSourceRoot(file string) SourceLoader
+}
 
-func (fileSystemLoader) Load(currentFile, target string) (data []byte, resolvedPath string, err error) {
+func bindSourceLoaderRoot(ctx context.Context, file string) context.Context {
+	loader := sourceLoaderFrom(ctx)
+	if binder, ok := loader.(sourceRootBinder); ok {
+		return WithSourceLoader(ctx, binder.withSourceRoot(file))
+	}
+	return ctx
+}
+
+type fileSystemLoader struct {
+	root    string
+	rootErr error
+	trusted bool
+}
+
+func (loader fileSystemLoader) withSourceRoot(file string) SourceLoader {
+	if loader.trusted || loader.root != "" || loader.rootErr != nil {
+		return loader
+	}
+	root := "."
+	if file != "" {
+		root = filepath.Dir(file)
+	}
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return fileSystemLoader{rootErr: err}
+	}
+	return fileSystemLoader{root: root}
+}
+
+func (loader fileSystemLoader) Load(currentFile, target string) (data []byte, resolvedPath string, err error) {
 	if qualifier, _, ok := splitBundleSourceTarget(target); ok {
 		return nil, "", fmt.Errorf("bundle source qualifier %q requires a loaded @require bundle", qualifier)
 	}
+	if loader.trusted {
+		return loader.loadTrusted(currentFile, target)
+	}
+	if loader.root == "" && loader.rootErr == nil {
+		rooted, ok := loader.withSourceRoot(currentFile).(fileSystemLoader)
+		if !ok {
+			return nil, "", errors.New("filesystem loader returned an unexpected source loader type")
+		}
+		loader = rooted
+	}
+	if loader.rootErr != nil {
+		return nil, "", loader.rootErr
+	}
+	if target == "" || filepath.IsAbs(target) || filepath.VolumeName(target) != "" {
+		return nil, "", fmt.Errorf("include path %q must stay within source root %q", target, loader.root)
+	}
+	currentAbs := loader.root
+	if currentFile != "" {
+		currentAbs, err = filepath.Abs(currentFile)
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	currentRel, err := filepath.Rel(loader.root, currentAbs)
+	if err != nil || !filepath.IsLocal(currentRel) {
+		return nil, "", fmt.Errorf("current source %q is outside source root %q", currentFile, loader.root)
+	}
+	relPath := filepath.Clean(filepath.Join(filepath.Dir(currentRel), target))
+	if !filepath.IsLocal(relPath) {
+		return nil, "", fmt.Errorf("include path %q escapes source root %q", target, loader.root)
+	}
+	root, err := os.OpenRoot(loader.root)
+	if err != nil {
+		return nil, "", err
+	}
+	defer root.Close()
+	source, err := root.Open(relPath)
+	if err != nil {
+		return nil, "", err
+	}
+	defer source.Close()
+	data, err = io.ReadAll(source)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, filepath.Join(loader.root, relPath), nil
+}
+
+func (loader fileSystemLoader) loadTrusted(currentFile, target string) (data []byte, resolvedPath string, err error) {
 	resolved := target
 	if !filepath.IsAbs(resolved) {
 		resolved = filepath.Join(filepath.Dir(currentFile), target)
@@ -79,6 +169,7 @@ func preprocessWithMeta(ctx context.Context, dt *DirectiveTable, source, file st
 }
 
 func preprocessWithMetaMode(ctx context.Context, dt *DirectiveTable, source, file string, meta map[string]any, partial bool) (clean string, out map[string]any, err error) {
+	ctx = bindSourceLoaderRoot(ctx, file)
 	if meta == nil {
 		meta = make(map[string]any)
 	}

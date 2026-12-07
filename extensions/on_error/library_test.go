@@ -1,12 +1,15 @@
 package on_error
 
 import (
+	"errors"
 	"io/fs"
 	"strings"
 	"testing"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xtest/ktest"
+
+	"github.com/nexssp/flow/compiler/contracts"
 )
 
 func TestBundle_WiresDirectiveWrapFixtures(t *testing.T) {
@@ -37,6 +40,30 @@ func TestWrapFromMeta_WithRules(t *testing.T) {
 	wrapped, err := wrapFromMeta(meta, inner)
 	ktest.RequireNoError(t, err)
 	ktest.RequireCondition(t, wrapped != nil, "wrapped action is nil")
+}
+
+type onErrorTestResolver map[string]action.AnyAction
+
+func (r onErrorTestResolver) Action(name string) (action.AnyAction, bool) {
+	target, ok := r[name]
+	return target, ok
+}
+
+func TestRecoverReraiseDoesNotRepeatOriginalError(t *testing.T) {
+	original := errors.New("original failure")
+	ctx := contracts.WithActionResolver(t.Context(), onErrorTestResolver{
+		"error.reraise": ErrorReraiseAction,
+	})
+	_, err := recoverFn(ctx, nil, original, Config{ElseTarget: "error.reraise"}, nil)
+	if err == nil {
+		t.Fatal("recoverFn returned no error")
+	}
+	if !errors.Is(err, original) {
+		t.Fatalf("recoverFn error %v does not preserve original error", err)
+	}
+	if got, want := err.Error(), original.Error(); got != want {
+		t.Fatalf("recoverFn error = %q, want single original message %q", got, want)
+	}
 }
 
 func TestLibrary_RegistersErrorInfo(t *testing.T) {

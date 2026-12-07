@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 
@@ -23,7 +27,73 @@ type HTTPResult struct {
 	Body   any `json:"body"`
 }
 
-var httpClient = &http.Client{Timeout: 30 * time.Second}
+var httpClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: checkHTTPRedirect}
+
+// G119 is a false positive for this client: same-origin redirects retain
+// headers, while cross-origin redirects clear every header and internal
+// cross-origin destinations are rejected below.
+//
+//nolint:gosec // G119: custom redirect policy prevents forwarding sensitive headers across origins.
+func checkHTTPRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) == 0 {
+		return nil
+	}
+	previous := via[len(via)-1]
+	if !sameHTTPOrigin(previous.URL, req.URL) {
+		// Custom headers (including API keys) are not covered by net/http's
+		// built-in Authorization/Cookie stripping on cross-origin redirects.
+		req.Header = make(http.Header)
+		if isInternalHTTPHost(req.Context(), req.URL.Hostname()) {
+			return errors.New("http.request: refusing redirect to internal host")
+		}
+	}
+	if len(via) >= 10 {
+		return errors.New("http.request: too many redirects")
+	}
+	return nil
+}
+
+func sameHTTPOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil || !strings.EqualFold(a.Scheme, b.Scheme) || !strings.EqualFold(a.Hostname(), b.Hostname()) {
+		return false
+	}
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			return "443"
+		}
+		return "80"
+	}
+	return port(a) == port(b)
+}
+
+func isInternalHTTPHost(ctx context.Context, host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return true
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return isInternalHTTPAddr(ip)
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(ips) == 0 {
+		return true
+	}
+	for _, result := range ips {
+		ip, ok := netip.AddrFromSlice(result.IP)
+		if !ok || isInternalHTTPAddr(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func isInternalHTTPAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return !ip.IsGlobalUnicast() || ip.IsPrivate()
+}
 
 const httpResponseMaxBytes = 16 << 20
 
@@ -209,8 +279,8 @@ func decodeBody(raw []byte) any {
 
 // errorFromStatus maps an HTTP status to the matching xerr kind so
 // retry and circuit-breaker policies can react correctly.
-func errorFromStatus(status int, method, url string) error {
-	msg := fmt.Sprintf("http.request: %s %s returned %d", method, url, status)
+func errorFromStatus(status int, method, requestURL string) error {
+	msg := fmt.Sprintf("http.request: %s %s returned %d", method, requestURL, status)
 	switch status {
 	case http.StatusBadRequest:
 		return xerr.BadRequest(msg)

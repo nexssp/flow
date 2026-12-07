@@ -52,3 +52,10 @@ func TestPipelineMultilineHeaderRejectsMalformedValue(t *testing.T) {
 	_, _, err := compiler.Preprocess(t.Context(), compiler.NewDirectiveTable(Directive), "@pipeline work\n\n  :timeout= :dedup\n  runtime.noop\n@end", "pipeline.nflow")
 	ktest.RequireErrorContains(t, err, "pipeline.nflow:3")
 }
+
+func TestPipelineMissingEndIsPositionedCompileError(t *testing.T) {
+	t.Parallel()
+	_, _, err := compiler.Preprocess(t.Context(), compiler.NewDirectiveTable(Directive), "@pipeline work\n  runtime.noop", "missing-end.nflow")
+	ktest.RequireErrorContains(t, err, "missing-end.nflow:1")
+	ktest.RequireErrorContains(t, err, "missing @end")
+}

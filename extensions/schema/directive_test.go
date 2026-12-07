@@ -70,6 +70,38 @@ func TestDirective_WithStructKeyword(t *testing.T) {
 	ktest.RequireEqual(t, SchemasFromMap(out)[0].Name, "Plan")
 }
 
+func TestDirective_NodestructSchemaNameIsPreserved(t *testing.T) {
+	t.Parallel()
+	out, err := runDirective(t, `@schema Nodestruct {`, `  Name string`, `}`)
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, SchemasFromMap(out)[0].Name, "Nodestruct")
+}
+
+func TestDirective_UnknownSchemaFieldTypeIsPositioned(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []string{"MissingType", "[]MissingType"} {
+		t.Run(typ, func(t *testing.T) {
+			_, err := runDirective(t, `@schema Owner {`, `  Value `+typ, `}`)
+			ktest.RequireErrorContains(t, err, "unknown schema type")
+			position, ok := compiler.PositionOf(err)
+			ktest.RequireCondition(t, ok, "expected a positioned source error")
+			ktest.RequireEqual(t, position.Line, 2)
+		})
+	}
+}
+
+func TestDirective_LinksNestedPointerSliceSchemaType(t *testing.T) {
+	t.Parallel()
+	out := map[string]any{}
+	_, err := handleDirective(context.Background(), compiler.DirectiveReq{Lines: []string{`@schema Child {`, `  Name string`, `}`}, Out: out, File: "nested.nflow"})
+	ktest.RequireNoError(t, err)
+	_, err = handleDirective(context.Background(), compiler.DirectiveReq{Lines: []string{`@schema Parent {`, `  Children []*Child`, `}`}, Out: out, File: "nested.nflow"})
+	ktest.RequireNoError(t, err)
+	field := SchemasFromMap(out)[1].Fields[0]
+	ktest.RequireCondition(t, field.NestedSchema != nil, "pointer slice element should link to Child")
+	ktest.RequireEqual(t, field.ElemType, "Child")
+}
+
 func TestDirective_WithTags(t *testing.T) {
 	t.Parallel()
 	out, err := runDirective(t,
@@ -161,7 +193,7 @@ func TestDirective_SliceAndMapAndPointer(t *testing.T) {
 		`@schema X {`,
 		`  Tags    []string`,
 		`  Attrs   map[string]any`,
-		`  Parent  *User`,
+		`  Parent  *string`,
 		`}`,
 	)
 	ktest.RequireNoError(t, err)

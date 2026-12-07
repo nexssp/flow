@@ -69,3 +69,13 @@ func TestMeasureRecoversCallbackPanic(t *testing.T) {
 	ktest.RequireNoError(t, err)
 	ktest.RequireEqual(t, res.Errors, 1)
 }
+
+func TestPercentileUsesNearestRank(t *testing.T) {
+	samples := make([]time.Duration, 51)
+	for i := range samples {
+		samples[i] = time.Duration(i + 1)
+	}
+	if got := percentile(samples, 0.50); got != 26 {
+		t.Fatalf("P50 = %v, want sample 26", got)
+	}
+}

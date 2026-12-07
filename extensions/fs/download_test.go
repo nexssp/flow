@@ -244,12 +244,20 @@ func TestDownloadResumesWithRange(t *testing.T) {
 		if got := r.Header.Get("Range"); got != "bytes=3-" {
 			t.Errorf("Range header = %q, want bytes=3-", got)
 		}
+		if got := r.Header.Get("If-Range"); got != `"v1"` {
+			t.Errorf("If-Range header = %q, want %q", got, `"v1"`)
+		}
+		if got := r.Header.Get("If-None-Match"); got != "" {
+			t.Errorf("If-None-Match = %q, want empty on a range request", got)
+		}
+		w.Header().Set("ETag", `"v1"`)
 		w.Header().Set("Content-Range", "bytes 3-9/10")
 		w.Header().Set("Content-Length", "7")
 		w.WriteHeader(http.StatusPartialContent)
 		_, _ = io.WriteString(w, "defghij")
 	}))
 	defer server.Close()
+	writePartialDownloadTestValidator(t, outputDir, "model.bin.part", server.URL, `"v1"`)
 
 	result, err := invokeDownload(t.Context(), map[string]any{
 		"url":            server.URL,
@@ -272,6 +280,41 @@ func TestDownloadResumesWithRange(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outputDir, "model.bin.part")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("partial file still exists after successful transfer: %v", err)
+	}
+}
+
+func TestDownloadResumeRestartsWhenIfRangeRepresentationChanges(t *testing.T) {
+	outputDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outputDir, "model.bin.part"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("Range") != "bytes=3-" || r.Header.Get("If-Range") != `"v1"` {
+			t.Errorf("resume headers = Range %q, If-Range %q", r.Header.Get("Range"), r.Header.Get("If-Range"))
+		}
+		w.Header().Set("ETag", `"v2"`)
+		_, _ = io.WriteString(w, "new-content")
+	}))
+	defer server.Close()
+	writePartialDownloadTestValidator(t, outputDir, "model.bin.part", server.URL, `"v1"`)
+
+	result, err := invokeDownload(t.Context(), map[string]any{
+		"url":            server.URL,
+		"path":           "model.bin",
+		"output_dir":     outputDir,
+		"expected_bytes": int64(len("new-content")),
+	})
+	if err != nil {
+		t.Fatalf("fs.download returned error: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(outputDir, "model.bin"))
+	if err != nil || string(got) != "new-content" {
+		t.Fatalf("downloaded file = %q, err = %v; want only the new representation", got, err)
+	}
+	if result.Files[0].Resumed || requests.Load() != 1 {
+		t.Fatalf("result = %#v, requests = %d; want a full 200 restart", result.Files[0], requests.Load())
 	}
 }
 
@@ -299,6 +342,9 @@ func TestDownloadRejectsBadStatusRangeAndSize(t *testing.T) {
 				}
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.partial != "" {
+					w.Header().Set("ETag", `"v1"`)
+				}
 				if tc.header != "" {
 					w.Header().Set("Content-Range", tc.header)
 				}
@@ -306,6 +352,9 @@ func TestDownloadRejectsBadStatusRangeAndSize(t *testing.T) {
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			defer server.Close()
+			if tc.partial != "" {
+				writePartialDownloadTestValidator(t, outputDir, "file.bin.part", server.URL, `"v1"`)
+			}
 
 			_, err := invokeDownload(t.Context(), map[string]any{
 				"url":            server.URL,
@@ -844,4 +893,104 @@ func invokeDownload(ctx context.Context, input map[string]any) (DownloadResult, 
 		return DownloadResult{}, fmt.Errorf("result type = %T, want fs.DownloadResult", raw)
 	}
 	return result, nil
+}
+
+func writePartialDownloadTestValidator(t *testing.T, dir, partial, url, etag string) {
+	t.Helper()
+	data, err := json.Marshal(downloadCacheMetadata{URL: url, ETag: etag})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, partial+".validator.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDownloadResumeRequestUsesIfRangeValidator(t *testing.T) {
+	cases := []struct {
+		name      string
+		metadata  *downloadCacheMetadata
+		wantRange string
+	}{
+		{name: "strong ETag", metadata: &downloadCacheMetadata{ETag: `"version-1"`}, wantRange: `"version-1"`},
+		{name: "weak ETag falls back to Last-Modified", metadata: &downloadCacheMetadata{ETag: `W/"version-1"`, LastModified: "Sun, 06 Nov 1994 08:49:37 GMT"}, wantRange: "Sun, 06 Nov 1994 08:49:37 GMT"},
+		{name: "no validator", metadata: &downloadCacheMetadata{ETag: `W/"version-1"`}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := newDownloadRequest(t.Context(), DownloadFile{URL: "https://example.test/file"}, 12, tc.metadata)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if req.Header.Get("Range") != "bytes=12-" || req.Header.Get("If-Range") != tc.wantRange {
+				t.Fatalf("resume headers = %#v, want If-Range %q", req.Header, tc.wantRange)
+			}
+			if req.Header.Get("If-None-Match") != "" {
+				t.Fatalf("resume request unexpectedly sent If-None-Match: %q", req.Header.Get("If-None-Match"))
+			}
+		})
+	}
+}
+
+func TestDownloadRedirectPolicyBlocksInternalAndStripsCrossOriginHeaders(t *testing.T) {
+	from, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://public.example/a", http.NoBody)
+	to, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://8.8.8.8/b", http.NoBody)
+	to.Header.Set("X-Api-Key", "secret")
+	if err := safeDownloadRedirect(to, []*http.Request{from}); err != nil {
+		t.Fatal(err)
+	}
+	if to.Header.Get("X-Api-Key") != "" {
+		t.Fatal("cross-origin custom header was forwarded")
+	}
+	internal, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://127.0.0.1/private", http.NoBody)
+	if err := safeDownloadRedirect(internal, []*http.Request{from}); err == nil {
+		t.Fatal("internal redirect was accepted")
+	}
+}
+
+func TestDownloadResumeRestartsWhen206ValidatorChanges(t *testing.T) {
+	outputDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outputDir, "model.bin.part"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch requests.Add(1) {
+		case 1:
+			if r.Header.Get("Range") != "bytes=3-" || r.Header.Get("If-Range") != `"v1"` {
+				t.Errorf("first request headers = Range %q, If-Range %q", r.Header.Get("Range"), r.Header.Get("If-Range"))
+			}
+			w.Header().Set("ETag", `"v2"`)
+			w.Header().Set("Content-Range", "bytes 3-10/11")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = io.WriteString(w, "changed!")
+		case 2:
+			if r.Header.Get("Range") != "" || r.Header.Get("If-Range") != "" {
+				t.Errorf("fallback request carried resume headers: Range %q, If-Range %q", r.Header.Get("Range"), r.Header.Get("If-Range"))
+			}
+			w.Header().Set("ETag", `"v2"`)
+			_, _ = io.WriteString(w, "new-content")
+		default:
+			t.Errorf("unexpected request %d", requests.Load())
+		}
+	}))
+	defer server.Close()
+	writePartialDownloadTestValidator(t, outputDir, "model.bin.part", server.URL, `"v1"`)
+
+	result, err := invokeDownload(t.Context(), map[string]any{
+		"url":            server.URL,
+		"path":           "model.bin",
+		"output_dir":     outputDir,
+		"expected_bytes": int64(len("new-content")),
+	})
+	if err != nil {
+		t.Fatalf("fs.download returned error: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(outputDir, "model.bin"))
+	if err != nil || string(got) != "new-content" {
+		t.Fatalf("downloaded file = %q, err = %v; want only the new representation", got, err)
+	}
+	if result.Files[0].Resumed || requests.Load() != 2 {
+		t.Fatalf("result = %#v, requests = %d; want a full fallback after the mismatched 206", result.Files[0], requests.Load())
+	}
 }

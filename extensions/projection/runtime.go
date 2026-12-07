@@ -2,6 +2,7 @@ package projection
 
 import (
 	"context"
+	"fmt"
 	"maps"
 
 	"github.com/expr-lang/expr"
@@ -50,7 +51,7 @@ var spreadMergeOption = expr.Function(
 		for _, p := range params {
 			m, ok := p.(map[string]any)
 			if !ok {
-				continue
+				return nil, fmt.Errorf("projection: spread source must be an object (got %T)", p)
 			}
 			maps.Copy(out, m)
 		}

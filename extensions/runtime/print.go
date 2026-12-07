@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nexssp/kernel/action"
 
@@ -176,7 +177,11 @@ func (b *printBuffer) write(s string) {
 	if b.sb.Len()+len(s) > b.limit {
 		remaining := b.limit - b.sb.Len()
 		if remaining > 0 {
-			b.sb.WriteString(s[:remaining])
+			cut := remaining
+			for cut > 0 && !utf8.ValidString(s[:cut]) {
+				cut--
+			}
+			b.sb.WriteString(s[:cut])
 		}
 		b.truncated = true
 		return
@@ -377,7 +382,11 @@ func truncatePrintString(s string, limit int) string {
 	if limit <= 0 || len(s) <= limit {
 		return s
 	}
-	return s[:limit] + "..."
+	cut := limit
+	for cut > 0 && !utf8.ValidString(s[:cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
 }
 
 func paintPrint(s, code string, enabled bool) string {

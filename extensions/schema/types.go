@@ -13,6 +13,7 @@ func classifyFieldType(field *Field) {
 	if strings.HasPrefix(t, "[]") {
 		field.Slice = true
 		field.ElemType = strings.TrimSpace(t[2:])
+		field.ElemType = strings.TrimSpace(strings.TrimPrefix(field.ElemType, "*"))
 		field.Kind = classifyScalar(field.ElemType)
 		return
 	}

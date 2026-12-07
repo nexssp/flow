@@ -408,7 +408,10 @@ func TestPipelineResponseSchemaPreservesTypedResultAndChecksJSONFields(t *testin
 		t.Fatalf("BuildConfig: %v", err)
 	}
 
-	source := `@schema Response {
+	source := `@schema Details {
+  Count int
+}
+@schema Response {
   Message string  ` + "`json:\"message\" validate:\"required\"`" + `
   Meta    Details ` + "`json:\"details\"`" + `
 }

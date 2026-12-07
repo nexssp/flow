@@ -2,6 +2,7 @@ package nodes_bench
 
 import (
 	"context"
+	"math"
 	"slices"
 	"time"
 
@@ -150,7 +151,7 @@ func percentile(sorted []time.Duration, p float64) time.Duration {
 	if len(sorted) == 0 {
 		return 0
 	}
-	index := max(int(float64(len(sorted))*p)-1, 0)
+	index := max(int(math.Ceil(float64(len(sorted))*p))-1, 0)
 	if index >= len(sorted) {
 		index = len(sorted) - 1
 	}

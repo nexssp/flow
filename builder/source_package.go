@@ -3,6 +3,9 @@ package builder
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -12,6 +15,8 @@ import (
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/require"
 )
+
+var errOutsideBuildRoot = errors.New("outside the build root")
 
 // packageBuildSources snapshots the inputs used by the existing directive
 // lifecycle, rather than flattening executable source or interpreting @include.
@@ -24,6 +29,7 @@ func packageBuildSources(ctx context.Context, path, source string, requirements 
 	if err != nil {
 		return nil, nil, err
 	}
+	ctx = compiler.WithSourceLoader(ctx, buildSourceLoader{root: root})
 	ctx = compiler.WithPreprocessObserver(ctx, func(event compiler.PreprocessEvent) {
 		name, nameErr := relativeBuildSourceName(root, event.File)
 		if nameErr != nil {
@@ -52,6 +58,64 @@ func packageBuildSources(ctx context.Context, path, source string, requirements 
 	return sources, files, nil
 }
 
+type buildSourceLoader struct {
+	root string
+}
+
+func (loader buildSourceLoader) Load(currentFile, target string) (data []byte, resolvedPath string, err error) {
+	if qualifier, ok := buildBundleSourceQualifier(target); ok {
+		return nil, "", fmt.Errorf("bundle source qualifier %q requires a loaded @require bundle", qualifier)
+	}
+	currentPath, err := filepath.Abs(currentFile)
+	if err != nil {
+		return nil, "", err
+	}
+	if _, pathErr := relativeBuildSourceName(loader.root, currentPath); pathErr != nil {
+		return nil, "", fmt.Errorf("current source %q: %w", currentFile, pathErr)
+	}
+	targetPath := target
+	if !filepath.IsAbs(targetPath) {
+		targetPath = filepath.Join(filepath.Dir(currentPath), targetPath)
+	}
+	name, err := relativeBuildSourceName(loader.root, targetPath)
+	if err != nil {
+		if errors.Is(err, errOutsideBuildRoot) {
+			return nil, "", fmt.Errorf("include path %q is outside the build root: %w", target, err)
+		}
+		return nil, "", err
+	}
+	root, err := os.OpenRoot(loader.root)
+	if err != nil {
+		return nil, "", err
+	}
+	defer root.Close()
+	source, err := root.Open(filepath.FromSlash(name))
+	if err != nil {
+		return nil, "", err
+	}
+	defer source.Close()
+	data, err = io.ReadAll(source)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, filepath.Join(loader.root, filepath.FromSlash(name)), nil
+}
+
+func buildBundleSourceQualifier(target string) (string, bool) {
+	separator := strings.IndexByte(target, ':')
+	if separator <= 0 || separator == len(target)-1 {
+		return "", false
+	}
+	qualifier, modulePath := target[:separator], target[separator+1:]
+	if strings.ContainsAny(qualifier, "/\\ \t\r\n") {
+		return "", false
+	}
+	if len(qualifier) == 1 && ((qualifier[0] >= 'a' && qualifier[0] <= 'z') || (qualifier[0] >= 'A' && qualifier[0] <= 'Z')) && (strings.HasPrefix(modulePath, "/") || strings.HasPrefix(modulePath, `\`)) {
+		return "", false
+	}
+	return qualifier, true
+}
+
 func relativeBuildSourceName(root, path string) (string, error) {
 	absoluteRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -70,7 +134,7 @@ func relativeBuildSourceName(root, path string) (string, error) {
 		return "", err
 	}
 	if relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", errors.New("source path is outside the build root")
+		return "", fmt.Errorf("source path is %w", errOutsideBuildRoot)
 	}
 	resolvedPath, err := filepath.EvalSymlinks(absolute)
 	if err != nil {
@@ -81,7 +145,7 @@ func relativeBuildSourceName(root, path string) (string, error) {
 		return "", err
 	}
 	if resolvedRelative == ".." || strings.HasPrefix(resolvedRelative, ".."+string(filepath.Separator)) {
-		return "", errors.New("source resolves outside the build root")
+		return "", fmt.Errorf("source resolves %w", errOutsideBuildRoot)
 	}
 	return filepath.ToSlash(filepath.Clean(relative)), nil
 }

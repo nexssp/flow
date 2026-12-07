@@ -2,6 +2,7 @@ package on_error
 
 import (
 	"context"
+	"errors"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
@@ -55,7 +56,14 @@ func recoverFn(
 
 	recErr := &contracts.RecoveredError{Err: err, Kind: errKind}
 	recoveryCtx := contracts.WithRecoveredError(ctx, recErr)
-	return action.InvokeAny(recoveryCtx, targetAction, req)
+	recovered, recoveryErr := action.InvokeAny(recoveryCtx, targetAction, req)
+	if recoveryErr != nil {
+		if target == "error.reraise" {
+			return nil, err
+		}
+		return nil, errors.Join(err, recoveryErr)
+	}
+	return recovered, nil
 }
 
 func compileRulesWithExpressionCompiler(cfg Config, expressionCompiler compiler.ExpressionCompiler) []match.ConditionCase {

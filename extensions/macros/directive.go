@@ -305,12 +305,13 @@ func readBody(lines []string, start, openBrace int) (body string, bodyLine, next
 	line := lines[start]
 	after := line[openBrace+1:]
 
-	// Inline: closing brace on the same line, body is what's between
-	// the braces.
-	if content, trailing, found := strings.CutLast(after, "}"); found {
-		if strings.TrimSpace(trailing) == "" {
-			return strings.TrimSpace(content), start + 1, start + 1, nil
+	// Locate the matching close rather than the last brace: nested inline
+	// bodies must balance, and junk after the close must not consume later source.
+	if closeAt, found := inlineBodyClose(after); found {
+		if !validBodyTrailer(after[closeAt+1:]) {
+			return "", 0, 0, errors.New("unexpected tokens after closing '}'")
 		}
+		return strings.TrimSpace(after[:closeAt]), start + 1, start + 1, nil
 	}
 
 	var parts []string
@@ -319,8 +320,8 @@ func readBody(lines []string, start, openBrace int) (body string, bodyLine, next
 		parts = append(parts, after)
 	}
 
-	depth := 1
 	var scanState bodyScanState
+	depth := 1 + lineBraceDelta(after, &scanState)
 	for j := start + 1; j < len(lines); j++ {
 		currentLine := lines[j]
 		delta := lineBraceDelta(currentLine, &scanState)
@@ -335,6 +336,52 @@ func readBody(lines []string, start, openBrace int) (body string, bodyLine, next
 		parts = append(parts, currentLine)
 	}
 	return "", 0, 0, errors.New("unclosed '{'")
+}
+
+func inlineBodyClose(s string) (int, bool) {
+	depth := 1
+	var quote byte
+	parenDepth := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && quote != '`' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if (c == '#' && parenDepth == 0 && lexical.HashStartsComment(s, i)) ||
+			(c == '/' && i+1 < len(s) && s[i+1] == '/') {
+			return 0, false
+		}
+		switch c {
+		case '"', '\'', '`':
+			quote = c
+		case '(':
+			parenDepth++
+		case ')':
+			if parenDepth > 0 {
+				parenDepth--
+			}
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func validBodyTrailer(s string) bool {
+	s = strings.TrimSpace(s)
+	return s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "//")
 }
 
 type bodyScanState struct {

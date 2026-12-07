@@ -1,6 +1,7 @@
 package macros
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -126,9 +127,10 @@ func readMapMacroCall(entry string) (name string, args []string, ok bool, err er
 		}
 		if strings.TrimSpace(inner) != "" {
 			for _, arg := range compiler.SplitTopLevel(inner, ',') {
-				if arg = strings.TrimSpace(arg); arg != "" {
-					args = append(args, arg)
+				if arg = strings.TrimSpace(arg); arg == "" {
+					return "", nil, false, errors.New("macros: empty argument in macro call")
 				}
+				args = append(args, arg)
 			}
 		}
 		i = end

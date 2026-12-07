@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -69,7 +70,47 @@ type DownloadResult struct {
 	ReceiptPath      string               `json:"receipt_path,omitempty"`
 }
 
-var downloadHTTPClient = &http.Client{}
+var downloadHTTPClient = &http.Client{CheckRedirect: safeDownloadRedirect}
+
+//nolint:gosec // G119: cross-origin redirects clear all headers before following and internal destinations are blocked.
+func safeDownloadRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) == 0 {
+		return errors.New("redirect without an originating request")
+	}
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	prev := via[len(via)-1].URL
+	sameOrigin := strings.EqualFold(prev.Scheme, req.URL.Scheme) && strings.EqualFold(prev.Host, req.URL.Host)
+	if !sameOrigin {
+		req.Header = make(http.Header)
+		if downloadRedirectHostIsInternal(req.Context(), req.URL.Hostname()) {
+			return fmt.Errorf("redirect to internal address %q is blocked", req.URL.Host)
+		}
+	}
+	return nil
+}
+
+func downloadRedirectHostIsInternal(ctx context.Context, host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
+	}
+	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(addresses) == 0 {
+		return true
+	}
+	for _, address := range addresses {
+		ip := address.IP
+		if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+			return true
+		}
+	}
+	return false
+}
 
 const downloadProgressInterval int64 = 1 << 20
 
@@ -329,39 +370,50 @@ func downloadOne(ctx context.Context, file DownloadFile, root *xfs.Root, target 
 		if err := discardPartialDownload(root, partial); err != nil {
 			return DownloadFileResult{Path: target.path}, err
 		}
-	}
-
-	if !force {
-		if cached := readDownloadCache(root, file, target.relative); cached != nil {
-			if cached.Bytes > maxBytes {
-				return DownloadFileResult{Path: target.path}, fmt.Errorf("cached file size %d exceeds remaining max_bytes budget %d", cached.Bytes, maxBytes)
-			}
-			request, err := newDownloadRequest(ctx, file, 0, cached)
-			if err != nil {
-				return DownloadFileResult{Path: target.path}, err
-			}
-			response, err := downloadHTTPClient.Do(request)
-			if err != nil {
-				return DownloadFileResult{Path: target.path}, fmt.Errorf("request failed: %w", xerr.MapTransportError(err))
-			}
-			if response.StatusCode == http.StatusNotModified {
-				_ = response.Body.Close()
-				if result, ok := cachedDownloadResult(root, file, target, *cached); ok {
-					reportDownloadProgress(ctx, completedBefore+result.Bytes, total, "Cache validated: "+file.Path, file.Path)
-					return result, nil
-				}
-				// The server confirms its representation is unchanged, but the local
-				// file no longer matches the saved metadata. Fetch it unconditionally.
-				if err := discardPartialDownload(root, partial); err != nil {
-					return DownloadFileResult{Path: target.path}, err
-				}
-			} else {
-				defer response.Body.Close()
-				return streamAndCacheDownload(ctx, response, root, file, target, partial, 0, completedBefore, total, maxBytes)
-			}
+	} else {
+		cachedResult, handled, err := tryCachedDownload(ctx, file, root, target, partial, completedBefore, total, maxBytes)
+		if err != nil || handled {
+			return cachedResult, err
 		}
 	}
+	return downloadUncached(ctx, file, root, target, partial, completedBefore, total, maxBytes)
+}
 
+func tryCachedDownload(ctx context.Context, file DownloadFile, root *xfs.Root, target downloadTarget, partial string, completedBefore, total, maxBytes int64) (DownloadFileResult, bool, error) {
+	cached := readDownloadCache(root, file, target.relative)
+	if cached == nil {
+		return DownloadFileResult{}, false, nil
+	}
+	if cached.Bytes > maxBytes {
+		return DownloadFileResult{Path: target.path}, true, fmt.Errorf("cached file size %d exceeds remaining max_bytes budget %d", cached.Bytes, maxBytes)
+	}
+	request, err := newDownloadRequest(ctx, file, 0, cached)
+	if err != nil {
+		return DownloadFileResult{Path: target.path}, true, err
+	}
+	response, err := downloadHTTPClient.Do(request)
+	if err != nil {
+		return DownloadFileResult{Path: target.path}, true, fmt.Errorf("request failed: %w", xerr.MapTransportError(err))
+	}
+	if response.StatusCode != http.StatusNotModified {
+		defer response.Body.Close()
+		result, streamErr := streamAndCacheDownload(ctx, response, root, file, target, partial, 0, completedBefore, total, maxBytes)
+		return result, true, streamErr
+	}
+	_ = response.Body.Close()
+	if result, ok := cachedDownloadResult(root, file, target, *cached); ok {
+		reportDownloadProgress(ctx, completedBefore+result.Bytes, total, "Cache validated: "+file.Path, file.Path)
+		return result, true, nil
+	}
+	// The server confirms its representation is unchanged, but the local
+	// file no longer matches the saved metadata. Fetch it unconditionally.
+	if err := discardPartialDownload(root, partial); err != nil {
+		return DownloadFileResult{Path: target.path}, true, err
+	}
+	return DownloadFileResult{}, false, nil
+}
+
+func downloadUncached(ctx context.Context, file DownloadFile, root *xfs.Root, target downloadTarget, partial string, completedBefore, total, maxBytes int64) (DownloadFileResult, error) {
 	result, offset, recovered, err := preparePartialDownload(root, file, target, partial)
 	if err != nil {
 		return result, err
@@ -376,8 +428,30 @@ func downloadOne(ctx context.Context, file DownloadFile, root *xfs.Root, target 
 	if offset >= maxBytes {
 		return result, fmt.Errorf("partial file already uses the remaining max_bytes budget of %d", maxBytes)
 	}
+	resumeMeta, offset, err := prepareResume(root, file, partial, offset)
+	if err != nil {
+		return result, err
+	}
+	return requestAndStreamDownload(ctx, file, root, target, partial, offset, resumeMeta, completedBefore, total, maxBytes)
+}
 
-	request, err := newDownloadRequest(ctx, file, offset, nil)
+func prepareResume(root *xfs.Root, file DownloadFile, partial string, offset int64) (*downloadCacheMetadata, int64, error) {
+	if offset == 0 {
+		return nil, 0, nil
+	}
+	metadata := readPartialDownloadValidator(root, file, partial)
+	if metadata != nil {
+		return metadata, offset, nil
+	}
+	if err := discardPartialDownload(root, partial); err != nil {
+		return nil, 0, err
+	}
+	return nil, 0, nil
+}
+
+func requestAndStreamDownload(ctx context.Context, file DownloadFile, root *xfs.Root, target downloadTarget, partial string, offset int64, resumeMeta *downloadCacheMetadata, completedBefore, total, maxBytes int64) (DownloadFileResult, error) {
+	result := DownloadFileResult{Path: target.path}
+	request, err := newDownloadRequest(ctx, file, offset, resumeMeta)
 	if err != nil {
 		return result, err
 	}
@@ -385,14 +459,36 @@ func downloadOne(ctx context.Context, file DownloadFile, root *xfs.Root, target 
 	if err != nil {
 		return result, fmt.Errorf("request failed: %w", xerr.MapTransportError(err))
 	}
+	if offset > 0 && response.StatusCode == http.StatusPartialContent && !downloadResponseMatchesIfRange(response, request) {
+		_ = response.Body.Close()
+		if discardErr := discardPartialDownload(root, partial); discardErr != nil {
+			return result, discardErr
+		}
+		offset = 0
+		request, err = newDownloadRequest(ctx, file, 0, nil)
+		if err != nil {
+			return result, err
+		}
+		response, err = downloadHTTPClient.Do(request)
+		if err != nil {
+			return result, fmt.Errorf("request failed after resume validation: %w", xerr.MapTransportError(err))
+		}
+	}
+	if offset > 0 && response.StatusCode == http.StatusOK {
+		if err := discardPartialDownload(root, partial); err != nil {
+			_ = response.Body.Close()
+			return result, err
+		}
+		offset = 0
+	}
 	defer response.Body.Close()
 	return streamAndCacheDownload(ctx, response, root, file, target, partial, offset, completedBefore, total, maxBytes)
 }
 
 type downloadCacheMetadata struct {
-	URL          string `json:"url"`
 	ETag         string `json:"etag,omitempty"`
 	LastModified string `json:"last_modified,omitempty"`
+	URL          string `json:"url"`
 	Bytes        int64  `json:"bytes"`
 }
 
@@ -437,10 +533,30 @@ func cachedDownloadResult(root *xfs.Root, file DownloadFile, target downloadTarg
 	return DownloadFileResult{Path: target.path, Bytes: current.Bytes, Skipped: true}, true
 }
 
+func readPartialDownloadValidator(root *xfs.Root, file DownloadFile, partial string) *downloadCacheMetadata {
+	path := partial + ".validator.json"
+	info, err := root.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
+		return nil
+	}
+	data, err := root.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var metadata downloadCacheMetadata
+	if json.Unmarshal(data, &metadata) != nil || metadata.URL != file.URL || (metadata.ETag == "" && metadata.LastModified == "") {
+		return nil
+	}
+	if strings.HasPrefix(metadata.ETag, "W/") && metadata.LastModified == "" {
+		return nil
+	}
+	return &metadata
+}
+
 func discardPartialDownload(root *xfs.Root, partial string) error {
 	info, err := root.Lstat(partial)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return removePartialDownloadValidator(root, partial)
 	}
 	if err != nil {
 		return fmt.Errorf("inspect temporary file: %w", err)
@@ -450,6 +566,13 @@ func discardPartialDownload(root *xfs.Root, partial string) error {
 	}
 	if err := root.Remove(partial); err != nil {
 		return fmt.Errorf("remove temporary file for forced download: %w", err)
+	}
+	return removePartialDownloadValidator(root, partial)
+}
+
+func removePartialDownloadValidator(root *xfs.Root, partial string) error {
+	if err := root.Remove(partial + ".validator.json"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove temporary validator: %w", err)
 	}
 	return nil
 }
@@ -490,7 +613,16 @@ func newDownloadRequest(ctx context.Context, file DownloadFile, offset int64, ca
 	for key, value := range file.Headers {
 		request.Header.Set(key, value)
 	}
-	if cached != nil {
+	if offset > 0 {
+		request.Header.Set("Range", "bytes="+strconv.FormatInt(offset, 10)+"-")
+		if cached != nil {
+			if cached.ETag != "" && !strings.HasPrefix(cached.ETag, "W/") {
+				request.Header.Set("If-Range", cached.ETag)
+			} else if cached.LastModified != "" {
+				request.Header.Set("If-Range", cached.LastModified)
+			}
+		}
+	} else if cached != nil {
 		if cached.ETag != "" {
 			request.Header.Set("If-None-Match", cached.ETag)
 		}
@@ -498,10 +630,38 @@ func newDownloadRequest(ctx context.Context, file DownloadFile, offset int64, ca
 			request.Header.Set("If-Modified-Since", cached.LastModified)
 		}
 	}
-	if offset > 0 {
-		request.Header.Set("Range", "bytes="+strconv.FormatInt(offset, 10)+"-")
-	}
 	return request, nil
+}
+
+func downloadResponseMatchesIfRange(response *http.Response, request *http.Request) bool {
+	validator := request.Header.Get("If-Range")
+	if validator == "" {
+		return false
+	}
+	if strings.HasPrefix(validator, "\"") {
+		return response.Header.Get("ETag") == validator
+	}
+	return response.Header.Get("Last-Modified") == validator
+}
+
+func writePartialDownloadValidator(root *xfs.Root, file DownloadFile, partial string, headers http.Header) error {
+	path := partial + ".validator.json"
+	metadata := downloadCacheMetadata{
+		URL:          file.URL,
+		ETag:         strings.TrimSpace(headers.Get("ETag")),
+		LastModified: strings.TrimSpace(headers.Get("Last-Modified")),
+	}
+	if metadata.ETag == "" && metadata.LastModified == "" {
+		if err := root.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	data, err := json.Marshal(metadata)
+	if err != nil {
+		return err
+	}
+	return root.WriteFileAtomic(path, append(data, '\n'), 0o600)
 }
 
 func streamAndCacheDownload(ctx context.Context, response *http.Response, root *xfs.Root, file DownloadFile, target downloadTarget, partial string, offset, completedBefore, total, maxBytes int64) (DownloadFileResult, error) {
@@ -509,6 +669,9 @@ func streamAndCacheDownload(ctx context.Context, response *http.Response, root *
 	details, err := inspectDownloadResponse(response, file, offset, maxBytes)
 	if err != nil {
 		return result, err
+	}
+	if validatorErr := writePartialDownloadValidator(root, file, partial, response.Header); validatorErr != nil {
+		return result, fmt.Errorf("save partial-download validator: %w", validatorErr)
 	}
 	result, err = streamDownloadResponse(ctx, response, root, file, target, partial, details, completedBefore, total, maxBytes)
 	if err != nil {
@@ -672,6 +835,9 @@ func streamDownloadResponse(ctx context.Context, response *http.Response, root *
 	}
 	if err := root.Rename(partial, target.relative); err != nil {
 		return result, fmt.Errorf("commit downloaded file: %w", err)
+	}
+	if err := root.Remove(partial + ".validator.json"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return result, fmt.Errorf("remove temporary validator after commit: %w", err)
 	}
 	result.Bytes = finalBytes
 	result.TransferredBytes = written

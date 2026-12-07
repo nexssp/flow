@@ -50,7 +50,10 @@ func NewHTTPBackend(configuration HTTPConfig) (Backend, error) {
 }
 
 func (b *httpBackend) Name() string { return b.configuration.Name }
-func (b *httpBackend) Close() error { return nil }
+func (b *httpBackend) Close() error {
+	b.client.CloseIdleConnections()
+	return nil
+}
 
 func (b *httpBackend) Decide(ctx context.Context, state, questions map[string]any) (Result, error) {
 	requestBody, err := json.Marshal(map[string]any{
@@ -84,12 +87,12 @@ func (b *httpBackend) Decide(ctx context.Context, state, questions map[string]an
 	}
 	if len(body) > responseBodyMaxBytes {
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			return Result{}, errorFromStatus(response.StatusCode, b.configuration.Endpoint, body[:responseErrorBodyMaxBytes])
+			return Result{}, errorFromStatus(response.StatusCode, b.configuration.Endpoint, truncateErrorBody(body))
 		}
 		return Result{}, xerr.Internal(fmt.Sprintf("decide/http: response body exceeds %d-byte limit", responseBodyMaxBytes))
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return Result{}, errorFromStatus(response.StatusCode, b.configuration.Endpoint, body)
+		return Result{}, errorFromStatus(response.StatusCode, b.configuration.Endpoint, truncateErrorBody(body))
 	}
 
 	var result Result
@@ -97,6 +100,13 @@ func (b *httpBackend) Decide(ctx context.Context, state, questions map[string]an
 		return Result{}, xerr.Internal("decide/http: unmarshal response", err)
 	}
 	return result, nil
+}
+
+func truncateErrorBody(body []byte) []byte {
+	if len(body) > responseErrorBodyMaxBytes {
+		return body[:responseErrorBodyMaxBytes]
+	}
+	return body
 }
 
 // errorFromStatus maps an HTTP status to the matching xerr kind so

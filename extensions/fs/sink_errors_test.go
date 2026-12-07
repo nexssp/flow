@@ -128,10 +128,11 @@ func TestWriteOutStreamDownstreamStop(t *testing.T) {
 
 func TestOutFileSinkIntegration(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "nested", "output")
+	root := t.TempDir()
+	path := filepath.Join("nested", "output")
 	for _, appendMode := range []bool{false, true} {
 		seen := 0
-		for item, err := range OutFile[string](OutFileConfig{Path: path, Append: appendMode})(sinkInput([]string{"one", "two"}, nil)) {
+		for item, err := range OutFile[string](OutFileConfig{Path: path, Dir: root, Append: appendMode})(sinkInput([]string{"one", "two"}, nil)) {
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -145,11 +146,32 @@ func TestOutFileSinkIntegration(t *testing.T) {
 			t.Fatalf("items = %d, want 1", seen)
 		}
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(filepath.Join(root, path))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(data) != "oneone" {
+		t.Fatalf("output = %q", data)
+	}
+}
+
+func TestOutFileSinkWritesAtRoot(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for item, err := range OutFile[string](OutFileConfig{Path: "output.txt", Dir: root})(sinkInput([]string{"content"}, nil)) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item != "content" {
+			t.Fatalf("output item = %q", item)
+		}
+	}
+
+	data, err := os.ReadFile(filepath.Join(root, "output.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "content" {
 		t.Fatalf("output = %q", data)
 	}
 }

@@ -111,6 +111,37 @@ func TestWalkSource_RealFilesystem(t *testing.T) {
 	})
 }
 
+func TestWalkCarriesRootProvenanceForConfinedRead(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "notes.txt"), "rooted content")
+
+	stream, err := WalkSource().DoStreamAny(context.Background(), WalkConfig{Dir: root})
+	ktest.RequireNoError(t, err)
+	found := false
+	stream(func(item any, itemErr error) bool {
+		ktest.RequireNoError(t, itemErr)
+		meta, ok := item.(FileMeta)
+		if !ok {
+			t.Fatalf("item type = %T, want FileMeta", item)
+		}
+		if meta.RelPath != "notes.txt" {
+			return true
+		}
+		found = true
+		if meta.RootPath != root {
+			t.Fatalf("walk root provenance = %q, want %q", meta.RootPath, root)
+		}
+		content, readErr := readFileContentAt(meta.RelPath, meta.RootPath, nil, nil)
+		ktest.RequireNoError(t, readErr)
+		ktest.RequireEqual(t, string(content), "rooted content")
+		return false
+	})
+	if !found {
+		t.Fatal("walk did not yield notes.txt")
+	}
+}
+
 func TestWalkSource_FailOnErrorPropagatesNonRootTraversalError(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

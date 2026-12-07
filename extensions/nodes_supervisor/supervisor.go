@@ -124,9 +124,9 @@ var Supervisor = action.New("supervisor.run", func(ctx context.Context, req Supe
 
 // runChild executes one child pipeline. Panics and timeouts are
 // captured as Error strings; the supervisor never propagates them.
-func runChild(ctx context.Context, compiler contracts.PipelineCompiler, task ChildTask) ChildResult {
+func runChild(ctx context.Context, compiler contracts.PipelineCompiler, task ChildTask) (result ChildResult) {
 	started := time.Now()
-	result := ChildResult{TaskID: task.ID}
+	result = ChildResult{TaskID: task.ID}
 
 	defer func() {
 		if recovered := recover(); recovered != nil {

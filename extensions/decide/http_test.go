@@ -79,3 +79,17 @@ func TestHTTPBackendOversizedErrorResponsePreservesStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTPBackendNormalErrorResponseIsCapped(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(strings.Repeat("x", responseErrorBodyMaxBytes*4)))
+	}))
+	defer server.Close()
+	backend, err := NewHTTPBackend(HTTPConfig{Name: "test", Endpoint: server.URL})
+	ktest.RequireNoError(t, err)
+	_, err = backend.Decide(t.Context(), map[string]any{}, map[string]any{})
+	if len(err.Error()) > responseErrorBodyMaxBytes+len(server.URL)+128 {
+		t.Fatalf("error message length %d exceeds budget", len(err.Error()))
+	}
+}

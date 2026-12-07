@@ -138,6 +138,21 @@ func TestEnumSliceMembershipAndJSONSchema(t *testing.T) {
 	ktest.RequireEqual[any](t, items["enum"], []string{"fast", "cautious"})
 }
 
+func TestEnumPointerSliceMembership(t *testing.T) {
+	t.Parallel()
+	meta, err := preprocessEnumSchemas(`@enum Mode { fast, careful }
+@schema Request {
+  modes []*Mode
+}`)
+	ktest.RequireNoError(t, err)
+	schema := SchemasFromMap(meta)[0]
+	ktest.RequireEqual(t, schema.Fields[0].EnumType, "Mode")
+	_, err = ApplyDefaultsAndValidate(t.Context(), schema, map[string]any{"modes": []string{"fast"}})
+	ktest.RequireNoError(t, err)
+	_, err = ApplyDefaultsAndValidate(t.Context(), schema, map[string]any{"modes": []string{"invalid"}})
+	ktest.RequireErrorContains(t, err, "must be one of")
+}
+
 func TestEnumWireValueWithDotRemainsLiteralDuringSymbolResolution(t *testing.T) {
 	t.Parallel()
 	meta, err := preprocessEnumSchemas(`@symbols x { y: "other" }

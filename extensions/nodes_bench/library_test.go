@@ -38,15 +38,15 @@ func TestPercentile(t *testing.T) {
 		durations[i] = time.Duration(v)
 	}
 
-	// Nearest-rank percentile over 10 samples: index = int(n*p) - 1,
+	// Nearest-rank percentile over 10 samples: index = ceil(n*p) - 1,
 	// clamped to [0, n-1]. p=0.50 → index 4 → value 50.
 	cases := []struct {
 		p    float64
 		want int64
 	}{
 		{0.50, 50},
-		{0.95, 90},
-		{0.99, 90},
+		{0.95, 100},
+		{0.99, 100},
 	}
 	for _, c := range cases {
 		got := percentile(durations, c.p)

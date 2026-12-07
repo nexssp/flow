@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"io"
+	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
+	"github.com/nexssp/kernel/xfs"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 	"github.com/tetratelabs/wazero/sys"
@@ -28,7 +30,10 @@ type wasmEntry struct {
 
 // wasmCacheMaxEntries bounds retained runtimes. Active entries evicted from the
 // lookup cache are closed only after their last module invocation releases them.
-const wasmCacheMaxEntries = 32
+const (
+	wasmCacheMaxEntries = 32
+	wasmModuleMaxBytes  = 64 << 20
+)
 
 var (
 	wasmMu    sync.Mutex
@@ -109,6 +114,11 @@ var WASM = action.New("external.wasm", func(ctx context.Context, in map[string]a
 	Build()
 
 func acquireWASM(ctx context.Context, path string) (*wasmEntry, error) {
+	absolutePath, err := filepath.Abs(path)
+	if err != nil {
+		return nil, xerr.Validation(fmt.Sprintf("wasm: resolve %q: %v", path, err))
+	}
+	path = absolutePath
 	wasmMu.Lock()
 	if entry, ok := wasmCache[path]; ok {
 		entry.active++
@@ -116,25 +126,35 @@ func acquireWASM(ctx context.Context, path string) (*wasmEntry, error) {
 		wasmMu.Unlock()
 		return entry, nil
 	}
+	wasmMu.Unlock()
 
-	data, err := os.ReadFile(path)
+	data, err := readWASMModule(path)
 	if err != nil {
-		wasmMu.Unlock()
 		return nil, xerr.NotFound(fmt.Sprintf("wasm: read %q: %v", path, err))
 	}
 
-	runtimeConfig := wazero.NewRuntimeConfig().WithCloseOnContextDone(true)
+	runtimeConfig := wazero.NewRuntimeConfig().
+		WithCloseOnContextDone(true).
+		WithMemoryLimitPages(2048) // 128 MiB per memory (64 KiB per page).
 	runtimeInstance := wazero.NewRuntimeWithConfig(ctx, runtimeConfig)
 	wasi_snapshot_preview1.MustInstantiate(ctx, runtimeInstance)
 
 	compiled, err := runtimeInstance.CompileModule(ctx, data)
 	if err != nil {
 		_ = runtimeInstance.Close(ctx)
-		wasmMu.Unlock()
 		return nil, xerr.Internal(fmt.Sprintf("wasm: compile %q: %v", path, err))
 	}
 
-	entry := &wasmEntry{path: path, runtime: runtimeInstance, compiled: compiled, active: 1}
+	candidate := &wasmEntry{path: path, runtime: runtimeInstance, compiled: compiled, active: 1}
+	wasmMu.Lock()
+	if entry, ok := wasmCache[path]; ok {
+		entry.active++
+		wasmLRU.MoveToFront(entry.lru)
+		wasmMu.Unlock()
+		_ = candidate.runtime.Close(context.WithoutCancel(ctx))
+		return entry, nil
+	}
+	entry := candidate
 	entry.lru = wasmLRU.PushFront(entry)
 	wasmCache[path] = entry
 	var closeNow []*wasmEntry
@@ -161,6 +181,35 @@ func acquireWASM(ctx context.Context, path string) (*wasmEntry, error) {
 		_ = old.runtime.Close(context.WithoutCancel(ctx))
 	}
 	return entry, nil
+}
+
+func readWASMModule(path string) ([]byte, error) {
+	root, err := xfs.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	relative, err := xfs.Rel(filepath.Base(path))
+	if err != nil {
+		return nil, err
+	}
+	return readWASMModuleFromRoot(root, relative, wasmModuleMaxBytes)
+}
+
+func readWASMModuleFromRoot(root *xfs.Root, relative string, maxBytes int64) ([]byte, error) {
+	file, err := root.Open(relative)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("module exceeds %d-byte limit", maxBytes)
+	}
+	return data, nil
 }
 
 func releaseWASM(ctx context.Context, entry *wasmEntry) {
