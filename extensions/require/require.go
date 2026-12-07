@@ -40,6 +40,49 @@ type Requirement struct {
 
 func (r Requirement) IsLocal() bool { return r.LocalPath != "" }
 
+// IsRegisteredInProcessRequirement reports whether a non-local requirement
+// directly names a registered bundle or a registered Flow extension package.
+func IsRegisteredInProcessRequirement(r Requirement) bool {
+	if r.IsLocal() {
+		return false
+	}
+	if _, registered := compiler.Lookup(r.Import); registered {
+		return true
+	}
+	id := NormalizeID(r.Import)
+	if id == "" || id == r.Import || !isNativeFlowExtensionImport(r.Import, id) {
+		return false
+	}
+	_, registered := compiler.Lookup(id)
+	return registered
+}
+
+func isNativeFlowExtensionImport(importPath, id string) bool {
+	const prefix = "github.com/nexssp/flow/extensions/"
+	if !strings.HasPrefix(importPath, prefix) {
+		return false
+	}
+	extension, _, _ := strings.Cut(strings.TrimPrefix(importPath, prefix), "/")
+	return extension == id
+}
+
+// CheckRegisteredBundleIDConflict rejects qualified or local requirements that
+// normalize to an already-registered bundle ID. Short, unqualified names remain
+// valid references to bundles registered under their canonical IDs.
+func CheckRegisteredBundleIDConflict(r Requirement) error {
+	id := NormalizeID(r.Import)
+	if id == "" || (id == r.Import && !r.IsLocal()) {
+		return nil
+	}
+	if IsRegisteredInProcessRequirement(r) {
+		return nil
+	}
+	if _, registered := compiler.Lookup(id); registered {
+		return fmt.Errorf("@require %q: normalized bundle ID %q is already registered; refusing to resolve this package to an existing bundle", r.Import, id)
+	}
+	return nil
+}
+
 // FromMeta returns requirements in declaration/include order and preserves
 // metadata and conflict errors for callers that plan or build from metadata.
 func FromMeta(meta map[string]any) ([]Requirement, error) {

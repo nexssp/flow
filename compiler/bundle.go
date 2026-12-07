@@ -234,6 +234,19 @@ var (
 
 // Register registers a bundle factory under the given ID.
 func Register(id string, factory BundleFactory) {
+	registerBundle(id, factory, false)
+}
+
+// RegisterBundleOrVerify registers a factory if the ID is unclaimed. Repeated
+// registration is accepted when factories have the same code pointer, as with
+// the same package-level function. Closures with different captured values may
+// share a code pointer and must not be used for this idempotent registration.
+// Conflicting factories panic instead of silently shadowing one another.
+func RegisterBundleOrVerify(id string, factory BundleFactory) {
+	registerBundle(id, factory, true)
+}
+
+func registerBundle(id string, factory BundleFactory, allowSameFactory bool) {
 	if factory == nil {
 		panic("core: Register called with nil factory")
 	}
@@ -243,7 +256,10 @@ func Register(id string, factory BundleFactory) {
 	}
 	bundleMu.Lock()
 	defer bundleMu.Unlock()
-	if _, exists := bundleFactories[id]; exists {
+	if existing, exists := bundleFactories[id]; exists {
+		if allowSameFactory && reflect.ValueOf(existing).Pointer() == reflect.ValueOf(factory).Pointer() {
+			return
+		}
 		panic(fmt.Sprintf("core: duplicate bundle ID %q", id))
 	}
 	bundleFactories[id] = factory

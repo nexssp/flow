@@ -384,11 +384,7 @@ func filterExternalRequires(reqs []require.Requirement) []require.Requirement {
 	seen := make(map[string]bool, len(reqs))
 	for i := range reqs {
 		r := &reqs[i]
-		targetID := require.NormalizeID(r.Import)
-		if _, ok := compiler.Lookup(targetID); ok {
-			continue
-		}
-		if _, ok := compiler.Lookup(r.Import); ok {
+		if require.IsRegisteredInProcessRequirement(*r) {
 			continue
 		}
 
@@ -1420,10 +1416,13 @@ func resolveRequirementPackagesWithContext(ctx context.Context, reqs []require.R
 	var remoteIndexes []int
 	for i := range resolved {
 		r := &resolved[i]
-		if _, ok := compiler.Lookup(require.NormalizeID(r.Import)); ok {
-			continue
+		if err := require.CheckRegisteredBundleIDConflict(*r); err != nil {
+			return nil, err
 		}
 		if _, ok := compiler.Lookup(r.Import); ok {
+			continue
+		}
+		if _, ok := compiler.Lookup(require.NormalizeID(r.Import)); ok {
 			continue
 		}
 		switch {
@@ -1509,7 +1508,7 @@ func unversionedPackageProvider(packagePath, driverRoot, goworkPath, sourceDir s
 
 func resolveLocalBundlePackage(r *require.Requirement) error {
 	r.PackagePath = bundleImportPath(*r)
-	if r.IsLoose || r.ModuleRoot == "" || r.LocalPath == "" || hasAdapterFolderSuffix(r.Import) {
+	if r.IsLoose || r.ModuleRoot == "" || r.LocalPath == "" || require.HasBundleAdapterSuffix(r.Import) {
 		return nil
 	}
 	if filepath.Clean(r.LocalPath) != filepath.Clean(r.ModuleRoot) {
@@ -2141,37 +2140,7 @@ func isPackageMain(data []byte) bool {
 }
 
 func bundleImportPath(r require.Requirement) string {
-	if r.PackagePath != "" {
-		return r.PackagePath
-	}
-	if r.IsLoose {
-		return r.Import
-	}
-	base := strings.TrimSuffix(r.Import, "/")
-	if base == "" {
-		return ""
-	}
-
-	if hasAdapterFolderSuffix(base) {
-		return base
-	}
-
-	if r.IsLocal() {
-		if !require.HasGoFiles(filepath.Join(r.LocalPath, defaultAdapterDirectory)) && require.HasGoFiles(r.LocalPath) {
-			return base
-		}
-	}
-
-	return base + "/" + defaultAdapterDirectory
-}
-
-func hasAdapterFolderSuffix(importPath string) bool {
-	clean := strings.TrimSuffix(strings.ReplaceAll(importPath, `\`, "/"), "/")
-	segment := clean
-	if _, suffix, ok := strings.CutLast(clean, "/"); ok {
-		segment = suffix
-	}
-	return segment == defaultAdapterDirectory || strings.HasPrefix(segment, defaultAdapterDirectory+"_")
+	return require.BundleImportPath(r)
 }
 
 func explainBuildError(err error, requirements []require.Requirement) error {
@@ -2244,7 +2213,7 @@ func offendingBundleRequirement(message string, requirements []require.Requireme
 
 func missingBundleSymbolError(r require.Requirement) error {
 	resolved := bundleImportPath(r)
-	alreadySuffixed := hasAdapterFolderSuffix(r.Import)
+	alreadySuffixed := require.HasBundleAdapterSuffix(r.Import)
 
 	if alreadySuffixed {
 		return fmt.Errorf(

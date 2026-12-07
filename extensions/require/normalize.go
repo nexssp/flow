@@ -2,8 +2,11 @@ package require
 
 import (
 	"path"
+	"path/filepath"
 	"strings"
 )
+
+const adapterDirectory = "nexssflow"
 
 // NormalizeID extracts the canonical bundle ID from any target path.
 // e.g. "github.com/nexssp/mybundle/nexssflow" -> "mybundle"
@@ -25,11 +28,47 @@ func NormalizeID(target string) string {
 	if base == "." || base == "/" {
 		return ""
 	}
-	if base == "nexssflow" {
+	if base == adapterDirectory {
 		parent := path.Base(path.Dir(clean))
 		if parent != "." && parent != "/" && parent != "" {
 			return parent
 		}
 	}
 	return base
+}
+
+// BundleImportPath returns the Go package imported for a resolved @require.
+// Bare external targets follow the nexssflow adapter convention; local module
+// packages without an adapter directory may expose their bundle at the target.
+func BundleImportPath(r Requirement) string {
+	if r.PackagePath != "" {
+		return r.PackagePath
+	}
+	if r.IsLoose {
+		return r.Import
+	}
+	base := strings.TrimSuffix(r.Import, "/")
+	if base == "" {
+		return ""
+	}
+	if HasBundleAdapterSuffix(base) {
+		return base
+	}
+	if r.IsLocal() {
+		if !HasGoFiles(filepath.Join(r.LocalPath, adapterDirectory)) && HasGoFiles(r.LocalPath) {
+			return base
+		}
+	}
+	return base + "/" + adapterDirectory
+}
+
+// HasBundleAdapterSuffix reports whether an import path already names a
+// conventional nexssflow adapter package.
+func HasBundleAdapterSuffix(importPath string) bool {
+	clean := strings.TrimSuffix(strings.ReplaceAll(importPath, `\`, "/"), "/")
+	segment := clean
+	if _, suffix, ok := strings.CutLast(clean, "/"); ok {
+		segment = suffix
+	}
+	return segment == adapterDirectory || strings.HasPrefix(segment, adapterDirectory+"_")
 }

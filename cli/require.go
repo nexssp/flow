@@ -60,7 +60,11 @@ func runRequire(ctx context.Context, inv *invocation, args []string) int {
 		return 0
 	}
 
-	resolved, err := require.Resolve(require.Plan{Modules: reqs}, "")
+	filtered, err := filterRegisteredRequires(reqs)
+	if err != nil {
+		return fatalf("requires: %v", err)
+	}
+	resolved, err := require.Resolve(require.Plan{Modules: filtered}, "")
 	if err != nil {
 		return fatalf("resolve: %v", err)
 	}
@@ -90,8 +94,23 @@ func runRequire(ctx context.Context, inv *invocation, args []string) int {
 	}
 	fmt.Fprintln(os.Stdout, "")
 	fmt.Fprintln(os.Stdout,
-		"→ generated harness calls the exported Bundle(nil) without relying on an import-path registry.")
+		"→ generated glue includes only external bundle imports and registers their factories before CLI startup.")
 	return 0
+}
+
+func filterRegisteredRequires(reqs []require.Requirement) ([]require.Requirement, error) {
+	filtered := make([]require.Requirement, 0, len(reqs))
+	for i := range reqs {
+		req := reqs[i]
+		if err := require.CheckRegisteredBundleIDConflict(req); err != nil {
+			return nil, err
+		}
+		if require.IsRegisteredInProcessRequirement(req) {
+			continue
+		}
+		filtered = append(filtered, req)
+	}
+	return filtered, nil
 }
 
 // resolveOutputPath checks, in order: explicit -o, the module root, then the current directory.

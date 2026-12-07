@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	_ "github.com/nexssp/flow/extensions/retry"
 )
 
 // TestParseLocalRequirement verifies that relative file paths walk up to find
@@ -95,6 +97,30 @@ func TestParseRemoteRequirement(t *testing.T) {
 	}
 	if versioned.Options["retries"] != "3" {
 		t.Fatalf("options not preserved: %v", versioned.Options)
+	}
+}
+
+func TestCheckRegisteredBundleIDConflictAllowsNativeExtensionPath(t *testing.T) {
+	req := Requirement{Import: "github.com/nexssp/flow/extensions/retry"}
+	if !IsRegisteredInProcessRequirement(req) {
+		t.Fatal("registered Flow extension path was not recognized as in-process")
+	}
+	if err := CheckRegisteredBundleIDConflict(req); err != nil {
+		t.Fatalf("native extension requirement was rejected: %v", err)
+	}
+}
+
+func TestCheckRegisteredBundleIDConflictRejectsUnrelatedAndLocalPaths(t *testing.T) {
+	for _, req := range []Requirement{
+		{Import: "github.com/acme/retry"},
+		{Import: "example.com/local/retry", LocalPath: t.TempDir()},
+	} {
+		if IsRegisteredInProcessRequirement(req) {
+			t.Fatalf("unrelated requirement was recognized as in-process: %+v", req)
+		}
+		if err := CheckRegisteredBundleIDConflict(req); err == nil {
+			t.Fatalf("requirement with registered normalized ID was accepted: %+v", req)
+		}
 	}
 }
 

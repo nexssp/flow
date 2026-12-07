@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
@@ -16,6 +17,8 @@ import (
 // outputCaptureMaxBytes bounds each captured output stream independently.
 // Writers continue accepting bytes after the cap so child processes keep draining.
 const outputCaptureMaxBytes = 1 << 20
+
+const execWaitDelay = 2 * time.Second
 
 // outputCapture stores at most outputCaptureMaxBytes while reporting every byte
 // as consumed, preventing a verbose child from blocking on a full pipe.
@@ -56,6 +59,8 @@ var Exec = action.New("external.exec", func(ctx context.Context, in map[string]a
 	} else {
 		cmd = shellCommand(ctx, command)
 	}
+	cmd.WaitDelay = execWaitDelay
+	configureExecProcess(cmd)
 
 	if input, ok := in["input"]; ok && input != nil {
 		cmd.Stdin = bytes.NewReader(inputBytes(input))
@@ -88,6 +93,11 @@ var Exec = action.New("external.exec", func(ctx context.Context, in map[string]a
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return result, ctxErr
+	}
+	if errors.Is(runErr, exec.ErrWaitDelay) {
+		return result, xerr.Internal(fmt.Sprintf(
+			"exec %q: process exited but stdout/stderr pipes remained open after %s; a descendant may still be running",
+			command, execWaitDelay))
 	}
 	if !isExitError {
 		return result, xerr.Internal("exec " + command + ": " + runErr.Error())
