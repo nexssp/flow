@@ -123,6 +123,87 @@ func TestDefaultFilesystemLoaderRejectsAbsoluteAndParentEscapes(t *testing.T) {
 	}
 }
 
+func TestExplicitFilesystemSourceRootAllowsProjectIncludesAndRejectsEscapes(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	root := filepath.Join(base, "repo")
+	nested := filepath.Join(root, "tests", "fixtures", "nflows")
+	if err := os.MkdirAll(nested, 0o700); err != nil {
+		t.Fatalf("create nested source directory: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "nflows"), 0o700); err != nil {
+		t.Fatalf("create project module directory: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "nflows", "render.nflow"), []byte("render module"), 0o600); err != nil {
+		t.Fatalf("write project module: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "outside.nflow"), []byte("outside module"), 0o600); err != nil {
+		t.Fatalf("write outside module: %v", err)
+	}
+
+	ctx, err := WithFilesystemSourceRoot(t.Context(), root)
+	if err != nil {
+		t.Fatalf("WithFilesystemSourceRoot: %v", err)
+	}
+	dt := NewDirectiveTable(testIncludeDirective())
+	main := filepath.Join(nested, "runtime.nflow")
+	clean, _, err := Preprocess(ctx, dt, "@test_include ../../../nflows/render.nflow", main)
+	if err != nil {
+		t.Fatalf("Preprocess project-root include: %v", err)
+	}
+	ktest.RequireStringContains(t, clean, "render module")
+
+	_, _, err = Preprocess(ctx, dt, "@test_include ../../../../outside.nflow", main)
+	if err == nil {
+		t.Fatal("Preprocess unexpectedly loaded a source outside the explicit root")
+	}
+}
+
+func TestWithFilesystemSourceRootAcceptsNilContext(t *testing.T) {
+	t.Parallel()
+
+	var nilContext context.Context
+	ctx, err := WithFilesystemSourceRoot(nilContext, t.TempDir())
+	if err != nil {
+		t.Fatalf("WithFilesystemSourceRoot with nil context: %v", err)
+	}
+	if ctx == nil {
+		t.Fatal("WithFilesystemSourceRoot returned a nil context")
+	}
+}
+
+func TestExplicitFilesystemSourceRootResolvesSymlinkedPaths(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	root := filepath.Join(base, "repo")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatalf("create source root: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "module.nflow"), []byte("resolved module"), 0o600); err != nil {
+		t.Fatalf("write module source: %v", err)
+	}
+	main := filepath.Join(root, "main.nflow")
+	if err := os.WriteFile(main, []byte("@test_include module.nflow\n"), 0o600); err != nil {
+		t.Fatalf("write entry source: %v", err)
+	}
+	rootAlias := filepath.Join(base, "repo-alias")
+	if err := os.Symlink(root, rootAlias); err != nil {
+		t.Skipf("create source-root symlink: %v", err)
+	}
+
+	ctx, err := WithFilesystemSourceRoot(t.Context(), rootAlias)
+	if err != nil {
+		t.Fatalf("WithFilesystemSourceRoot: %v", err)
+	}
+	clean, _, err := Preprocess(ctx, NewDirectiveTable(testIncludeDirective()), "@test_include module.nflow", main)
+	if err != nil {
+		t.Fatalf("Preprocess with equivalent symlinked paths: %v", err)
+	}
+	ktest.RequireStringContains(t, clean, "resolved module")
+}
+
 func TestTrustedFilesystemIncludesAllowParentTraversal(t *testing.T) {
 	t.Parallel()
 

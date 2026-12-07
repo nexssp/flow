@@ -52,6 +52,22 @@ func TestCompletionOmitsStandaloneServeCommand(t *testing.T) {
 	}
 }
 
+func TestFmtCompletionIncludesOptions(t *testing.T) {
+	for _, shell := range SupportedShells {
+		t.Run(shell, func(t *testing.T) {
+			var script bytes.Buffer
+			if err := Completion(shell, &script); err != nil {
+				t.Fatalf("Completion(%q): %v", shell, err)
+			}
+			for _, option := range []string{"--write", "--check", "--stdin", "--source-root"} {
+				if !strings.Contains(script.String(), option) {
+					t.Errorf("completion script for %q does not advertise fmt option %q", shell, option)
+				}
+			}
+		})
+	}
+}
+
 func TestCompletionIncludesRegisteredCommands(t *testing.T) {
 	for _, shell := range SupportedShells {
 		t.Run(shell, func(t *testing.T) {

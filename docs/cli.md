@@ -176,6 +176,7 @@ repository's integrated suite. `task test:nflow` is an alternate focused task.
 nflow fmt flow.nflow
 nflow fmt --write flow.nflow
 nflow fmt --check flow.nflow
+nflow fmt --check --source-root . tests/fixtures/nflows/runtime.nflow
 cat flow.nflow | nflow fmt --stdin
 ```
 
@@ -185,6 +186,15 @@ files, choose `--write` or `--check`. `--write` atomically replaces valid files
 only. `--check` reports any file that differs and exits non-zero without writing.
 With no file argument, `-`, or `--stdin`, the command reads stdin and writes
 formatted source to stdout. Conflicting or ambiguous modes are rejected.
+
+Filesystem `@include` paths are confined to the directory containing the entry
+file by default. For a project whose entry files include shared modules above
+their own directories, pass `--source-root DIR`; every entry and included file
+must remain inside that directory. The same rooted filesystem checks still
+reject absolute paths and traversal outside the declared root. `--source-root`
+requires named files and does not change stdin formatting. If formatting needs
+an external `@require` harness, that harness must also use a Flow version which
+supports `--source-root`.
 
 Parser failures include a file, line, and column when available; invalid files
 are never rewritten. LSP-based editors receive the same source-positioned errors

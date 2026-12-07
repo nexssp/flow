@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/nexssp/kernel/xfs"
 
 	"github.com/nexssp/flow/builder"
+	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/require"
 	flowformatter "github.com/nexssp/flow/formatter"
 )
@@ -24,10 +26,11 @@ const (
 )
 
 type fmtOptions struct {
-	writeMode bool
-	checkMode bool
-	stdinMode bool
-	files     []string
+	writeMode  bool
+	checkMode  bool
+	stdinMode  bool
+	sourceRoot string
+	files      []string
 }
 
 func runFmt(ctx context.Context, inv *invocation, args []string) int {
@@ -42,6 +45,15 @@ func runFmt(ctx context.Context, inv *invocation, args []string) int {
 	}
 	if validationErr := validateFmtOptions(options); validationErr != nil {
 		fmt.Fprintf(os.Stderr, "nflow fmt: %v\n", validationErr)
+		return 2
+	}
+	ctx, rootErr := withFmtSourceRoot(ctx, options)
+	if rootErr != nil {
+		fmt.Fprintf(os.Stderr, "nflow fmt: %v\n", rootErr)
+		return 2
+	}
+	if err := validateFmtSourceRootFiles(options); err != nil {
+		fmt.Fprintf(os.Stderr, "nflow fmt: %v\n", err)
 		return 2
 	}
 	if code, handled := formatWithExternalHarness(ctx, inv, args, options); handled {
@@ -100,7 +112,9 @@ func formatWithExternalHarnessUsing(ctx context.Context, inv *invocation, args [
 
 func parseFmtOptions(args []string) (fmtOptions, error) {
 	var options fmtOptions
-	for _, arg := range args {
+	sourceRootSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		switch arg {
 		case "--write":
 			options.writeMode = true
@@ -108,7 +122,28 @@ func parseFmtOptions(args []string) (fmtOptions, error) {
 			options.checkMode = true
 		case "--stdin":
 			options.stdinMode = true
+		case "--source-root":
+			if sourceRootSeen {
+				return fmtOptions{}, errors.New("--source-root may only be supplied once")
+			}
+			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
+				return fmtOptions{}, errors.New("--source-root requires a directory")
+			}
+			sourceRootSeen = true
+			options.sourceRoot = args[i+1]
+			i++
 		default:
+			if value, ok := strings.CutPrefix(arg, "--source-root="); ok {
+				if sourceRootSeen {
+					return fmtOptions{}, errors.New("--source-root may only be supplied once")
+				}
+				if value == "" {
+					return fmtOptions{}, errors.New("--source-root requires a directory")
+				}
+				sourceRootSeen = true
+				options.sourceRoot = value
+				continue
+			}
 			if strings.HasPrefix(arg, "-") && arg != "-" {
 				return fmtOptions{}, fmt.Errorf("unknown flag %q", arg)
 			}
@@ -126,6 +161,8 @@ func validateFmtOptions(options fmtOptions) error {
 		return errors.New("--stdin cannot be combined with file arguments")
 	case options.stdinMode && (options.writeMode || options.checkMode):
 		return errors.New("--stdin writes formatted source to stdout; use it without --write or --check")
+	case options.sourceRoot != "" && isFmtStdin(options):
+		return errors.New("--source-root requires named files")
 	case isFmtStdin(options) && (options.writeMode || options.checkMode):
 		return errors.New("--write and --check require named files")
 	case len(options.files) > 1 && !options.writeMode && !options.checkMode:
@@ -133,6 +170,58 @@ func validateFmtOptions(options fmtOptions) error {
 	default:
 		return nil
 	}
+}
+
+func withFmtSourceRoot(ctx context.Context, options fmtOptions) (context.Context, error) {
+	if options.sourceRoot == "" {
+		return ctx, nil
+	}
+	return compiler.WithFilesystemSourceRoot(ctx, options.sourceRoot)
+}
+
+func validateFmtSourceRootFiles(options fmtOptions) error {
+	if options.sourceRoot == "" {
+		return nil
+	}
+	root, err := filepath.Abs(options.sourceRoot)
+	if err != nil {
+		return fmt.Errorf("resolve filesystem source root %q: %w", options.sourceRoot, err)
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("resolve filesystem source root %q: %w", options.sourceRoot, err)
+	}
+	for _, path := range options.files {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return fmt.Errorf("resolve source file %q: %w", path, err)
+		}
+		resolved, err := filepath.EvalSymlinks(absolute)
+		if err != nil {
+			return fmt.Errorf("resolve source file %q: %w", path, err)
+		}
+		relative, err := filepath.Rel(root, resolved)
+		if err != nil || !filepath.IsLocal(relative) {
+			return fmt.Errorf("source file %q is outside source root %q", path, options.sourceRoot)
+		}
+	}
+	return nil
+}
+
+func toolchainFmtContext(ctx context.Context, args []string) (context.Context, int, bool) {
+	if len(args) == 0 || args[0] != "fmt" {
+		return ctx, 0, false
+	}
+	options, err := parseFmtOptions(args[1:])
+	if err != nil || validateFmtOptions(options) != nil {
+		return ctx, 0, false
+	}
+	ctx, err = withFmtSourceRoot(ctx, options)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nflow fmt: %v\n", err)
+		return ctx, 2, true
+	}
+	return ctx, 0, false
 }
 
 func isFmtStdin(options fmtOptions) bool {

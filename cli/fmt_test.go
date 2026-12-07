@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,7 +105,8 @@ func TestFmtUsesSharedHarnessForNamedExternalRequirements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	options := fmtOptions{writeMode: true, files: []string{path}}
+	sourceRoot := t.TempDir()
+	options := fmtOptions{writeMode: true, sourceRoot: sourceRoot, files: []string{path}}
 	var (
 		ensuredRequirements  []require.Requirement
 		ensuredFiles         []string
@@ -127,7 +129,7 @@ func TestFmtUsesSharedHarnessForNamedExternalRequirements(t *testing.T) {
 		return 17
 	}
 	err = inv.host.Run(t.Context(), func(ctx context.Context) error {
-		code, handled = formatWithExternalHarnessUsing(ctx, inv, []string{"--write", path}, options, ensure, execute)
+		code, handled = formatWithExternalHarnessUsing(ctx, inv, []string{"--write", "--source-root", sourceRoot, path}, options, ensure, execute)
 		return nil
 	})
 	if err != nil {
@@ -145,8 +147,8 @@ func TestFmtUsesSharedHarnessForNamedExternalRequirements(t *testing.T) {
 	if len(ensuredFiles) != 1 || ensuredFiles[0] != path {
 		t.Fatalf("harness source files = %#v, want [%q]", ensuredFiles, path)
 	}
-	if len(executedArgs) != 3 || executedArgs[0] != "fmt" || executedArgs[1] != "--write" || executedArgs[2] != path {
-		t.Fatalf("harness fmt arguments = %#v, want [fmt --write %s]", executedArgs, path)
+	if len(executedArgs) != 5 || executedArgs[0] != "fmt" || executedArgs[1] != "--write" || executedArgs[2] != "--source-root" || executedArgs[3] != sourceRoot || executedArgs[4] != path {
+		t.Fatalf("harness fmt arguments = %#v, want [fmt --write --source-root %s %s]", executedArgs, sourceRoot, path)
 	}
 }
 
@@ -195,6 +197,95 @@ func TestFmtStdinResolvesRelativeRequireFromWorkingDirectory(t *testing.T) {
 	})
 	if code != 0 || stderr != "" || !strings.Contains(stdout, "lsp_test true") {
 		t.Fatalf("fmt stdin with relative @require: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestFmtSourceRootAllowsRepositoryLevelIncludesAndToolchainPreflight(t *testing.T) {
+	root := t.TempDir()
+	mainDir := filepath.Join(root, "tests", "fixtures", "nflows")
+	if err := os.MkdirAll(mainDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "nflows"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	main := filepath.Join(mainDir, "runtime.nflow")
+	if err := os.WriteFile(main, []byte("@include ../../../nflows/render.nflow\nruntime.noop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "nflows", "render.nflow"), []byte("runtime.noop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	inv, err := newNativeInvocation(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, handled := maybeLaunchToolchainWithIO(t.Context(), inv, []string{"fmt", "--check", "--source-root", root, main}, io.Discard); code != 0 || handled {
+		t.Fatalf("toolchain preflight with --source-root: code=%d handled=%t", code, handled)
+	}
+	stdout, stderr, code := captureLintOutput(t, func() int {
+		return runInvocation(t.Context(), inv, func(ctx context.Context) int {
+			return runFmt(ctx, inv, []string{"--check", "--source-root", root, main})
+		})
+	})
+	if code != 0 || stdout != "" || stderr != "" {
+		t.Fatalf("fmt with explicit source root: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	defaultInv, err := newNativeInvocation(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code = captureLintOutput(t, func() int {
+		return runInvocation(t.Context(), defaultInv, func(ctx context.Context) int {
+			return runFmt(ctx, defaultInv, []string{"--check", main})
+		})
+	})
+	if code == 0 || !strings.Contains(stderr, "escapes source root") {
+		t.Fatalf("fmt without explicit source root: code=%d stderr=%q, want the existing containment error", code, stderr)
+	}
+}
+
+func TestFmtSourceRootRejectsEntryOutsideRoot(t *testing.T) {
+	root := t.TempDir()
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "outside.nflow")
+	if err := os.WriteFile(outside, []byte("runtime.noop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := newNativeInvocation(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := captureLintOutput(t, func() int {
+		return runInvocation(t.Context(), inv, func(ctx context.Context) int {
+			return runFmt(ctx, inv, []string{"--check", "--source-root", root, outside})
+		})
+	})
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "outside source root") {
+		t.Fatalf("fmt with out-of-root entry: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestFmtSourceRootPreflightErrorMatchesCommandError(t *testing.T) {
+	notDirectory := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(notDirectory, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--source-root", notDirectory, filepath.Join(t.TempDir(), "entry.nflow")}
+	_, directError, directCode := captureLintOutput(t, func() int {
+		return runFmt(t.Context(), nil, args)
+	})
+	_, preflightError, preflightCode := captureLintOutput(t, func() int {
+		code, handled := maybeLaunchToolchainWithIO(t.Context(), nil, append([]string{"fmt"}, args...), io.Discard)
+		if !handled {
+			t.Fatal("toolchain preflight did not handle the invalid source root")
+		}
+		return code
+	})
+	if directCode != 2 || preflightCode != directCode || preflightError != directError {
+		t.Fatalf("fmt root errors differ: direct=(%d,%q) preflight=(%d,%q)", directCode, directError, preflightCode, preflightError)
 	}
 }
 

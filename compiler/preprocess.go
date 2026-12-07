@@ -41,6 +41,37 @@ func WithTrustedFilesystemIncludes(ctx context.Context) context.Context {
 	return WithSourceLoader(ctx, fileSystemLoader{trusted: true})
 }
 
+// WithFilesystemSourceRoot confines filesystem @include resolution to root.
+// Without this option, includes remain confined to the directory containing
+// the original source file.
+func WithFilesystemSourceRoot(ctx context.Context, root string) (context.Context, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if root == "" {
+		return nil, errors.New("filesystem source root is empty")
+	}
+	absoluteRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, fmt.Errorf("resolve filesystem source root %q: %w", root, err)
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(absoluteRoot)
+	if err != nil {
+		return nil, fmt.Errorf("resolve filesystem source root %q: %w", root, err)
+	}
+	info, err := os.Stat(resolvedRoot)
+	if err != nil {
+		return nil, fmt.Errorf("inspect filesystem source root %q: %w", root, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("filesystem source root %q is not a directory", root)
+	}
+	return WithSourceLoader(ctx, fileSystemLoader{
+		root:      filepath.Clean(resolvedRoot),
+		rootInput: filepath.Clean(absoluteRoot),
+	}), nil
+}
+
 func sourceLoaderFrom(ctx context.Context) SourceLoader {
 	if loader, ok := ctx.Value(sourceLoaderContextKey{}).(SourceLoader); ok {
 		return loader
@@ -61,9 +92,10 @@ func bindSourceLoaderRoot(ctx context.Context, file string) context.Context {
 }
 
 type fileSystemLoader struct {
-	root    string
-	rootErr error
-	trusted bool
+	root      string
+	rootInput string
+	rootErr   error
+	trusted   bool
 }
 
 func (loader fileSystemLoader) withSourceRoot(file string) SourceLoader {
@@ -79,6 +111,23 @@ func (loader fileSystemLoader) withSourceRoot(file string) SourceLoader {
 		return fileSystemLoader{rootErr: err}
 	}
 	return fileSystemLoader{root: root}
+}
+
+func (loader fileSystemLoader) currentSourcePath(currentFile string) (string, error) {
+	if currentFile == "" {
+		return loader.root, nil
+	}
+	currentAbs, err := filepath.Abs(currentFile)
+	if err != nil || loader.rootInput == "" {
+		return currentAbs, err
+	}
+	if relative, relErr := filepath.Rel(loader.rootInput, currentAbs); relErr == nil && filepath.IsLocal(relative) {
+		return filepath.Join(loader.root, relative), nil
+	}
+	if resolved, resolveErr := filepath.EvalSymlinks(currentAbs); resolveErr == nil {
+		return resolved, nil
+	}
+	return currentAbs, nil
 }
 
 func (loader fileSystemLoader) Load(currentFile, target string) (data []byte, resolvedPath string, err error) {
@@ -101,12 +150,9 @@ func (loader fileSystemLoader) Load(currentFile, target string) (data []byte, re
 	if target == "" || filepath.IsAbs(target) || filepath.VolumeName(target) != "" {
 		return nil, "", fmt.Errorf("include path %q must stay within source root %q", target, loader.root)
 	}
-	currentAbs := loader.root
-	if currentFile != "" {
-		currentAbs, err = filepath.Abs(currentFile)
-		if err != nil {
-			return nil, "", err
-		}
+	currentAbs, err := loader.currentSourcePath(currentFile)
+	if err != nil {
+		return nil, "", err
 	}
 	currentRel, err := filepath.Rel(loader.root, currentAbs)
 	if err != nil || !filepath.IsLocal(currentRel) {

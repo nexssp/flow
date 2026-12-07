@@ -55,6 +55,7 @@ _nflow() {
     case "$sub" in
         run) flags="-v -vv -vvv --assert= --approval= --journal-dir= --execution-id= --preserve-stdin --suppress-output" ;;
         build) flags="-o --output= --debug -d --no-trimpath --all-bundles" ;;
+        fmt) flags="--write --check --stdin --source-root" ;;
         completion) flags="bash zsh pwsh powershell" ;;
         self)
             if [ "$COMP_CWORD" -eq 2 ]; then flags="up test bench"
@@ -71,6 +72,10 @@ _nflow() {
         *) flags="" ;;
     esac
 
+    if [[ "$sub" == "fmt" && "$prev" == "--source-root" ]]; then
+        COMPREPLY=($(compgen -d -- "$cur"))
+        return
+    fi
 	if [[ "$sub" == "self" && "$op" == "bench" && ( "$prev" == "--path" || "$prev" == "--iterations" || "$prev" == "--warmup" || "$prev" == "--cpu-profile" ) ]]; then
         COMPREPLY=()
         return
@@ -162,8 +167,16 @@ _nflow() {
                 '--debug[keep debug symbols]' '-d[keep debug symbols]' \
                 '--no-trimpath[keep full source paths]' '--all-bundles[link all native extensions]'
             ;;
-        info|lint|explain|expand|fmt)
+        info|lint|explain|expand)
             _arguments '1:flow file:_files -g "*.nflow"'
+            ;;
+        fmt)
+            _arguments \
+                '--write[atomically rewrite named files]' \
+                '--check[exit non-zero if named files need formatting]' \
+                '--stdin[read source from stdin]' \
+                '--source-root=[confine filesystem @include paths to this directory]:directory:_files -/' \
+                '1:flow file:_files -g "*.nflow"'
             ;;
         self)
             if (( CURRENT == 3 )); then
@@ -257,6 +270,16 @@ Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
         return
     }
 
+    if ($sub -eq 'fmt' -and $tokens.Count -ge 3 -and $tokens[-2].ToString() -eq '--source-root') {
+        Get-ChildItem -Directory -ErrorAction SilentlyContinue | Where-Object {
+            $_.Name -like "$wordToComplete*"
+        } | ForEach-Object {
+            [System.Management.Automation.CompletionResult]::new(
+                $_.Name, $_.Name, 'ProviderItem', $_.FullName)
+        }
+        return
+    }
+
     if ($sub -eq 'version') {
         if ($tokens.Count -le 2 -or
             ($tokens.Count -eq 3 -and $cursorPosition -le $tokens[2].Extent.EndOffset)) {
@@ -284,6 +307,7 @@ Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
     $flags = switch ($sub) {
         'run'   { @('-v', '-vv', '-vvv', '--assert=', '--approval=', '--journal-dir=', '--execution-id=', '--preserve-stdin', '--suppress-output') }
         'build' { @('-o', '--output=', '--debug', '-d', '--no-trimpath', '--all-bundles') }
+        'fmt' { @('--write', '--check', '--stdin', '--source-root') }
 			'self' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'bench') { @('--path', '--iterations', '--warmup', '--profile', '--cpu-profile', '--json', '--list') } elseif ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'test') { @('--verbose', '--json', '--no-color', '--syntax-only') } else { @() } }
 		'require' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -in @('check', 'update', 'pin')) { @('--package') } else { @() } }
         'pin' { @('--package') }

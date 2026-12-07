@@ -878,6 +878,10 @@ func maybeLaunchToolchainWithIO(ctx context.Context, inv *invocation, args []str
 	if len(cleanArgs) == 0 || wantsHelp(cleanArgs) || cleanArgs[0] == "help" || cleanArgs[0] == versionCommand || os.Getenv(toolchainResolvedEnv) != "" {
 		return 0, false
 	}
+	ctx, code, handled := toolchainFmtContext(ctx, cleanArgs)
+	if handled {
+		return code, true
+	}
 	files, err := toolchainSourceFiles(ctx, cleanArgs)
 	if err != nil {
 		return 0, false
