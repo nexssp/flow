@@ -339,9 +339,19 @@ Profile modifiers may appear on the declaration line, for example `@profile reli
 
 ## Bundles, extensions, and hooks
 
-The standard CLI bundle set includes core syntax/runtime, projections, symbols, match, loops, assertions, schema, pipelines, scopes, profiles, macros, include/require, pools, approval, error handling, retry, stream operators and other registered action libraries. The exact source of truth is [`native.Bundles()`](../native/native.go#L84-L124). `native.SelftestBundles()` adds fixtures/test-only or optional in-tree bundles; that does not make them available to ordinary flows. For example, `config_yaml`, `decide`, `resilience`, and `template` are only in the self-test bundle list here. Polyglot language keywords are provided by the standalone `github.com/nexssp/lang/nexssflow` adapter and loaded through external `@require`; they are not part of Flow's native bundle set. The `embed` extension requires a host/bundle that mounts it. See [`native/native.go`](../native/native.go#L127-L157), [`docs/static-embed.md`](static-embed.md), and [`docs/template.md`](template.md).
+The standard CLI bundle set includes core syntax/runtime, projections, symbols, match, loops, assertions, schema, pipelines, scopes, profiles, macros, include/require, pools, approval, error handling, retry, stream operators and other registered action libraries. The exact source of truth is [`native.Bundles()`](../native/native.go#L77-L128). `native.SelftestBundles()` adds fixtures/test-only or optional in-tree bundles; that does not make them available to ordinary flows. Optional bundles include `config_yaml`, `decide`, `resilience`, `template`, `nodes_bench`, `render`, `bytes`, `realtime`, and `data`. Polyglot language keywords are provided by the standalone `github.com/nexssp/lang/nexssflow` adapter and loaded through external `@require`; they are not part of Flow's native bundle set. The `embed` extension requires a host/bundle that mounts it. See [`native/native.go`](../native/native.go#L130-L168), [`docs/static-embed.md`](static-embed.md), and [`docs/template.md`](template.md).
 
 The default `external` bundle provides `external.exec` and `http.request`; `external.wasm` is opt-in through `@require github.com/nexssp/flow/extensions/external/wasm@<Flow-version>`.
+
+The `nodes_bench`, `render`, `bytes`, `realtime`, and `data` bundles are also opt-in. They provide the `bench.*` actions, `render.markdown` operator, `bytes.concat` action, real-time stream/actions, and `@data`/`@datause` plus `data.*` stream operations, respectively. Load any of them explicitly, for example:
+
+```nflow
+@require github.com/nexssp/flow/extensions/bytes
+@require github.com/nexssp/flow/extensions/data
+@require github.com/nexssp/flow/extensions/nodes_bench
+@require github.com/nexssp/flow/extensions/realtime
+@require github.com/nexssp/flow/extensions/render
+```
 
 `@require` makes extension capabilities explicit for the CLI's build harness; a custom Go host may mount bundles directly. Bundles can contribute actions, directives, modifiers, operators, keyword primaries, symbols, hooks, preprocessors and materializers. A directive or operator supplied by an extension is valid only when that extension is active. The extension contract is described in [`docs/extensions.md`](extensions.md).
 

@@ -1,4 +1,5 @@
 @description "Benchmark a registered action once"
+@require nodes_bench
 bench.run ( action: noop, iterations: 1, payload: { value: "b" } )
 
 @assert {

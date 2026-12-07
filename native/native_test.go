@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,7 +12,9 @@ import (
 
 	"github.com/nexssp/flow/extensions/config"
 	"github.com/nexssp/flow/extensions/config_yaml"
+	"github.com/nexssp/flow/extensions/require"
 	"github.com/nexssp/flow/native"
+	"github.com/nexssp/flow/runner"
 )
 
 func TestNativeDefaultDoesNotRegisterOptionalYAML(t *testing.T) {
@@ -156,4 +159,91 @@ func TestNativeDefaultExcludesWASM(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestNativeDefaultsExcludeOptInBundles(t *testing.T) {
+	optIn := map[string]bool{
+		"nodes_bench": true,
+		"render":      true,
+		"bytes":       true,
+		"realtime":    true,
+		"data":        true,
+	}
+	for _, bundle := range native.Bundles() {
+		if optIn[bundle.ID] {
+			t.Errorf("native default bundle set unexpectedly includes opt-in bundle %q", bundle.ID)
+		}
+	}
+}
+
+func TestOptInBundlesResolveWithTheirFullContributions(t *testing.T) {
+	tests := []struct {
+		id           string
+		actions      []string
+		sources      int
+		operators    int
+		directives   []string
+		inheritScope bool
+		wrapPipeline bool
+		argSchema    string
+	}{
+		{id: "nodes_bench", actions: []string{"bench.compare", "bench.run", "bench.save"}, argSchema: "bench.run"},
+		{id: "render", operators: 1},
+		{id: "bytes", actions: []string{"bytes.concat"}},
+		{id: "realtime", actions: []string{"realtime.topic.publish", "realtime.wheel.advance", "realtime.wheel.cancel", "realtime.wheel.schedule"}, sources: 1},
+		{id: "data", sources: 1, operators: 3, directives: []string{"data", "datause"}, inheritScope: true, wrapPipeline: true},
+	}
+	for _, test := range tests {
+		t.Run(test.id, func(t *testing.T) {
+			resolved, err := require.ResolveBundles([]require.Requirement{{Import: test.id}})
+			ktest.RequireNoError(t, err)
+			if len(resolved) != 1 {
+				t.Fatalf("resolved %d bundles, want one", len(resolved))
+			}
+			bundle := resolved[0]
+			ktest.RequireEqual(t, bundle.ID, test.id)
+
+			var actions, directives []string
+			var sources, operators int
+			for _, library := range bundle.Libraries {
+				for _, action := range library.Actions {
+					actions = append(actions, action.Describe().Name)
+				}
+				sources += len(library.Sources)
+				operators += len(library.Operators)
+			}
+			for _, directive := range bundle.Directives {
+				directives = append(directives, directive.Name)
+			}
+			if !equalSorted(actions, test.actions) || sources != test.sources || operators != test.operators || !equalSorted(directives, test.directives) {
+				t.Fatalf("bundle contributions = actions %v, sources %d, operators %d, directives %v", actions, sources, operators, directives)
+			}
+			ktest.RequireEqual(t, bundle.InheritScope != nil, test.inheritScope)
+			ktest.RequireEqual(t, bundle.WrapPipeline != nil, test.wrapPipeline)
+			if test.argSchema != "" {
+				if _, ok := bundle.ArgSchemas[test.argSchema]; !ok {
+					t.Fatalf("bundle %q lost argument schema %q", bundle.ID, test.argSchema)
+				}
+			}
+			if _, err := runner.BuildConfig(append(native.Bundles(), bundle)); err != nil {
+				t.Fatalf("mount explicit @require bundle: %v", err)
+			}
+		})
+	}
+}
+
+func equalSorted(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	gotCopy := append([]string(nil), got...)
+	wantCopy := append([]string(nil), want...)
+	slices.Sort(gotCopy)
+	slices.Sort(wantCopy)
+	for i := range gotCopy {
+		if gotCopy[i] != wantCopy[i] {
+			return false
+		}
+	}
+	return true
 }

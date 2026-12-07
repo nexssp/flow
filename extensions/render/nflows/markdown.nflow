@@ -1,3 +1,8 @@
 @description "Render selected file contents as Markdown"
+@require render
 @assert: len(result) >= 1
-fs.walk -> fs.filter:ext="txt" -> fs.read -> render.markdown:editor="markdown" -> collect
+fs.walk
+  -> fs.filter :ext="txt"
+  -> fs.read
+  -> render.markdown :editor="markdown"
+  -> collect

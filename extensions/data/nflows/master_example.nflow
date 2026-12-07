@@ -1,12 +1,13 @@
 @description "Master example: deterministic training-data preparation from JSONL"
+@require data
 @data order_cases :from="order-cases.jsonl"
 
 # Split the complete dataset before filtering to prevent the validation/test
 # membership from influencing a training-only filter or feature selection.
 @datause order_cases
--> data.split:partition="train" :key="id" :train=80 :validation=10 :test=10 :seed=42
--> data.where:expression="is_refund == true"
--> data.select:fields="id,text,label,amount"
+-> data.split :partition="train" :key="id" :train=80 :validation=10 :test=10 :seed=42
+-> data.where :expression="is_refund == true"
+-> data.select :fields="id,text,label,amount"
 -> collect
 
 @assert {

@@ -105,7 +105,8 @@ func TestStageBuildDirDetectsChildNativeBundlesAndKeepsWorkflowSource(t *testing
 	flow := filepath.Join(root, "main.nflow")
 	source := "@include \"child/features.nflow\"\n{} -> runtime.noop\n"
 	writeSourceGraphFixture(t, flow, source)
-	writeSourceGraphFixture(t, filepath.Join(root, "child", "features.nflow"), `@schema GraphChild {
+	writeSourceGraphFixture(t, filepath.Join(root, "child", "features.nflow"), `@require render
+@schema GraphChild {
   Name string
 }
 @pipeline child_pipeline

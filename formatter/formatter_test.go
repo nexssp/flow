@@ -75,6 +75,33 @@ func TestFormatSplitsPipelineArrowsDeterministically(t *testing.T) {
 	}
 }
 
+func TestFormatKeepsPipelineContinuationAcrossBlankComments(t *testing.T) {
+	input := "source\n\n# explanation\n-> finish\n"
+	got, err := testFormatter().Format(t.Context(), input, "pipeline-comment.nflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "# explanation") {
+		t.Fatalf("Format() dropped the comment: %q", got)
+	}
+	second, err := testFormatter().Format(t.Context(), got, "pipeline-comment.nflow")
+	if err != nil || second != got {
+		t.Fatalf("format is not idempotent: second=%q err=%v", second, err)
+	}
+}
+
+func TestFormatKeepsDataUseAsPipelineHead(t *testing.T) {
+	input := "@require data\n@data orders :from=\"orders.jsonl\"\n@datause orders\n-> data.split:partition=\"train\"\n"
+	got, err := testFormatter().Format(t.Context(), input, "datause.nflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := testFormatter().Format(t.Context(), got, "datause.nflow")
+	if err != nil || second != got {
+		t.Fatalf("format is not idempotent: second=%q err=%v", second, err)
+	}
+}
+
 func TestFormatContinuationEdgesDoNotAddTrailingWhitespace(t *testing.T) {
 	for _, tt := range []struct {
 		name string

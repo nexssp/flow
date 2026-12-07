@@ -1,5 +1,5 @@
 @description "Read sorted local NFlow source files as bytes and concatenate them without changing byte order"
-@require fs
+@require bytes
 
 @schema ByteConcatResult {
   content! string

@@ -112,22 +112,17 @@ func bundles(retryBundle compiler.Bundle) []compiler.Bundle {
 		approval.Bundle(nil),
 		external.Bundle(nil),
 		fs.Bundle(nil),
-		data.Bundle(nil),
-		bytesext.Bundle(nil),
 		console.Bundle(nil),
 		events.Bundle(nil),
 		io.Bundle(nil),
-		render.Bundle(nil),
 		on_error.Bundle(nil),
 		retryBundle,
 		nodes_log.Bundle(nil),
-		nodes_bench.Bundle(nil),
 		nodes_distribute.Bundle(nil),
 		nodes_sequence.Bundle(nil),
 		nodes_dispatch.Bundle(nil),
 		nodes_supervisor.Bundle(nil),
 		scope.Bundle(nil),
-		realtime.Bundle(nil),
 		stream_ops.Bundle(nil),
 	}
 }
@@ -153,9 +148,9 @@ func SelftestBundles() []compiler.Bundle {
 	return SelftestBundlesFrom(Bundles())
 }
 
-// SelftestBundlesFrom adds the self-test-only bundle to an existing native
-// bundle set. Callers that own bundle lifetimes can reuse their cached set
-// instead of invoking every native factory a second time.
+// SelftestBundlesFrom adds fixture-only and opt-in in-tree bundles to an
+// existing native bundle set. Callers that own bundle lifetimes can reuse
+// their cached set instead of invoking every native factory a second time.
 func SelftestBundlesFrom(bundles []compiler.Bundle) []compiler.Bundle {
 	out := append([]compiler.Bundle(nil), bundles...)
 	return append(out,
@@ -164,6 +159,11 @@ func SelftestBundlesFrom(bundles []compiler.Bundle) []compiler.Bundle {
 		decide.Bundle(nil),
 		resilience.Bundle(nil),
 		template.Bundle(nil),
+		data.Bundle(nil),
+		bytesext.Bundle(nil),
+		render.Bundle(nil),
+		nodes_bench.Bundle(nil),
+		realtime.Bundle(nil),
 	)
 }
 

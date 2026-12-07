@@ -9,12 +9,13 @@ import (
 	"github.com/nexssp/kernel/xctx"
 	"github.com/nexssp/kernel/xtest/ktest"
 
+	"github.com/nexssp/flow/extensions/realtime"
 	"github.com/nexssp/flow/native"
 	"github.com/nexssp/flow/runner"
 )
 
 func TestNativeMasterSupportedFixture(t *testing.T) {
-	cfg, err := runner.BuildConfig(native.Bundles())
+	cfg, err := runner.BuildConfig(append(native.Bundles(), realtime.Bundle(nil)))
 	ktest.RequireNoError(t, err)
 	source, err := os.ReadFile(filepath.Join("testdata", "master_supported.nflow"))
 	ktest.RequireNoError(t, err)
@@ -28,7 +29,7 @@ func TestNativeMasterSupportedFixture(t *testing.T) {
 }
 
 func TestMasterResilienceWithExplicitHostStore(t *testing.T) {
-	cfg, err := runner.BuildConfig(native.Bundles())
+	cfg, err := runner.BuildConfig(append(native.Bundles(), realtime.Bundle(nil)))
 	ktest.RequireNoError(t, err)
 	store, err := runner.NewFileJournal(t.TempDir())
 	ktest.RequireNoError(t, err)
@@ -51,7 +52,7 @@ func TestMasterResilienceWithExplicitHostStore(t *testing.T) {
 }
 
 func TestOriginalMasterDeclarationPrefixCompiles(t *testing.T) {
-	cfg, err := runner.BuildConfig(native.Bundles())
+	cfg, err := runner.BuildConfig(append(native.Bundles(), realtime.Bundle(nil)))
 	ktest.RequireNoError(t, err)
 	source, err := os.ReadFile(filepath.Join("testdata", "master_proposed.nflow"))
 	ktest.RequireNoError(t, err)
@@ -63,7 +64,7 @@ func TestOriginalMasterDeclarationPrefixCompiles(t *testing.T) {
 }
 
 func TestOriginalMasterExecutesAllAssertions(t *testing.T) {
-	cfg, err := runner.BuildConfig(native.Bundles())
+	cfg, err := runner.BuildConfig(append(native.Bundles(), realtime.Bundle(nil)))
 	ktest.RequireNoError(t, err)
 	source, err := os.ReadFile(filepath.Join("testdata", "master_proposed.nflow"))
 	ktest.RequireNoError(t, err)

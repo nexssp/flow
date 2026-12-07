@@ -8,12 +8,11 @@ import (
 	"testing"
 
 	compiler "github.com/nexssp/flow/compiler"
-	"github.com/nexssp/flow/extensions/assert"
 	"github.com/nexssp/flow/extensions/data"
-	"github.com/nexssp/flow/extensions/description"
 	"github.com/nexssp/flow/extensions/pipeline"
 	"github.com/nexssp/flow/extensions/runtime"
 	"github.com/nexssp/flow/extensions/syntax"
+	"github.com/nexssp/flow/native"
 )
 
 func TestRunnerInvocationOwnsPerRunCleanup(t *testing.T) {
@@ -118,7 +117,7 @@ func TestDataMasterFixtureExecutesExpectedTrainingRows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cfg, err := BuildConfig([]compiler.Bundle{runtime.Bundle(nil), syntax.Bundle(nil), data.Bundle(nil), pipeline.Bundle(nil), assert.Bundle(nil), description.Bundle(nil)})
+	cfg, err := BuildConfig(native.SelftestBundles())
 	if err != nil {
 		t.Fatal(err)
 	}

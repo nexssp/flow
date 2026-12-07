@@ -1,4 +1,5 @@
 @description "Stream shapes: batch, sliding windows, and take over a repeatable local source"
+@require data
 @data metrics :from="./fixtures/metrics.jsonl"
 @assert: len(result.batches) == 2
 @assert: len(result.windows) == 3

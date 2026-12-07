@@ -403,12 +403,23 @@ func (state *validationState) hasUnterminatedArgumentBlock() bool {
 	}
 }
 
-func (f *Formatter) validateBlankLine(ctx context.Context, index int, file, line string, state *validationState) (int, error) {
-	if state.hasUnterminatedArgumentBlock() {
+func (f *Formatter) validateBlankLine(ctx context.Context, lines []string, index int, file, line string, state *validationState) (int, error) {
+	if state.hasUnterminatedArgumentBlock() || nextSignificantLineContinuesPipeline(lines, index+1) {
 		state.addLine(index, line)
 		return index + 1, nil
 	}
 	return index + 1, state.flush(ctx, f.operators, f.primaries, file)
+}
+
+func nextSignificantLineContinuesPipeline(lines []string, start int) bool {
+	for _, line := range lines[start:] {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || lexical.IsHeaderComment(trimmed) {
+			continue
+		}
+		return strings.HasPrefix(trimmed, "->")
+	}
+	return false
 }
 
 func (f *Formatter) validateLine(ctx context.Context, lines []string, index int, file string, state *validationState) (int, error) {
@@ -421,7 +432,7 @@ func (f *Formatter) validateLine(ctx context.Context, lines []string, index int,
 		return f.validatePipelineScopeLine(index, line, trimmed, state)
 	}
 	if trimmed == "" {
-		return f.validateBlankLine(ctx, index, file, line, state)
+		return f.validateBlankLine(ctx, lines, index, file, line, state)
 	}
 	if lexical.IsHeaderComment(trimmed) {
 		state.addLine(index, line)
@@ -548,6 +559,10 @@ func (f *Formatter) validateDirective(ctx context.Context, lines []string, index
 		if err := validateAssertion(strings.TrimSpace(assertion), file, index); err != nil {
 			return index + 1, err
 		}
+	}
+	// @datause expands to data.rows during preprocessing; preserve that head for parsing its arrow chain.
+	if directiveName(trimmed) == "datause" && nextSignificantLineContinuesPipeline(lines, index+1) {
+		state.addLine(index, "data.rows")
 	}
 	if f.isRawBlockDirective(trimmed) {
 		state.scanState = braceScanState{}

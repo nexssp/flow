@@ -1,4 +1,5 @@
 @description "spec: real-time stream operators and fixed-timestep loops"
+@require realtime
 
 @pipeline realtime_test
   # Emit 60Hz ticks, take exactly 3, and collect

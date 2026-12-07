@@ -9,6 +9,7 @@ import (
 	"github.com/nexssp/kernel/action"
 
 	"github.com/nexssp/flow/compiler"
+	bytesext "github.com/nexssp/flow/extensions/bytes"
 	"github.com/nexssp/flow/extensions/fs"
 	"github.com/nexssp/flow/native"
 	"github.com/nexssp/flow/runner"
@@ -50,7 +51,7 @@ func TestNFlowStreamMapCollectConcatPreservesBinary(t *testing.T) {
 			Sources: []action.AnyStreamAction{files},
 		}},
 	}
-	bundles := append(native.Bundles(), probe)
+	bundles := append(native.Bundles(), bytesext.Bundle(nil), probe)
 	cfg, err := runner.BuildConfig(bundles)
 	if err != nil {
 		t.Fatalf("BuildConfig() error = %v", err)
