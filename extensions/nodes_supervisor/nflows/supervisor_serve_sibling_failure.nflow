@@ -1,4 +1,6 @@
 @description "supervisor.serve propagates a sibling failure and cancels the running service"
+@require nodes_supervisor
+@require selftestkit
 @assert: result == "recovered"
 
 cov.reset

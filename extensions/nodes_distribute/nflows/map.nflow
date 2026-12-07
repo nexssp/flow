@@ -1,3 +1,4 @@
 @description "distribute.map preserves order"
+@require nodes_distribute
 @assert: succeeded == 3
 distribute.map ( action: noop, items: [1, 2, 3] )

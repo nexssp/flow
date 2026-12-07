@@ -368,14 +368,16 @@ func Bundle(_ map[string]string) compiler.Bundle {
             "distribute.map": {
                 {Name: "action", Kind: compiler.ArgCapabilityRef},
             },
-        },
-    }
+		},
+	}
 }
 ```
 
-With that declaration:
+With that declaration, flows must explicitly require the opt-in bundle that owns
+each node action:
 
 ```nflow
+@require nodes_distribute
 distribute.map(action: noop, items: [1, 2])     # valid
 distribute.map(action: noop, items: [1])        # valid
 distribute.map(action: "noop", items: [1])      # compile error
@@ -389,6 +391,7 @@ An `ArgCapabilityRefList` field accepts a list of bare identifiers:
 ```
 
 ```nflow
+@require nodes_dispatch
 dispatch.run(members: [noop], payload: .data)
 ```
 

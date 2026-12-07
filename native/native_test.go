@@ -163,11 +163,14 @@ func TestNativeDefaultExcludesWASM(t *testing.T) {
 
 func TestNativeDefaultsExcludeOptInBundles(t *testing.T) {
 	optIn := map[string]bool{
-		"nodes_bench": true,
-		"render":      true,
-		"bytes":       true,
-		"realtime":    true,
-		"data":        true,
+		"nodes_bench":      true,
+		"nodes_dispatch":   true,
+		"nodes_distribute": true,
+		"render":           true,
+		"bytes":            true,
+		"realtime":         true,
+		"data":             true,
+		"nodes_supervisor": true,
 	}
 	for _, bundle := range native.Bundles() {
 		if optIn[bundle.ID] {
@@ -186,12 +189,21 @@ func TestOptInBundlesResolveWithTheirFullContributions(t *testing.T) {
 		inheritScope bool
 		wrapPipeline bool
 		argSchema    string
+		atomAdvise   bool
+		onPreprocess bool
 	}{
 		{id: "nodes_bench", actions: []string{"bench.compare", "bench.run", "bench.save"}, argSchema: "bench.run"},
+		{id: "nodes_dispatch", actions: []string{"dispatch.run"}, argSchema: "dispatch.run"},
+		{id: "nodes_distribute", actions: []string{"distribute.map", "distribute.reduce"}, argSchema: "distribute.map"},
+		{id: "nodes_supervisor", actions: []string{"supervisor.run", "supervisor.serve"}, atomAdvise: true, onPreprocess: true},
 		{id: "render", operators: 1},
 		{id: "bytes", actions: []string{"bytes.concat"}},
 		{id: "realtime", actions: []string{"realtime.topic.publish", "realtime.wheel.advance", "realtime.wheel.cancel", "realtime.wheel.schedule"}, sources: 1},
 		{id: "data", sources: 1, operators: 3, directives: []string{"data", "datause"}, inheritScope: true, wrapPipeline: true},
+	}
+	selftestFixtures := make(map[string]bool)
+	for _, bundle := range native.SelftestBundles() {
+		selftestFixtures[bundle.ID] = bundle.Fixtures != nil
 	}
 	for _, test := range tests {
 		t.Run(test.id, func(t *testing.T) {
@@ -220,6 +232,8 @@ func TestOptInBundlesResolveWithTheirFullContributions(t *testing.T) {
 			}
 			ktest.RequireEqual(t, bundle.InheritScope != nil, test.inheritScope)
 			ktest.RequireEqual(t, bundle.WrapPipeline != nil, test.wrapPipeline)
+			ktest.RequireEqual(t, bundle.AtomAdvise != nil, test.atomAdvise)
+			ktest.RequireEqual(t, bundle.OnPreprocess != nil, test.onPreprocess)
 			if test.argSchema != "" {
 				if _, ok := bundle.ArgSchemas[test.argSchema]; !ok {
 					t.Fatalf("bundle %q lost argument schema %q", bundle.ID, test.argSchema)
@@ -227,6 +241,9 @@ func TestOptInBundlesResolveWithTheirFullContributions(t *testing.T) {
 			}
 			if _, err := runner.BuildConfig(append(native.Bundles(), bundle)); err != nil {
 				t.Fatalf("mount explicit @require bundle: %v", err)
+			}
+			if !selftestFixtures[test.id] {
+				t.Fatalf("opt-in bundle %q is missing from the self-test fixture set", test.id)
 			}
 		})
 	}

@@ -320,6 +320,7 @@ Some arguments name another capability. Write the name as a bare
 identifier; the compiler resolves it:
 
 ```nflow
+@require nodes_distribute
 distribute.map(action: noop, items: [1, 2, 3])
 ```
 
@@ -329,6 +330,7 @@ to the handler as the canonical name. Quoting it — `action: "noop"` —
 is a compile error:
 
 ```
+@require nodes_distribute
 distribute.map(action: "noop")
   error: use a bare capability reference, not a string literal ("noop")
 ```

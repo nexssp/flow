@@ -1,4 +1,5 @@
 @description "distribute.map resolves a later local pipeline declaration"
+@require nodes_distribute
 @pipeline a_process_batch
   distribute.map ( action: pipeline.normalize_order, items: [1] )
 @end

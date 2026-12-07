@@ -3,6 +3,7 @@
 //
 // Typical use:
 //
+//	@require nodes_dispatch
 //	dispatch.run(members: [fail, noop], payload: { value: "x" })
 package nodes_dispatch
 

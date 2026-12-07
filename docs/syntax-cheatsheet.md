@@ -265,6 +265,8 @@ Profiles and scopes:
 ## Pools, dispatch, and distribution
 
 ```nflow
+@require nodes_dispatch
+@require nodes_distribute
 @pool workers [service.a, service.b] { strategy: "round_robin" }
 pool.workers
 

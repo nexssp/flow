@@ -1,4 +1,5 @@
 @description "Render UTF-8 template source loaded from a runtime file"
+@require nodes_distribute
 @pipeline render_runtime_template_file
   template.render ( template_bytes: .Content, variables: { name: "Ada" } )
 @end

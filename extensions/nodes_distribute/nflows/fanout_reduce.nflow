@@ -1,4 +1,5 @@
 @description "ETL fan-out: distribute.map fans out, flatten unwraps, reduce collects"
+@require nodes_distribute
 
 # distribute.map runs an action over each item with bounded concurrency,
 # preserving order. It returns a typed struct; flatten unwraps it into

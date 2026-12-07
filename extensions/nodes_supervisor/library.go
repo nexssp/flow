@@ -1,6 +1,9 @@
 // Package nodes_supervisor provides finite child-pipeline fan-out through
 // supervisor.run and long-lived service orchestration through supervisor.serve.
 //
+// Both actions live in an opt-in bundle; flows using them should include
+// @require nodes_supervisor.
+//
 // Finite fan-out:
 //
 //	{ tasks: [

@@ -7,10 +7,13 @@ import (
 	"testing"
 
 	"github.com/nexssp/kernel/action"
+
+	"github.com/nexssp/flow/extensions/nodes_dispatch"
 )
 
 func TestLintDispatchRejectsQuotedCapabilityReference(t *testing.T) {
-	issues := lintOne(t, `dispatch.run(members: ["runtime.noop"], payload: { value: "x" })`)
+	issues := lintOne(t, `@require nodes_dispatch
+dispatch.run(members: ["runtime.noop"], payload: { value: "x" })`, nodes_dispatch.Bundle(nil))
 	if len(issues) != 1 || issues[0].Kind != "compile" {
 		t.Fatalf("lint issues = %#v, want one compile diagnostic", issues)
 	}
@@ -20,7 +23,8 @@ func TestLintDispatchRejectsQuotedCapabilityReference(t *testing.T) {
 }
 
 func TestLintDispatchRejectsUnknownCapabilityReference(t *testing.T) {
-	issues := lintOne(t, `dispatch.run(members: [not.registered], payload: { value: "x" })`)
+	issues := lintOne(t, `@require nodes_dispatch
+dispatch.run(members: [not.registered], payload: { value: "x" })`, nodes_dispatch.Bundle(nil))
 	if len(issues) != 1 || issues[0].Kind != "compile" {
 		t.Fatalf("lint issues = %#v, want one compile diagnostic", issues)
 	}

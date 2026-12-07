@@ -10,6 +10,7 @@ import (
 	"github.com/nexssp/kernel/action"
 
 	"github.com/nexssp/flow/compiler/contracts"
+	"github.com/nexssp/flow/extensions/nodes_supervisor"
 	"github.com/nexssp/flow/native"
 	"github.com/nexssp/flow/runner"
 )
@@ -21,13 +22,19 @@ func (m actionMap) Action(name string) (action.AnyAction, bool) {
 	return act, ok
 }
 
-// Compile-invalid graph cases stay in Go tests because the fixture runner
-// does not support expected compile errors.
-func TestServeAtomAdviceValidatesLiteralGraphsWithFlowCompiler(t *testing.T) {
-	cfg, err := runner.BuildConfig(native.Bundles())
+func supervisorTestConfig(t *testing.T) runner.Config {
+	t.Helper()
+	cfg, err := runner.BuildConfig(append(native.Bundles(), nodes_supervisor.Bundle(nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return cfg
+}
+
+// Compile-invalid graph cases stay in Go tests because the fixture runner
+// does not support expected compile errors.
+func TestServeAtomAdviceValidatesLiteralGraphsWithFlowCompiler(t *testing.T) {
+	cfg := supervisorTestConfig(t)
 	cases := []struct {
 		name string
 		src  string
@@ -71,7 +78,7 @@ func TestServeAtomAdviceValidatesLiteralGraphsWithFlowCompiler(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := runner.Compile(t.Context(), cfg, test.src, "serve-compile-test.nflow")
+			_, err := runner.Compile(t.Context(), cfg, "@require nodes_supervisor\n"+test.src, "serve-compile-test.nflow")
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("compile error = %v, want %q", err, test.want)
 			}
@@ -81,7 +88,8 @@ func TestServeAtomAdviceValidatesLiteralGraphsWithFlowCompiler(t *testing.T) {
 
 // Keep the runtime-reference sample inline so its compile and run cases share
 // the exact source while the documentation keeps its own user-facing example.
-const serveRuntimeRefsExample = `@pipeline backend_services
+const serveRuntimeRefsExample = `@require nodes_supervisor
+@pipeline backend_services
   supervisor.serve (
     services: [
       { id: "http", action: "thttp.listen", payload: .http_config },
@@ -93,10 +101,7 @@ const serveRuntimeRefsExample = `@pipeline backend_services
 // Fixtures cannot supply the mock action resolver and typed pipeline input
 // needed to exercise runtime field-reference resolution.
 func TestServeRuntimeRefsExampleCompiles(t *testing.T) {
-	cfg, err := runner.BuildConfig(native.Bundles())
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := supervisorTestConfig(t)
 	if _, err := runner.Compile(t.Context(), cfg, serveRuntimeRefsExample, "serve-runtime-refs.nflow"); err != nil {
 		t.Fatalf("compile serve runtime-refs example: %v", err)
 	}
@@ -104,10 +109,7 @@ func TestServeRuntimeRefsExampleCompiles(t *testing.T) {
 
 func TestServeRuntimeRefsExampleRunsWithPipelineInput(t *testing.T) {
 	source := serveRuntimeRefsExample + "\npipeline.backend_services\n"
-	cfg, err := runner.BuildConfig(native.Bundles())
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := supervisorTestConfig(t)
 	compiled, err := runner.Compile(t.Context(), cfg, source, "serve-runtime-refs.nflow")
 	if err != nil {
 		t.Fatalf("compile serve runtime-refs example: %v", err)
@@ -202,11 +204,9 @@ func TestServeRuntimeRefsExampleRunsWithPipelineInput(t *testing.T) {
 
 // Bare action names require a test resolver and cannot run in a self-test fixture.
 func TestBareActionNameResolvesThroughActualFlowCompiler(t *testing.T) {
-	cfg, err := runner.BuildConfig(native.Bundles())
-	if err != nil {
-		t.Fatal(err)
-	}
-	compiled, err := runner.Compile(t.Context(), cfg, `supervisor.serve ( services: [
+	cfg := supervisorTestConfig(t)
+	compiled, err := runner.Compile(t.Context(), cfg, `@require nodes_supervisor
+supervisor.serve ( services: [
 		{id: "service", action: test.ready}
 	] )`, "serve-bare-action.nflow")
 	if err != nil {

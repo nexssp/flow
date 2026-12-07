@@ -1,4 +1,5 @@
 @description "@pool members reachable via dispatch.run"
+@require nodes_dispatch
 @pool coverage [noop]
 @assert: value == "p"
 dispatch.run ( members: [pool.coverage], payload: { value: "p" } )

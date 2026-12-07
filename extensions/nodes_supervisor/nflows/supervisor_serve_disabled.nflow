@@ -1,4 +1,6 @@
 @description "supervisor.serve skips disabled services"
+@require nodes_supervisor
+@require selftestkit
 @assert: result == 1
 
 cov.reset

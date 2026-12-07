@@ -840,6 +840,7 @@ pool.tenant_workers
 ### Dispatch to pool members
 
 ```exs
+@require nodes_dispatch
 @pool workers [orders.worker_a, orders.worker_b]
 
 dispatch.run ( members: [pool.workers], payload: . )
@@ -848,12 +849,14 @@ dispatch.run ( members: [pool.workers], payload: . )
 ### Distribute work over items
 
 ```exs
+@require nodes_distribute
 distribute.map ( action: orders.validate, items: .orders )
 ```
 
 ### Distribute with a native action
 
 ```exs
+@require nodes_distribute
 distribute.map ( action: noop, items: [1, 2, 3] )
 ```
 
@@ -1045,12 +1048,14 @@ files.stage ( file: embed.invoice_template )
 ### Pass a capability reference
 
 ```exs
+@require nodes_distribute
 distribute.map ( action: orders.validate, items: .orders )
 ```
 
 ### Pass a list of capabilities
 
 ```exs
+@require nodes_dispatch
 dispatch.run ( members: [orders.worker_a, orders.worker_b], payload: . )
 ```
 
@@ -1253,6 +1258,7 @@ pipeline.release ( version: .version, environment: "production" )
 ### Batch file processing
 
 ```exs
+@require nodes_distribute
 @profile batch_policy
   :timeout=30s
   :retry=2

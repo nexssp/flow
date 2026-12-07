@@ -1,4 +1,5 @@
 @description "spec: production resilient ETL with partitioning, deduplication, and rate-limited fan-out"
+@require nodes_distribute
 
 # ── 1. Batch Payload Intake ──────────────────────────────────────────
 {

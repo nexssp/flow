@@ -45,9 +45,9 @@ func TestPlanBuildSelectsProgressAndActualDirectiveAndSourceTokens(t *testing.T)
 }
 
 func TestPlanBuildOptionalExtensionsRequireExplicitRequirement(t *testing.T) {
-	got, err := native.PlanBuild([]compiler.BuildSource{{Raw: `"cov.items resilience template"`}}, nil, false)
+	got, err := native.PlanBuild([]compiler.BuildSource{{Raw: `"cov.items resilience template dispatch.run distribute.map supervisor.run"`}}, nil, false)
 	ktest.RequireNoError(t, err)
-	for _, optional := range []string{"selftestkit", "resilience", "template", "config_yaml", "decide", "nodes_bench", "render", "bytes", "realtime", "data"} {
+	for _, optional := range []string{"selftestkit", "resilience", "template", "config_yaml", "decide", "nodes_bench", "nodes_dispatch", "nodes_distribute", "nodes_supervisor", "render", "bytes", "realtime", "data"} {
 		ktest.RequireCondition(t, !slices.Contains(idsOf(got), optional), "optional bundle %q must not auto-activate", optional)
 	}
 
@@ -87,7 +87,7 @@ func idsOf(bundles []native.BuildBundle) []string {
 }
 
 func TestPlanBuildKeepsExactShortOptionalRequirements(t *testing.T) {
-	for _, id := range []string{"resilience", "selftestkit"} {
+	for _, id := range []string{"resilience", "selftestkit", "nodes_dispatch", "nodes_distribute", "nodes_supervisor"} {
 		plan, err := native.PlanBuild(nil, []require.Requirement{{Import: id}}, false)
 		ktest.RequireNoError(t, err)
 		found := false
@@ -101,7 +101,7 @@ func TestPlanBuildKeepsExactShortOptionalRequirements(t *testing.T) {
 }
 
 func TestPlanBuildSelectsOptInBundlesWhenRequired(t *testing.T) {
-	for _, id := range []string{"nodes_bench", "render", "bytes", "realtime", "data"} {
+	for _, id := range []string{"nodes_bench", "nodes_dispatch", "nodes_distribute", "nodes_supervisor", "render", "bytes", "realtime", "data"} {
 		plan, err := native.PlanBuild(nil, []require.Requirement{{Import: extensionPrefix + id}}, false)
 		ktest.RequireNoError(t, err)
 		found := false

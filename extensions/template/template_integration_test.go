@@ -17,7 +17,8 @@ func TestRuntimeFileContentIsTemplateSource(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	source := fmt.Sprintf(`@assert: result.succeeded == 1
+	source := fmt.Sprintf(`@require nodes_distribute
+@assert: result.succeeded == 1
 @assert: result.items[0].ok == true
 @assert: result.items[0].result == "Welcome Ada — Grüß Gott, 世界 🌍\\n"
 @pipeline render_runtime_template_file

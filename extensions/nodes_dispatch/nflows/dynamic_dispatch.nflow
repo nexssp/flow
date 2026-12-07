@@ -1,4 +1,5 @@
 @description "Dispatch: first successful capability from a declared list"
+@require nodes_dispatch
 
 @assert: value == "value-here"
 

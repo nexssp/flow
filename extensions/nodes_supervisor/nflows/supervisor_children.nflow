@@ -1,5 +1,6 @@
 # @syntax-only
 @description "Supervisor: concurrent child pipelines with per-child isolation"
+@require nodes_supervisor
 
 # Each child has its own DSL, its own payload, and its own error budget.
 # A failing child does not stop its siblings. Results preserve input order.

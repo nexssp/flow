@@ -1,4 +1,6 @@
 @description "Policies and dispatch: profiles, pool, local dispatch, map fan-out, runtime.call, and a verification hook"
+@require nodes_dispatch
+@require nodes_distribute
 @profile base_policy
   :timeout=1s
   :retry=1

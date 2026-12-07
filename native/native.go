@@ -118,10 +118,7 @@ func bundles(retryBundle compiler.Bundle) []compiler.Bundle {
 		on_error.Bundle(nil),
 		retryBundle,
 		nodes_log.Bundle(nil),
-		nodes_distribute.Bundle(nil),
 		nodes_sequence.Bundle(nil),
-		nodes_dispatch.Bundle(nil),
-		nodes_supervisor.Bundle(nil),
 		scope.Bundle(nil),
 		stream_ops.Bundle(nil),
 	}
@@ -163,6 +160,9 @@ func SelftestBundlesFrom(bundles []compiler.Bundle) []compiler.Bundle {
 		bytesext.Bundle(nil),
 		render.Bundle(nil),
 		nodes_bench.Bundle(nil),
+		nodes_dispatch.Bundle(nil),
+		nodes_distribute.Bundle(nil),
+		nodes_supervisor.Bundle(nil),
 		realtime.Bundle(nil),
 	)
 }

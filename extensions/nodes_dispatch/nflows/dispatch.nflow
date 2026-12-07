@@ -1,3 +1,5 @@
 @description "dispatch.run by explicit members"
+@require nodes_dispatch
+@require selftestkit
 @assert: value == "d"
 dispatch.run ( members: [cov.echo, noop], payload: { value: "d" } )

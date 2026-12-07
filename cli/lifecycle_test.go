@@ -184,7 +184,8 @@ func TestRunEmbeddedWithBundles_SupervisorChildrenFinishBeforeShutdown(t *testin
 		closed.Store(true)
 		return nil
 	})
-	source := `supervisor.run ( tasks: [{ id: "child", dsl: "lifecycle_supervisor_child.run", payload: {} }] )`
+	source := `@require nodes_supervisor
+supervisor.run ( tasks: [{ id: "child", dsl: "lifecycle_supervisor_child.run", payload: {} }] )`
 	code := RunEmbeddedWithBundles(context.Background(), source, []string{"--json"}, []compiler.Bundle{bundle})
 	if code != 0 || !ran.Load() || !closed.Load() {
 		t.Fatalf("supervisor exit=%d child-ran=%v shutdown=%v", code, ran.Load(), closed.Load())

@@ -31,8 +31,9 @@ func TestRunCLIWithSignals_CancellationWaitsForActionThenShutsDownOnce(t *testin
 					wantCancellationStatus: true,
 				},
 				{
-					name:   "supervisor child",
-					source: `supervisor.run ( tasks: [{ id: "child", dsl: "lifecycle_cli_signal.run", payload: {} }] )`,
+					name: "supervisor child",
+					source: `@require nodes_supervisor
+supervisor.run ( tasks: [{ id: "child", dsl: "lifecycle_cli_signal.run", payload: {} }] )`,
 				},
 			} {
 				t.Run(test.name, func(t *testing.T) {

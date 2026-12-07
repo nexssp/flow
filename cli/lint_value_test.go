@@ -1,16 +1,29 @@
 package cli
 
 import (
+	"context"
 	"testing"
 
 	"github.com/nexssp/kernel/xtest/ktest"
+
+	"github.com/nexssp/flow/compiler"
 )
 
-func lintOne(t *testing.T, src string) []LintIssue {
+func lintOne(t *testing.T, src string, bundles ...compiler.Bundle) []LintIssue {
 	t.Helper()
-	cfg, err := buildConfig(nil)
+	inv, err := newNativeInvocation(bundles, nil)
 	ktest.RequireNoError(t, err)
-	return lintFile("test.nflow", src, cfg)
+	var issues []LintIssue
+	err = inv.host.Run(context.Background(), func(ctx context.Context) error {
+		cfg, configErr := inv.buildConfig(nil)
+		if configErr != nil {
+			return configErr
+		}
+		issues = lintFileWithContext(ctx, "test.nflow", src, cfg)
+		return nil
+	})
+	ktest.RequireNoError(t, err)
+	return issues
 }
 
 func TestLintCompileValidValues(t *testing.T) {

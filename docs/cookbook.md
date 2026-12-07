@@ -537,6 +537,7 @@ such a read.
 ### Dispatch through named members
 
 ```nflow
+@require nodes_dispatch
 @pool coverage [noop]
 dispatch.run(members: [pool.coverage], payload: { value: "ready" })
 ```
@@ -556,6 +557,7 @@ Other strategies are `failover` and `hash`; hash routing requires a key path. Po
 ### Map one action over items
 
 ```nflow
+@require nodes_distribute
 distribute.map(action: noop, items: [1, 2, 3])
 ```
 

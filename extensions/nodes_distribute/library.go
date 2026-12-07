@@ -4,6 +4,7 @@
 //
 // Typical use:
 //
+//	@require nodes_distribute
 //	{ action: "log.info", items: [1, 2, 3], concurrency: 4 } -> distribute.map
 //	{ strategy: "all_pass", items: .results } -> distribute.reduce
 package nodes_distribute

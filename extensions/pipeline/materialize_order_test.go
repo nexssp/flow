@@ -6,13 +6,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/extensions/nodes_distribute"
 	"github.com/nexssp/flow/native"
 	"github.com/nexssp/flow/runner"
 )
 
-func pipelineTestConfig(t *testing.T) runner.Config {
+func pipelineTestConfig(t *testing.T, extra ...compiler.Bundle) runner.Config {
 	t.Helper()
-	cfg, err := runner.BuildConfig(native.Bundles())
+	cfg, err := runner.BuildConfig(append(native.Bundles(), extra...))
 	if err != nil {
 		t.Fatalf("build native config: %v", err)
 	}
@@ -43,8 +45,9 @@ pipeline.a
 }
 
 func TestMaterializeRetriesDistributeMapForwardPipelineCapability(t *testing.T) {
-	cfg := pipelineTestConfig(t)
-	source := `@pipeline a_process_batch
+	cfg := pipelineTestConfig(t, nodes_distribute.Bundle(nil))
+	source := `@require nodes_distribute
+@pipeline a_process_batch
   distribute.map ( action: pipeline.normalize_order, items: [1] )
 @end
 @pipeline normalize_order

@@ -1,4 +1,6 @@
 @description "supervisor.serve starts dependent services after readiness and shuts them down cleanly"
+@require nodes_supervisor
+@require selftestkit
 @assert: result == 2
 
 cov.reset
