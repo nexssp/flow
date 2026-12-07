@@ -1,6 +1,5 @@
-// Package external provides three actions for calling code that lives
-// outside the Flow process: exec (shell), http.request (HTTP client),
-// and wasm (Wazero WASI modules). This is the polyglot escape hatch —
+// Package external provides actions for calling code outside the Flow
+// process: exec (shell) and http.request (HTTP client). This is the polyglot escape hatch —
 // any repository can expose a Bundle that wraps its own logic through
 // one of these.
 //
@@ -8,7 +7,6 @@
 //
 //	external.exec(cmd: "python3 enhancer.py", input: .payload)
 //	http.request(url: "https://api.example/v1/items", method: "GET")
-//	external.wasm(path: "plugins/transform.wasm", input: .data)
 package external
 
 import (
@@ -48,12 +46,11 @@ func Library() action.Library {
 		Actions: []action.AnyAction{
 			Exec,
 			HTTPRequest,
-			WASM,
 		},
 	}
 }
 
-// ExecResult is the shape returned by Exec and WASM. It carries both
+// ExecResult is the shape returned by Exec and the optional WASM action. It carries both
 // the raw streams and, when stdout parses as JSON, the structured
 // Output. Ok is a convenience flag for exit_code == 0.
 type ExecResult struct {

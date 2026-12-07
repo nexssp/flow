@@ -1,4 +1,6 @@
-package external
+// Package wasm provides the optional external.wasm action, backed by Wazero and WASI.
+// Load Bundle explicitly or use @require github.com/nexssp/flow/extensions/external/wasm.
+package wasm
 
 import (
 	"bytes"
@@ -17,7 +19,28 @@ import (
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 	"github.com/tetratelabs/wazero/sys"
+
+	compiler "github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/extensions/external"
+	"github.com/nexssp/flow/extensions/external/internal/support"
 )
+
+const ID = "external-wasm"
+
+func init() {
+	compiler.Register(ID, Bundle)
+}
+
+// Bundle returns the opt-in bundle for external.wasm.
+func Bundle(_ map[string]string) compiler.Bundle {
+	return compiler.Bundle{
+		ID: ID,
+		Libraries: []action.Library{{
+			Name:    ID,
+			Actions: []action.AnyAction{WASM},
+		}},
+	}
+}
 
 type wasmEntry struct {
 	path     string
@@ -35,6 +58,9 @@ const (
 	wasmModuleMaxBytes  = 64 << 20
 )
 
+// Wazero 1.12.0 initializes its package-level version cache without synchronization.
+var wasmRuntimeInitMu sync.Mutex
+
 var (
 	wasmMu    sync.Mutex
 	wasmCache = make(map[string]*wasmEntry)
@@ -44,24 +70,24 @@ var (
 // WASM executes a WebAssembly module compiled with WASI. The first
 // call compiles the module and caches it; every call instantiates a
 // fresh instance so module state does not leak between invocations.
-var WASM = action.New("external.wasm", func(ctx context.Context, in map[string]any) (ExecResult, error) {
-	path := readStringField(in, "path")
+var WASM = action.New("external.wasm", func(ctx context.Context, in map[string]any) (external.ExecResult, error) {
+	path := support.ReadStringField(in, "path")
 	if path == "" {
-		return ExecResult{}, xerr.BadRequest("wasm: 'path' parameter is required")
+		return external.ExecResult{}, xerr.BadRequest("wasm: 'path' parameter is required")
 	}
 
 	entry, err := acquireWASM(ctx, path)
 	if err != nil {
-		return ExecResult{}, err
+		return external.ExecResult{}, err
 	}
 	defer releaseWASM(ctx, entry)
 
 	var stdin []byte
 	if input, ok := in["input"]; ok && input != nil {
-		stdin = inputBytes(input)
+		stdin = support.InputBytes(input)
 	}
 
-	var stdout, stderr outputCapture
+	var stdout, stderr support.OutputCapture
 	moduleConfig := wazero.NewModuleConfig().
 		WithStdin(bytes.NewReader(stdin)).
 		WithStdout(&stdout).
@@ -73,16 +99,16 @@ var WASM = action.New("external.wasm", func(ctx context.Context, in map[string]a
 		defer mod.Close(ctx)
 	}
 
-	result := ExecResult{
-		Stdout: stdout.buffer.String(),
-		Stderr: stderr.buffer.String(),
+	result := external.ExecResult{
+		Stdout: stdout.String(),
+		Stderr: stderr.String(),
 		OK:     runErr == nil,
-		Output: decodeJSON(stdout.buffer.String()),
+		Output: support.DecodeJSON(stdout.String()),
 	}
 
 	if runErr == nil {
-		if stdout.truncated || stderr.truncated {
-			return result, outputTruncatedError("wasm", stdout.truncated, stderr.truncated)
+		if stdout.Truncated() || stderr.Truncated() {
+			return result, support.OutputTruncatedError("wasm", stdout.Truncated(), stderr.Truncated())
 		}
 		return result, nil
 	}
@@ -95,23 +121,29 @@ var WASM = action.New("external.wasm", func(ctx context.Context, in map[string]a
 		result.ExitCode = int(exitErr.ExitCode())
 		result.OK = false
 		truncation := ""
-		if stdout.truncated || stderr.truncated {
-			truncation = "; " + outputTruncatedError("wasm", stdout.truncated, stderr.truncated).Error()
+		if stdout.Truncated() || stderr.Truncated() {
+			truncation = "; " + support.OutputTruncatedError("wasm", stdout.Truncated(), stderr.Truncated()).Error()
 		}
 		return result, xerr.Internal(fmt.Sprintf(
 			"wasm %q exited with code %d: %s%s",
 			path, result.ExitCode, strings.TrimSpace(result.Stderr), truncation))
 	}
 
-	if stdout.truncated || stderr.truncated {
+	if stdout.Truncated() || stderr.Truncated() {
 		return result, xerr.Internal(fmt.Sprintf("wasm %q: %v; %v", path, runErr,
-			outputTruncatedError("wasm", stdout.truncated, stderr.truncated)))
+			support.OutputTruncatedError("wasm", stdout.Truncated(), stderr.Truncated())))
 	}
 	return result, xerr.Internal(fmt.Sprintf("wasm %q: %v", path, runErr))
 }).
 	Description("Execute sandboxed WebAssembly module with stdin/stdout JSON bridging").
 	Tag("external", "wasm", "sandbox").
 	Build()
+
+func newWASMRuntime(ctx context.Context, config wazero.RuntimeConfig) wazero.Runtime {
+	wasmRuntimeInitMu.Lock()
+	defer wasmRuntimeInitMu.Unlock()
+	return wazero.NewRuntimeWithConfig(ctx, config)
+}
 
 func acquireWASM(ctx context.Context, path string) (*wasmEntry, error) {
 	absolutePath, err := filepath.Abs(path)
@@ -136,7 +168,7 @@ func acquireWASM(ctx context.Context, path string) (*wasmEntry, error) {
 	runtimeConfig := wazero.NewRuntimeConfig().
 		WithCloseOnContextDone(true).
 		WithMemoryLimitPages(2048) // 128 MiB per memory (64 KiB per page).
-	runtimeInstance := wazero.NewRuntimeWithConfig(ctx, runtimeConfig)
+	runtimeInstance := newWASMRuntime(ctx, runtimeConfig)
 	wasi_snapshot_preview1.MustInstantiate(ctx, runtimeInstance)
 
 	compiled, err := runtimeInstance.CompileModule(ctx, data)

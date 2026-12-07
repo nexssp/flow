@@ -644,9 +644,25 @@ requirements remain version-pinned. An unversioned remote subpackage is
 reserved for packages already available through the current module or Go
 workspace; it does not request `latest`.
 
-The shim can wrap `external.exec` (shell), `external.wasm` (Wazero WASI),
-`http.request` (network), or a direct Go import if the repo is already in
-Go.
+The standard `external` bundle provides `external.exec` (shell) and
+`http.request` (network). WASM is a separate opt-in bundle, so the standard
+CLI bundle set does not link Wazero. Add the package explicitly in an NFlow
+source file, using a Flow release that includes it:
+
+```nflow
+@require github.com/nexssp/flow/extensions/external/wasm@vX.Y.Z
+{} -> external.wasm(path: "plugins/transform.wasm", input: .data)
+```
+
+An embedded Go host can import
+`github.com/nexssp/flow/extensions/external/wasm` and append
+`wasm.Bundle(nil)` to `native.Bundles()`. Go callers that previously referenced
+`external.WASM` should use `wasm.WASM`. Existing flows that use
+`external.wasm` must now opt in with this bundle; the action's canonical name
+and runtime behavior are unchanged.
+
+A repository shim can also wrap `external.exec`, `http.request`, or a direct Go
+import if the repo is already in Go.
 
 For a monorepo with multiple bundles, name each subdirectory
 explicitly:

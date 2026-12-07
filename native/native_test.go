@@ -145,3 +145,15 @@ func directiveNameFromLine(line string) (name string, terminator byte) {
 	}
 	return rest, 0
 }
+
+func TestNativeDefaultExcludesWASM(t *testing.T) {
+	for _, bundle := range native.Bundles() {
+		for _, library := range bundle.Libraries {
+			for _, action := range library.Actions {
+				if name := action.Describe().Name; name == "external.wasm" {
+					t.Fatalf("native bundle %q unexpectedly registers %s", bundle.ID, name)
+				}
+			}
+		}
+	}
+}

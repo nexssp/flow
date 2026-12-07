@@ -1,4 +1,4 @@
-package external
+package wasm
 
 import (
 	"context"
@@ -13,6 +13,9 @@ import (
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xfs"
 	"github.com/tetratelabs/wazero"
+
+	external "github.com/nexssp/flow/extensions/external"
+	"github.com/nexssp/flow/extensions/external/internal/support"
 )
 
 func TestWASMConcurrentCacheMissesShareEntry(t *testing.T) {
@@ -67,8 +70,8 @@ func TestWASMConcurrentCacheMissesShareEntry(t *testing.T) {
 func TestWASMOutputCaptureLimit(t *testing.T) {
 	for _, stream := range []string{"stdout", "stderr"} {
 		t.Run(stream, func(t *testing.T) {
-			var capture outputCapture
-			payload := strings.Repeat("x", outputCaptureMaxBytes+1)
+			var capture support.OutputCapture
+			payload := strings.Repeat("x", support.OutputCaptureMaxBytes+1)
 			n, err := capture.Write([]byte(payload))
 			if err != nil {
 				t.Fatalf("Write: %v", err)
@@ -76,8 +79,8 @@ func TestWASMOutputCaptureLimit(t *testing.T) {
 			if n != len(payload) {
 				t.Fatalf("Write consumed %d bytes, want %d to keep WASI writes draining", n, len(payload))
 			}
-			if capture.buffer.Len() != outputCaptureMaxBytes || !capture.truncated {
-				t.Fatalf("%s capture len/truncated = %d/%t, want %d/true", stream, capture.buffer.Len(), capture.truncated, outputCaptureMaxBytes)
+			if capture.Len() != support.OutputCaptureMaxBytes || !capture.Truncated() {
+				t.Fatalf("%s capture len/truncated = %d/%t, want %d/true", stream, capture.Len(), capture.Truncated(), support.OutputCaptureMaxBytes)
 			}
 		})
 	}
@@ -98,14 +101,14 @@ func TestWASMOutputLimitThroughWASIAction(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			raw, err := action.InvokeAny(ctx, WASM, map[string]any{"path": path})
-			result, ok := raw.(ExecResult)
+			result, ok := raw.(external.ExecResult)
 			if !ok {
-				t.Fatalf("WASM result type = %T, want ExecResult (error: %v)", raw, err)
+				t.Fatalf("WASM result type = %T, want external.ExecResult (error: %v)", raw, err)
 			}
 			if err == nil || !strings.Contains(err.Error(), stream) || !strings.Contains(err.Error(), "output truncated") {
 				t.Fatalf("WASM error = %v, want %s output truncation", err, stream)
 			}
-			want := strings.Repeat("x", outputCaptureMaxBytes)
+			want := strings.Repeat("x", support.OutputCaptureMaxBytes)
 			if stream == "stdout" {
 				if result.Stdout != want || result.Stderr != "" {
 					t.Fatalf("captured stdout/stderr = %d/%d bytes, want %d/%d with partial stdout preserved", len(result.Stdout), len(result.Stderr), len(want), 0)
@@ -183,8 +186,8 @@ func TestWASMCancellationReleasesCacheLease(t *testing.T) {
 		if !errors.Is(invocation.err, context.Canceled) {
 			t.Fatalf("WASM cancellation error = %v, want context.Canceled", invocation.err)
 		}
-		if _, ok := invocation.result.(ExecResult); !ok {
-			t.Fatalf("WASM result type = %T, want ExecResult", invocation.result)
+		if _, ok := invocation.result.(external.ExecResult); !ok {
+			t.Fatalf("WASM result type = %T, want external.ExecResult", invocation.result)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("non-terminating WASM invocation did not return after cancellation")
@@ -221,13 +224,13 @@ func wasmOutputModule(fd int32) []byte {
 	code := []byte{0}                     // no locals
 	code = wasmAppendI32Const(code, 1024) // memory.fill destination
 	code = wasmAppendI32Const(code, 'x')
-	code = wasmAppendI32Const(code, outputCaptureMaxBytes+1)
+	code = wasmAppendI32Const(code, support.OutputCaptureMaxBytes+1)
 	code = append(code, 0xfc, 0x0b, 0)  // memory.fill memory 0
 	code = wasmAppendI32Const(code, 16) // iovec pointer
 	code = wasmAppendI32Const(code, 1024)
 	code = append(code, 0x36, 2, 0)     // i32.store payload pointer
 	code = wasmAppendI32Const(code, 20) // iovec length
-	code = wasmAppendI32Const(code, outputCaptureMaxBytes+1)
+	code = wasmAppendI32Const(code, support.OutputCaptureMaxBytes+1)
 	code = append(code, 0x36, 2, 0) // i32.store payload length
 	code = wasmAppendI32Const(code, fd)
 	code = wasmAppendI32Const(code, 16)
