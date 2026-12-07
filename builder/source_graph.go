@@ -2,6 +2,7 @@ package builder
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -50,9 +51,40 @@ func nativeBundlesForSources(sources []compiler.BuildSource, requirements []requ
 	if err != nil {
 		return nil, err
 	}
+	requirements = append([]require.Requirement(nil), requirements...)
+	for i := range sources {
+		if sources[i].Metadata == nil {
+			continue
+		}
+		raw, exists := sources[i].Metadata["require"]
+		if !exists {
+			continue
+		}
+		fromSource, ok := raw.([]require.Requirement)
+		if !ok {
+			return nil, fmt.Errorf("builder: source %d requirement metadata has type %T, want []require.Requirement", i+1, raw)
+		}
+		requirements = append(requirements, fromSource...)
+	}
 	bundles := make([]nativeBundleInfo, 0, len(plan))
 	for _, entry := range plan {
-		bundles = append(bundles, nativeBundleInfo{id: entry.ID, pkg: entry.ImportPath})
+		bundle := nativeBundleInfo{id: entry.ID, pkg: entry.ImportPath}
+		if requirement, ok := nativeRequirementFor(entry, requirements); ok {
+			bundle.options = requirement.Options
+			bundle.alias = requirement.Alias
+		}
+		bundles = append(bundles, bundle)
 	}
 	return bundles, nil
+}
+
+func nativeRequirementFor(bundle native.BuildBundle, requirements []require.Requirement) (require.Requirement, bool) {
+	for i := range requirements {
+		requirement := requirements[i]
+		if requirement.Import == bundle.ID || requirement.Import == bundle.ImportPath ||
+			requirement.PackagePath == bundle.ID || requirement.PackagePath == bundle.ImportPath {
+			return requirement, true
+		}
+	}
+	return require.Requirement{}, false
 }

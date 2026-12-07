@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -25,8 +26,10 @@ type buildOptions struct {
 }
 
 type nativeBundleInfo struct {
-	id  string
-	pkg string
+	id      string
+	pkg     string
+	alias   string
+	options map[string]string
 }
 
 func runBuild(args []string) int {
@@ -575,6 +578,39 @@ func buildFail(step string, err error) int {
 	return 1
 }
 
+func writeStandaloneNativeBundle(builder *strings.Builder, bundle nativeBundleInfo, index int) {
+	if len(bundle.options) == 0 && bundle.alias == "" {
+		fmt.Fprintf(builder, "\t\tnative%d.Bundle(nil),\n", index)
+		return
+	}
+
+	fmt.Fprintf(builder, "\t\tfunc() compiler.Bundle {\n\t\t\tbundle := native%d.Bundle(%s)\n", index, goStringMapLiteral(bundle.options))
+	if bundle.alias != "" {
+		fmt.Fprintf(builder, "\t\t\tbundle.Alias = %s\n", strconv.Quote(bundle.alias))
+	}
+	builder.WriteString("\t\t\treturn bundle\n\t\t}(),\n")
+}
+
+func goStringMapLiteral(values map[string]string) string {
+	if len(values) == 0 {
+		return "nil"
+	}
+
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	var literal strings.Builder
+	literal.WriteString("map[string]string{")
+	for _, key := range keys {
+		fmt.Fprintf(&literal, "%s: %s,", strconv.Quote(key), strconv.Quote(values[key]))
+	}
+	literal.WriteByte('}')
+	return literal.String()
+}
+
 func buildMain(usedBundles []nativeBundleInfo, imports []bundleImport, sourceName string) string {
 	var b strings.Builder
 	b.WriteString(`package main
@@ -699,7 +735,7 @@ func main() {
 	bundles := []compiler.Bundle{
 `)
 	for i := range usedBundles {
-		fmt.Fprintf(&b, "\t\tnative%d.Bundle(nil),\n", i)
+		writeStandaloneNativeBundle(&b, usedBundles[i], i)
 	}
 	b.WriteString(`	}
 

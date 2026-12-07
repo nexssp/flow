@@ -248,6 +248,57 @@ func TestStageBuildDir_ResilienceWithRetryMountsOnePolicyBundle(t *testing.T) {
 	}
 }
 
+func TestBuild_NativeRequireOptionsAndAlias(t *testing.T) {
+	workDir := t.TempDir()
+	flowPath := filepath.Join(workDir, "native-require.nflow")
+	source := `@require nodes_dispatch as router
+@require resilience as policy { default_max: "2" }
+router.run ( members: [runtime.noop], payload: { value: "native-alias" } )
+`
+	if err := os.WriteFile(flowPath, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	requirements, err := SourceRequires(t.Context(), flowPath)
+	if err != nil {
+		t.Fatalf("read native @require declarations: %v", err)
+	}
+	buildDir, err := stageBuildDir(t.Context(), flowPath, []byte(source), requirements, buildOptions{})
+	if err != nil {
+		t.Fatalf("stage standalone binary: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(buildDir) }()
+
+	mainSource, err := os.ReadFile(filepath.Join(buildDir, "main.go"))
+	if err != nil {
+		t.Fatalf("read generated main: %v", err)
+	}
+	for _, want := range []string{
+		`.Bundle(map[string]string{"default_max": "2",})`,
+		`bundle.Alias = "policy"`,
+		`bundle.Alias = "router"`,
+	} {
+		if !strings.Contains(string(mainSource), want) {
+			t.Fatalf("generated main does not preserve native @require value %q:\n%s", want, mainSource)
+		}
+	}
+
+	binaryPath := ensureExeSuffix(filepath.Join(workDir, "built-flow"))
+	if err := linkBinary(t.Context(), buildDir, flowPath, binaryPath, buildOptions{}); err != nil {
+		t.Fatalf("build standalone binary: %v", err)
+	}
+	command := exec.CommandContext(t.Context(), binaryPath)
+	var stdout, stderr bytes.Buffer
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		t.Fatalf("run standalone binary: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"value":"native-alias"`) {
+		t.Fatalf("standalone binary did not mount the aliased native action; stdout:\n%s\nstderr:\n%s", stdout.String(), stderr.String())
+	}
+}
+
 func TestBuild_LocalNestedPackage(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping standalone local-package build integration test in short mode")
