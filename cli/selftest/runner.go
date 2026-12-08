@@ -162,6 +162,17 @@ func runSyntaxFeature(ctx context.Context, cfg flowrunner.Config, feature compil
 	return Result{SelfTestFeature: feature, Status: StatusPass, Elapsed: elapsed, Captured: capture.captured}
 }
 
+func selfTestSourceName(feature compiler.SelfTestFeature) string {
+	if len(feature.Files) == 0 {
+		return feature.Name
+	}
+	name := filepath.Base(filepath.FromSlash(feature.Source))
+	if name == "." || name == string(filepath.Separator) || name == "" {
+		return "selftest.nflow"
+	}
+	return name
+}
+
 // runFeature executes one feature through the production runner with
 // allocation measurement enabled. The config is built once per Run and
 // passed in; the phase boundaries for allocation measurement live
@@ -174,11 +185,12 @@ func runFeature(ctx context.Context, cfg flowrunner.Config, feature compiler.Sel
 		return Result{SelfTestFeature: feature, Status: StatusFail, Err: err, Elapsed: time.Since(started)}
 	}
 	defer cleanup()
+	sourceName := selfTestSourceName(feature)
 
 	execCtx := selfTestContext(ctx)
 	if feature.ExpectCompileError != "" {
 		capture := captureExecution(func() (any, error) {
-			_, compileErr := flowrunner.Compile(execCtx, cfg, feature.DSL, feature.Name)
+			_, compileErr := flowrunner.Compile(execCtx, cfg, feature.DSL, sourceName)
 			return nil, compileErr
 		})
 		elapsed := time.Since(started)
@@ -210,7 +222,7 @@ func runFeature(ctx context.Context, cfg flowrunner.Config, feature compiler.Sel
 
 	capture := captureExecution(func() (any, error) {
 		runCtx := flowconsole.WithStderrWriter(execCtx, os.Stderr)
-		ex, err := flowrunner.Execute(runCtx, cfg, feature.DSL, feature.Name, map[string]any{})
+		ex, err := flowrunner.Execute(runCtx, cfg, feature.DSL, sourceName, map[string]any{})
 		if err != nil {
 			return nil, err
 		}
