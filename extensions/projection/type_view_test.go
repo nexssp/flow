@@ -211,6 +211,57 @@ func TestTypedProjectionAllowsSourceLocalSymbolNamespaceRoots(t *testing.T) {
 	}
 }
 
+func TestTypedProjectionValidatesExplicitSymbolNamespaceTypes(t *testing.T) {
+	ctx := compiler.TypeAnalysisContext{
+		SymbolNamespaces: map[string]compiler.SymbolNamespace{
+			"llm": {
+				Name: "llm",
+				Symbols: map[string]any{
+					"strong": map[string]any{
+						"provider": compiler.TypedSymbolValue{Type: "string", Value: "deepseek"},
+						"model":    compiler.TypedSymbolValue{Type: "string", Value: "deepseek-flash"},
+					},
+				},
+			},
+		},
+	}
+
+	for _, source := range []string{
+		"llm.strong.provider",
+		"llm.strong.model",
+		`"Generating with " + llm.strong.model`,
+	} {
+		descriptor, err := CheckTypedSourceExpression(source, ctx, compiler.Position{})
+		if err != nil {
+			t.Fatalf("check %q: %v", source, err)
+		}
+		if descriptor.Type != reflect.TypeFor[string]() {
+			t.Errorf("type of %q = %v, want string", source, descriptor.Type)
+		}
+	}
+
+	projection, err := CheckTypedSourceExpression(
+		`{model: llm.strong.model, status: "Generating with " + llm.strong.model}`,
+		ctx,
+		compiler.Position{},
+	)
+	if err != nil {
+		t.Fatalf("check typed public-config projection: %v", err)
+	}
+	for _, field := range []string{"model", "status"} {
+		fieldType, exists := projectionStaticFieldType(projection.Type, field)
+		if !exists || fieldType != reflect.TypeFor[string]() {
+			t.Errorf("projection field %q type = %v, exists %t; want string", field, fieldType, exists)
+		}
+	}
+
+	for _, source := range []string{"llm.strong.endpoint", "llm.strong.api_key_env", "llm.strong.modle"} {
+		if _, err := CheckTypedSourceExpression(source, ctx, compiler.Position{}); err == nil {
+			t.Errorf("typed public namespace accepted unpublished member %q", source)
+		}
+	}
+}
+
 func TestProjectionNullCoalescingAllowsMissingSyntheticFieldsOnly(t *testing.T) {
 	metadataType := reflect.StructOf([]reflect.StructField{{
 		Name: "Field0",

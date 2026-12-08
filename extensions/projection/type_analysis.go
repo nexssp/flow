@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/ast"
@@ -345,9 +346,7 @@ func typedProjectionEnvironment(ctx compiler.TypeAnalysisContext, proxyDepth int
 	setStaticEnvValue(env, expressionInputName, projectionStaticValueWithBuilder(inputType, proxyDepth, builder))
 	staticTypes[expressionInputName] = inputType
 	typedInputNames := projectionTypedPipelineInputNames(ctx)
-	for name := range ctx.SymbolNamespaces {
-		setProjectionStaticTypeAlias(staticTypes, name, reflect.TypeFor[map[string]any]())
-	}
+	addProjectionSymbolNamespaces(env, staticTypes, ctx.SymbolNamespaces, proxyDepth, builder)
 	for name, descriptor := range ctx.Bindings {
 		bindingType := descriptor.Type
 		if bindingType == nil || descriptor.Stream {
@@ -374,6 +373,90 @@ func typedProjectionEnvironment(ctx compiler.TypeAnalysisContext, proxyDepth int
 		staticTypes[name] = bindingType
 	}
 	return env, staticTypes
+}
+
+func addProjectionSymbolNamespaces(
+	env map[string]any,
+	staticTypes map[string]reflect.Type,
+	namespaces map[string]compiler.SymbolNamespace,
+	proxyDepth int,
+	builder *projectionStaticTypeBuilder,
+) {
+	for name, namespace := range namespaces {
+		valueType, typed := projectionStaticSymbolNamespaceType(namespace)
+		if !typed {
+			valueType = reflect.TypeFor[map[string]any]()
+		}
+		setProjectionStaticTypeAlias(staticTypes, name, valueType)
+		if typed {
+			setStaticEnvValue(env, name, projectionStaticValueWithBuilder(valueType, proxyDepth, builder))
+		}
+	}
+}
+
+func projectionStaticSymbolNamespaceType(namespace compiler.SymbolNamespace) (reflect.Type, bool) {
+	return projectionStaticSymbolMapType(namespace.Symbols)
+}
+
+func projectionStaticSymbolValueType(value any) (reflect.Type, bool) {
+	switch symbol := value.(type) {
+	case compiler.TypedSymbolValue:
+		return projectionStaticTypedSymbolValueType(symbol)
+	case *compiler.TypedSymbolValue:
+		if symbol != nil {
+			return projectionStaticTypedSymbolValueType(*symbol)
+		}
+	case map[string]any:
+		return projectionStaticSymbolMapType(symbol)
+	}
+	return nil, false
+}
+
+func projectionStaticTypedSymbolValueType(symbol compiler.TypedSymbolValue) (reflect.Type, bool) {
+	var valueType reflect.Type
+	switch symbol.Type {
+	case "string":
+		valueType = reflect.TypeFor[string]()
+	case "int":
+		valueType = reflect.TypeFor[int]()
+	case "float64":
+		valueType = reflect.TypeFor[float64]()
+	case "bool":
+		valueType = reflect.TypeFor[bool]()
+	case "duration", "time.Duration":
+		valueType = reflect.TypeFor[time.Duration]()
+	default:
+		return nil, false
+	}
+	if reflect.TypeOf(symbol.Value) != valueType {
+		return nil, false
+	}
+	return valueType, true
+}
+
+func projectionStaticSymbolMapType(symbols map[string]any) (reflect.Type, bool) {
+	if len(symbols) == 0 {
+		return nil, false
+	}
+	keys := make([]string, 0, len(symbols))
+	for key := range symbols {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	fields := make([]reflect.StructField, 0, len(keys))
+	for _, key := range keys {
+		fieldType, typed := projectionStaticSymbolValueType(symbols[key])
+		if !typed {
+			return nil, false
+		}
+		fields = append(fields, reflect.StructField{
+			Name: fmt.Sprintf("Field%d", len(fields)),
+			Type: fieldType,
+			Tag:  projectionOutputFieldTag(key),
+		})
+	}
+	valueType, err := makeProjectionStructType(fields)
+	return valueType, err == nil
 }
 
 func compileTypedExpression(source string, env map[string]any, staticTypes map[string]reflect.Type, expressionCompiler compiler.ExpressionCompiler, pos compiler.Position) (*vm.Program, error) {
@@ -753,6 +836,13 @@ func projectionOutputTypeWithStaticTypes(node ast.Node, staticTypes map[string]r
 		return projectionMapOutputType(current, staticTypes)
 	case *ast.ArrayNode:
 		return projectionArrayOutputType(current, staticTypes)
+	case *ast.BinaryNode:
+		if current.Operator == "+" &&
+			projectionOutputTypeWithStaticTypes(current.Left, staticTypes) == reflect.TypeFor[string]() &&
+			projectionOutputTypeWithStaticTypes(current.Right, staticTypes) == reflect.TypeFor[string]() {
+			return reflect.TypeFor[string]()
+		}
+		return projectionLiteralOutputType(node)
 	case *ast.CallNode:
 		return projectionSpreadOutputType(current, staticTypes)
 	case *ast.ConstantNode:
