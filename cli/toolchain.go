@@ -622,16 +622,11 @@ func toolchainSourceFiles(ctx context.Context, args []string) ([]string, error) 
 		}
 		return files, nil
 	case "lint":
-		targets := make([]string, 0, len(rest))
-		for _, arg := range rest {
-			if !strings.HasPrefix(arg, "-") {
-				targets = append(targets, arg)
-			}
+		options, err := parseLintOptions(rest)
+		if err != nil || len(options.targets) == 0 {
+			return nil, err
 		}
-		if len(targets) == 0 {
-			return nil, nil
-		}
-		return discoverLintFiles(targets)
+		return discoverLintFiles(options.targets)
 	case "lsp", versionCommand, completionCommand, toolchainCommand, "self", "init", "test", catalogCommand, "list", "show", requireCommand, "pin":
 		return nil, nil
 	case "run", buildCommand, "info", explainCommand, expandCommand:
@@ -882,6 +877,10 @@ func maybeLaunchToolchainWithIO(ctx context.Context, inv *invocation, args []str
 	if handled {
 		return code, true
 	}
+	ctx, code, handled = toolchainLintContext(ctx, cleanArgs)
+	if handled {
+		return code, true
+	}
 	files, err := toolchainSourceFiles(ctx, cleanArgs)
 	if err != nil {
 		return 0, false
@@ -890,7 +889,11 @@ func maybeLaunchToolchainWithIO(ctx context.Context, inv *invocation, args []str
 	if err != nil {
 		return fatalf("%v", err), true
 	}
-	fileRun := isFileBasedRuntimeInvocation(ctx, cleanArgs)
+	return launchToolchainSelection(ctx, cleanArgs, selection, stderr)
+}
+
+func launchToolchainSelection(ctx context.Context, args []string, selection toolchainSelection, stderr io.Writer) (int, bool) {
+	fileRun := isFileBasedRuntimeInvocation(ctx, args)
 	if !selection.launch {
 		if fileRun && slog.Default().Enabled(ctx, slog.LevelDebug) {
 			writeToolchainRuntimeNotice(stderr, selection, selection.exactVersion)
@@ -917,7 +920,7 @@ func maybeLaunchToolchainWithIO(ctx context.Context, inv *invocation, args []str
 	if selection.currentVersion == selected {
 		return 0, false
 	}
-	return runResolvedCoreProcess(ctx, binary, cleanArgs), true
+	return runResolvedCoreProcess(ctx, binary, args), true
 }
 
 func isFileBasedRuntimeInvocation(ctx context.Context, args []string) bool {

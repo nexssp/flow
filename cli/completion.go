@@ -55,6 +55,7 @@ _nflow() {
     case "$sub" in
         run) flags="-v -vv -vvv --assert= --approval= --journal-dir= --execution-id= --preserve-stdin --suppress-output" ;;
         build) flags="-o --output= --debug -d --no-trimpath --all-bundles" ;;
+        lint) flags="--source-root" ;;
         fmt) flags="--write --check --stdin --source-root" ;;
         completion) flags="bash zsh pwsh powershell" ;;
         self)
@@ -72,7 +73,7 @@ _nflow() {
         *) flags="" ;;
     esac
 
-    if [[ "$sub" == "fmt" && "$prev" == "--source-root" ]]; then
+    if [[ ( "$sub" == "lint" || "$sub" == "fmt" ) && "$prev" == "--source-root" ]]; then
         COMPREPLY=($(compgen -d -- "$cur"))
         return
     fi
@@ -167,8 +168,12 @@ _nflow() {
                 '--debug[keep debug symbols]' '-d[keep debug symbols]' \
                 '--no-trimpath[keep full source paths]' '--all-bundles[link all native extensions]'
             ;;
-        info|lint|explain|expand)
+        info|explain|expand)
             _arguments '1:flow file:_files -g "*.nflow"'
+            ;;
+        lint)
+            _arguments '--source-root=[confine filesystem @include paths to this directory]:directory:_files -/' \
+                '1:flow file:_files -g "*.nflow"'
             ;;
         fmt)
             _arguments \
@@ -270,7 +275,7 @@ Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
         return
     }
 
-    if ($sub -eq 'fmt' -and $tokens.Count -ge 3 -and $tokens[-2].ToString() -eq '--source-root') {
+    if (($sub -eq 'lint' -or $sub -eq 'fmt') -and $tokens.Count -ge 3 -and $tokens[-2].ToString() -eq '--source-root') {
         Get-ChildItem -Directory -ErrorAction SilentlyContinue | Where-Object {
             $_.Name -like "$wordToComplete*"
         } | ForEach-Object {
@@ -307,6 +312,7 @@ Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
     $flags = switch ($sub) {
         'run'   { @('-v', '-vv', '-vvv', '--assert=', '--approval=', '--journal-dir=', '--execution-id=', '--preserve-stdin', '--suppress-output') }
         'build' { @('-o', '--output=', '--debug', '-d', '--no-trimpath', '--all-bundles') }
+        'lint' { @('--source-root') }
         'fmt' { @('--write', '--check', '--stdin', '--source-root') }
 			'self' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'bench') { @('--path', '--iterations', '--warmup', '--profile', '--cpu-profile', '--json', '--list') } elseif ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'test') { @('--verbose', '--json', '--no-color', '--syntax-only') } else { @() } }
 		'require' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -in @('check', 'update', 'pin')) { @('--package') } else { @() } }

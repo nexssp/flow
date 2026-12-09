@@ -211,6 +211,7 @@ and modifiers.
 ```sh
 nflow lint flow.nflow
 nflow lint ./flow/...
+nflow lint --source-root . ./bundles ./nflows ./nexssflow
 ```
 
 From the central examples checkout, run the same command against its `flow/` tree.
@@ -221,6 +222,11 @@ flow and does not fetch external payloads. It inherits every `@scope`,
 `@profile`, and `@pipeline :profile` the runtime compiler would apply,
 so a typo inside a scope block fails here the same way it fails at run
 time.
+
+Use `--source-root DIR` when linting files that use repository-level relative
+`@include` paths, for example `nflow lint --source-root . ./bundles ./nflows
+./nexssflow`. The root applies to in-process and external-harness linting;
+absolute includes and traversal outside the declared root remain rejected.
 
 Three invocation shapes:
 

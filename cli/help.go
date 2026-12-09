@@ -95,7 +95,8 @@ var helpRegistry = map[string]helpText{
 	},
 	"lint": {
 		Summary: "Run full compiler validation of .nflow sources, including @nflow_version. Builds or reuses an external harness for unlinked @require bundles when needed. Exits 1 and prints JSON issues on failure.",
-		Usage:   "nflow lint <file.nflow | directory | ./...> [target...]",
+		Usage:   "nflow lint [--source-root DIR] <file.nflow | directory | ./...> [target...]",
+		Flags:   "      --source-root DIR  confine filesystem @include paths to this directory",
 		Examples: []string{
 			`nflow lint flows/client.nflow`,
 			`nflow lint ./...`,

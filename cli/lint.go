@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -21,6 +22,11 @@ type LintIssue struct {
 	Column  int    `json:"column,omitempty"`
 	Kind    string `json:"kind"`
 	Message string `json:"message"`
+}
+
+type lintOptions struct {
+	sourceRoot string
+	targets    []string
 }
 
 func lintIssueFromError(path, kind string, err error) LintIssue {
@@ -55,17 +61,31 @@ func runLint(args []string) int {
 }
 
 func runLintInInvocation(ctx context.Context, inv *invocation, args []string) int {
-	if len(args) == 0 {
+	options, parseErr := parseLintOptions(args)
+	if parseErr != nil {
+		fmt.Fprintf(os.Stderr, "nflow lint: %v\n", parseErr)
+		return 2
+	}
+	if len(options.targets) == 0 {
 		return fatalf("usage: nflow lint <file.nflow | directory | ./...>")
 	}
-
-	if shouldLintSingleTarget(args) {
-		return withHarness(ctx, inv, "lint", args[0], args, runLintInProcess)
+	ctx, rootErr := withLintSourceRoot(ctx, options)
+	if rootErr != nil {
+		fmt.Fprintf(os.Stderr, "nflow lint: %v\n", rootErr)
+		return 2
 	}
 
-	files, err := discoverLintFiles(args)
+	if shouldLintSingleTarget(options.targets) {
+		return withHarness(ctx, inv, "lint", options.targets[0], args, runLintInProcess)
+	}
+
+	files, err := discoverLintFiles(options.targets)
 	if err != nil {
 		return fatalf("%v", err)
+	}
+	if validationErr := validateLintSourceRootFiles(options.sourceRoot, files); validationErr != nil {
+		fmt.Fprintf(os.Stderr, "nflow lint: %v\n", validationErr)
+		return 2
 	}
 
 	allRequirements, requirementErrors := inspectLintRequirements(ctx, inv, files)
@@ -77,7 +97,85 @@ func runLintInInvocation(ctx context.Context, inv *invocation, args []string) in
 	if err != nil {
 		return runLintBatchForInvocationWithHarnessError(ctx, inv, files, err, requirementErrors)
 	}
-	return builder.ExecHarnessWithRequirementsContext(ctx, bin, append([]string{"lint"}, files...), allRequirements)
+	harnessArgs := []string{"lint"}
+	if options.sourceRoot != "" {
+		harnessArgs = append(harnessArgs, "--source-root", options.sourceRoot)
+	}
+	harnessArgs = append(harnessArgs, files...)
+	return builder.ExecHarnessWithRequirementsContext(ctx, bin, harnessArgs, allRequirements)
+}
+
+func parseLintOptions(args []string) (lintOptions, error) {
+	var options lintOptions
+	sourceRootSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "--source-root":
+			if sourceRootSeen {
+				return lintOptions{}, errors.New("--source-root may only be supplied once")
+			}
+			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
+				return lintOptions{}, errors.New("--source-root requires a directory")
+			}
+			sourceRootSeen = true
+			options.sourceRoot = args[i+1]
+			i++
+		default:
+			if value, ok := strings.CutPrefix(arg, "--source-root="); ok {
+				if sourceRootSeen {
+					return lintOptions{}, errors.New("--source-root may only be supplied once")
+				}
+				if value == "" {
+					return lintOptions{}, errors.New("--source-root requires a directory")
+				}
+				sourceRootSeen = true
+				options.sourceRoot = value
+				continue
+			}
+			if strings.HasPrefix(arg, "-") {
+				return lintOptions{}, fmt.Errorf("unknown flag %q", arg)
+			}
+			options.targets = append(options.targets, arg)
+		}
+	}
+	return options, nil
+}
+
+func withLintSourceRoot(ctx context.Context, options lintOptions) (context.Context, error) {
+	if options.sourceRoot == "" {
+		return ctx, nil
+	}
+	return compiler.WithFilesystemSourceRoot(ctx, options.sourceRoot)
+}
+
+func validateLintSourceRootFiles(sourceRoot string, files []string) error {
+	if sourceRoot == "" {
+		return nil
+	}
+	root, err := filepath.Abs(sourceRoot)
+	if err != nil {
+		return fmt.Errorf("resolve filesystem source root %q: %w", sourceRoot, err)
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("resolve filesystem source root %q: %w", sourceRoot, err)
+	}
+	for _, path := range files {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return fmt.Errorf("resolve source file %q: %w", path, err)
+		}
+		resolved, err := filepath.EvalSymlinks(absolute)
+		if err != nil {
+			return fmt.Errorf("resolve source file %q: %w", path, err)
+		}
+		relative, err := filepath.Rel(root, resolved)
+		if err != nil || !filepath.IsLocal(relative) {
+			return fmt.Errorf("source file %q is outside source root %q", path, sourceRoot)
+		}
+	}
+	return nil
 }
 
 func shouldLintSingleTarget(args []string) bool {
@@ -233,10 +331,18 @@ func isLintFlatFixtureCompanion(path string) bool {
 }
 
 func runLintInProcess(ctx context.Context, inv *invocation, args []string) int {
-	if len(args) < 1 {
+	options, parseErr := parseLintOptions(args)
+	if parseErr != nil {
+		return fatalf("nflow lint: %v", parseErr)
+	}
+	if len(options.targets) < 1 {
 		return fatalf("usage: nflow lint <file.nflow>")
 	}
-	path := args[0]
+	ctx, rootErr := withLintSourceRoot(ctx, options)
+	if rootErr != nil {
+		return fatalf("nflow lint: %v", rootErr)
+	}
+	path := options.targets[0]
 
 	src, err := readSourceFile(path)
 	if err != nil {
@@ -348,4 +454,20 @@ func lintIssuesExitCode(issues []LintIssue) int {
 		}
 	}
 	return 0
+}
+
+func toolchainLintContext(ctx context.Context, args []string) (context.Context, int, bool) {
+	if len(args) == 0 || args[0] != "lint" {
+		return ctx, 0, false
+	}
+	options, err := parseLintOptions(args[1:])
+	if err != nil {
+		return ctx, 0, false
+	}
+	ctx, err = withLintSourceRoot(ctx, options)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "nflow lint: %v\n", err)
+		return ctx, 2, true
+	}
+	return ctx, 0, false
 }
