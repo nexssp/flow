@@ -271,7 +271,7 @@ func formatFile(ctx context.Context, inv *invocation, path string, mode fmtMode)
 		if err != nil {
 			return fmt.Errorf("nflow fmt: %s: %w", path, err)
 		}
-		if err := xfs.WriteFileAtomic(path, []byte(formatted), info.Mode().Perm()); err != nil {
+		if err := xfs.WriteFileAtomicPreserveMode(path, []byte(formatted), info.Mode().Perm()); err != nil {
 			return fmt.Errorf("nflow fmt: %s: %w", path, err)
 		}
 	case fmtCheck:

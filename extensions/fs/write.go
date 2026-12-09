@@ -84,16 +84,27 @@ func writeOne(dir, rel string, content []byte, mode os.FileMode, overwrite bool)
 		}
 	}()
 
-	if mkdirErr := root.MkdirAll(filepath.Dir(rel), 0o755); mkdirErr != nil {
-		return xerr.Internal("fs.write: mkdir", mkdirErr)
+	if parent := filepath.Dir(rel); parent != "." {
+		if mkdirErr := root.MkdirAll(parent, 0o755); mkdirErr != nil {
+			return xerr.Internal("fs.write: mkdir", mkdirErr)
+		}
+	}
+	if overwrite {
+		if err := root.WriteFileAtomicPreserveMode(rel, content, mode); err != nil {
+			message := "fs.write: overwrite " + rel
+			kind := xerr.KindFrom(err)
+			if kind == xerr.KindValidation {
+				return xerr.Validation(message, err)
+			}
+			if kind == xerr.KindInternal {
+				return xerr.Internal(message, err)
+			}
+			return err
+		}
+		return nil
 	}
 
-	flags := os.O_CREATE | os.O_WRONLY
-	if overwrite {
-		flags |= os.O_TRUNC
-	} else {
-		flags |= os.O_EXCL
-	}
+	flags := os.O_CREATE | os.O_WRONLY | os.O_EXCL
 
 	file, openErr := root.OpenFile(rel, flags, mode)
 	if openErr != nil {

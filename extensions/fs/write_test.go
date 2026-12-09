@@ -4,8 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
+	"github.com/nexssp/kernel/xerr"
 	"github.com/nexssp/kernel/xtest/ktest"
 )
 
@@ -21,6 +23,27 @@ func TestWriteCreatesNestedFile(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(root, "nested", "result.txt"))
 	ktest.RequireNoError(t, err)
 	ktest.RequireEqual(t, string(got), "written")
+}
+
+func TestWriteOverwritePreservesExistingMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not expose POSIX permission bits")
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "result.txt")
+	ktest.RequireNoError(t, os.WriteFile(path, []byte("original"), 0o600))
+	ktest.RequireNoError(t, os.Chmod(path, 0o640))
+
+	ktest.RequireNoError(t, writeTestFile(root, "result.txt", true, "replacement"))
+	got, err := os.ReadFile(path)
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, string(got), "replacement")
+	info, err := os.Stat(path)
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, info.Mode().Perm(), os.FileMode(0o640))
+	entries, err := os.ReadDir(root)
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, len(entries), 1)
 }
 
 func TestWriteDoesNotOverwriteWithoutFlag(t *testing.T) {
@@ -60,10 +83,31 @@ func TestWriteRejectsSymlinkedFileEscape(t *testing.T) {
 
 	err := writeTestFile(root, "link.txt", true, "replacement")
 	ktest.RequireErrorContains(t, err, "fs.write")
+	ktest.RequireEqual(t, xerr.KindFrom(err), xerr.KindValidation)
 
 	got, err := os.ReadFile(outside)
 	ktest.RequireNoError(t, err)
 	ktest.RequireEqual(t, string(got), "original")
+}
+
+func TestOutFileRejectsSymlinkAndDirectoryTargets(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	ktest.RequireNoError(t, os.WriteFile(outside, []byte("secret"), 0o600))
+	if err := os.Symlink(outside, filepath.Join(root, "link.txt")); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	if _, err := openOutFile(OutFileConfig{Path: "link.txt", Dir: root}); err == nil {
+		t.Fatal("out.file accepted a symlink destination")
+	}
+	got, err := os.ReadFile(outside)
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, string(got), "secret")
+
+	ktest.RequireNoError(t, os.Mkdir(filepath.Join(root, "directory"), 0o700))
+	if _, err := openOutFile(OutFileConfig{Path: "directory", Dir: root}); err == nil {
+		t.Fatal("out.file accepted a directory destination")
+	}
 }
 
 func writeTestFile(root, relativePath string, overwrite bool, content string) error {

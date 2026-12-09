@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -94,6 +95,13 @@ func TestManageRequirementSourceUpdateSelectors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			file := sourceFixture(t, original)
+			backup := file + ".bak"
+			if err := os.WriteFile(backup, []byte("older backup\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(backup, 0o644); err != nil {
+				t.Fatal(err)
+			}
 			var queried []string
 			query := func(_ context.Context, r require.Requirement, selector string) (string, error) {
 				if selector != "latest" {
@@ -111,6 +119,20 @@ func TestManageRequirementSourceUpdateSelectors(t *testing.T) {
 			}
 			if !result.Changed || result.Backup != file+".bak" {
 				t.Fatalf("update result = %#v, want changed with backup", result)
+			}
+			if got := string(readFile(t, backup)); got != original {
+				t.Fatalf("backup content = %q, want original source %q", got, original)
+			}
+			if runtime.GOOS != "windows" {
+				for path, want := range map[string]os.FileMode{file: 0o640, backup: 0o600} {
+					info, err := os.Stat(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := info.Mode().Perm(); got != want {
+						t.Errorf("%s permission bits = %04o, want %04o", filepath.Base(path), got, want)
+					}
+				}
 			}
 			got := string(readFile(t, file))
 			for _, name := range tc.want {

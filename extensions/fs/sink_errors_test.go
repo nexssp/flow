@@ -7,6 +7,7 @@ import (
 	"iter"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -150,8 +151,151 @@ func TestOutFileSinkIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "oneone" {
+	if string(data) != "one" {
 		t.Fatalf("output = %q", data)
+	}
+}
+
+func TestOutFileKeepsDestinationOnUpstreamError(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "output.txt")
+	if err := os.WriteFile(path, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotErr error
+	for _, err := range OutFile[string](OutFileConfig{Path: "output.txt", Dir: root})(sinkInput([]string{"partial"}, errSinkUpstream)) {
+		if err != nil {
+			gotErr = err
+		}
+	}
+	if !errors.Is(gotErr, errSinkUpstream) {
+		t.Fatalf("stream error = %v, want %v", gotErr, errSinkUpstream)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "original" {
+		t.Fatalf("destination after upstream error = %q, want original content", data)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "output.txt" {
+		t.Fatalf("directory entries after upstream error = %v, want only output.txt", entries)
+	}
+}
+
+func TestOutFileKeepsDestinationOnDownstreamStop(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "output.txt")
+	if err := os.WriteFile(path, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, err := range OutFile[string](OutFileConfig{Path: "output.txt", Dir: root})(sinkInput([]string{"partial", "unconsumed"}, nil)) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		break
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "original" {
+		t.Fatalf("destination after downstream stop = %q, want original content", data)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "output.txt" {
+		t.Fatalf("directory entries after downstream stop = %v, want only output.txt", entries)
+	}
+}
+
+func TestOutFileCleansUpAndRepanicsOnStreamPanic(t *testing.T) {
+	for _, panicAt := range []string{"upstream", "downstream"} {
+		t.Run(panicAt, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "output.txt")
+			if err := os.WriteFile(path, []byte("original"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			panicValue := errors.New("stream panic")
+			up := func(yield func(string, error) bool) {
+				if !yield("partial", nil) {
+					return
+				}
+				if panicAt == "upstream" {
+					panic(panicValue)
+				}
+			}
+
+			out := OutFile[string](OutFileConfig{Path: "output.txt", Dir: root})(up)
+			func() {
+				defer func() {
+					got, ok := recover().(error)
+					if !ok || !errors.Is(got, panicValue) {
+						t.Fatalf("panic = %v, want original panic %v", got, panicValue)
+					}
+				}()
+				out(func(_ string, err error) bool {
+					if err != nil {
+						t.Fatalf("unexpected stream error: %v", err)
+					}
+					if panicAt == "downstream" {
+						panic(panicValue)
+					}
+					return true
+				})
+			}()
+
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != "original" {
+				t.Fatalf("destination after panic = %q, want original content", data)
+			}
+			entries, err := os.ReadDir(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 || entries[0].Name() != "output.txt" {
+				t.Fatalf("directory entries after panic = %v, want only output.txt", entries)
+			}
+		})
+	}
+}
+
+func TestOutFilePreservesExistingMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not expose POSIX permission bits")
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "output.txt")
+	if err := os.WriteFile(path, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range OutFile[string](OutFileConfig{Path: "output.txt", Dir: root})(sinkInput([]string{"replacement"}, nil)) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o640 {
+		t.Fatalf("permission bits = %04o, want 0640", got)
 	}
 }
 

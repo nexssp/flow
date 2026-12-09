@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -18,6 +19,11 @@ func TestFmtWriteAcceptsSharedPipelineSchemaAlias(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shared-schema.nflow")
 	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(path, 0o640); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	inv, err := newNativeInvocation(nil, nil)
@@ -36,6 +42,63 @@ func TestFmtWriteAcceptsSharedPipelineSchemaAlias(t *testing.T) {
 	}
 	if !bytes.Contains(after, []byte(":schema=TaskRequest")) {
 		t.Fatalf("fmt --write removed the shared schema alias: %q", after)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o640 {
+			t.Fatalf("fmt --write permission bits = %04o, want 0640", got)
+		}
+	}
+}
+
+func TestFmtWriteRejectsSymlinkedSource(t *testing.T) {
+	original := []byte("runtime.noop")
+	root := t.TempDir()
+	target := filepath.Join(root, "target.nflow")
+	link := filepath.Join(root, "linked.nflow")
+	if err := os.WriteFile(target, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+
+	inv, err := newNativeInvocation(nil, nil)
+	if err != nil {
+		t.Fatalf("newNativeInvocation: %v", err)
+	}
+	ctx := context.Background()
+	formatter, err := formatterFor(ctx, inv, string(original), link)
+	if err != nil {
+		t.Fatalf("formatterFor: %v", err)
+	}
+	formatted, err := formatter.Format(ctx, string(original), link)
+	if err != nil {
+		t.Fatalf("Format: %v", err)
+	}
+	if formatted == string(original) {
+		t.Fatal("test source is already formatted; expected --write to reach the atomic write")
+	}
+
+	if err := formatFile(ctx, inv, link, fmtWrite); err == nil {
+		t.Fatal("fmt --write accepted a symlinked source")
+	}
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, original) {
+		t.Fatalf("symlink target changed to %q, want original %q", got, original)
+	}
+	info, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("fmt --write replaced the symlink entry")
 	}
 }
 

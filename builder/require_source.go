@@ -273,7 +273,7 @@ func publishRequirementSource(ctx context.Context, root *xfs.Root, name, backup 
 	if err := root.WriteFileAtomic(backup, original, 0o600); err != nil {
 		return err
 	}
-	if err := root.WriteFileAtomic(name, updated, mode); err != nil {
+	if err := root.WriteFileAtomicPreserveMode(name, updated, mode); err != nil {
 		// Best effort restore of the previous undo stage if source publication fails.
 		var restoreErr error
 		if hadBackup {
@@ -319,7 +319,7 @@ func resetRequirementSource(ctx context.Context, file string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := root.WriteFileAtomic(name, previous, mode); err != nil {
+	if err := root.WriteFileAtomicPreserveMode(name, previous, mode); err != nil {
 		return err
 	}
 	if err := root.Remove(backup); err != nil {

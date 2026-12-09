@@ -2,6 +2,9 @@ package fs
 
 import (
 	"bufio"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
@@ -23,7 +26,10 @@ type OutFileConfig struct {
 
 // OutFile aggregates the whole stream into a single file. Content items
 // (FileContent) are written byte-for-byte; everything else uses
-// fmt.Sprint or Stringer.
+// fmt.Sprint or Stringer. Non-append output is staged and replaces the
+// destination only after successful stream completion; existing regular-file
+// permission bits are preserved. Append mode writes directly. Writes are not
+// synced for crash durability.
 func OutFile[T any](cfg OutFileConfig) action.StreamOp[T, T] {
 	return func(up iter.Seq2[T, error]) iter.Seq2[T, error] {
 		return func(yield func(T, error) bool) {
@@ -36,17 +42,38 @@ func OutFile[T any](cfg OutFileConfig) action.StreamOp[T, T] {
 				return
 			}
 
-			file, openErr := openOutFile(cfg)
+			target, openErr := openOutFile(cfg)
 			if openErr != nil {
 				var zero T
 				yield(zero, openErr)
 				return
 			}
 
-			err := writeOutStream(file, up, cfg.FlushEach, yield)
-			if err != nil {
+			finished := false
+			defer func() {
+				if !finished {
+					_ = target.finish(false) //nolint:errcheck // Preserve the original panic; cleanup errors cannot replace it.
+				}
+			}()
+
+			stopped := false
+			streamErr := writeOutStream(target.file, up, cfg.FlushEach, func(item T, err error) bool {
+				keepGoing := yield(item, err)
+				if !keepGoing {
+					stopped = true
+				}
+				return keepGoing
+			})
+			finishErr := target.finish(streamErr == nil && !stopped)
+			finished = true
+			if streamErr == nil {
+				streamErr = finishErr
+			} else if finishErr != nil {
+				streamErr = errors.Join(streamErr, finishErr)
+			}
+			if streamErr != nil && !stopped {
 				var zero T
-				yield(zero, err)
+				yield(zero, streamErr)
 			}
 		}
 	}
@@ -56,7 +83,25 @@ func OutFileOperator() action.NamedOperator {
 	return action.NewOperator("out.file", OutFile[FileContent])
 }
 
-func openOutFile(cfg OutFileConfig) (*os.File, error) {
+type outFileTarget struct {
+	file         io.WriteCloser
+	atomicFile   *os.File
+	root         *xfs.Root
+	temporary    string
+	destination  string
+	finalMode    os.FileMode
+	preserveMode bool
+}
+
+// stagedFile keeps the temp file descriptor available so finish can set its
+// final permissions after the stream has been fully written.
+type stagedFile struct {
+	*os.File
+}
+
+func (f *stagedFile) Close() error { return nil }
+
+func openOutFile(cfg OutFileConfig) (*outFileTarget, error) {
 	dir := cfg.Dir
 	if dir == "" {
 		dir = "."
@@ -72,23 +117,103 @@ func openOutFile(cfg OutFileConfig) (*os.File, error) {
 	if err != nil {
 		return nil, xerr.Internal("out.file: root", err)
 	}
-	defer root.Close()
 	if parent := filepath.Dir(rel); parent != "." {
 		if mkdirErr := root.MkdirAll(parent, 0o755); mkdirErr != nil {
+			_ = root.Close()
 			return nil, xerr.Internal("out.file: mkdir", mkdirErr)
 		}
 	}
-	flags := os.O_CREATE | os.O_WRONLY
 	if cfg.Append {
-		flags |= os.O_APPEND
-	} else {
-		flags |= os.O_TRUNC
+		file, openErr := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if openErr != nil {
+			_ = root.Close()
+			return nil, xerr.Internal("out.file: open", openErr)
+		}
+		return &outFileTarget{file: file, root: root, destination: rel}, nil
 	}
-	file, err := root.OpenFile(rel, flags, 0o600)
+
+	finalMode := os.FileMode(0o600)
+	preserveMode := false
+	if info, statErr := root.Lstat(rel); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			_ = root.Close()
+			return nil, xerr.Validation("out.file: refusing symlink destination " + rel)
+		}
+		if !info.Mode().IsRegular() {
+			_ = root.Close()
+			return nil, xerr.Validation("out.file: destination is not a regular file " + rel)
+		}
+		finalMode = info.Mode().Perm()
+		preserveMode = true
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		_ = root.Close()
+		return nil, xerr.Internal("out.file: stat", statErr)
+	}
+
+	temporary, file, err := createAtomicTempFile(root, rel)
 	if err != nil {
-		return nil, xerr.Internal("out.file: open", err)
+		_ = root.Close()
+		return nil, err
 	}
-	return file, nil
+	return &outFileTarget{
+		file:         &stagedFile{File: file},
+		atomicFile:   file,
+		root:         root,
+		temporary:    temporary,
+		destination:  rel,
+		finalMode:    finalMode,
+		preserveMode: preserveMode,
+	}, nil
+}
+
+func createAtomicTempFile(root *xfs.Root, destination string) (string, *os.File, error) {
+	const maxAttempts = 10
+	for range maxAttempts {
+		suffix := make([]byte, 8)
+		if _, err := rand.Read(suffix); err != nil {
+			return "", nil, xerr.Internal("out.file: generate temporary name", err)
+		}
+		temporary := filepath.Join(filepath.Dir(destination), "."+filepath.Base(destination)+"."+hex.EncodeToString(suffix)+".tmp")
+		file, err := root.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", nil, xerr.Internal("out.file: create temporary file", err)
+		}
+		return temporary, file, nil
+	}
+	return "", nil, xerr.Internal("out.file: could not create unique temporary file")
+}
+
+func (target *outFileTarget) finish(commit bool) error {
+	var resultErr error
+	if target.atomicFile != nil {
+		if commit {
+			if target.preserveMode {
+				if err := target.atomicFile.Chmod(target.finalMode); err != nil {
+					resultErr = xerr.Internal("out.file: set destination mode", err)
+				}
+			}
+		}
+		if err := target.atomicFile.Close(); err != nil {
+			resultErr = errors.Join(resultErr, xerr.Internal("out.file: close temporary file", err))
+		}
+		if resultErr == nil && commit {
+			if err := target.root.Rename(target.temporary, target.destination); err != nil {
+				resultErr = xerr.Internal("out.file: replace destination", err)
+			}
+		}
+		if !commit || resultErr != nil {
+			if err := target.root.Remove(target.temporary); err != nil && !errors.Is(err, os.ErrNotExist) {
+				resultErr = errors.Join(resultErr, xerr.Internal("out.file: remove temporary file", err))
+			}
+		}
+	}
+	if err := target.root.Close(); err != nil {
+		resultErr = errors.Join(resultErr, xerr.Internal("out.file: close root", err))
+	}
+	return resultErr
 }
 
 func writeOutStream[T any](
