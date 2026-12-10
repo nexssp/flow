@@ -4,17 +4,23 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xfile"
 
 	compiler "github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/compiler/contracts"
 )
 
 // BuildConfig compiles bundles into execution configuration.
 // It has ZERO knowledge of @require, URLs or module paths.
 func BuildConfig(bundles []compiler.Bundle) (Config, error) {
 	collected, err := collectUniqueBundles(bundles)
+	if err != nil {
+		return Config{}, err
+	}
+	serviceProviders, err := buildServiceProviderPlan(collected.bundles)
 	if err != nil {
 		return Config{}, err
 	}
@@ -39,18 +45,210 @@ func BuildConfig(bundles []compiler.Bundle) (Config, error) {
 	}
 
 	return Config{
-		Resolver:      resolver,
-		FileResolver:  newFileResolver(collected.fileResolvers),
-		Directives:    compiler.NewDirectiveTable(contributions.directives...),
-		Modifiers:     compiler.NewModifierTable(contributions.modifiers...),
-		Operators:     compiler.NewOperatorTable(contributions.operators...),
-		Primaries:     compiler.NewPrimaryExtensionTable(contributions.primaries...),
-		Materializers: materializers,
-		CompileOpts:   compileOpts,
-		ArgSchemas:    collected.argSchemas,
-		EventSpecs:    collected.eventSpecs,
-		Hooks:         contributions.hooks,
+		Resolver:         resolver,
+		FileResolver:     newFileResolver(collected.fileResolvers),
+		Directives:       compiler.NewDirectiveTable(contributions.directives...),
+		Modifiers:        compiler.NewModifierTable(contributions.modifiers...),
+		Operators:        compiler.NewOperatorTable(contributions.operators...),
+		Primaries:        compiler.NewPrimaryExtensionTable(contributions.primaries...),
+		Materializers:    materializers,
+		CompileOpts:      compileOpts,
+		ArgSchemas:       collected.argSchemas,
+		EventSpecs:       collected.eventSpecs,
+		Hooks:            contributions.hooks,
+		serviceProviders: serviceProviders,
 	}, nil
+}
+
+type bundledServiceProvider struct {
+	provider contracts.ServiceProvider
+	bundleID string
+}
+
+// buildServiceProviderPlan validates declarations without invoking factories,
+// then orders providers by dependencies with provider ID as the stable tie-breaker.
+func buildServiceProviderPlan(bundles []compiler.Bundle) ([]contracts.ServiceProvider, error) {
+	entries, required, err := collectServiceProviderDeclarations(bundles)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(entries, func(a, b bundledServiceProvider) int {
+		if order := cmp.Compare(a.provider.ID, b.provider.ID); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.bundleID, b.bundleID)
+	})
+
+	if validationErr := validateServiceProviderEntries(entries); validationErr != nil {
+		return nil, validationErr
+	}
+	providersBySlot, err := serviceProvidersBySlot(entries)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(required)
+	required = slices.Compact(required)
+	if err := validateRequiredServices(required, providersBySlot); err != nil {
+		return nil, err
+	}
+	return orderServiceProviders(entries, providersBySlot)
+}
+
+func collectServiceProviderDeclarations(bundles []compiler.Bundle) ([]bundledServiceProvider, []string, error) {
+	var entries []bundledServiceProvider
+	var required []string
+	for bundleIndex := range bundles {
+		bundle := &bundles[bundleIndex]
+		bundleRequired := make(map[string]struct{}, len(bundle.RequiredServices))
+		for providerIndex := range bundle.ServiceProviders {
+			provider := bundle.ServiceProviders[providerIndex]
+			provider.Provides = slices.Clone(provider.Provides)
+			provider.Requires = slices.Clone(provider.Requires)
+			entries = append(entries, bundledServiceProvider{provider: provider, bundleID: bundle.ID})
+		}
+		for _, slot := range bundle.RequiredServices {
+			if _, duplicate := bundleRequired[slot]; duplicate {
+				return nil, nil, fmt.Errorf("bundle %q declares duplicate required service slot %q", bundle.ID, slot)
+			}
+			bundleRequired[slot] = struct{}{}
+			required = append(required, slot)
+		}
+	}
+	return entries, required, nil
+}
+
+func validateServiceProviderEntries(entries []bundledServiceProvider) error {
+	for entryIndex := range entries {
+		entry := &entries[entryIndex]
+		provider := entry.provider
+		if !contracts.ValidServiceName(provider.ID) {
+			return fmt.Errorf("bundle %q: invalid service provider ID %q", entry.bundleID, provider.ID)
+		}
+		if provider.New == nil {
+			return fmt.Errorf("service provider %q has a nil factory", provider.ID)
+		}
+		if len(provider.Provides) == 0 {
+			return fmt.Errorf("service provider %q declares no service slots", provider.ID)
+		}
+		if err := validateServiceNames(provider.ID, "provided", provider.Provides); err != nil {
+			return err
+		}
+		if err := validateServiceNames(provider.ID, "dependency", provider.Requires); err != nil {
+			return err
+		}
+	}
+	for entryIndex := 1; entryIndex < len(entries); entryIndex++ {
+		previous := entries[entryIndex-1].provider.ID
+		current := entries[entryIndex].provider.ID
+		if previous == current {
+			return fmt.Errorf("duplicate service provider ID %q", current)
+		}
+	}
+	return nil
+}
+
+func serviceProvidersBySlot(entries []bundledServiceProvider) (map[string]string, error) {
+	providersBySlot := make(map[string]string)
+	for entryIndex := range entries {
+		provider := entries[entryIndex].provider
+		for _, slot := range provider.Provides {
+			if previous, exists := providersBySlot[slot]; exists {
+				return nil, fmt.Errorf("ambiguous service slot %q is provided by %q and %q", slot, previous, provider.ID)
+			}
+			providersBySlot[slot] = provider.ID
+		}
+	}
+	for entryIndex := range entries {
+		provider := entries[entryIndex].provider
+		for _, dependency := range provider.Requires {
+			if _, exists := providersBySlot[dependency]; !exists {
+				return nil, fmt.Errorf("service provider %q requires missing service slot %q", provider.ID, dependency)
+			}
+		}
+	}
+	return providersBySlot, nil
+}
+
+func validateRequiredServices(required []string, providersBySlot map[string]string) error {
+	for _, slot := range required {
+		if !contracts.ValidServiceName(slot) {
+			return fmt.Errorf("invalid required service slot name %q", slot)
+		}
+		if _, exists := providersBySlot[slot]; !exists {
+			return fmt.Errorf("required service slot %q has no provider", slot)
+		}
+	}
+	return nil
+}
+
+func orderServiceProviders(entries []bundledServiceProvider, providersBySlot map[string]string) ([]contracts.ServiceProvider, error) {
+	providersByID := make(map[string]contracts.ServiceProvider, len(entries))
+	dependencies := make(map[string]map[string]struct{}, len(entries))
+	dependents := make(map[string][]string, len(entries))
+	for entryIndex := range entries {
+		entry := entries[entryIndex]
+		provider := entry.provider
+		providersByID[provider.ID] = provider
+		dependencies[provider.ID] = make(map[string]struct{})
+		for _, slot := range provider.Requires {
+			dependencyID := providersBySlot[slot]
+			dependencies[provider.ID][dependencyID] = struct{}{}
+		}
+	}
+	for providerID, dependencyIDs := range dependencies {
+		for dependencyID := range dependencyIDs {
+			dependents[dependencyID] = append(dependents[dependencyID], providerID)
+		}
+	}
+
+	ready := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if len(dependencies[entry.provider.ID]) == 0 {
+			ready = append(ready, entry.provider.ID)
+		}
+	}
+	plan := make([]contracts.ServiceProvider, 0, len(entries))
+	for len(ready) > 0 {
+		id := ready[0]
+		ready = ready[1:]
+		plan = append(plan, providersByID[id])
+		for _, dependent := range dependents[id] {
+			delete(dependencies[dependent], id)
+			if len(dependencies[dependent]) == 0 {
+				ready = append(ready, dependent)
+				slices.Sort(ready)
+			}
+		}
+	}
+	if len(plan) != len(entries) {
+		return nil, serviceProviderCycleError(dependencies)
+	}
+	return plan, nil
+}
+
+func serviceProviderCycleError(dependencies map[string]map[string]struct{}) error {
+	var cycle []string
+	for id, deps := range dependencies {
+		if len(deps) > 0 {
+			cycle = append(cycle, id)
+		}
+	}
+	slices.Sort(cycle)
+	return fmt.Errorf("service provider dependency cycle involving %s", strings.Join(cycle, ", "))
+}
+
+func validateServiceNames(providerID, kind string, names []string) error {
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if !contracts.ValidServiceName(name) {
+			return fmt.Errorf("service provider %q has invalid %s service slot name %q", providerID, kind, name)
+		}
+		if _, duplicate := seen[name]; duplicate {
+			return fmt.Errorf("service provider %q declares duplicate %s service slot %q", providerID, kind, name)
+		}
+		seen[name] = struct{}{}
+	}
+	return nil
 }
 
 type uniqueBundleSet struct {

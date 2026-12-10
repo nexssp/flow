@@ -15,6 +15,7 @@ import (
 	"github.com/nexssp/kernel/xfile"
 
 	compiler "github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/compiler/contracts"
 	"github.com/nexssp/flow/compiler/secret"
 	flowconsole "github.com/nexssp/flow/extensions/console"
 	"github.com/nexssp/flow/internal/terminal"
@@ -35,7 +36,7 @@ type Config struct {
 	Materializers []compiler.Materializer
 	CompileOpts   []compiler.CompileOption
 	// ExpressionMemoryBudget is Flow's per-VM estimated-allocation budget.
-	// Zero uses compiler.DefaultExpressionMemoryBudget (1,000,000).
+	// Zero uses compiler.DefaultExpressionMemoryBudget.
 	ExpressionMemoryBudget uint
 	// Journal, when non-nil, makes the completed top-level result and each
 	// source-positioned capability call durable through Kernel's middleware.
@@ -74,6 +75,8 @@ type Config struct {
 	ArgSchemas map[string][]compiler.ArgFieldSpec
 	// EventSpecs are bundle-owned descriptors mounted under their source aliases.
 	EventSpecs []compiler.MountedEventSpec
+
+	serviceProviders []contracts.ServiceProvider
 }
 
 // Opts controls execution options for a single runner invocation.

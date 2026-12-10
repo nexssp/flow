@@ -485,6 +485,7 @@ func TestManageRequirementSourceAcceptsCanonicalIncompatibleVersion(t *testing.T
 func TestManageRequirementSourcePreservesSourceAndWorkspaceProviders(t *testing.T) {
 	for _, provider := range []string{"source-module", "workspace-use", "workspace-replace"} {
 		t.Run(provider, func(t *testing.T) {
+			t.Setenv("GOWORK", "auto")
 			dir := t.TempDir()
 			moduleDir := dir
 			modulePath := "example.org/precedence"

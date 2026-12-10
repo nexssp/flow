@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/nexssp/kernel/action"
@@ -53,6 +54,20 @@ type EntryPoint struct {
 	Name    string
 	Payload any
 }
+
+// ProviderCleanupPanicError preserves the original panic value while exposing
+// cleanup failures encountered during panic unwinding. Recover callers can use
+// errors.Is/As on the panic value to inspect CleanupError.
+type ProviderCleanupPanicError struct {
+	PanicValue   any
+	CleanupError error
+}
+
+func (p ProviderCleanupPanicError) Error() string {
+	return fmt.Sprintf("Flow invocation panicked (%v); provider cleanup failed: %v", p.PanicValue, p.CleanupError)
+}
+
+func (p ProviderCleanupPanicError) Unwrap() error { return p.CleanupError }
 
 func readMemStats(dst *runtime.MemStats) {
 	runtime.ReadMemStats(dst)
@@ -179,7 +194,7 @@ func ExecutePrepared(
 		entry.Payload,
 		prepared.Metadata(),
 		func() (any, error) {
-			return invokeWithRunScope(ctx, func(runCtx context.Context) (any, error) {
+			return invokeWithServiceProviders(ctx, cfg.serviceProviders, func(runCtx context.Context) (any, error) {
 				return runProgram(runCtx, entry.Payload)
 			})
 		},
@@ -520,7 +535,7 @@ func executeCompiled(
 		payload,
 		compiled.Meta,
 		func() (any, error) {
-			return invokeWithRunScope(ctx, func(runCtx context.Context) (any, error) {
+			return invokeWithServiceProviders(ctx, cfg.serviceProviders, func(runCtx context.Context) (any, error) {
 				return runProgram(runCtx, payload)
 			})
 		},
@@ -557,16 +572,88 @@ func executeCompiled(
 }
 
 func invokeWithRunScope(ctx context.Context, invoke func(context.Context) (any, error)) (output any, err error) {
+	return invokeWithServiceProviders(ctx, nil, invoke)
+}
+
+func invokeWithServiceProviders(ctx context.Context, providers []contracts.ServiceProvider, invoke func(context.Context) (any, error)) (output any, err error) {
 	runCtx, scope := compiler.NewRunScope(ctx)
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			_ = scope.Close(runCtx)
+			if cleanupErr := scope.Close(runCtx); cleanupErr != nil {
+				panic(ProviderCleanupPanicError{PanicValue: recovered, CleanupError: cleanupErr})
+			}
 			panic(recovered)
 		}
+		err = errors.Join(err, ctx.Err(), scope.Close(runCtx))
 	}()
+	registry := contracts.NewServiceRegistry()
+	runCtx = contracts.WithServiceRegistry(runCtx, registry)
+	lookup, ok := contracts.ServiceRegistryFromContext(runCtx)
+	if !ok {
+		return nil, errors.New("runner: invocation service registry is unavailable")
+	}
+	for _, provider := range providers {
+		if ctxErr := runCtx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("service provider %q initialization canceled: %w", provider.ID, ctxErr)
+		}
+		values, cleanup, providerErr := provider.New(runCtx, lookup)
+		if cleanup != nil {
+			if _, registerErr := scope.Register(compiler.RunCleanupFunc(cleanup)); registerErr != nil {
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 10*time.Second)
+				cleanupErr := invokeImmediateServiceCleanup(cleanupCtx, cleanup)
+				cancel()
+				return nil, errors.Join(
+					fmt.Errorf("service provider %q cleanup registration failed: %w", provider.ID, registerErr),
+					cleanupErr,
+				)
+			}
+		}
+		if providerErr != nil {
+			return nil, fmt.Errorf("service provider %q: %w", provider.ID, providerErr)
+		}
+		if ctxErr := runCtx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("service provider %q initialization canceled: %w", provider.ID, ctxErr)
+		}
+		declared := make(map[string]struct{}, len(provider.Provides))
+		for _, slot := range provider.Provides {
+			declared[slot] = struct{}{}
+		}
+		outputSlots := make([]string, 0, len(values))
+		for slot := range values {
+			outputSlots = append(outputSlots, slot)
+		}
+		slices.Sort(outputSlots)
+		for _, slot := range outputSlots {
+			if _, ok := declared[slot]; !ok {
+				return nil, fmt.Errorf("service provider %q returned undeclared service slot %q", provider.ID, slot)
+			}
+		}
+		providedSlots := slices.Clone(provider.Provides)
+		slices.Sort(providedSlots)
+		for _, slot := range providedSlots {
+			value, ok := values[slot]
+			if !ok {
+				return nil, fmt.Errorf("service provider %q did not return declared service slot %q", provider.ID, slot)
+			}
+			if registerErr := registry.Register(slot, value); registerErr != nil {
+				return nil, fmt.Errorf("service provider %q: %w", provider.ID, registerErr)
+			}
+		}
+	}
+	if ctxErr := runCtx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	output, err = invoke(runCtx)
-	closeErr := scope.Close(runCtx)
-	return output, errors.Join(err, ctx.Err(), closeErr)
+	return output, err
+}
+
+func invokeImmediateServiceCleanup(ctx context.Context, cleanup contracts.ServiceCleanupFunc) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("cleanup callback panicked: %v", recovered)
+		}
+	}()
+	return cleanup(ctx)
 }
 
 func fillCompileAllocs(dst *Execution, enabled bool, before, after *runtime.MemStats) {

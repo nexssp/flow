@@ -11,10 +11,10 @@ import (
 
 var expressionMemoryBudgetKey = xctx.NewKey[uint]("flow.expression.memory_budget")
 
-// DefaultExpressionMemoryBudget is Flow's explicit per-VM estimated-allocation
-// limit. It matches expr v1.17.8's default, whose meter counts selected
-// allocation estimates rather than bytes or general heap usage.
-const DefaultExpressionMemoryBudget uint = 1_000_000
+// DefaultExpressionMemoryBudget is Flow's per-VM estimated-allocation limit.
+// It exceeds expr's default to allow representative string reductions; it is
+// not a byte-accurate or general heap limit.
+const DefaultExpressionMemoryBudget uint = 1_500_000
 
 // WithExpressionMemoryBudget sets expr-lang's per-VM estimated-allocation
 // budget. Zero selects Flow's DefaultExpressionMemoryBudget.

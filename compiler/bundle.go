@@ -15,6 +15,8 @@ import (
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
 	"github.com/nexssp/kernel/xfile"
+
+	"github.com/nexssp/flow/compiler/contracts"
 )
 
 type PreprocessContributions struct {
@@ -126,6 +128,11 @@ type Bundle struct {
 	// Shutdowns are invoked by the runner host after the outer invocation
 	// completes. Compile and Execute do not close bundle resources.
 	Shutdowns []ShutdownFunc
+
+	// ServiceProviders declare invocation-scoped runtime service providers.
+	// RequiredServices lists slots that must be available during execution.
+	ServiceProviders []contracts.ServiceProvider
+	RequiredServices []string
 
 	// Build contributes optional source-level build planning metadata.
 	Build BuildExtension
