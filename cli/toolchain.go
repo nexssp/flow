@@ -730,7 +730,7 @@ func runToolchainCommand(args []string) int {
 		fmt.Fprintln(os.Stdout, "usage: nflow toolchain pin [version]")
 		return 0
 	}
-	if args[0] != "pin" || len(args) > 2 {
+	if (len(args) > 0 && args[0] != "pin") || len(args) > 2 {
 		return fatalf("usage: nflow toolchain pin [version]")
 	}
 	version := currentToolchainVersion()

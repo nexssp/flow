@@ -3,7 +3,6 @@ package selftest_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/nexssp/kernel/xtest/ktest"
@@ -33,14 +32,14 @@ func TestAllNFlowConformance(t *testing.T) {
 		NoColor: true,
 		JSON:    true,
 	})
-	ktest.RequireCondition(t, code == 0, "NFlow conformance self-test failed (exit %d):\n%s", code, out.String())
-	var summary struct {
-		Passed  int `json:"passed"`
-		Failed  int `json:"failed"`
-		Skipped int `json:"skipped"`
+	report, err := decodeConformanceReport(out.Bytes())
+	if err != nil {
+		t.Fatal(formatConformanceFailure(code, out.Bytes()))
 	}
-	ktest.RequireNoError(t, json.Unmarshal(out.Bytes(), &summary))
-	ktest.RequireEqual(t, summary.Passed+summary.Skipped, want)
-	ktest.RequireEqual(t, summary.Failed, 0)
-	t.Logf("NFlow conformance: %d passed, 0 failed, %d skipped across %d sections", summary.Passed, summary.Skipped, len(sections))
+	if code != 0 || report.Failed > 0 {
+		t.Fatal(formatConformanceFailure(code, out.Bytes()))
+	}
+	ktest.RequireEqual(t, report.Passed+report.Skipped, want)
+	ktest.RequireEqual(t, report.Failed, 0)
+	t.Logf("NFlow conformance: %d passed, 0 failed, %d skipped across %d sections", report.Passed, report.Skipped, len(sections))
 }
