@@ -8,6 +8,7 @@ import (
 	"github.com/nexssp/flow/compiler"
 	flowinclude "github.com/nexssp/flow/extensions/include"
 	flowpipeline "github.com/nexssp/flow/extensions/pipeline"
+	flowrequire "github.com/nexssp/flow/extensions/require"
 	flowschema "github.com/nexssp/flow/extensions/schema"
 	"github.com/nexssp/flow/runner"
 )
@@ -56,11 +57,30 @@ func (s *flowLanguageServer) sourceIndexAndMetadata(uri, source string) (compile
 			return index, metadata, prepared, config, nil
 		}
 		slog.Debug("LSP source preparation unavailable; using tolerant Flow index", "uri", uri, "error", err)
-		index, metadata, indexErr := compiler.IndexSourceWithMetadata(s.ctx, lspIndexDirectives(), source, name)
+		directives, directivesErr := s.inv.directiveTable()
+		if directivesErr != nil {
+			slog.Debug("LSP directive table unavailable; using source-only index", "uri", uri, "error", directivesErr)
+			directives = lspIndexDirectives()
+		}
+		index, metadata, indexErr := compiler.IndexSourceWithMetadata(s.ctx, directives, source, name)
 		if indexErr != nil {
 			slog.Debug("LSP tolerant source index contains parser errors", "uri", uri, "error", indexErr)
 		}
-		return index, metadata, nil, runner.Config{}, err
+		requirements, requirementsErr := flowrequire.SourceRequirements(metadata)
+		if requirementsErr != nil {
+			slog.Debug("LSP could not recover partial bundle requirements", "uri", uri, "error", requirementsErr)
+			requirements = nil
+		}
+		config, configErr := s.inv.buildConfig(requirements)
+		if configErr != nil && len(requirements) > 0 {
+			slog.Debug("LSP could not build required bundle resolver; using linked actions", "uri", uri, "error", configErr)
+			config, configErr = s.inv.buildConfig(nil)
+		}
+		if configErr != nil {
+			slog.Debug("LSP fallback action resolver unavailable", "uri", uri, "error", configErr)
+			config = runner.Config{}
+		}
+		return index, metadata, nil, config, err
 	}
 	index, metadata, err := compiler.IndexSourceWithMetadata(s.ctx, lspIndexDirectives(), source, name)
 	if err != nil {

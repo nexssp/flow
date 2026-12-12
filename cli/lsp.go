@@ -671,6 +671,7 @@ func (s *flowLanguageServer) completions(uri, source string, position lspPositio
 			},
 		})
 	}
+	items = append(items, s.actionCompletions(uri, source, position)...)
 	items = append(items, s.schemaCompletions(uri, source, position)...)
 	return map[string]any{"isIncomplete": false, "items": items}
 }
