@@ -17,6 +17,8 @@ import (
 // object stays an expr-lang expression, including its lazy conditional semantics.
 type composedProjection struct {
 	raw       string
+	sourceRaw string
+	sourceMap []int
 	bindings  []projectionBinding
 	functions *FunctionSet
 	pos       compiler.Position
@@ -42,10 +44,12 @@ func (p *composedProjection) Children() []compiler.Expr {
 
 // RewriteCompileTimeExpressions updates the expression that projection analysis and building consume.
 func (p *composedProjection) RewriteCompileTimeExpressions(rewrite func(string, compiler.Position) (string, error)) error {
+	previous := p.raw
 	raw, err := rewrite(p.raw, p.pos)
 	if err != nil {
 		return err
 	}
+	p.sourceMap = remapProjectionSourceOffsets(previous, raw, p.sourceMap)
 	p.raw = raw
 	return nil
 }
@@ -197,6 +201,13 @@ func parseProjectionBody(p *compiler.Parser, closeIndex int, pos compiler.Positi
 	start := p.Cur().Offset + 1
 	cursor := start
 	var rewritten strings.Builder
+	var sourceMap []int
+	appendSource := func(from, to int) {
+		rewritten.WriteString(src[from:to])
+		for sourceIndex := from; sourceIndex < to; sourceIndex++ {
+			sourceMap = append(sourceMap, sourceIndex-start)
+		}
+	}
 	var bindings []projectionBinding
 	prefix := "__flow_projection_"
 	for strings.Contains(src[start:closeIndex], prefix) {
@@ -221,30 +232,84 @@ func parseProjectionBody(p *compiler.Parser, closeIndex int, pos compiler.Positi
 			return nil, p.Fail(p.Cur().Line, "projection: Flow value crosses object boundary")
 		}
 		name := fmt.Sprintf("%svalue_%d__", prefix, len(bindings))
-		rewritten.WriteString(src[cursor:valueStart])
-		fmt.Fprintf(&rewritten, "%s(%s, __root__)", name, ctxName)
+		appendSource(cursor, valueStart)
+		placeholder := fmt.Sprintf("%s(%s, __root__)", name, ctxName)
+		rewritten.WriteString(placeholder)
+		for range len(placeholder) {
+			sourceMap = append(sourceMap, valueStart-start)
+		}
 		// Keep subsequent diagnostics aligned with the original file.
-		rewritten.WriteString(strings.Repeat("\n", strings.Count(src[valueStart:end], "\n")))
+		for sourceIndex := valueStart; sourceIndex < end; sourceIndex++ {
+			if src[sourceIndex] == '\n' {
+				rewritten.WriteByte('\n')
+				sourceMap = append(sourceMap, sourceIndex-start)
+			}
+		}
 		bindings = append(bindings, projectionBinding{name: name, node: node})
 		cursor = end
 	}
-	rewritten.WriteString(src[cursor:closeIndex])
+	appendSource(cursor, closeIndex)
 	if p.Cur().Type == compiler.TokRBrace && p.Cur().Offset == closeIndex {
 		p.Next()
 	}
-	raw, err := p.ExpandArgumentMap(rewritten.String())
+	rewrittenSource := rewritten.String()
+	raw, err := p.ExpandArgumentMap(rewrittenSource)
 	if err != nil {
 		return nil, err
 	}
+	sourceMap = remapProjectionSourceOffsets(rewrittenSource, raw, sourceMap)
 	raw = stripProjectionComments(raw)
 	if len(bindings) == 0 && functions == nil {
-		projection := &compiler.ProjectionExpr{Raw: raw, Pos: pos}
+		projection := &compiler.ProjectionExpr{
+			Raw:                  raw,
+			Pos:                  pos,
+			StaticValueExtractor: staticProjectionObjectValues,
+		}
 		projection.TypeCheck = func(ctx compiler.TypeAnalysisContext) (compiler.TypeDescriptor, error) {
 			return analyzeProjectionTypes(projection.Raw, pos, ctx, nil, nil, "")
 		}
 		return projection, nil
 	}
-	return &composedProjection{raw: raw, bindings: bindings, functions: functions, pos: pos, ctxName: ctxName}, nil
+	return &composedProjection{
+		raw:       raw,
+		sourceRaw: src[start:closeIndex],
+		sourceMap: sourceMap,
+		bindings:  bindings,
+		functions: functions,
+		pos:       pos,
+		ctxName:   ctxName,
+	}, nil
+}
+
+func remapProjectionSourceOffsets(previous, current string, sourceMap []int) []int {
+	if len(sourceMap) != len(previous) {
+		return nil
+	}
+	if previous == current {
+		return sourceMap
+	}
+	prefix := 0
+	for prefix < len(previous) && prefix < len(current) && previous[prefix] == current[prefix] {
+		prefix++
+	}
+	suffix := 0
+	for suffix < len(previous)-prefix && suffix < len(current)-prefix &&
+		previous[len(previous)-suffix-1] == current[len(current)-suffix-1] {
+		suffix++
+	}
+	remapped := make([]int, len(current))
+	copy(remapped, sourceMap[:prefix])
+	anchor := 0
+	if prefix < len(sourceMap) {
+		anchor = sourceMap[prefix]
+	} else if prefix > 0 {
+		anchor = sourceMap[prefix-1]
+	}
+	for index := prefix; index < len(current)-suffix; index++ {
+		remapped[index] = anchor
+	}
+	copy(remapped[len(current)-suffix:], sourceMap[len(previous)-suffix:])
+	return remapped
 }
 
 func isFlowValue(p *compiler.Parser) bool {

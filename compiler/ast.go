@@ -154,11 +154,44 @@ type ProjectionExpr struct {
 	Raw       string
 	Pos       Position
 	TypeCheck TypedExpressionCheck
+	// StaticValues contains projection fields whose values are statically known
+	// literals. StaticValueExtractor can derive them from the current Raw source.
+	StaticValues         map[string]*Value
+	StaticValueExtractor func(raw string, pos Position) map[string]*Value
 }
 
 func (*ProjectionExpr) Node()              {}
 func (p *ProjectionExpr) Children() []Expr { return nil }
 func (*ProjectionExpr) ProjectionOutput()  {}
+
+// StaticObjectOutput exposes only fields whose values are known at compile time.
+// Consumers must treat omitted fields as unknown, not as absent at runtime.
+type StaticObjectOutput interface {
+	StaticObjectValues() map[string]*Value
+}
+
+// DeclarationReferenceChild describes a child expression and the statically
+// known fields available as its implicit input.
+type DeclarationReferenceChild struct {
+	Expr        Expr
+	InputFields map[string]*Value
+}
+
+// DeclarationReferenceChildProvider exposes child-specific input boundaries
+// to compile-time declaration-reference validation.
+type DeclarationReferenceChildProvider interface {
+	DeclarationReferenceChildren(inputFields map[string]*Value) []DeclarationReferenceChild
+}
+
+func (p *ProjectionExpr) StaticObjectValues() map[string]*Value {
+	if p == nil {
+		return nil
+	}
+	if p.StaticValueExtractor != nil {
+		return p.StaticValueExtractor(p.Raw, p.Pos)
+	}
+	return p.StaticValues
+}
 
 // LoopExpr: loop(body) until(condition).
 type LoopExpr struct {

@@ -29,7 +29,7 @@ func validateDeclarationReferencesWithBindings(
 	for name := range initialBindings {
 		bindings[name] = struct{}{}
 	}
-	return visitDeclarationReferences(root, argSchemas, resolvers, meta, bindings)
+	return visitDeclarationReferences(root, argSchemas, resolvers, meta, bindings, nil)
 }
 
 func visitDeclarationReferences(
@@ -38,32 +38,41 @@ func visitDeclarationReferences(
 	resolvers map[string]DeclarationResolver,
 	meta map[string]any,
 	bindings map[string]struct{},
+	inputFields map[string]*Value,
 ) error {
 	if node == nil {
 		return nil
 	}
+	if provider, ok := node.(DeclarationReferenceChildProvider); ok {
+		for _, child := range provider.DeclarationReferenceChildren(inputFields) {
+			if err := visitDeclarationReferences(child.Expr, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), child.InputFields); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	switch current := node.(type) {
 	case *PipeExpr:
-		return visitDeclarationPipe(current, argSchemas, resolvers, meta, bindings)
+		return visitDeclarationPipe(current, argSchemas, resolvers, meta, bindings, inputFields)
 	case *BindingExpr:
-		return visitDeclarationReferences(current.Inner, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings))
+		return visitDeclarationReferences(current.Inner, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), inputFields)
 	case *ParallelExpr:
-		return visitDeclarationAlternatives(current.Branches, argSchemas, resolvers, meta, bindings)
+		return visitDeclarationAlternatives(current.Branches, argSchemas, resolvers, meta, bindings, inputFields)
 	case *FallbackExpr:
-		return visitDeclarationAlternatives([]Expr{current.L, current.R}, argSchemas, resolvers, meta, bindings)
+		return visitDeclarationAlternatives([]Expr{current.L, current.R}, argSchemas, resolvers, meta, bindings, inputFields)
 	case *ConditionalExpr:
-		return visitDeclarationAlternatives([]Expr{current.Cond, current.Then, current.Else}, argSchemas, resolvers, meta, bindings)
+		return visitDeclarationAlternatives([]Expr{current.Cond, current.Then, current.Else}, argSchemas, resolvers, meta, bindings, inputFields)
 	case *LoopExpr:
-		return visitDeclarationReferences(current.Body, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings))
+		return visitDeclarationReferences(current.Body, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), inputFields)
 	case *DecoratedExpr:
-		return visitDeclarationReferences(current.Inner, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings))
+		return visitDeclarationReferences(current.Inner, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), inputFields)
 	}
 	if atom, ok := node.(*Atom); ok {
-		if err := validateAtomDeclarationReferences(atom, argSchemas, resolvers, meta, bindings); err != nil {
+		if err := validateAtomDeclarationReferences(atom, argSchemas, resolvers, meta, bindings, inputFields); err != nil {
 			return err
 		}
 	}
-	return visitDeclarationAlternatives(node.Children(), argSchemas, resolvers, meta, bindings)
+	return visitDeclarationAlternatives(node.Children(), argSchemas, resolvers, meta, bindings, inputFields)
 }
 
 func visitDeclarationPipe(
@@ -72,13 +81,15 @@ func visitDeclarationPipe(
 	resolvers map[string]DeclarationResolver,
 	meta map[string]any,
 	bindings map[string]struct{},
+	inputFields map[string]*Value,
 ) error {
 	visible := cloneDeclarationBindings(bindings)
 	for _, step := range flattenPipe(pipe) {
 		inner, binding := unwrapBinding(step)
-		if err := visitDeclarationReferences(inner, argSchemas, resolvers, meta, visible); err != nil {
+		if err := visitDeclarationReferences(inner, argSchemas, resolvers, meta, visible, inputFields); err != nil {
 			return err
 		}
+		inputFields = staticObjectValues(inner)
 		if binding != nil {
 			visible[binding.Name] = struct{}{}
 		}
@@ -92,9 +103,10 @@ func visitDeclarationAlternatives(
 	resolvers map[string]DeclarationResolver,
 	meta map[string]any,
 	bindings map[string]struct{},
+	inputFields map[string]*Value,
 ) error {
 	for _, child := range children {
-		if err := visitDeclarationReferences(child, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings)); err != nil {
+		if err := visitDeclarationReferences(child, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), inputFields); err != nil {
 			return err
 		}
 	}
@@ -109,57 +121,184 @@ func cloneDeclarationBindings(bindings map[string]struct{}) map[string]struct{} 
 	return cloned
 }
 
+func staticObjectValues(node Expr) map[string]*Value {
+	if node == nil {
+		return nil
+	}
+	if binding, ok := node.(*BindingExpr); ok {
+		return staticObjectValues(binding.Inner)
+	}
+	switch current := node.(type) {
+	case StaticObjectOutput:
+		return cloneStaticValues(current.StaticObjectValues())
+	case *DecoratedExpr:
+		return staticObjectValues(current.Inner)
+	case *FallbackExpr:
+		return intersectStaticObjectValues(staticObjectValues(current.L), staticObjectValues(current.R))
+	case *ConditionalExpr:
+		return intersectStaticObjectValues(staticObjectValues(current.Then), staticObjectValues(current.Else))
+	case *PipeExpr:
+		steps := flattenPipe(current)
+		if len(steps) == 0 {
+			return nil
+		}
+		last, _ := unwrapBinding(steps[len(steps)-1])
+		return staticObjectValues(last)
+	default:
+		return nil
+	}
+}
+
+func cloneStaticValues(values map[string]*Value) map[string]*Value {
+	if len(values) == 0 {
+		return nil
+	}
+	cloned := make(map[string]*Value, len(values))
+	for name, value := range values {
+		if value == nil {
+			continue
+		}
+		valueCopy := *value
+		cloned[name] = &valueCopy
+	}
+	if len(cloned) == 0 {
+		return nil
+	}
+	return cloned
+}
+
+func intersectStaticObjectValues(left, right map[string]*Value) map[string]*Value {
+	if len(left) == 0 || len(right) == 0 {
+		return nil
+	}
+	common := make(map[string]*Value)
+	for name, leftValue := range left {
+		if sameStaticDeclarationValue(leftValue, right[name]) {
+			valueCopy := *leftValue
+			common[name] = &valueCopy
+		}
+	}
+	if len(common) == 0 {
+		return nil
+	}
+	return common
+}
+
+func sameStaticDeclarationValue(left, right *Value) bool {
+	if left == nil || right == nil || left.Kind != right.Kind {
+		return false
+	}
+	switch left.Kind {
+	case ValueString, ValueBare:
+		return left.Str == right.Str
+	case ValueNumber, ValueBool, ValueNull, ValueRef, ValueMap, ValueSlice, ValueTyped, ValueExpression:
+		// Declaration validation only needs to know that every alternative
+		// has this same non-string kind; its concrete value is irrelevant.
+		return true
+	}
+	return false
+}
+
 func validateAtomDeclarationReferences(
 	atom *Atom,
 	argSchemas map[string][]ArgFieldSpec,
 	resolvers map[string]DeclarationResolver,
 	meta map[string]any,
 	bindings map[string]struct{},
+	inputFields map[string]*Value,
 ) error {
 	for _, field := range argSchemas[atom.Name] {
-		if field.DeclarationKind == "" {
-			continue
+		if err := validateAtomDeclarationReference(atom, field, resolvers, meta, bindings, inputFields); err != nil {
+			return err
 		}
-		resolver := resolvers[field.DeclarationKind]
-		position := atom.Pos
-		value, present := atom.Args[field.Name]
-		if value != nil && (value.Pos.File != "" || value.Pos.Line > 0 || value.Pos.Col > 0) {
-			position = value.Pos
+	}
+	return nil
+}
+
+func validateAtomDeclarationReference(
+	atom *Atom,
+	field ArgFieldSpec,
+	resolvers map[string]DeclarationResolver,
+	meta map[string]any,
+	bindings map[string]struct{},
+	inputFields map[string]*Value,
+) error {
+	if field.DeclarationKind == "" {
+		return nil
+	}
+	resolver := resolvers[field.DeclarationKind]
+	position := atom.Pos
+	value, present := atom.Args[field.Name]
+	_, paramOverride := atom.Params[field.Name]
+	_, paramValueOverride := atom.ParamValues[field.Name]
+	if !present && !paramOverride && !paramValueOverride && len(atom.ArgSpreads) == 0 {
+		value, present = inputFields[field.Name]
+	}
+	if value != nil && (value.Pos.File != "" || value.Pos.Line > 0 || value.Pos.Col > 0) {
+		position = value.Pos
+	}
+	if resolver == nil {
+		return SourceError(position, "%s.%s: no resolver registered for declaration kind %q", atom.Name, field.Name, field.DeclarationKind)
+	}
+	if !present || value == nil {
+		return nil
+	}
+	dynamic, err := normalizeDeclarationSymbol(atom, field, value, meta, bindings, position)
+	if err != nil || dynamic {
+		return err
+	}
+	return validateStaticDeclarationValue(atom, field, value, resolver, meta, position)
+}
+
+func normalizeDeclarationSymbol(
+	atom *Atom,
+	field ArgFieldSpec,
+	value *Value,
+	meta map[string]any,
+	bindings map[string]struct{},
+	position Position,
+) (bool, error) {
+	if value.Kind != ValueBare {
+		return false, nil
+	}
+	if symbol, ok := ResolveSymbolValue(meta, value.Str); ok {
+		name, isString := symbol.(string)
+		if !isString {
+			return false, SourceError(position, "%s.%s: expected a %s declaration reference as a string, got %T", atom.Name, field.Name, field.DeclarationKind, symbol)
 		}
-		if resolver == nil {
-			return SourceError(position, "%s.%s: no resolver registered for declaration kind %q", atom.Name, field.Name, field.DeclarationKind)
+		value.Str = name
+		return false, nil
+	}
+	if !isDynamicDeclarationExpression(value.Str, bindings) {
+		return false, nil
+	}
+	value.Kind = ValueExpression
+	value.Expression = value.Str
+	value.Str = ""
+	return true, nil
+}
+
+func validateStaticDeclarationValue(
+	atom *Atom,
+	field ArgFieldSpec,
+	value *Value,
+	resolver DeclarationResolver,
+	meta map[string]any,
+	position Position,
+) error {
+	switch value.Kind {
+	case ValueString, ValueBare:
+		if value.Str == "" {
+			return SourceError(position, "%s: %s name is required", atom.Name, field.DeclarationKind)
 		}
-		if !present || value == nil {
-			continue
+		if !resolver(meta, value.Str) {
+			return SourceError(position, "%s.%s: unknown %s %q", atom.Name, field.Name, field.DeclarationKind, value.Str)
 		}
-		if value.Kind == ValueBare {
-			if symbol, ok := ResolveSymbolValue(meta, value.Str); ok {
-				name, isString := symbol.(string)
-				if !isString {
-					return SourceError(position, "%s.%s: expected a %s declaration reference as a string, got %T", atom.Name, field.Name, field.DeclarationKind, symbol)
-				}
-				value.Str = name
-			} else if isDynamicDeclarationExpression(value.Str, bindings) {
-				value.Kind = ValueExpression
-				value.Expression = value.Str
-				value.Str = ""
-				continue
-			}
-		}
-		switch value.Kind {
-		case ValueString, ValueBare:
-			if value.Str == "" {
-				return SourceError(position, "%s: %s name is required", atom.Name, field.DeclarationKind)
-			}
-			if !resolver(meta, value.Str) {
-				return SourceError(position, "%s.%s: unknown %s %q", atom.Name, field.Name, field.DeclarationKind, value.Str)
-			}
-			value.Kind = ValueString
-		case ValueRef, ValueExpression:
-			// Dynamic values remain checked by the action before side effects.
-		case ValueNumber, ValueBool, ValueNull, ValueMap, ValueSlice, ValueTyped:
-			return SourceError(position, "%s.%s: expected a %s declaration reference as a string, got %s", atom.Name, field.Name, field.DeclarationKind, kindName(value.Kind))
-		}
+		value.Kind = ValueString
+	case ValueRef, ValueExpression:
+		// Dynamic values remain checked by the action before side effects.
+	case ValueNumber, ValueBool, ValueNull, ValueMap, ValueSlice, ValueTyped:
+		return SourceError(position, "%s.%s: expected a %s declaration reference as a string, got %s", atom.Name, field.Name, field.DeclarationKind, kindName(value.Kind))
 	}
 	return nil
 }

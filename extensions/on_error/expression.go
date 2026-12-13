@@ -36,6 +36,15 @@ func (g *ErrorGuardExpr) Children() []compiler.Expr {
 	return children
 }
 
+func (g *ErrorGuardExpr) DeclarationReferenceChildren(inputFields map[string]*compiler.Value) []compiler.DeclarationReferenceChild {
+	children := make([]compiler.DeclarationReferenceChild, 0, len(g.Cases)+1)
+	children = append(children, compiler.DeclarationReferenceChild{Expr: g.Protected, InputFields: inputFields})
+	for i := range g.Cases {
+		children = append(children, compiler.DeclarationReferenceChild{Expr: g.Cases[i].Body})
+	}
+	return children
+}
+
 func (g *ErrorGuardExpr) DescribeActionGraph() compiler.ActionGraphDescription {
 	labels := make([]string, len(g.Cases)+1)
 	labels[0] = "protected"
