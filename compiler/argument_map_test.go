@@ -27,6 +27,24 @@ func TestBuildPayloadMergesArgumentMapSpread(t *testing.T) {
 	}
 }
 
+func TestBuildExplicitArgumentsPayloadUsesInputOnlyForArgumentResolution(t *testing.T) {
+	t.Parallel()
+	input := map[string]any{"prompt": "outer context prompt", "trace": "outer trace context"}
+	payload, err := buildExplicitArgumentsPayload(context.Background(), input, &Atom{
+		Name: "test.action",
+		Args: map[string]*Value{
+			"user":   {Kind: ValueRef, Ref: "prompt"},
+			"schema": {Kind: ValueString, Str: "Output"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("buildExplicitArgumentsPayload: %v", err)
+	}
+	if len(payload) != 2 || payload["user"] != "outer context prompt" || payload["schema"] != "Output" {
+		t.Fatalf("explicit argument payload = %#v, want only resolved user and schema fields", payload)
+	}
+}
+
 func TestBuildPayloadRejectsArgumentMapSpreadCollisions(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

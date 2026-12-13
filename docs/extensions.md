@@ -221,7 +221,17 @@ greet := action.New("hello.greet", func(ctx context.Context, req GreetReq) (stri
 
 `nflow show hello.greet` lists `name` as an input field.
 
-### 4.2 Stream sources and operators
+### 4.2 Action input isolation
+
+By default, Flow combines the current input map with an action's explicit named
+arguments; explicit values override same-named input fields. An action with a
+closed request contract can implement `compiler.ActionInputIsolation` and return
+`true` from `IsolateActionInput()`. For those calls, Flow builds the request only
+from the action's explicit arguments, parameters, and spreads instead of copying
+unrelated input fields. Argument expressions and spreads can still read the
+current input. Actions that do not opt in keep the default merge behavior.
+
+### 4.3 Stream sources and operators
 
 ```go
 Library: action.Library{

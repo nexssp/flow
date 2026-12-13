@@ -43,6 +43,7 @@ func (a *Atom) Build(ctx context.Context, bCtx *BuildContext) (action.AnyAction,
 	if !ok {
 		return nil, NewUnresolvedCapabilityError(a.Name, xerr.NotFound("capability "+a.Name+" not registered"))
 	}
+	isolateInput := actionIsolatesInput(act)
 	if a.ConfigInject {
 		return nil, xerr.Validation(
 			"@config injection marker is supported only for stream sources and operators; use explicit @config.KEY values for unary actions")
@@ -63,7 +64,7 @@ func (a *Atom) Build(ctx context.Context, bCtx *BuildContext) (action.AnyAction,
 		return nil, err
 	}
 
-	return finalizeAtomAction(a, bCtx, act)
+	return finalizeAtomAction(a, bCtx, act, isolateInput)
 }
 
 func compileArgumentExpressions(atom *Atom, bCtx *BuildContext) error {
@@ -1064,7 +1065,11 @@ func wrapWithDirectInput(inner action.AnyAction, a *Atom) action.AnyAction {
 }
 
 func wrapWithNamedPipelineArgs(inner action.AnyAction, a *Atom) action.AnyAction {
-	return wrapWithPayloadBuilder(inner, a, buildNamedPipelinePayload)
+	return wrapWithPayloadBuilder(inner, a, buildExplicitArgumentsPayload)
+}
+
+func wrapWithExplicitArgumentPayload(inner action.AnyAction, a *Atom) action.AnyAction {
+	return wrapWithPayloadBuilder(inner, a, buildExplicitArgumentsPayload)
 }
 
 func wrapWithPayloadBuilder(
@@ -1238,7 +1243,7 @@ func buildPayload(ctx context.Context, in any, a *Atom) (map[string]any, error) 
 	return merged, nil
 }
 
-func buildNamedPipelinePayload(ctx context.Context, in any, a *Atom) (map[string]any, error) {
+func buildExplicitArgumentsPayload(ctx context.Context, in any, a *Atom) (map[string]any, error) {
 	state, _ := in.(map[string]any)
 	out := make(map[string]any, len(a.Params)+len(a.ParamValues)+len(a.Args)+3)
 	for key, value := range a.Params {
@@ -1740,7 +1745,7 @@ func runAtomAdvisers(a *Atom, act action.AnyAction, bCtx *BuildContext, advisers
 	return act, nil
 }
 
-func finalizeAtomAction(a *Atom, bCtx *BuildContext, act action.AnyAction) (action.AnyAction, error) {
+func finalizeAtomAction(a *Atom, bCtx *BuildContext, act action.AnyAction, isolateInput bool) (action.AnyAction, error) {
 	if bCtx != nil && bCtx.Resolver != nil {
 		if contract, ok := contractForExpr(bCtx.Resolver, a); ok {
 			a.SecretBoundary = a.SecretBoundary || contract.SecretBoundary
@@ -1766,6 +1771,8 @@ func finalizeAtomAction(a *Atom, bCtx *BuildContext, act action.AnyAction) (acti
 			wrap := wrapWithInjections
 			if a.NamedPipelineArgs {
 				wrap = wrapWithNamedPipelineArgs
+			} else if isolateInput {
+				wrap = wrapWithExplicitArgumentPayload
 			}
 			act = inspectBuiltChild(bCtx, wrap(inner, a), "injection", action.IntrospectionChild{
 				Node: inner, Relation: IntrospectionKindWraps, Role: IntrospectionKindAction,

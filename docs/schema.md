@@ -310,6 +310,19 @@ so downstream actions can consume the values. `ToJSONSchema` also emits parsed
 `default` values as JSON Schema annotations; use the Go APIs or the pipeline
 boundary when actual value application is required.
 
+`schema.ToJSONSchema` recursively converts linked nested schemas, arrays,
+required fields, enum values, nullable pointer fields, and scalar types to a
+JSON-shaped map. `int` fields retain JSON Schema's `number` type to match Flow's
+current runtime validation, which accepts fractional numeric values; duration
+fields use `integer`. Nullable enum fields include `null` in both their type and
+enum constraints. Its historical default remains permissive; Go callers that need
+closed objects can use
+`schema.ToJSONSchemaWithOptions(schema, schema.JSONSchemaOptions{Strict: true})`.
+Strict mode sets `additionalProperties: false` on declared objects, including
+nested objects and array items. Explicit map fields remain open objects with
+`additionalProperties: true`, because Flow validates their shape but intentionally
+does not constrain map contents.
+
 `@const.load "settings.json" as settings :schema=Settings` likewise validates
 the loaded object and makes any defaults available in the imported constants.
 
