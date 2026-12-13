@@ -39,6 +39,9 @@ const (
 type ArgFieldSpec struct {
 	Name string
 	Kind ArgKind
+	// DeclarationKind marks string values that refer to declarations resolved
+	// by the owning extension; it does not change the runtime argument type.
+	DeclarationKind string
 	// Optional suppresses the default required-field check for capability
 	// references. It has no effect on ArgAny, ArgString, ArgInt, or ArgBool.
 	Optional bool

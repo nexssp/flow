@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"strings"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xctx"
@@ -39,6 +40,7 @@ type compileConfig struct {
 	atomValueNormalizers   []AtomValueNormalizeFunc
 	onPreprocess           []OnPreprocessFunc
 	scopeInheritors        []ScopeInheritFunc
+	declarationResolvers   map[string]DeclarationResolver
 	config                 map[string]string
 	cliArgs                []string
 	argSchemas             map[string][]ArgFieldSpec
@@ -101,6 +103,19 @@ func WithArgSchemas(schemas map[string][]ArgFieldSpec) CompileOption {
 			c.argSchemas = make(map[string][]ArgFieldSpec, len(schemas))
 		}
 		maps.Copy(c.argSchemas, schemas)
+	}
+}
+
+// WithDeclarationResolvers installs extension-owned declaration-name lookups.
+func WithDeclarationResolvers(resolvers map[string]DeclarationResolver) CompileOption {
+	return func(c *compileConfig) {
+		if len(resolvers) == 0 {
+			return
+		}
+		if c.declarationResolvers == nil {
+			c.declarationResolvers = make(map[string]DeclarationResolver, len(resolvers))
+		}
+		maps.Copy(c.declarationResolvers, resolvers)
 	}
 }
 
@@ -224,6 +239,13 @@ func BundleConfigChecked(bundles ...Bundle) ([]CompileOption, error) {
 	if err != nil {
 		return nil, err
 	}
+	declarationResolvers, err := BundleDeclarationResolvers(bundles...)
+	if err != nil {
+		return nil, err
+	}
+	if coverageErr := validateDeclarationResolverCoverage(schemas, declarationResolvers); coverageErr != nil {
+		return nil, coverageErr
+	}
 	eventSpecs, err := BundleEventSpecs(bundles...)
 	if err != nil {
 		return nil, err
@@ -268,6 +290,9 @@ func BundleConfigChecked(bundles ...Bundle) ([]CompileOption, error) {
 	}
 	if len(schemas) > 0 {
 		opts = append(opts, WithArgSchemas(schemas))
+	}
+	if len(declarationResolvers) > 0 {
+		opts = append(opts, WithDeclarationResolvers(declarationResolvers))
 	}
 	if len(eventSpecs) > 0 {
 		opts = append(opts, WithEventSpecs(eventSpecs))
@@ -329,11 +354,59 @@ func BundleArgumentSchemas(bundles ...Bundle) (map[string][]ArgFieldSpec, error)
 			if previous, exists := owners[mountedName]; exists {
 				return nil, fmt.Errorf("duplicate argument schema %q in bundles %q and %q", mountedName, previous, bundle.ID)
 			}
+			for _, field := range fields {
+				if field.DeclarationKind == "" {
+					continue
+				}
+				if strings.TrimSpace(field.DeclarationKind) != field.DeclarationKind {
+					return nil, fmt.Errorf("bundle %q: argument %s.%s has invalid declaration kind %q", bundle.ID, name, field.Name, field.DeclarationKind)
+				}
+				if field.Kind != ArgString {
+					return nil, fmt.Errorf("bundle %q: argument %s.%s declaration references must use ArgString", bundle.ID, name, field.Name)
+				}
+			}
 			owners[mountedName] = bundle.ID
 			schemas[mountedName] = append([]ArgFieldSpec(nil), fields...)
 		}
 	}
 	return schemas, nil
+}
+
+// BundleDeclarationResolvers merges declaration lookups owned by loaded bundles.
+func BundleDeclarationResolvers(bundles ...Bundle) (map[string]DeclarationResolver, error) {
+	resolvers := make(map[string]DeclarationResolver)
+	owners := make(map[string]string)
+	for i := range bundles {
+		bundle := &bundles[i]
+		for kind, resolver := range bundle.DeclarationResolvers {
+			if kind == "" || strings.TrimSpace(kind) != kind {
+				return nil, fmt.Errorf("bundle %q: declaration resolver has invalid kind %q", bundle.ID, kind)
+			}
+			if resolver == nil {
+				return nil, fmt.Errorf("bundle %q: declaration resolver for kind %q is nil", bundle.ID, kind)
+			}
+			if previous, exists := owners[kind]; exists {
+				return nil, fmt.Errorf("duplicate declaration resolver for kind %q in bundles %q and %q", kind, previous, bundle.ID)
+			}
+			owners[kind] = bundle.ID
+			resolvers[kind] = resolver
+		}
+	}
+	return resolvers, nil
+}
+
+func validateDeclarationResolverCoverage(schemas map[string][]ArgFieldSpec, resolvers map[string]DeclarationResolver) error {
+	for actionName, fields := range schemas {
+		for _, field := range fields {
+			if field.DeclarationKind == "" {
+				continue
+			}
+			if resolvers[field.DeclarationKind] == nil {
+				return fmt.Errorf("action %s.%s references declaration kind %q without a registered resolver", actionName, field.Name, field.DeclarationKind)
+			}
+		}
+	}
+	return nil
 }
 
 type compileConfigValue struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -61,6 +62,8 @@ type Schema struct {
 	Fields []Field
 }
 
+const inheritedSchemasMetaKey = "schema.inherited"
+
 func SchemasFromMap(meta map[string]any) []Schema {
 	schemas, _ := meta["schemas"].([]Schema)
 	return schemas
@@ -81,7 +84,52 @@ func VisibleSchemasFromMeta(meta map[string]any) []Schema {
 			visible = append(visible, target)
 		}
 	}
+	seen := make(map[string]struct{}, len(visible))
+	for _, schema := range visible {
+		seen[schema.Name] = struct{}{}
+	}
+	if inherited, ok := meta[inheritedSchemasMetaKey].([]Schema); ok {
+		for _, schema := range inherited {
+			if _, exists := seen[schema.Name]; exists {
+				continue
+			}
+			seen[schema.Name] = struct{}{}
+			visible = append(visible, schema)
+		}
+	}
 	return visible
+}
+
+func inheritVisibleSchemas(parentMeta, childMeta map[string]any) error {
+	if childMeta == nil {
+		return nil
+	}
+	visible := VisibleSchemasFromMeta(parentMeta)
+	if len(visible) == 0 {
+		return nil
+	}
+	inherited, _ := childMeta[inheritedSchemasMetaKey].([]Schema)
+	seen := make(map[string]struct{}, len(inherited)+len(visible))
+	for _, schema := range inherited {
+		seen[schema.Name] = struct{}{}
+	}
+	for _, schema := range visible {
+		if _, exists := seen[schema.Name]; exists {
+			continue
+		}
+		seen[schema.Name] = struct{}{}
+		inheritedSchema := schema
+		inheritedSchema.Fields = slices.Clone(schema.Fields)
+		for index := range inheritedSchema.Fields {
+			inheritedSchema.Fields[index].Tags = maps.Clone(inheritedSchema.Fields[index].Tags)
+			inheritedSchema.Fields[index].EnumValues = slices.Clone(inheritedSchema.Fields[index].EnumValues)
+		}
+		inherited = append(inherited, inheritedSchema)
+	}
+	if len(inherited) > 0 {
+		childMeta[inheritedSchemasMetaKey] = inherited
+	}
+	return nil
 }
 
 func SplitFields(s Schema) (payload, config []string) {

@@ -43,6 +43,11 @@ func (b *braceScanner) errf(format string, args ...any) error {
 
 func (b *braceScanner) errfAt(offset int, format string, args ...any) error {
 	offset = min(max(offset, 0), len(b.src))
+	return SourceError(b.positionAtOffset(offset), "%s", "(...): "+fmt.Sprintf(format, args...))
+}
+
+func (b *braceScanner) positionAtOffset(offset int) Position {
+	offset = min(max(offset, 0), len(b.src))
 	pos := b.base
 	for index := range offset {
 		if b.src[index] == '\n' {
@@ -52,7 +57,7 @@ func (b *braceScanner) errfAt(offset int, format string, args ...any) error {
 			pos.Col++
 		}
 	}
-	return SourceError(pos, "%s", "(...): "+fmt.Sprintf(format, args...))
+	return pos
 }
 
 func (b *braceScanner) skipWS() {
@@ -217,21 +222,42 @@ func (b *braceScanner) readValue() (*Value, error) {
 	case '{':
 		value, err := b.readObject()
 		if err != nil || b.valueDelimiterAfterCurrent() {
+			if value != nil {
+				value.Pos = b.positionAtOffset(start)
+			}
 			return value, err
 		}
 	case '[':
 		value, err := b.readArray()
 		if err != nil || b.valueDelimiterAfterCurrent() {
+			if value != nil {
+				value.Pos = b.positionAtOffset(start)
+			}
 			return value, err
 		}
 	case '(':
 		value, err := b.readParenthesizedExpression()
 		if err != nil || b.valueDelimiterAfterCurrent() {
+			if value != nil {
+				value.Pos = b.positionAtOffset(start)
+			}
 			return value, err
 		}
+	default:
+		value, err := b.readImplicitValue()
+		if err != nil {
+			return nil, err
+		}
+		value.Pos = b.positionAtOffset(start)
+		return value, nil
 	}
 	b.pos = start
-	return b.readImplicitValue()
+	value, err := b.readImplicitValue()
+	if err != nil {
+		return nil, err
+	}
+	value.Pos = b.positionAtOffset(start)
+	return value, nil
 }
 
 func (b *braceScanner) valueDelimiterAfterCurrent() bool {

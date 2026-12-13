@@ -208,6 +208,7 @@ type Value struct {
 	Typed          any
 	Expression     string
 	Program        ExpressionProgram
+	Pos            Position
 }
 
 type MapEntry struct {

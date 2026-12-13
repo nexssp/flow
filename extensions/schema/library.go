@@ -39,7 +39,10 @@ import (
 	compiler "github.com/nexssp/flow/compiler"
 )
 
-const ID = "schema"
+const (
+	ID              = "schema"
+	DeclarationKind = "schema"
+)
 
 //go:embed nflows
 var fixturesFS embed.FS
@@ -61,7 +64,14 @@ func Bundle(_ map[string]string) compiler.Bundle {
 		Directives:   []compiler.Directive{Directive, EnumDirective},
 		Modifiers:    []compiler.Modifier{SchemaModifier, RequestSchemaModifier, ResponseSchemaModifier, InSchemaModifier, OutSchemaModifier},
 		OnPreprocess: wireSchemaAdvisor,
-		Materialize:  materialize,
+		InheritScope: inheritVisibleSchemas,
+		DeclarationResolvers: map[string]compiler.DeclarationResolver{
+			DeclarationKind: func(meta map[string]any, name string) bool {
+				_, exists := ByName(meta, name)
+				return exists
+			},
+		},
+		Materialize: materialize,
 		WrapPipeline: func(meta map[string]any, inner action.AnyAction) (action.AnyAction, error) {
 			schemas := VisibleSchemasFromMeta(meta)
 			return action.New("schema.wrap", func(ctx context.Context, req any) (any, error) {

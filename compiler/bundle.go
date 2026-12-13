@@ -113,7 +113,10 @@ type Bundle struct {
 	FileResolvers []FileResolverBinding
 
 	ArgSchemas map[string][]ArgFieldSpec
-	Events     []EventSpec
+	// DeclarationResolvers resolve declaration names owned by this bundle.
+	// Kinds are stable identifiers and are not rewritten by the bundle alias.
+	DeclarationResolvers map[string]DeclarationResolver
+	Events               []EventSpec
 
 	AcceptedOptions []string
 	Symbols         []SymbolNamespace

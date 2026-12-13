@@ -24,13 +24,15 @@ func normalizeImplicitArgumentExpressions(
 			}
 		}
 
-		capabilityFields := make(map[string]ArgKind, len(schemas[atom.Name]))
+		capabilityFields := make(map[string]struct{}, len(schemas[atom.Name]))
 		for _, field := range schemas[atom.Name] {
-			capabilityFields[field.Name] = field.Kind
+			if isCapabilityRefKind(field.Kind) {
+				capabilityFields[field.Name] = struct{}{}
+			}
 		}
 		normalizeImplicitValue(atom.DirectInput)
 		for key, value := range atom.Args {
-			if isCapabilityRefKind(capabilityFields[key]) {
+			if _, preserve := capabilityFields[key]; preserve {
 				continue
 			}
 			normalizeImplicitValue(value)

@@ -259,7 +259,7 @@ func runCompile(
 	if err != nil {
 		return CompileRes{}, err
 	}
-	if validationErr := validateCompileAST(ctx, ast, effectiveCfg, prepared.meta); validationErr != nil {
+	if validationErr := validateCompileAST(ctx, ast, effectiveCfg, prepared.meta, req.TypeAnalysisBindings); validationErr != nil {
 		return CompileRes{}, validationErr
 	}
 	normalizeImplicitArgumentExpressions(ctx, ast, effectiveCfg.argSchemas, effectiveCfg.atomValueNormalizers)
@@ -293,8 +293,11 @@ func runCompile(
 	return CompileRes{Program: program, Meta: prepared.meta, AST: ast, ActionGraph: graph}, nil
 }
 
-func validateCompileAST(ctx context.Context, ast Expr, cfg *compileConfig, meta map[string]any) error {
+func validateCompileAST(ctx context.Context, ast Expr, cfg *compileConfig, meta map[string]any, initialBindings map[string]TypeDescriptor) error {
 	if err := resolveConfigRefsInExpressions(ast, cfg.config); err != nil {
+		return err
+	}
+	if err := validateDeclarationReferencesWithBindings(ast, cfg.argSchemas, cfg.declarationResolvers, meta, initialBindings); err != nil {
 		return err
 	}
 	for _, validate := range cfg.validators {
