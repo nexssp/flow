@@ -575,11 +575,20 @@ func wrapWithSchemaBoundary(
 			return result, nil
 		}
 	})
+	if requestSchema != nil {
+		jsonSchema := schemaext.ToJSONSchemaBoundary(
+			requestSchema.schema,
+			requestSchema.array,
+			requestSchema.itemType,
+			schemaext.JSONSchemaOptions{Strict: requestSelection.strict},
+		)
+		builder.Route(schemaext.NewJSONSchemaBinding(jsonSchema))
+	}
 	if requestSelection.name != "" {
-		builder.Tag("request-schema:" + requestSelection.selector())
+		builder.Tag("request-schema:" + requestSelection.value())
 	}
 	if responseSelection.name != "" {
-		builder.Tag("response-schema:" + responseSelection.selector())
+		builder.Tag("response-schema:" + responseSelection.value())
 	}
 	return builder.Build()
 }

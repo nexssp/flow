@@ -81,6 +81,48 @@ func TestToJSONSchemaKeepsLegacyNonStrictDefaultAndRecurses(t *testing.T) {
 	ktest.RequireEqual[any](t, schemaMap(t, childProperties["value"])["type"], "number")
 }
 
+func TestJSONSchemaBindingCopiesSchema(t *testing.T) {
+	t.Parallel()
+
+	input := Schema{Name: "Input", Fields: []Field{{
+		Name: "Token", JSONName: "token", Kind: KindSecret, Required: true,
+	}}}
+	original := ToJSONSchemaWithOptions(input, JSONSchemaOptions{Strict: true})
+	binding := NewJSONSchemaBinding(original)
+	original["additionalProperties"] = true
+	schemaMap(t, schemaMap(t, original["properties"])["token"])["format"] = "mutated-after-binding"
+
+	first := binding.JSONSchema()
+	ktest.RequireEqual[any](t, first["type"], "object")
+	ktest.RequireEqual[any](t, first["additionalProperties"], false)
+	token := schemaMap(t, schemaMap(t, first["properties"])["token"])
+	ktest.RequireEqual[any](t, token["format"], "password")
+	ktest.RequireEqual[any](t, token["writeOnly"], true)
+	token["format"] = "mutated-by-caller"
+
+	second := binding.JSONSchema()
+	secondToken := schemaMap(t, schemaMap(t, second["properties"])["token"])
+	ktest.RequireEqual[any](t, secondToken["format"], "password")
+	ktest.RequireEqual[any](t, second["additionalProperties"], false)
+}
+
+func TestToJSONSchemaBoundaryPreservesArrayRoots(t *testing.T) {
+	t.Parallel()
+
+	input := Schema{Name: "Input", Fields: []Field{{
+		Name: "Value", JSONName: "value", Kind: KindString, Required: true,
+	}}}
+	objectArray := ToJSONSchemaBoundary(&input, true, "", JSONSchemaOptions{Strict: true})
+	ktest.RequireEqual[any](t, objectArray["type"], "array")
+	item := schemaMap(t, objectArray["items"])
+	ktest.RequireEqual[any](t, item["type"], "object")
+	ktest.RequireEqual[any](t, item["additionalProperties"], false)
+
+	scalarArray := ToJSONSchemaBoundary(nil, true, "int", JSONSchemaOptions{})
+	ktest.RequireEqual[any](t, scalarArray["type"], "array")
+	ktest.RequireEqual[any](t, schemaMap(t, scalarArray["items"])["type"], "number")
+}
+
 func schemaMap(t *testing.T, value any) map[string]any {
 	t.Helper()
 	result, ok := value.(map[string]any)

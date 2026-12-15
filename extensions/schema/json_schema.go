@@ -26,6 +26,86 @@ func ToJSONSchemaWithOptions(s Schema, options JSONSchemaOptions) map[string]any
 	return jsonSchemaObject(s, options)
 }
 
+// ToJSONSchemaType converts a supported scalar Flow type to JSON Schema.
+func ToJSONSchemaType(typeName string) (map[string]any, bool) {
+	if !IsScalarTypeName(typeName) {
+		return nil, false
+	}
+	field := Field{Type: typeName}
+	classifyFieldType(&field)
+	return jsonSchemaField(&field, JSONSchemaOptions{}), true
+}
+
+// ToJSONSchemaBoundary converts a Flow schema boundary to JSON Schema. For an
+// array of scalar values, itemType supplies the item type when schema is nil.
+func ToJSONSchemaBoundary(schema *Schema, array bool, itemType string, options JSONSchemaOptions) map[string]any {
+	var value map[string]any
+	switch {
+	case schema != nil:
+		value = ToJSONSchemaWithOptions(*schema, options)
+	case array:
+		var ok bool
+		value, ok = ToJSONSchemaType(itemType)
+		if !ok {
+			return nil
+		}
+	default:
+		return nil
+	}
+	if !array {
+		return value
+	}
+	return map[string]any{
+		"type":  "array",
+		"items": value,
+	}
+}
+
+// JSONSchemaBinding carries an immutable JSON Schema snapshot with an action.
+type JSONSchemaBinding struct {
+	jsonSchema map[string]any
+}
+
+// NewJSONSchemaBinding snapshots schema so callers cannot mutate the binding.
+func NewJSONSchemaBinding(schema map[string]any) JSONSchemaBinding {
+	return JSONSchemaBinding{jsonSchema: cloneJSONSchema(schema)}
+}
+
+func (JSONSchemaBinding) String() string { return "flow:json-schema" }
+
+// JSONSchema returns a detached copy of the bound JSON Schema.
+func (binding JSONSchemaBinding) JSONSchema() map[string]any {
+	return cloneJSONSchema(binding.jsonSchema)
+}
+
+func cloneJSONSchema(schema map[string]any) map[string]any {
+	if schema == nil {
+		return nil
+	}
+	cloned := make(map[string]any, len(schema))
+	for key, value := range schema {
+		cloned[key] = cloneJSONSchemaValue(value)
+	}
+	return cloned
+}
+
+func cloneJSONSchemaValue(value any) any {
+	switch value := value.(type) {
+	case map[string]any:
+		return cloneJSONSchema(value)
+	case []any:
+		cloned := make([]any, len(value))
+		for index, item := range value {
+			cloned[index] = cloneJSONSchemaValue(item)
+		}
+		return cloned
+	case []string:
+		return slices.Clone(value)
+	default:
+		return value
+	}
+}
+
 func jsonSchemaObject(s Schema, options JSONSchemaOptions) map[string]any {
 	properties := make(map[string]any, len(s.Fields))
 	var required []string
