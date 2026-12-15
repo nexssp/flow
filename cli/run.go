@@ -183,11 +183,7 @@ func requirementsNeedExternalHarness(inv *invocation, reqs []require.Requirement
 		if inv != nil && inv.isAlreadyInjected(*r) {
 			continue
 		}
-		targetID := require.NormalizeID(r.Import)
-		if _, ok := compiler.Lookup(targetID); ok {
-			continue
-		}
-		if _, ok := compiler.Lookup(r.Import); ok {
+		if require.IsRegisteredInProcessRequirement(*r) {
 			continue
 		}
 		return true

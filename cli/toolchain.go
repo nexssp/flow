@@ -28,6 +28,7 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	flow_version "github.com/nexssp/flow/extensions/flow_version"
+	"github.com/nexssp/flow/extensions/require"
 )
 
 const (
@@ -579,9 +580,45 @@ func collectVersionConstraints(ctx context.Context, inv *invocation, path string
 	if err != nil {
 		return nil, err
 	}
-	_, meta, err := compiler.Preprocess(inspectCtx, directives, string(data), path)
+	requirements, err := inv.discoverRootRequirements(inspectCtx, string(data), path)
 	if err != nil {
 		return nil, err
+	}
+	var meta map[string]any
+	for pass := range 16 {
+		bundles, cleanup, bundleErr := inv.preflightSourceBundles(requirements)
+		if bundleErr != nil {
+			if cleanup != nil {
+				bundleErr = errors.Join(bundleErr, cleanup(inspectCtx))
+			}
+			return nil, bundleErr
+		}
+		var nextMeta map[string]any
+		var preprocessErr error
+		func() {
+			defer func() {
+				if cleanupErr := cleanup(inspectCtx); cleanupErr != nil {
+					preprocessErr = errors.Join(preprocessErr, fmt.Errorf("preflight bundle shutdown: %w", cleanupErr))
+				}
+			}()
+			preflightCtx := compiler.WithBundleSourceModulesForPreflight(inspectCtx, bundles)
+			_, nextMeta, preprocessErr = compiler.Preprocess(preflightCtx, directives, string(data), path)
+		}()
+		if preprocessErr != nil {
+			return nil, preprocessErr
+		}
+		allRequirements, requirementErr := require.SourceRequirements(nextMeta)
+		if requirementErr != nil {
+			return nil, requirementErr
+		}
+		meta = nextMeta
+		if sameSourceRequirements(requirements, allRequirements) {
+			break
+		}
+		requirements = allRequirements
+		if pass == 15 {
+			return nil, errors.New("source requirements did not stabilize after 16 metadata preflight passes")
+		}
 	}
 	var constraints []string
 	var visit func(map[string]any)

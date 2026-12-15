@@ -16,9 +16,10 @@ type bundleSource struct {
 }
 
 type bundleSourceLoader struct {
-	byName   map[string][]*bundleSource
-	bundles  []*bundleSource
-	fallback SourceLoader
+	byName          map[string][]*bundleSource
+	bundles         []*bundleSource
+	fallback        SourceLoader
+	skipUnavailable bool
 }
 
 func validateBundleSourceModules(bundle Bundle) error {
@@ -81,7 +82,7 @@ func (loader *bundleSourceLoader) withFallback(fallback SourceLoader) SourceLoad
 	if loader == nil {
 		return fallback
 	}
-	return &bundleSourceLoader{byName: loader.byName, bundles: loader.bundles, fallback: fallback}
+	return &bundleSourceLoader{byName: loader.byName, bundles: loader.bundles, fallback: fallback, skipUnavailable: loader.skipUnavailable}
 }
 
 func (loader *bundleSourceLoader) withSourceRoot(file string) SourceLoader {
@@ -92,7 +93,7 @@ func (loader *bundleSourceLoader) withSourceRoot(file string) SourceLoader {
 	if binder, ok := fallback.(sourceRootBinder); ok {
 		fallback = binder.withSourceRoot(file)
 	}
-	return &bundleSourceLoader{byName: loader.byName, bundles: loader.bundles, fallback: fallback}
+	return &bundleSourceLoader{byName: loader.byName, bundles: loader.bundles, fallback: fallback, skipUnavailable: loader.skipUnavailable}
 }
 
 func (loader *bundleSourceLoader) Load(currentFile, target string) (data []byte, resolvedPath string, err error) {
@@ -100,6 +101,12 @@ func (loader *bundleSourceLoader) Load(currentFile, target string) (data []byte,
 		matches := loader.byName[qualifier]
 		switch len(matches) {
 		case 0:
+			if loader.skipUnavailable {
+				if !validBundleSourcePath(modulePath) {
+					return nil, "", fmt.Errorf("invalid bundle module path %q", modulePath)
+				}
+				return []byte{}, bundleSourceURI + "unavailable/" + path.Join(qualifier, modulePath), nil
+			}
 			return nil, "", fmt.Errorf("bundle source qualifier %q is not loaded; add @require with `as %s`", qualifier, qualifier)
 		case 1:
 			return matches[0].load(modulePath, true)
@@ -136,7 +143,7 @@ func (loader *bundleSourceLoader) bundleForSource(sourceURI string) (*bundleSour
 }
 
 func (source *bundleSource) load(modulePath string, exportedOnly bool) (data []byte, resolvedPath string, err error) {
-	if strings.Contains(modulePath, `\`) || !fs.ValidPath(modulePath) || !strings.HasSuffix(modulePath, ".nflow") {
+	if !validBundleSourcePath(modulePath) {
 		return nil, "", fmt.Errorf("invalid bundle module path %q", modulePath)
 	}
 	if _, exported := source.exports[modulePath]; exportedOnly && !exported {
@@ -147,6 +154,10 @@ func (source *bundleSource) load(modulePath string, exportedOnly bool) (data []b
 		return nil, "", fmt.Errorf("exported module %q from bundle %q: %w", modulePath, source.id, readErr)
 	}
 	return data, bundleSourceURI + source.id + "/" + modulePath, nil
+}
+
+func validBundleSourcePath(modulePath string) bool {
+	return !strings.Contains(modulePath, `\`) && fs.ValidPath(modulePath) && strings.HasSuffix(modulePath, ".nflow")
 }
 
 func splitBundleSourceTarget(target string) (qualifier, modulePath string, ok bool) {

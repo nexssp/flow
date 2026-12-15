@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/nexssp/flow/compiler"
 )
 
 func TestDiscoverLintFilesRecursiveAndExclusions(t *testing.T) {
@@ -140,7 +143,7 @@ func TestRunLintWildcardReportsMixedTreeFailures(t *testing.T) {
 	}
 }
 
-func TestRunLintBatchUsesCLIHarnessForExternalModules(t *testing.T) {
+func TestRunLintBatchUsesPinnedStockCLIForExternalModules(t *testing.T) {
 	if testing.Short() {
 		t.Skip("external harness build skipped in short mode")
 	}
@@ -175,13 +178,16 @@ return map[string]any{"value": "ok"}, nil
 		t.Fatal(err)
 	}
 	flow := filepath.Join(root, "main.nflow")
-	if err := os.WriteFile(flow, []byte("@require ./helpers\n{} -> helpers.echo\n"), 0o600); err != nil {
+	if err := os.WriteFile(flow, []byte("@nflow_version \"=v1.0.0\"\n@require ./helpers\n{} -> helpers.echo\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("NFLOW_HARNESS_CACHE", t.TempDir())
+	originalVersion := compiler.Version
+	compiler.Version = "v1.0.0"
+	t.Cleanup(func() { compiler.Version = originalVersion })
 
 	stdout, stderr, code := captureLintOutput(t, func() int {
-		return runLint([]string{root})
+		return RunContext(context.Background(), []string{"lint", root})
 	})
 	if code != 0 || strings.TrimSpace(stdout) != "ok" {
 		t.Fatalf("batch lint with external module returned code=%d stdout=%q stderr=%q", code, stdout, stderr)

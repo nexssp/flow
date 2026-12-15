@@ -34,6 +34,24 @@ func WithSourceLoader(ctx context.Context, loader SourceLoader) context.Context 
 	return context.WithValue(ctx, sourceLoaderContextKey{}, loader)
 }
 
+// WithBundleSourceModulesForPreflight adds the exported source modules from
+// bundles to the current source loader for metadata-only discovery. Filesystem
+// includes continue through the existing loader. Qualified modules absent from
+// these bundles are treated as empty sources because an external harness may
+// provide them; callers must still compile the original source normally.
+func WithBundleSourceModulesForPreflight(ctx context.Context, bundles []Bundle) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	loader := newBundleSourceLoader(bundles)
+	if loader == nil {
+		loader = &bundleSourceLoader{byName: make(map[string][]*bundleSource)}
+	}
+	loader.skipUnavailable = true
+	loader.fallback = sourceLoaderFrom(ctx)
+	return WithSourceLoader(ctx, loader)
+}
+
 // WithTrustedFilesystemIncludes opts into the legacy filesystem include
 // behavior, which permits absolute paths and parent traversal. Use this only
 // when all included sources are trusted.

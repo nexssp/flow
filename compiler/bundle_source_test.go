@@ -143,3 +143,26 @@ func TestFileSystemLoader_ExplainsBundleSourceRequirement(t *testing.T) {
 		t.Fatalf("Load(bundle-qualified path) error = %v, want missing-bundle diagnostic", err)
 	}
 }
+
+func TestPreflightBundleSourceLoaderSkipsUnavailableModulesAndKeepsFilesystemFallback(t *testing.T) {
+	root := t.TempDir()
+	localPath := filepath.Join(root, "child.nflow")
+	if err := os.WriteFile(localPath, []byte("local source"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loader := sourceLoaderFrom(WithBundleSourceModulesForPreflight(t.Context(), nil))
+
+	data, resolved, err := loader.Load(filepath.Join(root, "root.nflow"), "external:workflows/remote.nflow")
+	if err != nil || len(data) != 0 || resolved != "bundle://unavailable/external/workflows/remote.nflow" {
+		t.Fatalf("Load(unavailable external module) = (%q, %q, %v), want empty preflight source", data, resolved, err)
+	}
+
+	data, resolved, err = loader.Load(filepath.Join(root, "root.nflow"), "./child.nflow")
+	if err != nil || string(data) != "local source" || resolved != localPath {
+		t.Fatalf("Load(local filesystem include) = (%q, %q, %v), want retained filesystem fallback", data, resolved, err)
+	}
+
+	if _, _, err := loader.Load(filepath.Join(root, "root.nflow"), "external:../secret.nflow"); err == nil || !strings.Contains(err.Error(), "invalid bundle module path") {
+		t.Fatalf("Load(invalid unavailable target) error = %v, want invalid path error", err)
+	}
+}

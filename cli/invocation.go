@@ -175,6 +175,141 @@ func (inv *invocation) discoverRootRequirements(ctx context.Context, source, nam
 	return require.SourceRequirements(meta)
 }
 
+type preflightBundleCandidate struct {
+	bundle   compiler.Bundle
+	injected bool
+}
+
+type preflightSourceBundleSet struct {
+	bundles []compiler.Bundle
+	seen    map[string]struct{}
+}
+
+func (set *preflightSourceBundleSet) add(bundle compiler.Bundle) {
+	if bundle.SourceModules == nil {
+		return
+	}
+	key := bundle.ID + "\x00" + bundle.Alias
+	if _, exists := set.seen[key]; exists {
+		return
+	}
+	set.seen[key] = struct{}{}
+	set.bundles = append(set.bundles, bundle)
+}
+
+func preflightBundleCandidates(native, injected, mode []compiler.Bundle) []preflightBundleCandidate {
+	candidates := make([]preflightBundleCandidate, 0, len(native)+len(injected)+len(mode))
+	for i := range native {
+		candidates = append(candidates, preflightBundleCandidate{bundle: native[i]})
+	}
+	for i := range injected {
+		candidates = append(candidates, preflightBundleCandidate{bundle: injected[i], injected: true})
+	}
+	for i := range mode {
+		candidates = append(candidates, preflightBundleCandidate{bundle: mode[i]})
+	}
+	return candidates
+}
+
+func preflightCandidateMatches(inv *invocation, candidate preflightBundleCandidate, requirement require.Requirement) bool {
+	if !inv.isAlreadyInjected(requirement) && !require.IsRegisteredInProcessRequirement(requirement) {
+		return false
+	}
+	id := require.NormalizeID(requirement.Import)
+	if candidate.bundle.ID == id || candidate.bundle.ID == requirement.Import {
+		return true
+	}
+	return candidate.injected && requirement.Alias != "" && candidate.bundle.Alias == requirement.Alias
+}
+
+func matchingPreflightSourceBundles(inv *invocation, requirements []require.Requirement, candidates []preflightBundleCandidate) (bundles *preflightSourceBundleSet, matched []bool) {
+	bundles = &preflightSourceBundleSet{
+		bundles: make([]compiler.Bundle, 0, len(candidates)+len(requirements)),
+		seen:    make(map[string]struct{}),
+	}
+	matched = make([]bool, len(requirements))
+	for candidateIndex := range candidates {
+		candidate := candidates[candidateIndex]
+		for i := range requirements {
+			requirement := requirements[i]
+			if !preflightCandidateMatches(inv, candidate, requirement) {
+				continue
+			}
+			matched[i] = true
+			if candidate.bundle.SourceModules == nil {
+				continue
+			}
+			configured := candidate.bundle
+			if requirement.Alias != "" {
+				configured.Alias = requirement.Alias
+			}
+			bundles.add(configured)
+		}
+	}
+	return bundles, matched
+}
+
+func registeredPreflightBundleFactory(requirement require.Requirement) (compiler.BundleFactory, bool) {
+	targetID := require.NormalizeID(requirement.Import)
+	factory, ok := compiler.Lookup(targetID)
+	if !ok {
+		factory, ok = compiler.Lookup(requirement.Import)
+	}
+	return factory, ok
+}
+
+func (inv *invocation) addUnmatchedPreflightSourceBundles(requirements []require.Requirement, matched []bool, bundles *preflightSourceBundleSet, host *runner.Host) error {
+	for i := range requirements {
+		requirement := requirements[i]
+		if matched[i] {
+			continue
+		}
+		if bundle, ok := inv.required[sourceRequirementKey(requirement)]; ok {
+			if requirement.Alias != "" {
+				bundle.Alias = requirement.Alias
+			}
+			bundles.add(bundle)
+			continue
+		}
+		if !require.IsRegisteredInProcessRequirement(requirement) {
+			continue
+		}
+		factory, ok := registeredPreflightBundleFactory(requirement)
+		if !ok {
+			continue
+		}
+		bundle := factory(requirement.Options)
+		if err := host.Own(bundle); err != nil {
+			return err
+		}
+		if requirement.Alias != "" {
+			bundle.Alias = requirement.Alias
+		}
+		bundles.add(bundle)
+	}
+	return nil
+}
+
+// preflightSourceBundles returns only bundles whose source modules may be
+// needed to inspect version metadata. It deliberately avoids buildConfig:
+// preflight must not validate future options, resolve external requirements,
+// or construct unrelated required bundles. The cleanup function shuts down
+// bundles constructed solely for this preflight after preprocessing completes.
+func (inv *invocation) preflightSourceBundles(requirements []require.Requirement) ([]compiler.Bundle, func(context.Context) error, error) {
+	native, err := inv.nativeBundles()
+	if err != nil {
+		return nil, nil, err
+	}
+	candidates := preflightBundleCandidates(native, inv.injected, inv.modeBundles)
+	bundles, matched := matchingPreflightSourceBundles(inv, requirements, candidates)
+	preflightHost := runner.NewHost()
+	cleanup := func(ctx context.Context) error { return preflightHost.Shutdown(ctx) }
+	if err := inv.addUnmatchedPreflightSourceBundles(requirements, matched, bundles, preflightHost); err != nil {
+		return nil, cleanup, err
+	}
+	return bundles.bundles, cleanup, nil
+}
+
 // requirementsForHarness preserves metadata-only discovery for ordinary files,
 // then falls back to a bundle-aware pass for sources importing bundle modules.
 func (inv *invocation) requirementsForHarness(ctx context.Context, path string) ([]require.Requirement, error) {
@@ -409,7 +544,7 @@ func (inv *invocation) isAlreadyInjected(r require.Requirement) bool {
 	targetID := require.NormalizeID(r.Import)
 	for i := range inv.injected {
 		b := &inv.injected[i]
-		if b.ID == targetID || b.ID == r.Import || b.ID == r.Alias {
+		if b.ID == targetID || b.ID == r.Import || b.ID == r.Alias || (r.Alias != "" && b.Alias == r.Alias) {
 			return true
 		}
 		if r.IsLoose && (b.ID == filepath.Base(r.LocalPath) || b.ID == targetID) {
