@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"reflect"
 	"slices"
@@ -134,8 +135,12 @@ type Bundle struct {
 
 	// ServiceProviders declare invocation-scoped runtime service providers.
 	// RequiredServices lists slots that must be available during execution.
-	ServiceProviders []contracts.ServiceProvider
-	RequiredServices []string
+	// RequiredServiceTypes also requires a slot and states the Go type the
+	// bundle resolves from it (for example with contracts.GetService[T]).
+	// BuildConfig checks the provider's declared SlotTypes against it.
+	ServiceProviders     []contracts.ServiceProvider
+	RequiredServices     []string
+	RequiredServiceTypes map[string]reflect.Type
 
 	// Build contributes optional source-level build planning metadata.
 	Build BuildExtension
@@ -162,6 +167,9 @@ func ValidateBundle(b Bundle) error {
 		return fmt.Errorf("bundle %q: invalid @require namespace qualifier %q", b.ID, b.Alias)
 	}
 	if err := validateBundleSourceModules(b); err != nil {
+		return err
+	}
+	if err := validateBundleServiceSlots(b); err != nil {
 		return err
 	}
 	seen := make(map[string]struct{}, len(b.Libraries))
@@ -202,6 +210,40 @@ func ValidateBundle(b Bundle) error {
 			return fmt.Errorf("bundle %q: duplicate symbol namespace %q", b.ID, ns.Name)
 		}
 		seenNamespaces[ns.Name] = struct{}{}
+	}
+	return nil
+}
+
+func validateBundleServiceSlots(b Bundle) error {
+	for _, slot := range b.RequiredServices {
+		if !contracts.ValidServiceName(slot) {
+			return xerr.Validation(fmt.Sprintf("bundle %q: invalid required service slot name %q", b.ID, slot))
+		}
+	}
+	for _, slot := range slices.Sorted(maps.Keys(b.RequiredServiceTypes)) {
+		if !contracts.ValidServiceName(slot) {
+			return xerr.Validation(fmt.Sprintf("bundle %q: invalid required service slot name %q", b.ID, slot))
+		}
+		if b.RequiredServiceTypes[slot] == nil {
+			return xerr.Validation(fmt.Sprintf("bundle %q declares a nil Go type for required service slot %q", b.ID, slot))
+		}
+	}
+	for _, provider := range b.ServiceProviders {
+		provided := make(map[string]struct{}, len(provider.Provides))
+		for _, slot := range provider.Provides {
+			provided[slot] = struct{}{}
+		}
+		for _, slot := range slices.Sorted(maps.Keys(provider.SlotTypes)) {
+			if !contracts.ValidServiceName(slot) {
+				return xerr.Validation(fmt.Sprintf("bundle %q: service provider %q declares an invalid typed slot name %q", b.ID, provider.ID, slot))
+			}
+			if _, ok := provided[slot]; !ok {
+				return xerr.Validation(fmt.Sprintf("bundle %q: service provider %q declares a Go type for slot %q that it does not provide", b.ID, provider.ID, slot))
+			}
+			if provider.SlotTypes[slot] == nil {
+				return xerr.Validation(fmt.Sprintf("bundle %q: service provider %q declares a nil Go type for slot %q", b.ID, provider.ID, slot))
+			}
+		}
 	}
 	return nil
 }

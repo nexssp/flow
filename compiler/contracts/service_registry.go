@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/nexssp/kernel/xctx"
+	"github.com/nexssp/kernel/xerr"
 )
 
 // ServiceCleanupFunc releases resources initialized by a service provider.
@@ -19,11 +20,18 @@ type ServiceCleanupFunc func(context.Context) error
 // ServiceProvider declares runtime services and their dependencies. New is
 // called once per Flow invocation, in dependency order, with the invocation
 // context and the registry containing already-created services.
+//
+// SlotTypes optionally declares the Go type held by each provided slot, usually
+// an interface such as reflect.TypeFor[MyStore](). A bundle that requires a
+// slot with Bundle.RequiredServiceTypes needs the provider to declare it, and
+// BuildConfig rejects incompatible providers before anything runs. Declared
+// types are also enforced when the provider returns its values.
 type ServiceProvider struct {
-	ID       string
-	Provides []string
-	Requires []string
-	New      func(context.Context, ServiceLookup) (map[string]any, ServiceCleanupFunc, error)
+	ID        string
+	Provides  []string
+	Requires  []string
+	SlotTypes map[string]reflect.Type
+	New       func(context.Context, ServiceLookup) (map[string]any, ServiceCleanupFunc, error)
 }
 
 var serviceNamePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$`)
@@ -82,7 +90,7 @@ func (r *ServiceRegistry) Register(name string, value any) error {
 		return fmt.Errorf("contracts: invalid service slot name %q", name)
 	}
 	if isNilServiceValue(value) {
-		return fmt.Errorf("contracts: service slot %q has a nil value", name)
+		return xerr.Internal(fmt.Sprintf("contracts: service slot %q has a nil value", name))
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -129,4 +137,31 @@ func ServiceRegistryFromContext(ctx context.Context) (ServiceLookup, bool) {
 		return nil, false
 	}
 	return serviceRegistryKey.From(ctx)
+}
+
+// LookupService returns the service in slot name as T. Missing registries,
+// slots, nil values, and type mismatches are internal runtime wiring errors.
+func LookupService[T any](lookup ServiceLookup, name string) (T, error) {
+	var zero T
+	if isNilServiceValue(lookup) {
+		return zero, xerr.Internal(fmt.Sprintf("contracts: service slot %q requested without an active service registry", name))
+	}
+	value, ok := lookup.Get(name)
+	if !ok {
+		return zero, xerr.Internal(fmt.Sprintf("contracts: service slot %q is not registered", name))
+	}
+	if isNilServiceValue(value) {
+		return zero, xerr.Internal(fmt.Sprintf("contracts: service slot %q has a nil value", name))
+	}
+	typed, ok := value.(T)
+	if !ok {
+		return zero, xerr.Internal(fmt.Sprintf("contracts: service slot %q holds %T, which is not %s", name, value, reflect.TypeFor[T]()))
+	}
+	return typed, nil
+}
+
+// GetService returns the service in slot name from the registry bound to ctx.
+func GetService[T any](ctx context.Context, name string) (T, error) {
+	lookup, _ := ServiceRegistryFromContext(ctx)
+	return LookupService[T](lookup, name)
 }

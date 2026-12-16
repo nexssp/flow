@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime"
 	"slices"
 	"time"
@@ -635,6 +636,9 @@ func invokeWithServiceProviders(ctx context.Context, providers []contracts.Servi
 			if !ok {
 				return nil, fmt.Errorf("service provider %q did not return declared service slot %q", provider.ID, slot)
 			}
+			if validationErr := validateServiceProviderValue(provider, slot, value); validationErr != nil {
+				return nil, validationErr
+			}
 			if registerErr := registry.Register(slot, value); registerErr != nil {
 				return nil, fmt.Errorf("service provider %q: %w", provider.ID, registerErr)
 			}
@@ -645,6 +649,18 @@ func invokeWithServiceProviders(ctx context.Context, providers []contracts.Servi
 	}
 	output, err = invoke(runCtx)
 	return output, err
+}
+
+func validateServiceProviderValue(provider contracts.ServiceProvider, slot string, value any) error {
+	want, typed := provider.SlotTypes[slot]
+	if !typed {
+		return nil
+	}
+	got := reflect.TypeOf(value)
+	if got != nil && got.AssignableTo(want) {
+		return nil
+	}
+	return xerr.Internal(fmt.Sprintf("service provider %q returned %T for slot %q, which does not satisfy its declared type %s", provider.ID, value, slot, want))
 }
 
 func invokeImmediateServiceCleanup(ctx context.Context, cleanup contracts.ServiceCleanupFunc) (err error) {

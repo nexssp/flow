@@ -3,10 +3,13 @@ package runner
 import (
 	"cmp"
 	"fmt"
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/nexssp/kernel/action"
+	"github.com/nexssp/kernel/xerr"
 	"github.com/nexssp/kernel/xfile"
 
 	compiler "github.com/nexssp/flow/compiler"
@@ -68,7 +71,7 @@ type bundledServiceProvider struct {
 // buildServiceProviderPlan validates declarations without invoking factories,
 // then orders providers by dependencies with provider ID as the stable tie-breaker.
 func buildServiceProviderPlan(bundles []compiler.Bundle) ([]contracts.ServiceProvider, error) {
-	entries, required, err := collectServiceProviderDeclarations(bundles)
+	entries, required, typed, err := collectServiceProviderDeclarations(bundles)
 	if err != nil {
 		return nil, err
 	}
@@ -91,12 +94,24 @@ func buildServiceProviderPlan(bundles []compiler.Bundle) ([]contracts.ServicePro
 	if err := validateRequiredServices(required, providersBySlot); err != nil {
 		return nil, err
 	}
+	if err := validateTypedServiceRequirements(typed, entries); err != nil {
+		return nil, err
+	}
 	return orderServiceProviders(entries, providersBySlot)
 }
 
-func collectServiceProviderDeclarations(bundles []compiler.Bundle) ([]bundledServiceProvider, []string, error) {
+// typedServiceRequirement is one bundle's declaration of the Go type it
+// resolves from a service slot.
+type typedServiceRequirement struct {
+	bundleID string
+	slot     string
+	want     reflect.Type
+}
+
+func collectServiceProviderDeclarations(bundles []compiler.Bundle) ([]bundledServiceProvider, []string, []typedServiceRequirement, error) {
 	var entries []bundledServiceProvider
 	var required []string
+	var typed []typedServiceRequirement
 	for bundleIndex := range bundles {
 		bundle := &bundles[bundleIndex]
 		bundleRequired := make(map[string]struct{}, len(bundle.RequiredServices))
@@ -104,17 +119,23 @@ func collectServiceProviderDeclarations(bundles []compiler.Bundle) ([]bundledSer
 			provider := bundle.ServiceProviders[providerIndex]
 			provider.Provides = slices.Clone(provider.Provides)
 			provider.Requires = slices.Clone(provider.Requires)
+			provider.SlotTypes = maps.Clone(provider.SlotTypes)
 			entries = append(entries, bundledServiceProvider{provider: provider, bundleID: bundle.ID})
 		}
 		for _, slot := range bundle.RequiredServices {
 			if _, duplicate := bundleRequired[slot]; duplicate {
-				return nil, nil, fmt.Errorf("bundle %q declares duplicate required service slot %q", bundle.ID, slot)
+				return nil, nil, nil, fmt.Errorf("bundle %q declares duplicate required service slot %q", bundle.ID, slot)
 			}
 			bundleRequired[slot] = struct{}{}
 			required = append(required, slot)
 		}
+		for _, slot := range slices.Sorted(maps.Keys(bundle.RequiredServiceTypes)) {
+			want := bundle.RequiredServiceTypes[slot]
+			required = append(required, slot)
+			typed = append(typed, typedServiceRequirement{bundleID: bundle.ID, slot: slot, want: want})
+		}
 	}
-	return entries, required, nil
+	return entries, required, typed, nil
 }
 
 func validateServiceProviderEntries(entries []bundledServiceProvider) error {
@@ -171,11 +192,38 @@ func serviceProvidersBySlot(entries []bundledServiceProvider) (map[string]string
 
 func validateRequiredServices(required []string, providersBySlot map[string]string) error {
 	for _, slot := range required {
-		if !contracts.ValidServiceName(slot) {
-			return fmt.Errorf("invalid required service slot name %q", slot)
-		}
 		if _, exists := providersBySlot[slot]; !exists {
-			return fmt.Errorf("required service slot %q has no provider", slot)
+			return xerr.Validation(fmt.Sprintf("required service slot %q has no provider", slot))
+		}
+	}
+	return nil
+}
+
+// validateTypedServiceRequirements checks, before anything runs, that each
+// provider can satisfy the Go type its consumers resolve. A provider that does
+// not declare a type for a slot with a typed consumer is rejected: an
+// undeclared type cannot be verified, so it must not pass silently.
+func validateTypedServiceRequirements(typed []typedServiceRequirement, entries []bundledServiceProvider) error {
+	declared := make(map[string]reflect.Type)
+	providerBySlot := make(map[string]string)
+	for entryIndex := range entries {
+		provider := entries[entryIndex].provider
+		for _, slot := range provider.Provides {
+			providerBySlot[slot] = provider.ID
+			if slotType, ok := provider.SlotTypes[slot]; ok {
+				declared[slot] = slotType
+			}
+		}
+	}
+	for _, requirement := range typed {
+		got, ok := declared[requirement.slot]
+		if !ok {
+			return xerr.Validation(fmt.Sprintf("bundle %q requires service slot %q as %s, but provider %q does not declare the slot's Go type",
+				requirement.bundleID, requirement.slot, requirement.want, providerBySlot[requirement.slot]))
+		}
+		if !got.AssignableTo(requirement.want) {
+			return xerr.Validation(fmt.Sprintf("bundle %q requires service slot %q as %s, but provider %q declares %s, which is not assignable to it",
+				requirement.bundleID, requirement.slot, requirement.want, providerBySlot[requirement.slot], got))
 		}
 	}
 	return nil
