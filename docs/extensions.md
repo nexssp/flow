@@ -98,6 +98,9 @@ type Bundle struct {
     SelfTest func() []compiler.SelfTestSection
     Fixtures fs.FS
     Shutdowns []compiler.ShutdownFunc
+    ServiceProviders     []contracts.ServiceProvider
+    RequiredServices     []string
+    RequiredServiceTypes map[string]reflect.Type
     Build compiler.BuildExtension
 }
 ```
@@ -124,7 +127,89 @@ type Bundle struct {
 | `SelfTest` | Inline features run by `nflow self test`. |
 | `Fixtures` | Embedded `.nflow` files run as features. |
 | `Shutdowns` | Context-aware cleanup callbacks invoked by the runner host. |
+| `ServiceProviders` | Declare invocation-scoped runtime service providers. |
+| `RequiredServices` | Require named service slots without declaring their Go types. |
+| `RequiredServiceTypes` | Require named service slots and declare the Go type consumers resolve from them. |
 | `Build` | Optional source-level contribution to standalone build planning. |
+
+### Runtime services
+
+Runtime services are a Go bundle and runner contract, not NFlow values. A
+`ServiceProvider` declares the slots it provides, its dependencies, and a
+factory that runs once per Flow invocation. `SlotTypes` optionally declares
+the Go type for each provided slot, usually an interface. The runner uses this
+metadata to check provider/consumer compatibility when `runner.BuildConfig`
+assembles bundles, then checks the values returned by the provider at runtime.
+
+`RequiredServices` lists slots that must have providers but does not constrain
+their Go types. `RequiredServiceTypes` both requires each slot in its map and
+declares the Go type the consumer expects; there is no need to repeat those
+slots in `RequiredServices`. A typed requirement is checked against the
+provider's declared `SlotTypes` before execution.
+Typed requirements fail closed when a provider omits the slot's `SlotTypes`
+declaration; its declared type may be a wider interface or concrete type
+assignable to the consumer's type, nil and typed-nil values are rejected, and
+`GetService`/`LookupService` failures are `xerr.KindInternal` wiring errors.
+
+```go
+import (
+    "context"
+    "reflect"
+
+    "github.com/nexssp/flow/compiler"
+    "github.com/nexssp/flow/compiler/contracts"
+)
+
+const storeSlot = "example.store"
+
+type Store interface {
+    Read() string
+}
+
+type memoryStore struct{}
+
+func (memoryStore) Read() string { return "ready" }
+
+func ProviderBundle(_ map[string]string) compiler.Bundle {
+    return compiler.Bundle{
+        ID: "example.provider",
+        ServiceProviders: []contracts.ServiceProvider{{
+            ID:       "example.provider.store",
+            Provides: []string{storeSlot},
+            SlotTypes: map[string]reflect.Type{
+                storeSlot: reflect.TypeFor[Store](),
+            },
+            New: func(context.Context, contracts.ServiceLookup) (map[string]any, contracts.ServiceCleanupFunc, error) {
+                return map[string]any{storeSlot: memoryStore{}}, nil, nil
+            },
+        }},
+    }
+}
+
+func ConsumerBundle(_ map[string]string) compiler.Bundle {
+    return compiler.Bundle{
+        ID: "example.consumer",
+        RequiredServiceTypes: map[string]reflect.Type{
+            storeSlot: reflect.TypeFor[Store](),
+        },
+    }
+}
+
+func readStore(ctx context.Context) (string, error) {
+    store, err := contracts.GetService[Store](ctx, storeSlot)
+    if err != nil {
+        return "", err
+    }
+    return store.Read(), nil
+}
+```
+
+Use `contracts.GetService[T](ctx, slot)` to resolve a service from the
+invocation context. When code already has a `contracts.ServiceLookup`, use
+`contracts.LookupService[T](lookup, slot)` instead. Both return an error if
+the registry, slot, or requested Go type is unavailable. This adds no NFlow
+syntax and no NFlow-level type inference; the declarations and typed lookup
+remain in Go.
 
 ### `ID` rules
 
