@@ -56,6 +56,48 @@ true
 	}
 }
 
+func TestToolchainPreflightCollectsExternalBundleModuleVersionConstraint(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moduleRoot := filepath.Join(root, "backend")
+	write(filepath.Join(moduleRoot, "go.mod"), "module example.invalid/backend\ngo 1.27.5\n")
+	write(filepath.Join(moduleRoot, "nexssflow", "library.go"), `package nexssflow
+
+import (
+	"embed"
+
+	"github.com/nexssp/flow/compiler"
+)
+
+//go:embed nflows
+var sourceModules embed.FS
+
+func Bundle(_ map[string]string) compiler.Bundle {
+	return compiler.Bundle{ID: "external_backend", SourceModules: sourceModules, ExportedModules: []string{"nflows/public.nflow"}}
+}
+`)
+	write(filepath.Join(moduleRoot, "nexssflow", "nflows", "public.nflow"), "@nflow_version \"=v9.9.9\"\ntrue\n")
+	path := filepath.Join(root, "consumer.nflow")
+	write(path, "@require ./backend as backend\n@nflow_version \">=v1.0.0\"\n@include backend:nflows/public.nflow\ntrue\n")
+
+	inv, err := newNativeInvocation(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	constraints := collectToolchainConstraints(t, inv, path)
+	if !reflect.DeepEqual(constraints, []string{">=v1.0.0", "=v9.9.9"}) {
+		t.Fatalf("constraints = %#v, want root and external bundle-module constraints", constraints)
+	}
+}
+
 func TestToolchainPreflightKeepsLocalIncludeConstraintWithRootExternalRequirement(t *testing.T) {
 	root := t.TempDir()
 	child := filepath.Join(root, "local.nflow")
@@ -105,9 +147,8 @@ true
 
 func TestToolchainPreflightLoadsRegisteredModulesAlongsideExternalRequirements(t *testing.T) {
 	path := writeToolchainPreflightSource(t, `@require toolchain-source-preflight-test v1.0.0 as source
-@require example.invalid/toolchain-source-preflight-test v1.0.0 as external
+@require example.invalid/unrelated-toolchain-dependency v1.0.0 as external
 @include source:workflows/shared.nflow AS shared
-@include external:workflows/remote.nflow AS remote
 true
 `)
 	inv, err := newNativeInvocation(nil, nil)
@@ -116,11 +157,11 @@ true
 	}
 	constraints := collectToolchainConstraints(t, inv, path)
 	if !reflect.DeepEqual(constraints, []string{"=v1.0.1"}) {
-		t.Fatalf("constraints = %#v, want the registered module constraint despite the external requirement", constraints)
+		t.Fatalf("constraints = %#v, want the registered module constraint without resolving the unrelated external requirement", constraints)
 	}
 }
 
-func TestToolchainPreflightPreservesRootOnlyHarnessMetadataAcrossBasenameCollision(t *testing.T) {
+func TestToolchainPreflightKeepsRootVersionAcrossBasenameCollision(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "nested"), 0o700); err != nil {
 		t.Fatal(err)
@@ -130,9 +171,8 @@ func TestToolchainPreflightPreservesRootOnlyHarnessMetadataAcrossBasenameCollisi
 		t.Fatal(err)
 	}
 	path := filepath.Join(root, "consumer.nflow")
-	if err := os.WriteFile(path, []byte(`@require example.invalid/external v1.0.0 as external
+	if err := os.WriteFile(path, []byte(`@require example.invalid/external-tools v1.0.0 as external
 @include ./nested/consumer.nflow AS local
-@include external:workflows/remote.nflow AS remote
 @nflow_version "=v1.0.4"
 true
 `), 0o600); err != nil {
@@ -159,8 +199,8 @@ true
 	if !reflect.DeepEqual(constraints, []string{"=v1.0.4"}) {
 		t.Fatalf("constraints = %#v, want root-only version metadata", constraints)
 	}
-	if len(requirements) != 1 || requirements[0].Import != "example.invalid/external" || requirements[0].Alias != "external" {
-		t.Fatalf("harness requirements = %#v, want only the root external requirement", requirements)
+	if len(requirements) != 2 || requirements[0].Import != "example.invalid/external-tools" || requirements[0].Alias != "external" || requirements[1].Import != "example.invalid/child" || requirements[1].Alias != "child" {
+		t.Fatalf("harness requirements = %#v, want root and local-include requirements in source order", requirements)
 	}
 }
 
@@ -190,9 +230,13 @@ true
 	if err != nil {
 		t.Fatal(err)
 	}
-	constraints := collectToolchainConstraints(t, inv, path)
-	if len(constraints) != 0 {
-		t.Fatalf("constraints = %#v, want no metadata from an unrequired bundle", constraints)
+	var collectErr error
+	err = inv.host.Run(t.Context(), func(ctx context.Context) error {
+		_, collectErr = collectVersionConstraints(ctx, inv, path)
+		return collectErr
+	})
+	if err == nil || !strings.Contains(err.Error(), "requires a loaded @require bundle") {
+		t.Fatalf("collectVersionConstraints error = %v, want missing @require bundle error", err)
 	}
 }
 
@@ -315,9 +359,13 @@ func TestToolchainPreflightDoesNotExposeUnrequiredInjectedSourceModules(t *testi
 	path := writeToolchainPreflightSource(t, `@include unrequired_source:workflows/shared.nflow AS shared
 true
 `)
-	constraints := collectToolchainConstraints(t, inv, path)
-	if len(constraints) != 0 {
-		t.Fatalf("constraints = %#v, want no metadata from an unrequired injected bundle", constraints)
+	var collectErr error
+	err = inv.host.Run(t.Context(), func(ctx context.Context) error {
+		_, collectErr = collectVersionConstraints(ctx, inv, path)
+		return collectErr
+	})
+	if err == nil || !strings.Contains(err.Error(), "requires a loaded @require bundle") {
+		t.Fatalf("collectVersionConstraints error = %v, want missing @require bundle error", err)
 	}
 	if got := state.reads.Load(); got != 0 {
 		t.Fatalf("unrequired injected source read calls = %d, want 0", got)

@@ -24,7 +24,27 @@ func buildSources(ctx context.Context, path string) ([]compiler.BuildSource, err
 	return buildSourcesFrom(ctx, path, string(data))
 }
 
+func buildSourcesWithBundleModules(ctx context.Context, path string, bundles []compiler.Bundle) ([]compiler.BuildSource, error) {
+	return buildSourcesWithBundleModulesAndDirectives(ctx, path, bundles, nil)
+}
+
+func buildSourcesWithBundleModulesAndDirectives(ctx context.Context, path string, bundles []compiler.Bundle, directives *compiler.DirectiveTable) ([]compiler.BuildSource, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	ctx = compiler.WithBundleSourceModulesForPreflight(ctx, bundles)
+	return buildSourcesFromWithDirectives(ctx, path, string(data), directives)
+}
+
 func buildSourcesFrom(ctx context.Context, path, source string) ([]compiler.BuildSource, error) {
+	return buildSourcesFromWithDirectives(ctx, path, source, nil)
+}
+
+func buildSourcesFromWithDirectives(ctx context.Context, path, source string, directives *compiler.DirectiveTable) ([]compiler.BuildSource, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -39,7 +59,10 @@ func buildSourcesFrom(ctx context.Context, path, source string) ([]compiler.Buil
 			Metadata: event.Metadata, Directives: event.Directives,
 		})
 	})
-	_, _, err = compiler.Preprocess(ctx, native.Directives(), source, path)
+	if directives == nil {
+		directives = native.Directives()
+	}
+	_, _, err = compiler.Preprocess(ctx, directives, source, path)
 	if err != nil {
 		return nil, err
 	}

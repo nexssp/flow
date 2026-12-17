@@ -49,7 +49,7 @@ var commands = map[string]func(context.Context, *invocation, []string) int{
 	"run":  runFlowInInvocation,
 	"test": runTestInInvocation,
 	buildCommand: func(ctx context.Context, inv *invocation, args []string) int {
-		return builder.RunBuild(ctx, args, inv.sourceRequiresFromFile)
+		return builder.RunBuild(ctx, args, inv.requirementsForHarness)
 	},
 	"lsp":             runLSP,
 	"lint":            runLintInInvocation,

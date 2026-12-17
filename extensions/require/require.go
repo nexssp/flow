@@ -32,10 +32,14 @@ type Requirement struct {
 	ResolvedVersion string
 	LocalPath       string
 	ModuleRoot      string
-	ModulePath      string
-	IsLoose         bool
-	LooseID         string
-	Options         map[string]string
+	// SourceModuleRoot is the package directory backing exported source modules.
+	// Builders carry it into the runtime so relative @require paths in those
+	// modules use their original package location rather than a bundle:// URI.
+	SourceModuleRoot string
+	ModulePath       string
+	IsLoose          bool
+	LooseID          string
+	Options          map[string]string
 }
 
 func (r Requirement) IsLocal() bool { return r.LocalPath != "" }

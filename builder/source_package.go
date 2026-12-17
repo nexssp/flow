@@ -22,7 +22,7 @@ var errOutsideBuildRoot = errors.New("outside the build root")
 // lifecycle, rather than flattening executable source or interpreting @include.
 // The generated binary installs a SourceMap, so no packaged reference can fall
 // back to a source file that happens to exist on the runtime machine.
-func packageBuildSources(ctx context.Context, path, source string, requirements []require.Requirement) (inventory []compiler.BuildSource, snapshots map[string]string, err error) {
+func packageBuildSources(ctx context.Context, path, source string, requirements []require.Requirement, sourceBundles ...[]compiler.Bundle) (inventory []compiler.BuildSource, snapshots map[string]string, err error) {
 	files := make(map[string]string)
 	var snapshotErr error
 	root, err := filepath.Abs(filepath.Dir(path))
@@ -30,7 +30,13 @@ func packageBuildSources(ctx context.Context, path, source string, requirements 
 		return nil, nil, err
 	}
 	ctx = compiler.WithSourceLoader(ctx, buildSourceLoader{root: root})
+	if len(sourceBundles) > 0 && len(sourceBundles[0]) > 0 {
+		ctx = compiler.WithBundleSourceModulesForPreflight(ctx, sourceBundles[0])
+	}
 	ctx = compiler.WithPreprocessObserver(ctx, func(event compiler.PreprocessEvent) {
+		if strings.HasPrefix(event.File, "bundle://") {
+			return
+		}
 		name, nameErr := relativeBuildSourceName(root, event.File)
 		if nameErr != nil {
 			snapshotErr = xerr.Conflict("build source path cannot be made relative: " + nameErr.Error())

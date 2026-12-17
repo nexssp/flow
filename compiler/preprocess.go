@@ -280,6 +280,19 @@ func (s *includeStack) chain(extra string) string {
 	return strings.Join(parts, " → ")
 }
 
+func preprocessBaseDir(loader SourceLoader, file string) string {
+	baseDir := ""
+	if file != "" {
+		baseDir = filepath.Dir(file)
+	}
+	if bundleLoader, ok := loader.(*bundleSourceLoader); ok {
+		if sourceBaseDir := bundleLoader.sourceBaseDir(file); sourceBaseDir != "" {
+			baseDir = sourceBaseDir
+		}
+	}
+	return baseDir
+}
+
 func preprocess(
 	ctx context.Context,
 	dt *DirectiveTable,
@@ -297,11 +310,7 @@ func preprocess(
 	}
 
 	loader := sourceLoaderFrom(ctx)
-
-	baseDir := ""
-	if file != "" {
-		baseDir = filepath.Dir(file)
-	}
+	baseDir := preprocessBaseDir(loader, file)
 
 	lines := strings.Split(source, "\n")
 	// Source spans are in original-source coordinates, so compute line starts

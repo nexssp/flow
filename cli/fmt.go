@@ -66,14 +66,14 @@ func runFmt(ctx context.Context, inv *invocation, args []string) int {
 }
 
 func formatWithExternalHarness(ctx context.Context, inv *invocation, args []string, options fmtOptions) (int, bool) {
-	return formatWithExternalHarnessUsing(ctx, inv, args, options, builder.EnsureHarnessCLIContext, builder.ExecHarnessWithRequirementsContext)
+	return formatWithExternalHarnessUsing(ctx, inv, args, options, builder.EnsureHarnessCLIContextWithRequirements, builder.ExecHarnessWithRequirementsContext)
 }
 
 type fmtHarnessEnsurer func(
 	context.Context,
 	[]require.Requirement,
 	...string,
-) (string, error)
+) (string, []require.Requirement, error)
 type fmtHarnessExecutor func(context.Context, string, []string, []require.Requirement) int
 
 func formatWithExternalHarnessUsing(ctx context.Context, inv *invocation, args []string, options fmtOptions, ensure fmtHarnessEnsurer, execute fmtHarnessExecutor) (int, bool) {
@@ -98,16 +98,16 @@ func formatWithExternalHarnessUsing(ctx context.Context, inv *invocation, args [
 	}
 
 	if ensure == nil {
-		ensure = builder.EnsureHarnessCLIContext
+		ensure = builder.EnsureHarnessCLIContextWithRequirements
 	}
 	if execute == nil {
 		execute = builder.ExecHarnessWithRequirementsContext
 	}
-	binary, err := ensure(ctx, requirements, buildFiles...)
+	binary, runtimeRequirements, err := ensure(ctx, requirements, buildFiles...)
 	if err != nil {
 		return fatalf("nflow fmt: %v", err), true
 	}
-	return execute(ctx, binary, append([]string{"fmt"}, args...), requirements), true
+	return execute(ctx, binary, append([]string{"fmt"}, args...), runtimeRequirements), true
 }
 
 func parseFmtOptions(args []string) (fmtOptions, error) {

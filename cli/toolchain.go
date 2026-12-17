@@ -26,9 +26,9 @@ import (
 	"github.com/nexssp/kernel/xfs"
 	"golang.org/x/mod/semver"
 
+	"github.com/nexssp/flow/builder"
 	"github.com/nexssp/flow/compiler"
 	flow_version "github.com/nexssp/flow/extensions/flow_version"
-	"github.com/nexssp/flow/extensions/require"
 )
 
 const (
@@ -584,56 +584,95 @@ func collectVersionConstraints(ctx context.Context, inv *invocation, path string
 	if err != nil {
 		return nil, err
 	}
-	var meta map[string]any
-	for pass := range 16 {
-		bundles, cleanup, bundleErr := inv.preflightSourceBundles(requirements)
-		if bundleErr != nil {
-			if cleanup != nil {
-				bundleErr = errors.Join(bundleErr, cleanup(inspectCtx))
-			}
-			return nil, bundleErr
+	rootPath, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	bundles, cleanup, bundleErr := inv.preflightSourceBundles(requirements)
+	if bundleErr != nil {
+		if cleanup != nil {
+			bundleErr = errors.Join(bundleErr, cleanup(inspectCtx))
 		}
-		var nextMeta map[string]any
-		var preprocessErr error
-		func() {
+		return nil, bundleErr
+	}
+	var sources []compiler.BuildSource
+	var preprocessErr error
+	func() {
+		if cleanup != nil {
 			defer func() {
 				if cleanupErr := cleanup(inspectCtx); cleanupErr != nil {
 					preprocessErr = errors.Join(preprocessErr, fmt.Errorf("preflight bundle shutdown: %w", cleanupErr))
 				}
 			}()
-			preflightCtx := compiler.WithBundleSourceModulesForPreflight(inspectCtx, bundles)
-			_, nextMeta, preprocessErr = compiler.Preprocess(preflightCtx, directives, string(data), path)
-		}()
-		if preprocessErr != nil {
-			return nil, preprocessErr
 		}
-		allRequirements, requirementErr := require.SourceRequirements(nextMeta)
-		if requirementErr != nil {
-			return nil, requirementErr
+		sources, preprocessErr = toolchainPreflightSources(inspectCtx, path, string(data), bundles, directives)
+		if preprocessErr != nil || !hasUnavailableBundleSource(sources) {
+			return
 		}
-		meta = nextMeta
-		if sameSourceRequirements(requirements, allRequirements) {
+		sources, _, preprocessErr = builder.DiscoverHarnessSourceGraphContext(inspectCtx, path, requirements, bundles, directives)
+	}()
+	if preprocessErr != nil {
+		return nil, preprocessErr
+	}
+	if len(sources) == 0 {
+		return nil, errors.New("source preflight returned no sources")
+	}
+	var rootMetadata map[string]any
+	for _, source := range sources {
+		if filepath.Clean(source.File) == filepath.Clean(rootPath) {
+			rootMetadata = source.Metadata
 			break
 		}
-		requirements = allRequirements
-		if pass == 15 {
-			return nil, errors.New("source requirements did not stabilize after 16 metadata preflight passes")
-		}
+	}
+	if rootMetadata == nil {
+		return nil, fmt.Errorf("source preflight did not return root source %q", rootPath)
 	}
 	var constraints []string
 	var visit func(map[string]any)
-	visit = func(sourceMeta map[string]any) {
-		if value, ok := sourceMeta["nflow_version"].(string); ok && value != "" {
+	visit = func(sourceMetadata map[string]any) {
+		if value, ok := sourceMetadata["nflow_version"].(string); ok && value != "" {
 			constraints = append(constraints, value)
 		}
-		for _, imported := range compiler.SourceImports(sourceMeta) {
+		for _, imported := range compiler.SourceImports(sourceMetadata) {
 			if imported.Source != nil {
 				visit(imported.Source.Metadata())
 			}
 		}
 	}
-	visit(meta)
+	visit(rootMetadata)
 	return constraints, nil
+}
+
+func toolchainPreflightSources(ctx context.Context, path, source string, bundles []compiler.Bundle, directives *compiler.DirectiveTable) ([]compiler.BuildSource, error) {
+	absolutePath, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	ctx = compiler.WithBundleSourceModulesForPreflight(ctx, bundles)
+	var sources []compiler.BuildSource
+	ctx = compiler.WithPreprocessObserver(ctx, func(event compiler.PreprocessEvent) {
+		sources = append(sources, compiler.BuildSource{
+			File: event.File, Raw: event.Source, Clean: event.Clean,
+			Metadata: event.Metadata, Directives: event.Directives,
+		})
+	})
+	_, _, err = compiler.Preprocess(ctx, directives, source, absolutePath)
+	if err != nil {
+		return nil, err
+	}
+	return sources, nil
+}
+
+func hasUnavailableBundleSource(sources []compiler.BuildSource) bool {
+	const unavailablePrefix = "bundle://unavailable/"
+	for _, source := range sources {
+		for _, imported := range compiler.SourceImports(source.Metadata) {
+			if imported.Source != nil && strings.HasPrefix(imported.Source.SourceName(), unavailablePrefix) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func toolchainSourceFiles(ctx context.Context, args []string) ([]string, error) {

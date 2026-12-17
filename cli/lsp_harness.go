@@ -21,11 +21,11 @@ type lspHarnessEnsurer func(
 	context.Context,
 	[]require.Requirement,
 	...string,
-) (string, error)
+) (string, []require.Requirement, error)
 type lspHarnessExecutor func(context.Context, string, []require.Requirement, io.Reader, io.Writer) int
 
 func serveLSPWithProjectRequirements(ctx context.Context, inv *invocation, input io.Reader, output io.Writer) int {
-	return runLSPWithProjectRequirements(ctx, inv, input, output, builder.EnsureHarnessCLIContext, executeLSPHarness)
+	return runLSPWithProjectRequirements(ctx, inv, input, output, builder.EnsureHarnessCLIContextWithRequirements, executeLSPHarness)
 }
 
 // runLSPWithProjectRequirements reads and retains the initialize frame so it can
@@ -70,17 +70,17 @@ func runLSPWithProjectRequirements(
 				}
 				if requirementsNeedExternalHarness(inv, requirements) {
 					if ensure == nil {
-						ensure = builder.EnsureHarnessCLIContext
+						ensure = builder.EnsureHarnessCLIContextWithRequirements
 					}
 					if execute == nil {
 						execute = executeLSPHarness
 					}
-					binary, ensureErr := ensure(ctx, requirements, usableFiles...)
+					binary, runtimeRequirements, ensureErr := ensure(ctx, requirements, usableFiles...)
 					if ensureErr != nil {
 						slog.Warn("nflow lsp: could not prepare project @require bundles; continuing with linked bundles", "error", ensureErr)
 					} else {
 						forwardedInput := io.MultiReader(bytes.NewReader(firstFrame), reader)
-						return execute(ctx, binary, requirements, forwardedInput, output)
+						return execute(ctx, binary, runtimeRequirements, forwardedInput, output)
 					}
 				}
 			}

@@ -107,19 +107,17 @@ func withHarnessRequirements(ctx context.Context, inv *invocation, subcommand, f
 	}
 
 	thinSelected := thinHarnessSelected(subcommand, flowPath, args, terminal.IsTerminal(os.Stdin), terminal.IsTerminal(os.Stdout))
-	ensureHarness := builder.EnsureHarnessCLIContext
+	ensureHarness := builder.EnsureHarnessCLIContextWithRequirements
 	if thinSelected {
-		ensureHarness = builder.EnsureThinHarnessContext
+		ensureHarness = builder.EnsureThinHarnessContextWithRequirements
 	}
-	bin, err := ensureHarness(ctx, reqs, flowPath)
+	bin, runtimeRequirements, err := ensureHarness(ctx, reqs, flowPath)
 	if err != nil {
 		return fatalf("%v", err)
 	}
 	commandArgs := append([]string{subcommand}, args...)
-	return runHarnessWithFallback(ctx, bin, commandArgs, thinSelected, reqs, flowPath,
-		builder.EnsureHarnessCLIContext, func(ctx context.Context, bin string, args []string) int {
-			return builder.ExecHarnessWithRequirementsContext(ctx, bin, args, reqs)
-		})
+	return runHarnessWithExpandedRequirements(ctx, bin, commandArgs, thinSelected, reqs, runtimeRequirements, flowPath,
+		builder.EnsureHarnessCLIContextWithRequirements, builder.ExecHarnessWithRequirementsContext)
 }
 
 func runHarnessWithFallback(
@@ -142,6 +140,27 @@ func runHarnessWithFallback(
 		return fatalf("%v", err)
 	}
 	return execute(ctx, legacyBin, commandArgs)
+}
+
+func runHarnessWithExpandedRequirements(
+	ctx context.Context,
+	bin string,
+	commandArgs []string,
+	allowFallback bool,
+	rootRequirements, runtimeRequirements []require.Requirement,
+	flowPath string,
+	ensureCLI func(context.Context, []require.Requirement, ...string) (string, []require.Requirement, error),
+	execute func(context.Context, string, []string, []require.Requirement) int,
+) int {
+	code := execute(ctx, bin, commandArgs, runtimeRequirements)
+	if !allowFallback || code != builder.HarnessFallbackExitCode {
+		return code
+	}
+	legacyBin, legacyRequirements, err := ensureCLI(ctx, rootRequirements, flowPath)
+	if err != nil {
+		return fatalf("%v", err)
+	}
+	return execute(ctx, legacyBin, commandArgs, legacyRequirements)
 }
 
 // thinHarnessArgsSupported is deliberately stricter than the CLI parser: the

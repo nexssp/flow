@@ -2,13 +2,17 @@ package builder
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/nexssp/flow/extensions/require"
 )
 
 func TestBuild_LooseBundleEmbedded(t *testing.T) {
@@ -245,6 +249,54 @@ func TestStageBuildDir_ResilienceWithRetryMountsOnePolicyBundle(t *testing.T) {
 	}
 	if got := strings.Count(mainSource, resilienceAlias+".Bundle(nil)"); got != 1 {
 		t.Fatalf("generated binary mounts resilience %d times, want exactly one policy path", got)
+	}
+}
+
+func TestRunBuildRejectsLocalRequireFromBundleSourceModule(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping standalone build integration test in short mode")
+	}
+	root := t.TempDir()
+	moduleRoot := filepath.Join(root, "backend")
+	writeLocalSourceBundleFixture(t, moduleRoot, "example.invalid/backend", "backend_bundle", "@require ../child as child\npublic.marker\n", "private.marker\n")
+	writeSourceGraphFixture(t, filepath.Join(moduleRoot, "nexssflow", "child", "library.go"), "package child\n")
+	flowPath := filepath.Join(root, "main.nflow")
+	source := "@require ./backend as backend\n@include backend:nflows/public.nflow\n"
+	writeSourceGraphFixture(t, flowPath, source)
+	requirement, err := require.Parse("./backend as backend", root, nil, flowPath, 1)
+	if err != nil {
+		t.Fatalf("read root requirements: %v", err)
+	}
+	binaryPath := filepath.Join(root, "standalone")
+	stderr, err := os.CreateTemp(root, "nflow-build-stderr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	previousStderr := os.Stderr
+	os.Stderr = stderr
+	t.Cleanup(func() { os.Stderr = previousStderr })
+	code := RunBuild(t.Context(), []string{flowPath, "-o", binaryPath}, func(context.Context, string) ([]require.Requirement, error) {
+		return []require.Requirement{requirement}, nil
+	})
+	os.Stderr = previousStderr
+	if code == 0 {
+		t.Fatal("standalone build accepted a bundle-source local requirement")
+	}
+	if _, err := os.Stat(binaryPath); err == nil {
+		t.Fatal("standalone build created a binary after rejecting its source graph")
+	}
+	if _, err := stderr.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	output, err := io.ReadAll(stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"standalone nflow build cannot package", "@require ../child", "original source tree at runtime", "use nflow run"} {
+		if !strings.Contains(string(output), want) {
+			t.Fatalf("build rejection output %q omits %q", output, want)
+		}
 	}
 }
 

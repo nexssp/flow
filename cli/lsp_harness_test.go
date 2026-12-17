@@ -42,11 +42,11 @@ func TestLSPBootstrapsWorkspaceExternalRequirements(t *testing.T) {
 		forwarded            []byte
 		ensured              bool
 	)
-	ensure := func(_ context.Context, requirements []require.Requirement, files ...string) (string, error) {
+	ensure := func(_ context.Context, requirements []require.Requirement, files ...string) (string, []require.Requirement, error) {
 		ensured = true
 		ensuredRequirements = append([]require.Requirement(nil), requirements...)
 		ensuredFiles = append([]string(nil), files...)
-		return "cached-test-harness", nil
+		return "cached-test-harness", requirements, nil
 	}
 	execute := func(_ context.Context, binary string, requirements []require.Requirement, stdin io.Reader, stdout io.Writer) int {
 		if binary != "cached-test-harness" {

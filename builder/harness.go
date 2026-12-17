@@ -74,13 +74,36 @@ func EnsureThinHarnessContext(ctx context.Context, reqs []require.Requirement, f
 	return ensureHarnessContext(ctx, harnessModeThin, reqs, flowPath...)
 }
 
+// EnsureThinHarnessContextWithRequirements also returns requirements discovered
+// in explicitly imported bundle source modules for runtime bundle construction.
+func EnsureThinHarnessContextWithRequirements(ctx context.Context, reqs []require.Requirement, flowPath ...string) (string, []require.Requirement, error) {
+	return ensureHarnessContextWithRequirements(ctx, harnessModeThin, reqs, flowPath...)
+}
+
 // EnsureHarnessCLIContext builds the compatibility harness that delegates to
 // the full CLI. It is used when the thin runner cannot preserve CLI semantics.
 func EnsureHarnessCLIContext(ctx context.Context, reqs []require.Requirement, flowPath ...string) (string, error) {
 	return ensureHarnessContext(ctx, harnessModeCLI, reqs, flowPath...)
 }
 
+// EnsureHarnessCLIContextWithRequirements also returns requirements discovered
+// in explicitly imported bundle source modules for runtime bundle construction.
+func EnsureHarnessCLIContextWithRequirements(ctx context.Context, reqs []require.Requirement, flowPath ...string) (string, []require.Requirement, error) {
+	return ensureHarnessContextWithRequirements(ctx, harnessModeCLI, reqs, flowPath...)
+}
+
 func ensureHarnessContext(ctx context.Context, mode harnessMode, reqs []require.Requirement, flowPath ...string) (string, error) {
+	bin, err := ensureHarnessContextWithGraph(ctx, mode, reqs, nil, flowPath...)
+	return bin, err
+}
+
+func ensureHarnessContextWithRequirements(ctx context.Context, mode harnessMode, reqs []require.Requirement, flowPath ...string) (string, []require.Requirement, error) {
+	var expanded []require.Requirement
+	bin, err := ensureHarnessContextWithGraph(ctx, mode, reqs, &expanded, flowPath...)
+	return bin, expanded, err
+}
+
+func ensureHarnessContextWithGraph(ctx context.Context, mode harnessMode, reqs []require.Requirement, expanded *[]require.Requirement, flowPath ...string) (string, error) {
 	prepareStart := time.Now()
 	external := filterExternalRequires(reqs)
 	if len(external) == 0 {
@@ -93,28 +116,27 @@ func ensureHarnessContext(ctx context.Context, mode harnessMode, reqs []require.
 	flowFile := flowPath[0]
 	flowDir := flowDirectory(flowFile)
 
-	var sources []compiler.BuildSource
-	for _, p := range flowPath {
-		fragments, err := buildSources(ctx, p)
-		if err != nil {
-			return "", fmt.Errorf("harness: inspect source %s: %w", p, err)
-		}
-		sources = append(sources, fragments...)
-	}
-
 	driverRoot, driverVersion := resolveDriverInfoForSource(flowDir)
 	if err := validateDriverInfo(driverRoot, driverVersion); err != nil {
 		return "", err
 	}
 	goworkPath := findGoWork(flowDir)
+	sources, allRequirements, err := buildHarnessSourceGraph(ctx, flowPath, reqs, driverRoot, driverVersion, goworkPath, flowDir)
+	if err != nil {
+		return "", err
+	}
+	if expanded != nil {
+		*expanded = append([]require.Requirement(nil), allRequirements...)
+	}
 
+	external = filterExternalRequires(allRequirements)
 	resolved, err := resolveRequirementPackagesWithContext(ctx, external, driverRoot, driverVersion, goworkPath, flowDir)
 	if err != nil {
 		return "", err
 	}
 	external = resolved
 
-	usedNative, err := nativeBundlesForSources(sources, reqs, false)
+	usedNative, err := nativeBundlesForSources(sources, allRequirements, false)
 	if err != nil {
 		return "", fmt.Errorf("harness: bundle plan: %w", err)
 	}
@@ -428,12 +450,13 @@ func RunHarnessWithRequirementsContext(ctx context.Context, bin string, args []s
 }
 
 type harnessRuntimeRequirement struct {
-	Import      string            `json:"import"`
-	Version     string            `json:"version,omitempty"`
-	Alias       string            `json:"alias,omitempty"`
-	PackagePath string            `json:"package_path,omitempty"`
-	Bundle      string            `json:"bundle"`
-	Options     map[string]string `json:"options"`
+	Import           string            `json:"import"`
+	Version          string            `json:"version,omitempty"`
+	Alias            string            `json:"alias,omitempty"`
+	PackagePath      string            `json:"package_path,omitempty"`
+	SourceModuleRoot string            `json:"source_module_root,omitempty"`
+	Bundle           string            `json:"bundle"`
+	Options          map[string]string `json:"options"`
 }
 
 func runtimeRequirements(reqs []require.Requirement) ([]harnessRuntimeRequirement, error) {
@@ -444,7 +467,8 @@ func runtimeRequirements(reqs []require.Requirement) ([]harnessRuntimeRequiremen
 		r := &reqs[i]
 		entry := harnessRuntimeRequirement{
 			Import: r.Import, Version: r.Version, Alias: r.Alias, PackagePath: r.PackagePath,
-			Bundle: require.NormalizeID(r.Import), Options: r.Options,
+			SourceModuleRoot: r.SourceModuleRoot,
+			Bundle:           require.NormalizeID(r.Import), Options: r.Options,
 		}
 		declarationKey := r.Import + "\x00" + r.Version + "\x00" + r.Alias
 		if previous, ok := byDeclaration[declarationKey]; ok {
@@ -1425,6 +1449,9 @@ func resolveRequirementPackagesWithContext(ctx context.Context, reqs []require.R
 		if _, ok := compiler.Lookup(require.NormalizeID(r.Import)); ok {
 			continue
 		}
+		if r.PackagePath != "" && (r.IsLocal() || r.IsLoose || r.ModulePath != "") {
+			continue
+		}
 		switch {
 		case r.IsLoose:
 			r.PackagePath = bundleImportPath(*r)
@@ -1808,9 +1835,10 @@ func writeRuntimeBundleConstruction(mainBuilder *strings.Builder, imports []bund
 	for i := range imports {
 		item := &imports[i]
 		mainBuilder.WriteString("\t{\n")
-		fmt.Fprintf(mainBuilder, "\t\toptions, found := runtimeOptionsFor(runtimeReqs, %q, %q, %q, %q)\n", item.target, item.version, item.reqAlias, item.path)
+		fmt.Fprintf(mainBuilder, "\t\toptions, sourceModuleRoot, found := runtimeOptionsFor(runtimeReqs, %q, %q, %q, %q)\n", item.target, item.version, item.reqAlias, item.path)
 		fmt.Fprintf(mainBuilder, "\t\tif !found { return fmt.Errorf(\"runtime @require options missing for %%q\", %q) }\n", item.target)
 		fmt.Fprintf(mainBuilder, "\t\tb := %s.Bundle(options)\n", item.alias)
+		mainBuilder.WriteString("\t\tif sourceModuleRoot != \"\" { b.SourceModuleRoot = sourceModuleRoot }\n")
 		if item.reqAlias != "" {
 			fmt.Fprintf(mainBuilder, "\t\tb.Alias = %q\n", item.reqAlias)
 		}
@@ -1826,6 +1854,7 @@ type harnessRuntimeRequirement struct {
 	Version     string            %s
 	Alias       string            %s
 	PackagePath string            %s
+	SourceModuleRoot string       %s
 	Bundle      string            %s
 	Options     map[string]string %s
 }
@@ -1849,13 +1878,13 @@ func loadRuntimeRequirements() ([]harnessRuntimeRequirement, error) {
 	return requirements, nil
 }
 
-func runtimeOptionsFor(requirements []harnessRuntimeRequirement, target, version, alias, packagePath string) (map[string]string, bool) {
+func runtimeOptionsFor(requirements []harnessRuntimeRequirement, target, version, alias, packagePath string) (map[string]string, string, bool) {
 	for _, requirement := range requirements {
 		if requirement.Import == target && requirement.Version == version && requirement.Alias == alias && (requirement.PackagePath == "" || requirement.PackagePath == packagePath) {
-			return requirement.Options, true
+			return requirement.Options, requirement.SourceModuleRoot, true
 		}
 	}
-	return nil, false
+	return nil, "", false
 }
 
 func runtimeOptionsForBundleID(requirements []harnessRuntimeRequirement, id string) (map[string]string, string, bool) {
@@ -1866,7 +1895,7 @@ func runtimeOptionsForBundleID(requirements []harnessRuntimeRequirement, id stri
 	}
 	return nil, "", false
 }
-`, "`json:\"import\"`", "`json:\"version\"`", "`json:\"alias\"`", "`json:\"package_path\"`", "`json:\"bundle\"`", "`json:\"options\"`", harnessOptionsFileEnv, harnessOptionsFileEnv)
+	`, "`json:\"import\"`", "`json:\"version\"`", "`json:\"alias\"`", "`json:\"package_path\"`", "`json:\"source_module_root\"`", "`json:\"bundle\"`", "`json:\"options\"`", harnessOptionsFileEnv, harnessOptionsFileEnv)
 }
 
 func writeNativeBundleExpression(mainBuilder *strings.Builder, bundle nativeBundleInfo, index int) {
@@ -2068,18 +2097,23 @@ import (
 `)
 }
 
+func loosePackageSourceDir(r require.Requirement) string {
+	if candidate := filepath.Join(r.LocalPath, defaultAdapterDirectory); require.HasGoFiles(candidate) {
+		return candidate
+	}
+	return r.LocalPath
+}
+
 func copyLoosePackage(r require.Requirement, dstDir string) error {
-	srcDir := r.LocalPath
-	candidate := filepath.Join(srcDir, defaultAdapterDirectory)
-	if require.HasGoFiles(candidate) {
-		info, err := os.Lstat(candidate)
+	srcDir := loosePackageSourceDir(r)
+	if srcDir != r.LocalPath {
+		info, err := os.Lstat(srcDir)
 		if err != nil {
 			return err
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
-			return fmt.Errorf("harness: loose-package adapter directory %q must not be a symlink", candidate)
+			return fmt.Errorf("harness: loose-package adapter directory %q must not be a symlink", srcDir)
 		}
-		srcDir = candidate
 	}
 
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {

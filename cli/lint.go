@@ -93,7 +93,7 @@ func runLintInInvocation(ctx context.Context, inv *invocation, args []string) in
 	if os.Getenv(harnessEnv) != "" || !needsExternalHarness {
 		return runLintBatchForInvocation(ctx, inv, files, requirementErrors)
 	}
-	bin, err := builder.EnsureHarnessCLIContext(ctx, allRequirements, files...)
+	bin, runtimeRequirements, err := builder.EnsureHarnessCLIContextWithRequirements(ctx, allRequirements, files...)
 	if err != nil {
 		return runLintBatchForInvocationWithHarnessError(ctx, inv, files, err, requirementErrors)
 	}
@@ -102,7 +102,7 @@ func runLintInInvocation(ctx context.Context, inv *invocation, args []string) in
 		harnessArgs = append(harnessArgs, "--source-root", options.sourceRoot)
 	}
 	harnessArgs = append(harnessArgs, files...)
-	return builder.ExecHarnessWithRequirementsContext(ctx, bin, harnessArgs, allRequirements)
+	return builder.ExecHarnessWithRequirementsContext(ctx, bin, harnessArgs, runtimeRequirements)
 }
 
 func parseLintOptions(args []string) (lintOptions, error) {

@@ -178,10 +178,10 @@ func TestFmtUsesSharedHarnessForNamedExternalRequirements(t *testing.T) {
 		code                 int
 		handled              bool
 	)
-	ensure := func(_ context.Context, requirements []require.Requirement, files ...string) (string, error) {
+	ensure := func(_ context.Context, requirements []require.Requirement, files ...string) (string, []require.Requirement, error) {
 		ensuredRequirements = append([]require.Requirement(nil), requirements...)
 		ensuredFiles = append([]string(nil), files...)
-		return "cached-test-harness", nil
+		return "cached-test-harness", requirements, nil
 	}
 	execute := func(_ context.Context, binary string, args []string, requirements []require.Requirement) int {
 		if binary != "cached-test-harness" {

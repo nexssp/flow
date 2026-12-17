@@ -128,6 +128,9 @@ type Bundle struct {
 	// @include. Only paths listed in ExportedModules are visible to consumers.
 	SourceModules   fs.FS
 	ExportedModules []string
+	// SourceModuleRoot is the on-disk directory corresponding to the root of
+	// SourceModules. It provides a filesystem base for relative @require paths.
+	SourceModuleRoot string
 
 	// Shutdowns are invoked by the runner host after the outer invocation
 	// completes. Compile and Execute do not close bundle resources.

@@ -4,15 +4,17 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"path/filepath"
 	"strings"
 )
 
 const bundleSourceURI = "bundle://"
 
 type bundleSource struct {
-	id      string
-	fsys    fs.FS
-	exports map[string]struct{}
+	id               string
+	fsys             fs.FS
+	exports          map[string]struct{}
+	sourceModuleRoot string
 }
 
 type bundleSourceLoader struct {
@@ -54,9 +56,10 @@ func newBundleSourceLoader(bundles []Bundle) *bundleSourceLoader {
 			continue
 		}
 		source := &bundleSource{
-			id:      bundle.ID,
-			fsys:    bundle.SourceModules,
-			exports: make(map[string]struct{}, len(bundle.ExportedModules)),
+			id:               bundle.ID,
+			fsys:             bundle.SourceModules,
+			exports:          make(map[string]struct{}, len(bundle.ExportedModules)),
+			sourceModuleRoot: bundle.SourceModuleRoot,
 		}
 		for _, name := range bundle.ExportedModules {
 			source.exports[name] = struct{}{}
@@ -140,6 +143,14 @@ func (loader *bundleSourceLoader) bundleForSource(sourceURI string) (*bundleSour
 		longest = len(prefix)
 	}
 	return matched, matchedPath, matched != nil
+}
+
+func (loader *bundleSourceLoader) sourceBaseDir(sourceURI string) string {
+	source, modulePath, ok := loader.bundleForSource(sourceURI)
+	if !ok || source.sourceModuleRoot == "" {
+		return ""
+	}
+	return filepath.Join(source.sourceModuleRoot, filepath.Dir(filepath.FromSlash(modulePath)))
 }
 
 func (source *bundleSource) load(modulePath string, exportedOnly bool) (data []byte, resolvedPath string, err error) {

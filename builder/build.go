@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/require"
 )
 
@@ -179,12 +180,31 @@ func stageBuildDir(
 	src []byte,
 	reqs []require.Requirement,
 	opts buildOptions,
-) (string, error) {
+) (buildDirResult string, stageErr error) {
 	driverRoot, driverVersion := resolveDriverInfoForSource(filepath.Dir(nflowPath))
 	if err := validateDriverInfo(driverRoot, driverVersion); err != nil {
 		return "", err
 	}
 	goworkPath := findGoWork(filepath.Dir(nflowPath))
+	flowDir := filepath.Dir(nflowPath)
+	ctx = compiler.WithSourceLoader(ctx, buildSourceLoader{root: flowDir})
+	allRequirements, sourceBundles, cleanupSources, err := buildStandaloneSourceGraph(ctx, nflowPath, reqs, driverRoot, driverVersion, goworkPath, flowDir)
+	if err != nil {
+		return "", fmt.Errorf("source graph: %w", err)
+	}
+	cleanupSourcesPending := cleanupSources != nil
+	defer func() {
+		if cleanupSourcesPending {
+			if cleanupErr := cleanupSources(); cleanupErr != nil {
+				stageErr = errors.Join(stageErr, fmt.Errorf("source graph cleanup: %w", cleanupErr))
+			}
+		}
+	}()
+	resolvedReqs, err := resolveRequirementPackagesWithContext(ctx, allRequirements, driverRoot, driverVersion, goworkPath, flowDir)
+	if err != nil {
+		return "", err
+	}
+	external := filterExternalRequires(resolvedReqs)
 
 	buildDir, err := os.MkdirTemp("", "nflow-build-*")
 	if err != nil {
@@ -197,12 +217,6 @@ func stageBuildDir(
 		}
 	}()
 
-	flowDir := filepath.Dir(nflowPath)
-	resolvedReqs, err := resolveRequirementPackagesWithContext(ctx, reqs, driverRoot, driverVersion, goworkPath, flowDir)
-	if err != nil {
-		return "", err
-	}
-	external := filterExternalRequires(resolvedReqs)
 	imports, err := prepareBundleImports(buildDir, external)
 	if err != nil {
 		return "", fmt.Errorf("bundles: %w", err)
@@ -215,9 +229,14 @@ func stageBuildDir(
 
 	embeddedSource := rewriteEmbeddedRequires(string(src), filepath.Dir(nflowPath), resolvedReqs)
 
-	sources, sourceFiles, graphErr := packageBuildSources(ctx, nflowPath, embeddedSource, resolvedReqs)
+	sources, sourceFiles, graphErr := packageBuildSources(ctx, nflowPath, embeddedSource, resolvedReqs, sourceBundles)
 	if graphErr != nil {
 		return "", fmt.Errorf("source graph: %w", graphErr)
+	}
+	cleanupErr := cleanupSources()
+	cleanupSourcesPending = false
+	if cleanupErr != nil {
+		return "", fmt.Errorf("source graph cleanup: %w", cleanupErr)
 	}
 	usedNative, err := nativeBundlesForSources(sources, resolvedReqs, opts.allBundles)
 	if err != nil {
@@ -254,6 +273,44 @@ func stageBuildDir(
 
 	cleanupBuildDir = false
 	return buildDir, nil
+}
+
+func buildStandaloneSourceGraph(ctx context.Context, nflowPath string, requirements []require.Requirement, driverRoot, driverVersion, goworkPath, flowDir string) ([]require.Requirement, []compiler.Bundle, func() error, error) {
+	sources, allRequirements, bundles, cleanup, err := buildHarnessSourceGraphWithBundleModules(
+		ctx, []string{nflowPath}, requirements, driverRoot, driverVersion, goworkPath, flowDir,
+	)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	err = rejectStandaloneBuildBundleSourceRequirements(sources)
+	if err != nil {
+		if cleanup != nil {
+			err = errors.Join(err, cleanup())
+		}
+		return nil, nil, nil, err
+	}
+	return allRequirements, bundles, cleanup, nil
+}
+
+func rejectStandaloneBuildBundleSourceRequirements(sources []compiler.BuildSource) error {
+	for _, source := range sources {
+		if !strings.HasPrefix(source.File, "bundle://") {
+			continue
+		}
+		declarations := require.DirectDeclarations(source.Metadata)
+		for i := range declarations {
+			declaration := declarations[i]
+			if !declaration.Requirement.IsLocal() {
+				continue
+			}
+			return compiler.SourceError(
+				compiler.Position{File: source.File, Line: declaration.Line},
+				"standalone nflow build cannot package %q from a bundle source module: local @require directives need the original source tree at runtime; use nflow run or a versioned module",
+				declaration.SourceLine,
+			)
+		}
+	}
+	return nil
 }
 
 func writeBuildFile(root *os.Root, name string, contents []byte) error {
