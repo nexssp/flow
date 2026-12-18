@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	diagnosticANSIRed    = "\x1b[31m"
-	diagnosticANSIYellow = "\x1b[33m"
-	diagnosticANSIReset  = "\x1b[0m"
+	diagnosticANSIRed      = "\x1b[31m"
+	diagnosticANSIYellow   = "\x1b[33m"
+	diagnosticANSIReset    = "\x1b[0m"
+	diagnosticFallbackCode = "FLOW_ERROR"
 )
 
 // Diagnostic carries stable, user-facing error metadata while the original
@@ -54,8 +55,10 @@ type DiagnosticStageProvider interface {
 // wrapped error. Its Error string remains the original error string for callers
 // that need legacy detail; user-facing Flow output should use FormatErrorDetail.
 type DiagnosticError struct {
-	detail Diagnostic
-	cause  error
+	detail       Diagnostic
+	cause        error
+	sanitized    SanitizedDiagnostic
+	hasSanitized bool
 }
 
 func (e *DiagnosticError) Error() string {
@@ -168,7 +171,7 @@ func newDiagnosticError(err error, stage string) *DiagnosticError {
 
 func diagnosticFromError(err error, stage string) Diagnostic {
 	diagnostic := Diagnostic{
-		Code:  "FLOW_ERROR",
+		Code:  diagnosticFallbackCode,
 		Stage: stage,
 	}
 	if position, ok := compiler.PositionOf(err); ok {

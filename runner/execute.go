@@ -93,14 +93,19 @@ func Compile(ctx context.Context, cfg Config, src, name string) (Compilation, er
 }
 
 func CompileWithOptions(ctx context.Context, cfg Config, src, name string, opts ...compiler.CompileOption) (Compilation, error) {
+	ctx = contextWithDiagnosticScrubber(ctx, cfg)
 	if len(opts) > 0 {
 		cfg.CompileOpts = append(append([]compiler.CompileOption(nil), cfg.CompileOpts...), opts...)
 	}
 	prepared, err := compiler.PrepareSource(ctx, cfg.Directives, src, name, cfg.CompileOpts...)
 	if err != nil {
-		return Compilation{}, err
+		return Compilation{}, newCompileDiagnosticError(ctx, err)
 	}
-	return compilePrepared(ctx, cfg, prepared)
+	compiled, err := compilePrepared(ctx, cfg, prepared)
+	if err != nil {
+		return compiled, newCompileDiagnosticError(ctx, err)
+	}
+	return compiled, nil
 }
 
 var errPreparedSourceRequired = errors.New("runner: prepared source is required")
@@ -110,9 +115,14 @@ var errPreparedSourceRequired = errors.New("runner: prepared source is required"
 // compiling and should not repeat the preprocessing pass.
 func CompilePrepared(ctx context.Context, cfg Config, prepared *compiler.PreparedSource) (Compilation, error) {
 	if prepared == nil {
-		return Compilation{}, errPreparedSourceRequired
+		return Compilation{}, newCompileDiagnosticError(ctx, errPreparedSourceRequired)
 	}
-	return compilePrepared(ctx, cfg, prepared)
+	ctx = contextWithDiagnosticScrubber(ctx, cfg)
+	compiled, err := compilePrepared(ctx, cfg, prepared)
+	if err != nil {
+		return compiled, newCompileDiagnosticError(ctx, err)
+	}
+	return compiled, nil
 }
 
 func Preflight(ctx context.Context, cfg Config, src, name string) (*compiler.PreparedSource, error) {
@@ -127,15 +137,16 @@ func ExecutePrepared(
 	extraOpts ...compiler.CompileOption,
 ) (Execution, error) {
 	if prepared == nil {
-		return Execution{}, errPreparedSourceRequired
+		return Execution{}, newCompileDiagnosticError(ctx, errPreparedSourceRequired)
 	}
 	if cfg.secretScrubber == nil {
 		cfg.secretScrubber = secret.NewScrubber()
 	}
 	defer cfg.secretScrubber.Clear()
+	ctx = secretScrubberContextKey.With(ctx, cfg.secretScrubber)
 	ctx, executionID, identityErr := ensureExecutionIdentity(ctx, cfg)
 	if identityErr != nil {
-		return Execution{}, newDiagnosticError(identityErr, "setup")
+		return Execution{}, newSanitizedDiagnosticError(ctx, identityErr, "setup")
 	}
 	if len(extraOpts) > 0 {
 		cfg.CompileOpts = append(append([]compiler.CompileOption{}, cfg.CompileOpts...), extraOpts...)
@@ -155,19 +166,19 @@ func ExecutePrepared(
 	if err != nil {
 		result := Execution{ExecutionID: executionID, Meta: compiled.Meta, Resolver: compiled.Resolver, CompileDuration: compileDuration}
 		fillCompileAllocs(&result, cfg.MeasureAllocs, &startStats, &compileStats)
-		return result, newDiagnosticError(err, "compile")
+		return result, newSanitizedDiagnosticError(ctx, err, "compile")
 	}
 	if entry.Name == "" {
 		result := Execution{ExecutionID: executionID, Meta: compiled.Meta, Resolver: compiled.Resolver, CompileDuration: compileDuration}
 		fillCompileAllocs(&result, cfg.MeasureAllocs, &startStats, &compileStats)
-		return result, newDiagnosticError(errors.New("runner: entrypoint name is required"), "entrypoint")
+		return result, newSanitizedDiagnosticError(ctx, errors.New("runner: entrypoint name is required"), "entrypoint")
 	}
 
 	entryAction, ok := compiled.Resolver.Action(entry.Name)
 	if !ok {
 		result := Execution{ExecutionID: executionID, Meta: compiled.Meta, Resolver: compiled.Resolver, CompileDuration: compileDuration}
 		fillCompileAllocs(&result, cfg.MeasureAllocs, &startStats, &compileStats)
-		return result, newDiagnosticError(fmt.Errorf("runner: entrypoint %q is not registered in the compiled source", entry.Name), "entrypoint")
+		return result, newSanitizedDiagnosticError(ctx, fmt.Errorf("runner: entrypoint %q is not registered in the compiled source", entry.Name), "entrypoint")
 	}
 
 	if syms := compiler.SymbolsFromMeta(compiled.Meta); len(syms) > 0 {
@@ -200,6 +211,10 @@ func ExecutePrepared(
 			})
 		},
 	)
+	var runDiagnostic *DiagnosticError
+	if runErr != nil {
+		runDiagnostic = newSanitizedDiagnosticError(ctx, runErr, "run")
+	}
 	output, suppressOutput := unwrapOutput(output)
 	output = cfg.secretScrubber.Sanitize(output)
 	runErr = cfg.secretScrubber.SanitizeError(runErr)
@@ -221,7 +236,10 @@ func ExecutePrepared(
 	fillCompileAllocs(&result, cfg.MeasureAllocs, &startStats, &compileStats)
 	fillRunAllocs(&result, cfg.MeasureAllocs, &compileStats, &runStats)
 	if runErr != nil {
-		return result, newDiagnosticError(runErr, "run")
+		if runDiagnostic != nil && runDiagnostic.hasSanitized {
+			return result, newSanitizedDiagnosticErrorWithSnapshot(runErr, "run", runDiagnostic)
+		}
+		return result, newSanitizedDiagnosticError(ctx, runErr, "run")
 	}
 	return result, nil
 }
@@ -394,7 +412,7 @@ func Execute(ctx context.Context, cfg Config, src, name string, payload map[stri
 // completed preprocessing, avoiding a second preprocessing pass.
 func ExecutePreparedSource(ctx context.Context, cfg Config, prepared *compiler.PreparedSource, payload map[string]any) (Execution, error) {
 	if prepared == nil {
-		return Execution{}, errPreparedSourceRequired
+		return Execution{}, newCompileDiagnosticError(ctx, errPreparedSourceRequired)
 	}
 	return executeSource(ctx, cfg, prepared.SourceText(), prepared.SourceName(), payload, prepared, nil)
 }
@@ -423,9 +441,10 @@ func executeSource(
 		cfg.secretScrubber = secret.NewScrubber()
 	}
 	defer cfg.secretScrubber.Clear()
+	ctx = secretScrubberContextKey.With(ctx, cfg.secretScrubber)
 	ctx, executionID, identityErr := ensureExecutionIdentity(ctx, cfg)
 	if identityErr != nil {
-		return Execution{}, newDiagnosticError(identityErr, "setup")
+		return Execution{}, newSanitizedDiagnosticError(ctx, identityErr, "setup")
 	}
 	compileStart := time.Now()
 
@@ -452,11 +471,11 @@ func executeSource(
 	if err != nil {
 		result := Execution{ExecutionID: executionID, Meta: compiled.Meta, Resolver: compiled.Resolver, CompileDuration: compileDuration}
 		fillCompileAllocs(&result, cfg.MeasureAllocs, &startStats, &compileStats)
-		return result, newDiagnosticError(err, "compile")
+		return result, newSanitizedDiagnosticError(ctx, err, "compile")
 	}
 	result, err := executeCompiled(ctx, cfg, compiled, src, name, payload, executionID, compileDuration, &startStats, &compileStats, &compileStats)
 	if err != nil {
-		return result, newDiagnosticError(err, "run")
+		return result, newSanitizedDiagnosticError(ctx, err, "run")
 	}
 	return result, nil
 }
@@ -471,9 +490,10 @@ func ExecuteCompiled(ctx context.Context, cfg Config, compiled Compilation, src,
 		cfg.secretScrubber = secret.NewScrubber()
 	}
 	defer cfg.secretScrubber.Clear()
+	ctx = secretScrubberContextKey.With(ctx, cfg.secretScrubber)
 	ctx, executionID, identityErr := ensureExecutionIdentity(ctx, cfg)
 	if identityErr != nil {
-		return Execution{}, newDiagnosticError(identityErr, "setup")
+		return Execution{}, newSanitizedDiagnosticError(ctx, identityErr, "setup")
 	}
 	var runStartStats runtime.MemStats
 	if cfg.MeasureAllocs {
@@ -481,7 +501,7 @@ func ExecuteCompiled(ctx context.Context, cfg Config, compiled Compilation, src,
 	}
 	result, err := executeCompiled(ctx, cfg, compiled, src, name, payload, executionID, 0, nil, nil, &runStartStats)
 	if err != nil {
-		return result, newDiagnosticError(err, "run")
+		return result, newSanitizedDiagnosticError(ctx, err, "run")
 	}
 	return result, nil
 }
@@ -543,6 +563,10 @@ func executeCompiled(
 	)
 	output, suppressOutput := unwrapOutput(output)
 	output = cfg.secretScrubber.Sanitize(output)
+	var runDiagnostic *DiagnosticError
+	if err != nil {
+		runDiagnostic = newSanitizedDiagnosticError(ctx, err, "run")
+	}
 	err = cfg.secretScrubber.SanitizeError(err)
 	runDuration := time.Since(runStart)
 
@@ -567,6 +591,9 @@ func executeCompiled(
 		fillRunAllocs(&result, true, runStartStats, &runStats)
 	}
 	if err != nil {
+		if runDiagnostic != nil && runDiagnostic.hasSanitized {
+			return result, newSanitizedDiagnosticErrorWithSnapshot(err, "run", runDiagnostic)
+		}
 		return result, err
 	}
 	return result, nil
