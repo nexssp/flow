@@ -175,7 +175,9 @@ func (e *NamedParallelExpr) Build(ctx context.Context, bCtx *compiler.BuildConte
 		if err != nil {
 			return nil, err
 		}
-		compiled = compiler.WithChildExpressionScopeAction(compiled)
+		compiled = compiler.WithParallelInputIsolationAction(
+			compiler.WithChildExpressionScopeAction(compiled),
+		)
 		branches = append(branches, namedParallelActionBranch{label: branch.label, action: compiled})
 		if bCtx.Introspect {
 			children = append(children, action.IntrospectionChild{

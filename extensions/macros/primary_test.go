@@ -1,6 +1,8 @@
 package macros
 
 import (
+	"context"
+	"fmt"
 	"testing"
 
 	"github.com/nexssp/kernel/xtest/ktest"
@@ -32,6 +34,61 @@ func TestPrimary_UnknownMacro(t *testing.T) {
 	t.Parallel()
 	_, err := newTestParser(t, map[string]Declaration{}, `@nope()`).Parse()
 	ktest.RequireErrorContains(t, err, "unknown macro")
+}
+
+func TestPrimary_ExpansionDepthLimit(t *testing.T) {
+	declarations := make(map[string]Declaration, maxMacroDepth+1)
+	declarations["m0"] = Declaration{Name: "m0", Body: `"ok"`}
+	for i := 1; i <= maxMacroDepth; i++ {
+		name := fmt.Sprintf("m%d", i)
+		declarations[name] = Declaration{Name: name, Body: fmt.Sprintf("@m%d()", i-1)}
+	}
+
+	_, err := newTestParser(t, declarations, fmt.Sprintf("@m%d()", maxMacroDepth)).Parse()
+	ktest.RequireErrorContains(t, err, "macro @m0: expansion depth exceeded")
+}
+
+func TestPrimary_NilParserContext(t *testing.T) {
+	t.Parallel()
+	var nilContext context.Context
+	p := compiler.NewParserWithFileOffset(
+		nilContext,
+		compiler.NewOperatorTable(),
+		compiler.NewPrimaryExtensionTable(&macroPrimary{
+			byName: map[string]Declaration{
+				"identity": {Name: "identity", Body: `"ok"`},
+			},
+		}),
+		`@identity()`,
+		"<test>",
+		0,
+	)
+
+	expr, err := p.Parse()
+	ktest.RequireNoError(t, err)
+	ktest.RequireNotNil(t, expr)
+}
+
+func TestSubParseWithNilContextInheritsParent(t *testing.T) {
+	t.Parallel()
+	var nilContext context.Context
+	depth := maxMacroDepth
+	ctx := expansionDepthKey.With(t.Context(), &depth)
+	p := compiler.NewParserWithFileOffset(
+		ctx,
+		compiler.NewOperatorTable(),
+		compiler.NewPrimaryExtensionTable(&macroPrimary{
+			byName: map[string]Declaration{
+				"inner": {Name: "inner", Body: `"ok"`},
+			},
+		}),
+		"noop",
+		"<test>",
+		0,
+	)
+
+	_, err := p.SubParseWithContext(nilContext, `@inner()`)
+	ktest.RequireErrorContains(t, err, "expansion depth exceeded")
 }
 
 func TestSubstituteParams(t *testing.T) {

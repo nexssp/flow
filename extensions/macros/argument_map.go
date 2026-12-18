@@ -12,10 +12,10 @@ import (
 // still parsed by compiler.parseAtBrace; this extension only replaces a whole
 // entry of the form @name(args) with the macro body before that parse begins.
 func (m *macroPrimary) ExpandArgumentMap(p *compiler.Parser, raw string) (string, error) {
-	return m.expandMapContent(p, raw)
+	return m.expandMapContent(p, raw, expansionDepth(p))
 }
 
-func (m *macroPrimary) expandMapContent(p *compiler.Parser, raw string) (string, error) {
+func (m *macroPrimary) expandMapContent(p *compiler.Parser, raw string, depth *int) (string, error) {
 	entries := splitArgumentEntries(raw)
 	for i, entry := range entries {
 		name, args, ok, err := readMapMacroCall(entry)
@@ -31,7 +31,7 @@ func (m *macroPrimary) expandMapContent(p *compiler.Parser, raw string) (string,
 					return "", fmt.Errorf("unknown macro @%s in argument map", name)
 				}
 			} else {
-				expanded, expandErr := m.expandMapMacro(p, name, args, declaration)
+				expanded, expandErr := m.expandMapMacro(p, name, args, declaration, depth)
 				if expandErr != nil {
 					return "", expandErr
 				}
@@ -40,7 +40,7 @@ func (m *macroPrimary) expandMapContent(p *compiler.Parser, raw string) (string,
 			}
 		}
 
-		entries[i], err = m.expandNestedMapBodies(p, entry)
+		entries[i], err = m.expandNestedMapBodies(p, entry, depth)
 		if err != nil {
 			return "", err
 		}
@@ -65,6 +65,7 @@ func (m *macroPrimary) expandMapMacro(
 	name string,
 	args []string,
 	declaration Declaration,
+	depth *int,
 ) (string, error) {
 	invokeLine := p.Position().Line
 	if len(args) != len(declaration.Params) {
@@ -76,16 +77,16 @@ func (m *macroPrimary) expandMapMacro(
 	if err := validateTypedArguments(p, name, invokeLine, declaration, args); err != nil {
 		return "", err
 	}
-	if m.depth >= maxMacroDepth {
+	if *depth >= maxMacroDepth {
 		return "", compiler.SourceError(
 			compiler.Position{File: p.File(), Line: invokeLine},
 			"macro @%s: expansion depth exceeded (%d)", name, maxMacroDepth)
 	}
 
 	body := substituteParams(declaration.Body, declaration.Params, args)
-	m.depth++
-	expanded, err := m.expandMapContent(p, body)
-	m.depth--
+	(*depth)++
+	defer func() { (*depth)-- }()
+	expanded, err := m.expandMapContent(p, body, depth)
 
 	recordExpansion(p, Expansion{
 		Macro:      name,
@@ -247,7 +248,7 @@ func (state *argumentEntryScanState) atTopLevel() bool {
 	return state.braces == 0 && state.brackets == 0 && state.parens == 0
 }
 
-func (m *macroPrimary) expandNestedMapBodies(p *compiler.Parser, s string) (string, error) {
+func (m *macroPrimary) expandNestedMapBodies(p *compiler.Parser, s string, depth *int) (string, error) {
 	var out strings.Builder
 	for i := 0; i < len(s); {
 		if s[i] == '"' || s[i] == '\'' || s[i] == '`' {
@@ -273,7 +274,7 @@ func (m *macroPrimary) expandNestedMapBodies(p *compiler.Parser, s string) (stri
 			i++
 			continue
 		}
-		inner, err := m.expandMapContent(p, s[i+1:end])
+		inner, err := m.expandMapContent(p, s[i+1:end], depth)
 		if err != nil {
 			return "", err
 		}

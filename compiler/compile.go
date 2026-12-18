@@ -272,7 +272,7 @@ func runCompile(
 		effectiveCfg.argSchemas,
 		req.TypeAnalysisBindings,
 		req.TypeAnalysisPipelineInputBindings,
-		SymbolsFromMeta(prepared.meta),
+		symbolNamespacesForCompile(ctx, prepared.meta),
 	); analyzeErr != nil {
 		return CompileRes{}, analyzeErr
 	}
@@ -297,7 +297,7 @@ func validateCompileAST(ctx context.Context, ast Expr, cfg *compileConfig, meta 
 	if err := resolveConfigRefsInExpressions(ast, cfg.config); err != nil {
 		return err
 	}
-	if err := validateDeclarationReferencesWithBindings(ast, cfg.argSchemas, cfg.declarationResolvers, meta, initialBindings); err != nil {
+	if err := validateDeclarationReferencesWithContext(ctx, ast, cfg.argSchemas, cfg.declarationResolvers, meta, initialBindings); err != nil {
 		return err
 	}
 	for _, validate := range cfg.validators {
@@ -340,6 +340,7 @@ func applyConfigToCtx(ctx context.Context, cfg *compileConfig) context.Context {
 	if cfg.bundleSources != nil {
 		ctx = WithSourceLoader(ctx, cfg.bundleSources.withFallback(sourceLoaderFrom(ctx)))
 	}
+	ctx = withBundleSymbols(ctx, cfg.bundleSymbols)
 	if len(cfg.eventSpecs) > 0 {
 		ctx = eventSpecsContextKey.With(ctx, cfg.eventSpecs)
 	}

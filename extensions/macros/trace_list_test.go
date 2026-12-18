@@ -1,7 +1,6 @@
 package macros_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/nexssp/kernel/xtest/ktest"
@@ -69,7 +68,7 @@ func parseWithTrace(tb testing.TB, src string) []macros.Expansion {
 	tb.Helper()
 
 	trace := &macros.Trace{}
-	ctx := macros.WithTrace(context.Background(), trace)
+	ctx := macros.WithTrace(tb.Context(), trace)
 	ctx = macros.WithWhere(ctx, "top-level")
 
 	dt := compiler.NewDirectiveTable(macros.Directive)

@@ -50,13 +50,25 @@ func TestRegisterNamespace_CopiesSymbols(t *testing.T) {
 	ktest.RequireEqual(t, value, 1)
 }
 
-func TestRegisterNamespace_ReplacesExisting(t *testing.T) {
+func TestRegisterNamespace_RejectsExisting(t *testing.T) {
 	t.Parallel()
 	RegisterNamespace(SymbolNamespace{Name: "symtest_replace", Symbols: map[string]any{"v": 1}})
-	RegisterNamespace(SymbolNamespace{Name: "symtest_replace", Symbols: map[string]any{"v": 2}})
+	ktest.RequirePanics(t, func() {
+		RegisterNamespace(SymbolNamespace{Name: "symtest_replace", Symbols: map[string]any{"v": 2}})
+	})
 
 	value, ok := LookupSymbol("symtest_replace", "v")
-	ktest.RequireCondition(t, ok, "v not found after re-registration")
+	ktest.RequireCondition(t, ok, "v not found after duplicate registration")
+	ktest.RequireEqual(t, value, 1)
+}
+
+func TestReplaceNamespace_ReplacesExisting(t *testing.T) {
+	t.Parallel()
+	RegisterNamespace(SymbolNamespace{Name: "symtest_replace_explicit", Symbols: map[string]any{"v": 1}})
+	ReplaceNamespace(SymbolNamespace{Name: "symtest_replace_explicit", Symbols: map[string]any{"v": 2}})
+
+	value, ok := LookupSymbol("symtest_replace_explicit", "v")
+	ktest.RequireCondition(t, ok, "v not found after explicit replacement")
 	ktest.RequireEqual(t, value, 2)
 }
 
@@ -72,6 +84,17 @@ func TestLookupSymbolValue_LocalNamespaceFullyShadowsGlobal(t *testing.T) {
 	ktest.RequireEqual(t, value, "local-value")
 	_, ok = lookupSymbolValue(ctx, namespace+".global")
 	ktest.RequireCondition(t, !ok, "local namespace unexpectedly fell back to global symbol")
+}
+
+func TestResolveSymbolValueContextUsesBundleSymbols(t *testing.T) {
+	t.Parallel()
+	ctx := withBundleSymbols(context.Background(), map[string]SymbolNamespace{
+		"symtest_context": {Name: "symtest_context", Symbols: map[string]any{"answer": 42}},
+	})
+
+	value, ok := ResolveSymbolValueContext(ctx, nil, "symtest_context.answer")
+	ktest.RequireCondition(t, ok, "bundle symbol not found")
+	ktest.RequireEqual(t, value, 42)
 }
 
 func TestWithSymbolNamespaces_BindsWithoutOverwriting(t *testing.T) {

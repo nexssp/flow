@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -36,14 +37,27 @@ func scaffoldProject(targetDir string) int {
 	}
 
 	workflowPath := filepath.Join(targetDir, "workflow.nflow")
-	if _, err := os.Stat(workflowPath); err == nil {
+	helpersDir := filepath.Join(targetDir, "helpers")
+	helperPath := filepath.Join(helpersDir, "library.go")
+	readmePath := filepath.Join(targetDir, "README.md")
+	existingTargets := make([]string, 0, 3)
+	workflowExists := false
+	for _, path := range []string{workflowPath, helperPath, readmePath} {
+		if _, err := os.Lstat(path); err == nil {
+			existingTargets = append(existingTargets, path)
+			if path == workflowPath {
+				workflowExists = true
+			}
+		} else if !os.IsNotExist(err) {
+			return fatalf("init: inspect project target %s: %v", path, err)
+		}
+	}
+	if workflowExists {
 		fmt.Fprintf(os.Stderr, "⚠️  workflow.nflow already exists in %s\n", targetDir)
 		return 0
 	}
-
-	helpersDir := filepath.Join(targetDir, "helpers")
-	if err := os.MkdirAll(helpersDir, 0o755); err != nil {
-		return fatalf("init: create directory %s: %v", helpersDir, err)
+	if len(existingTargets) > 0 {
+		return fatalf("init: existing project targets conflict; refusing to overwrite: %s", strings.Join(existingTargets, ", "))
 	}
 
 	helperCode := `package helpers
@@ -88,9 +102,6 @@ func Bundle(opts map[string]string) compiler.Bundle {
 	}
 }
 `
-	if err := os.WriteFile(filepath.Join(helpersDir, "library.go"), []byte(helperCode), 0o600); err != nil {
-		return fatalf("init: write library.go: %v", err)
-	}
 
 	workflowContent := `@description "Modern Starter Workflow: Pipelines, Parallelism & Assertions"
 
@@ -115,9 +126,6 @@ func Bundle(opts map[string]string) compiler.Bundle {
     status:    "verified"
 }
 `
-	if err := os.WriteFile(workflowPath, []byte(workflowContent), 0o600); err != nil {
-		return fatalf("init: write %s: %v", workflowPath, err)
-	}
 
 	projectName := filepath.Base(targetDir)
 	if projectName == "." {
@@ -135,8 +143,15 @@ Starter Nexss Flow project created with `+"`nflow init`"+`.
 nflow run workflow.nflow -v
 `+"```"+`
 `, projectName)
-	if err := os.WriteFile(filepath.Join(targetDir, "README.md"), []byte(readmeContent), 0o600); err != nil {
-		return fatalf("init: write README.md: %v", err)
+	if err := os.MkdirAll(helpersDir, 0o755); err != nil {
+		return fatalf("init: create directory %s: %v", helpersDir, err)
+	}
+	if err := writeScaffoldFiles([]scaffoldFile{
+		{path: helperPath, content: []byte(helperCode)},
+		{path: workflowPath, content: []byte(workflowContent)},
+		{path: readmePath, content: []byte(readmeContent)},
+	}); err != nil {
+		return fatalf("init: write project files: %v", err)
 	}
 
 	fmt.Printf("✓ nflow: created project in %s\n\n", targetDir)
@@ -146,6 +161,38 @@ nflow run workflow.nflow -v
 	}
 	fmt.Printf("    nflow run workflow.nflow -v\n\n")
 	return 0
+}
+
+type scaffoldFile struct {
+	path    string
+	content []byte
+}
+
+func writeScaffoldFiles(files []scaffoldFile) error {
+	created := make([]string, 0, len(files))
+	rollback := func() {
+		for index := range slices.Backward(created) {
+			_ = os.Remove(created[index])
+		}
+	}
+	for _, file := range files {
+		output, err := os.OpenFile(file.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			rollback()
+			return fmt.Errorf("create %s: %w", file.path, err)
+		}
+		created = append(created, file.path)
+		if _, err := output.Write(file.content); err != nil {
+			_ = output.Close()
+			rollback()
+			return fmt.Errorf("write %s: %w", file.path, err)
+		}
+		if err := output.Close(); err != nil {
+			rollback()
+			return fmt.Errorf("close %s: %w", file.path, err)
+		}
+	}
+	return nil
 }
 
 func scaffoldBundle(targetDir string) int {

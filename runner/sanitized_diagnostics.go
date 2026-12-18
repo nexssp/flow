@@ -9,6 +9,7 @@ import (
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/compiler/secret"
 )
 
 const (
@@ -111,7 +112,7 @@ func contextWithDiagnosticScrubber(ctx context.Context, cfg Config) context.Cont
 	if cfg.secretScrubber == nil {
 		return ctx
 	}
-	return secretScrubberContextKey.With(ctx, cfg.secretScrubber)
+	return secret.WithScrubber(ctx, cfg.secretScrubber)
 }
 
 func safeDiagnosticCode(scrubber diagnosticSanitizer, raw string) string {

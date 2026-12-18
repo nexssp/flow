@@ -47,6 +47,7 @@ type compileConfig struct {
 	eventSpecs             []MountedEventSpec
 	lineMods               []LineLookup
 	bundleSources          *bundleSourceLoader
+	bundleSymbols          map[string]SymbolNamespace
 	actionGraph            bool
 	actionIntrospection    bool
 }
@@ -221,8 +222,20 @@ func withBundleSources(loader *bundleSourceLoader) CompileOption {
 	}
 }
 
+func withBundleSymbolNamespaces(namespaces map[string]SymbolNamespace) CompileOption {
+	return func(c *compileConfig) {
+		if len(namespaces) == 0 {
+			return
+		}
+		if c.bundleSymbols == nil {
+			c.bundleSymbols = make(map[string]SymbolNamespace, len(namespaces))
+		}
+		maps.Copy(c.bundleSymbols, namespaces)
+	}
+}
+
 // BundleConfig collects every extension point from a set of bundles into a
-// single set of CompileOptions. Invalid or colliding argument schemas panic;
+// single set of CompileOptions. Invalid or colliding bundle declarations panic;
 // callers that need construction errors should use BundleConfigChecked.
 func BundleConfig(bundles ...Bundle) []CompileOption {
 	opts, err := BundleConfigChecked(bundles...)
@@ -233,23 +246,60 @@ func BundleConfig(bundles ...Bundle) []CompileOption {
 }
 
 // BundleConfigChecked is BundleConfig with errors returned for invalid or
-// colliding argument schemas.
+// colliding bundle declarations, including per-build symbolic namespaces.
 func BundleConfigChecked(bundles ...Bundle) ([]CompileOption, error) {
-	schemas, err := BundleArgumentSchemas(bundles...)
+	parts, err := validateBundleConfig(bundles)
 	if err != nil {
 		return nil, err
+	}
+	return bundleConfigCompileOptions(bundles, parts), nil
+}
+
+type bundleConfigParts struct {
+	schemas              map[string][]ArgFieldSpec
+	declarationResolvers map[string]DeclarationResolver
+	eventSpecs           []MountedEventSpec
+	bundleSymbols        map[string]SymbolNamespace
+}
+
+func validateBundleConfig(bundles []Bundle) (bundleConfigParts, error) {
+	schemas, err := BundleArgumentSchemas(bundles...)
+	if err != nil {
+		return bundleConfigParts{}, err
 	}
 	declarationResolvers, err := BundleDeclarationResolvers(bundles...)
 	if err != nil {
-		return nil, err
+		return bundleConfigParts{}, err
 	}
 	if coverageErr := validateDeclarationResolverCoverage(schemas, declarationResolvers); coverageErr != nil {
-		return nil, coverageErr
+		return bundleConfigParts{}, coverageErr
+	}
+	for i := range bundles {
+		b := &bundles[i]
+		if b.ValidateOptions == nil {
+			continue
+		}
+		if validationErr := b.ValidateOptions(); validationErr != nil {
+			return bundleConfigParts{}, fmt.Errorf("bundle %q options: %w", b.ID, validationErr)
+		}
 	}
 	eventSpecs, err := BundleEventSpecs(bundles...)
 	if err != nil {
-		return nil, err
+		return bundleConfigParts{}, err
 	}
+	bundleSymbols, err := bundleSymbolNamespaces(bundles)
+	if err != nil {
+		return bundleConfigParts{}, err
+	}
+	return bundleConfigParts{
+		schemas:              schemas,
+		declarationResolvers: declarationResolvers,
+		eventSpecs:           eventSpecs,
+		bundleSymbols:        bundleSymbols,
+	}, nil
+}
+
+func bundleConfigCompileOptions(bundles []Bundle, parts bundleConfigParts) []CompileOption {
 	var (
 		advisors   []AtomAdviseFunc
 		wrappers   []PipelineWrapFunc
@@ -258,9 +308,6 @@ func BundleConfigChecked(bundles ...Bundle) ([]CompileOption, error) {
 	)
 	for i := range bundles {
 		b := &bundles[i]
-		for _, ns := range b.Symbols {
-			RegisterNamespace(ns)
-		}
 		if b.AtomAdvise != nil {
 			advisors = append(advisors, b.AtomAdvise)
 		}
@@ -275,7 +322,10 @@ func BundleConfigChecked(bundles ...Bundle) ([]CompileOption, error) {
 		}
 	}
 
-	opts := make([]CompileOption, 0, 4)
+	opts := make([]CompileOption, 0, 9)
+	if len(parts.bundleSymbols) > 0 {
+		opts = append(opts, withBundleSymbolNamespaces(parts.bundleSymbols))
+	}
 	if len(advisors) > 0 {
 		opts = append(opts, WithAtomAdvisors(advisors...))
 	}
@@ -288,19 +338,38 @@ func BundleConfigChecked(bundles ...Bundle) ([]CompileOption, error) {
 	if len(inheritors) > 0 {
 		opts = append(opts, WithScopeInheritors(inheritors...))
 	}
-	if len(schemas) > 0 {
-		opts = append(opts, WithArgSchemas(schemas))
+	if len(parts.schemas) > 0 {
+		opts = append(opts, WithArgSchemas(parts.schemas))
 	}
-	if len(declarationResolvers) > 0 {
-		opts = append(opts, WithDeclarationResolvers(declarationResolvers))
+	if len(parts.declarationResolvers) > 0 {
+		opts = append(opts, WithDeclarationResolvers(parts.declarationResolvers))
 	}
-	if len(eventSpecs) > 0 {
-		opts = append(opts, WithEventSpecs(eventSpecs))
+	if len(parts.eventSpecs) > 0 {
+		opts = append(opts, WithEventSpecs(parts.eventSpecs))
 	}
 	if sourceLoader := newBundleSourceLoader(bundles); sourceLoader != nil {
 		opts = append(opts, withBundleSources(sourceLoader))
 	}
-	return opts, nil
+	return opts
+}
+
+func bundleSymbolNamespaces(bundles []Bundle) (map[string]SymbolNamespace, error) {
+	namespaces := make(map[string]SymbolNamespace)
+	owners := make(map[string]string)
+	for i := range bundles {
+		bundle := &bundles[i]
+		for _, namespace := range bundle.Symbols {
+			if namespace.Name == "" || len(namespace.Symbols) == 0 {
+				continue
+			}
+			if previous, exists := owners[namespace.Name]; exists {
+				return nil, fmt.Errorf("duplicate symbol namespace %q in bundle %q and bundle %q", namespace.Name, previous, bundle.ID)
+			}
+			owners[namespace.Name] = bundle.ID
+			namespaces[namespace.Name] = cloneSymbolNamespace(namespace)
+		}
+	}
+	return namespaces, nil
 }
 
 // BundleEventSpecs returns bundle-owned event descriptors under their mounted

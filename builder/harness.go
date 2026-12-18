@@ -1461,12 +1461,13 @@ func resolveRequirementPackagesWithContext(ctx context.Context, reqs []require.R
 			}
 		case r.Version == "":
 			packagePath := bundleImportPath(*r)
-			providerPath := unversionedPackageProvider(packagePath, driverRoot, goworkPath, sourceDir)
+			providerPath, providerRoot := unversionedPackageProviderWithRoot(packagePath, driverRoot, goworkPath, sourceDir)
 			if providerPath == "" {
 				return nil, fmt.Errorf("@require %s: remote packages outside the current module or Go workspace need an explicit version", r.Import)
 			}
 			r.PackagePath = packagePath
 			r.ModulePath = providerPath
+			r.ModuleRoot = providerRoot
 		default:
 			packagePath := bundleImportPath(*r)
 			r.PackagePath = packagePath
@@ -1497,40 +1498,53 @@ func resolveRequirementPackagesWithContext(ctx context.Context, reqs []require.R
 }
 
 func unversionedPackageProvider(packagePath, driverRoot, goworkPath, sourceDir string) string {
-	var providers []string
-	add := func(modulePath string) {
+	providerPath, _ := unversionedPackageProviderWithRoot(packagePath, driverRoot, goworkPath, sourceDir)
+	return providerPath
+}
+
+func unversionedPackageProviderWithRoot(packagePath, driverRoot, goworkPath, sourceDir string) (providerModule, providerRoot string) {
+	providers := make(map[string]string)
+	add := func(modulePath, moduleRoot string) {
 		if modulePath != "" && (packagePath == modulePath || strings.HasPrefix(packagePath, modulePath+"/")) {
-			providers = append(providers, modulePath)
+			if currentRoot, exists := providers[modulePath]; !exists || (currentRoot == "" && moduleRoot != "") {
+				providers[modulePath] = moduleRoot
+			}
 		}
 	}
 	if driverRoot != "" {
 		if modulePath, err := require.ReadModuleLine(filepath.Join(driverRoot, "go.mod")); err == nil {
-			add(modulePath)
+			add(modulePath, driverRoot)
 		}
 	}
 	gowork := parseGoWork(goworkPath)
-	for modulePath := range gowork.useModules {
-		add(modulePath)
+	for modulePath, moduleRoot := range gowork.useModules {
+		add(modulePath, moduleRoot)
 	}
 	for _, replacement := range gowork.replacementDirectives {
 		if replacement.oldVersion == "" {
-			add(replacement.oldPath)
+			add(replacement.oldPath, "")
 		}
 	}
 	if sourceDir != "" {
 		if abs, err := filepath.Abs(sourceDir); err == nil {
 			if root := FindModuleRoot(abs); root != "" {
 				if modulePath, err := require.ReadModuleLine(filepath.Join(root, "go.mod")); err == nil {
-					add(modulePath)
+					add(modulePath, "")
 				}
 			}
 		}
 	}
 	if len(providers) == 0 {
-		return ""
+		return "", ""
 	}
-	sort.Slice(providers, func(i, j int) bool { return len(providers[i]) > len(providers[j]) })
-	return providers[0]
+	modulePaths := make([]string, 0, len(providers))
+	for modulePath := range providers {
+		modulePaths = append(modulePaths, modulePath)
+	}
+	sort.Slice(modulePaths, func(i, j int) bool { return len(modulePaths[i]) > len(modulePaths[j]) })
+	providerModule = modulePaths[0]
+	providerRoot = providers[providerModule]
+	return providerModule, providerRoot
 }
 
 func resolveLocalBundlePackage(r *require.Requirement) error {
@@ -2437,9 +2451,14 @@ func writeReplaces(b *strings.Builder, driverRoot string, reqs []require.Require
 		}
 	}
 
+	// Generated modules run with GOWORK=off, so unversioned workspace providers
+	// need the same local replacement that workspace mode would have supplied.
 	for i := range reqs {
 		r := &reqs[i]
-		if r.IsLoose || !r.IsLocal() || r.LocalPath == "" {
+		if r.IsLoose || r.ModuleRoot == "" || (r.IsLocal() && r.LocalPath == "") {
+			continue
+		}
+		if !r.IsLocal() && (r.Version != "" || r.ModulePath == "") {
 			continue
 		}
 		mod := modulePathForRequirement(*r)
@@ -2560,7 +2579,7 @@ func moduleReplacementExists(modulePath, driverRoot, goworkPath string, reqs []r
 		}
 	}
 	gowork := parseGoWork(goworkPath)
-	if gowork.useModules[modulePath] {
+	if gowork.useModules[modulePath] != "" {
 		return true
 	}
 	for _, replacement := range gowork.replacementDirectives {
@@ -2587,7 +2606,7 @@ func driverModuleReplaces(driverRoot, modulePath string) bool {
 
 type goWorkInfo struct {
 	useDirs               []string
-	useModules            map[string]bool
+	useModules            map[string]string
 	localReplaceDirs      []string
 	replacementDirectives []goWorkReplace
 }
@@ -2600,7 +2619,7 @@ type goWorkReplace struct {
 }
 
 func parseGoWork(goworkPath string) goWorkInfo {
-	info := goWorkInfo{useModules: make(map[string]bool)}
+	info := goWorkInfo{useModules: make(map[string]string)}
 	if goworkPath == "" {
 		return info
 	}
@@ -2639,7 +2658,7 @@ func parseGoWork(goworkPath string) goWorkInfo {
 	for _, dir := range info.useDirs {
 		goModPath := filepath.Join(dir, "go.mod")
 		if modName, err := require.ReadModuleLine(goModPath); err == nil && modName != "" {
-			info.useModules[modName] = true
+			info.useModules[modName] = dir
 		}
 	}
 

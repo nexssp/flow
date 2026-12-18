@@ -37,11 +37,11 @@ separate lines.
 - Duplicate declarations in the same module are errors with diagnostics pointing to both the duplicate and original source locations. The same local declaration name in distinct modules is not a duplicate.
 - File-local declarations never mutate the process-global registry. A local namespace completely shadows a global namespace of the same name, including for direct data-value resolution.
 
-Extensions can provide global namespaces through `Bundle.Symbols` or `compiler.RegisterNamespace`. The compiler's runtime symbol registry is the source used by expressions outside a file-local declaration.
+Extensions can provide process-global namespaces through `compiler.RegisterNamespace` or build-scoped namespaces through `Bundle.Symbols`. `BuildConfig` carries bundle namespaces in its compile options and runtime context; it does not register or replace them in the process-global registry. `RegisterNamespace` remains strict for global callers, while `ReplaceNamespace` explicitly replaces a global namespace.
 
 ## Where symbols resolve
 
-The same local/global environment is available in action data, `match` and projection expressions, `loop(... ) until(...)`, the `assert(...)` keyword, `@assert:` checks, and error-routing conditions. For DSL data positions, a known bare `namespace.name` is replaced with its declared value. In expression positions, it is a variable/member lookup.
+The same global, build-scoped, and file-local environment is available in action data, `match` and projection expressions, `loop(... ) until(...)`, the `assert(...)` keyword, `@assert:` checks, and error-routing conditions. For DSL data positions, a known bare `namespace.name` is replaced with its declared value. In expression positions, it is a variable/member lookup.
 
 Schema `default` and `validate` tag values can also refer to symbols, for example
 `default:"memory.search"` and `validate:"oneof=memory.search memory.put"`.
@@ -68,9 +68,10 @@ status values from `sys.argv` rather than carrying another copy of `"CLEAR"` and
 Expression environments are assembled in this order:
 
 1. Registered global namespaces.
-2. File-local namespaces, replacing a same-named global namespace.
-3. The current input/result environment, which takes precedence on a key collision.
+2. Bundle namespaces attached to the current build, replacing a same-named global namespace.
+3. File-local namespaces, replacing a same-named bundle or global namespace.
+4. The current input/result environment, which takes precedence on a key collision.
 
 Avoid naming an input field the same as a symbol namespace. This keeps expressions deterministic and makes the symbol declaration the single source of truth for the domain value.
 
-> A global namespace registration deliberately supports replacement for bundle reinitialization and tests. Bundles that need a shared namespace should coordinate its owner; registering the same name from multiple bundles makes registration order significant.
+`BundleConfigChecked` rejects duplicate symbol namespace names within one build. The same bundle namespaces can be used by multiple independent `BuildConfig` calls without changing global state. `RegisterNamespace` rejects an existing global name; callers that intentionally replace a global namespace must use `ReplaceNamespace` directly.

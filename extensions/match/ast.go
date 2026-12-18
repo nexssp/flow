@@ -227,7 +227,7 @@ func buildMatchCaseBody(ctx context.Context, bCtx *compiler.BuildContext, body c
 		!atom.NamedPipelineArgs && !atom.ConfigInject && atom.Prompt == "" &&
 		len(atom.Targets) == 0 && len(atom.Excludes) == 0 {
 		meta := map[string]any{"symbols": compiler.LocalSymbolsFrom(ctx)}
-		if value, found := compiler.ResolveSymbolValue(meta, atom.Name); found {
+		if value, found := compiler.ResolveSymbolValueContext(ctx, meta, atom.Name); found {
 			return (&compiler.LiteralExpr{Val: value, Pos: atom.Pos}).Build(ctx, bCtx)
 		}
 	}

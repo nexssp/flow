@@ -11,7 +11,6 @@ import (
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/observe"
-	"github.com/nexssp/kernel/xctx"
 
 	"github.com/nexssp/flow/compiler/secret"
 )
@@ -20,15 +19,11 @@ const observerEventCapacity = 256
 
 const observerRecordCapacity = observerEventCapacity
 
-var secretScrubberContextKey = xctx.NewKey[*secret.Scrubber]("flow.runner.secret-scrubber")
-
 var errIntermediateActionFailed = errors.New("action failed; details omitted until final error sanitization")
 
 func activeSecretScrubber(ctx context.Context, fallback *secret.Scrubber) *secret.Scrubber {
-	if ctx != nil {
-		if scrubber, ok := secretScrubberContextKey.From(ctx); ok && scrubber != nil {
-			return scrubber
-		}
+	if scrubber := secret.ScrubberFromContext(ctx); scrubber != nil {
+		return scrubber
 	}
 	return fallback
 }
@@ -36,13 +31,7 @@ func activeSecretScrubber(ctx context.Context, fallback *secret.Scrubber) *secre
 // SanitizeOutputText redacts captured secret values immediately before a
 // capability emits final text to a user-visible or persistent destination.
 func SanitizeOutputText(ctx context.Context, value string) string {
-	if scrubber := activeSecretScrubber(ctx, nil); scrubber != nil {
-		if sanitized, ok := scrubber.Sanitize(value).(string); ok {
-			return sanitized
-		}
-		return secret.Redacted
-	}
-	return value
+	return secret.SanitizeText(ctx, value)
 }
 
 // Observer adapts Kernel lifecycle events to Flow's existing CLI trace while

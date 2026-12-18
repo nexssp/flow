@@ -119,7 +119,7 @@ var HTTPRequest = action.New("http.request", func(ctx context.Context, in map[st
 
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, body)
 	if err != nil {
-		return HTTPResult{}, xerr.Internal("http.request: build request", err)
+		return HTTPResult{}, xerr.Internal("http.request: build request", sanitizeHTTPError(err, in, reqURL))
 	}
 
 	err = applyHTTPHeaders(req, in["headers"])
@@ -133,9 +133,9 @@ var HTTPRequest = action.New("http.request", func(ctx context.Context, in map[st
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		safeErr := secret.SanitizeError(err, in)
+		safeErr := sanitizeHTTPError(err, in, reqURL, req.URL.String())
 		return HTTPResult{}, xerr.Unavailable(
-			fmt.Sprintf("http.request: %s %s failed", method, reqURL),
+			fmt.Sprintf("http.request: %s %s failed", method, safeHTTPErrorURL(req.URL.String())),
 			safeErr,
 		)
 	}
@@ -143,7 +143,7 @@ var HTTPRequest = action.New("http.request", func(ctx context.Context, in map[st
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, httpResponseMaxBytes+1))
 	if err != nil {
-		return HTTPResult{}, xerr.Internal("http.request: read body", secret.SanitizeError(err, in))
+		return HTTPResult{}, xerr.Internal("http.request: read body", sanitizeHTTPError(err, in, reqURL, req.URL.String()))
 	}
 	if len(raw) > httpResponseMaxBytes {
 		return HTTPResult{}, xerr.Validation(fmt.Sprintf("http.request: response body exceeds %d-byte limit", httpResponseMaxBytes))
@@ -280,7 +280,7 @@ func decodeBody(raw []byte) any {
 // errorFromStatus maps an HTTP status to the matching xerr kind so
 // retry and circuit-breaker policies can react correctly.
 func errorFromStatus(status int, method, requestURL string) error {
-	msg := fmt.Sprintf("http.request: %s %s returned %d", method, requestURL, status)
+	msg := fmt.Sprintf("http.request: %s %s returned %d", method, safeHTTPErrorURL(requestURL), status)
 	switch status {
 	case http.StatusBadRequest:
 		return xerr.BadRequest(msg)

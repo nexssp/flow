@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +34,74 @@ func TestInit_ProjectScaffolding(t *testing.T) {
 	}
 	if !strings.Contains(string(workflow), `@assert: result.length == 16`) {
 		t.Fatalf("generated workflow has a stale length assertion:\n%s", workflow)
+	}
+}
+
+func TestInit_ProjectScaffoldingPreservesExistingTargets(t *testing.T) {
+	tests := []struct {
+		name     string
+		path     string
+		wantCode int
+	}{
+		{name: "workflow", path: "workflow.nflow", wantCode: 0},
+		{name: "helper", path: filepath.Join("helpers", "library.go"), wantCode: 2},
+		{name: "readme", path: "README.md", wantCode: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			targetDir := filepath.Join(t.TempDir(), "project")
+			existingPath := filepath.Join(targetDir, tt.path)
+			if err := os.MkdirAll(filepath.Dir(existingPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			original := []byte("keep this existing file: " + tt.path)
+			if err := os.WriteFile(existingPath, original, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatalf("create stderr pipe: %v", err)
+			}
+			previousStderr := os.Stderr
+			os.Stderr = writer
+			defer func() { os.Stderr = previousStderr }()
+			code := scaffoldProject(targetDir)
+			_ = writer.Close()
+			os.Stderr = previousStderr
+			stderr, err := io.ReadAll(reader)
+			_ = reader.Close()
+			if err != nil {
+				t.Fatalf("read stderr: %v", err)
+			}
+			if code != tt.wantCode {
+				t.Errorf("scaffoldProject exit code = %d, want %d", code, tt.wantCode)
+			}
+			if tt.path != "workflow.nflow" && (!strings.Contains(string(stderr), "refusing to overwrite") || !strings.Contains(string(stderr), existingPath)) {
+				t.Errorf("conflict message = %q, want overwrite warning naming %q", stderr, existingPath)
+			}
+			got, err := os.ReadFile(existingPath)
+			if err != nil {
+				t.Fatalf("read pre-existing target: %v", err)
+			}
+			if !bytes.Equal(got, original) {
+				t.Errorf("pre-existing target changed: got %q, want %q", got, original)
+			}
+			for _, generated := range []string{
+				"workflow.nflow",
+				filepath.Join("helpers", "library.go"),
+				"README.md",
+			} {
+				if generated == tt.path {
+					continue
+				}
+				if _, err := os.Lstat(filepath.Join(targetDir, generated)); err == nil {
+					t.Errorf("scaffolding created %q despite existing target %q", generated, tt.path)
+				} else if !os.IsNotExist(err) {
+					t.Errorf("stat generated path %q: %v", generated, err)
+				}
+			}
+		})
 	}
 }
 

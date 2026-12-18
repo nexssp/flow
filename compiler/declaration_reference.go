@@ -1,6 +1,9 @@
 package compiler
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
 
 // DeclarationResolver reports whether name identifies a visible declaration of
 // one extension-owned kind. Implementations should treat meta as read-only.
@@ -22,6 +25,17 @@ func validateDeclarationReferencesWithBindings(
 	meta map[string]any,
 	initialBindings map[string]TypeDescriptor,
 ) error {
+	return validateDeclarationReferencesWithContext(context.TODO(), root, argSchemas, resolvers, meta, initialBindings)
+}
+
+func validateDeclarationReferencesWithContext(
+	ctx context.Context,
+	root Expr,
+	argSchemas map[string][]ArgFieldSpec,
+	resolvers map[string]DeclarationResolver,
+	meta map[string]any,
+	initialBindings map[string]TypeDescriptor,
+) error {
 	if root == nil {
 		return nil
 	}
@@ -29,10 +43,11 @@ func validateDeclarationReferencesWithBindings(
 	for name := range initialBindings {
 		bindings[name] = struct{}{}
 	}
-	return visitDeclarationReferences(root, argSchemas, resolvers, meta, bindings, nil)
+	return visitDeclarationReferences(ctx, root, argSchemas, resolvers, meta, bindings, nil)
 }
 
 func visitDeclarationReferences(
+	ctx context.Context,
 	node Expr,
 	argSchemas map[string][]ArgFieldSpec,
 	resolvers map[string]DeclarationResolver,
@@ -45,7 +60,7 @@ func visitDeclarationReferences(
 	}
 	if provider, ok := node.(DeclarationReferenceChildProvider); ok {
 		for _, child := range provider.DeclarationReferenceChildren(inputFields) {
-			if err := visitDeclarationReferences(child.Expr, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), child.InputFields); err != nil {
+			if err := visitDeclarationReferences(ctx, child.Expr, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), child.InputFields); err != nil {
 				return err
 			}
 		}
@@ -53,29 +68,30 @@ func visitDeclarationReferences(
 	}
 	switch current := node.(type) {
 	case *PipeExpr:
-		return visitDeclarationPipe(current, argSchemas, resolvers, meta, bindings, inputFields)
+		return visitDeclarationPipe(ctx, current, argSchemas, resolvers, meta, bindings, inputFields)
 	case *BindingExpr:
-		return visitDeclarationReferences(current.Inner, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), inputFields)
+		return visitDeclarationReferences(ctx, current.Inner, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), inputFields)
 	case *ParallelExpr:
-		return visitDeclarationAlternatives(current.Branches, argSchemas, resolvers, meta, bindings, inputFields)
+		return visitDeclarationAlternatives(ctx, current.Branches, argSchemas, resolvers, meta, bindings, inputFields)
 	case *FallbackExpr:
-		return visitDeclarationAlternatives([]Expr{current.L, current.R}, argSchemas, resolvers, meta, bindings, inputFields)
+		return visitDeclarationAlternatives(ctx, []Expr{current.L, current.R}, argSchemas, resolvers, meta, bindings, inputFields)
 	case *ConditionalExpr:
-		return visitDeclarationAlternatives([]Expr{current.Cond, current.Then, current.Else}, argSchemas, resolvers, meta, bindings, inputFields)
+		return visitDeclarationAlternatives(ctx, []Expr{current.Cond, current.Then, current.Else}, argSchemas, resolvers, meta, bindings, inputFields)
 	case *LoopExpr:
-		return visitDeclarationReferences(current.Body, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), inputFields)
+		return visitDeclarationReferences(ctx, current.Body, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), inputFields)
 	case *DecoratedExpr:
-		return visitDeclarationReferences(current.Inner, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), inputFields)
+		return visitDeclarationReferences(ctx, current.Inner, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), inputFields)
 	}
 	if atom, ok := node.(*Atom); ok {
-		if err := validateAtomDeclarationReferences(atom, argSchemas, resolvers, meta, bindings, inputFields); err != nil {
+		if err := validateAtomDeclarationReferences(ctx, atom, argSchemas, resolvers, meta, bindings, inputFields); err != nil {
 			return err
 		}
 	}
-	return visitDeclarationAlternatives(node.Children(), argSchemas, resolvers, meta, bindings, inputFields)
+	return visitDeclarationAlternatives(ctx, node.Children(), argSchemas, resolvers, meta, bindings, inputFields)
 }
 
 func visitDeclarationPipe(
+	ctx context.Context,
 	pipe *PipeExpr,
 	argSchemas map[string][]ArgFieldSpec,
 	resolvers map[string]DeclarationResolver,
@@ -86,7 +102,7 @@ func visitDeclarationPipe(
 	visible := cloneDeclarationBindings(bindings)
 	for _, step := range flattenPipe(pipe) {
 		inner, binding := unwrapBinding(step)
-		if err := visitDeclarationReferences(inner, argSchemas, resolvers, meta, visible, inputFields); err != nil {
+		if err := visitDeclarationReferences(ctx, inner, argSchemas, resolvers, meta, visible, inputFields); err != nil {
 			return err
 		}
 		inputFields = staticObjectValues(inner)
@@ -98,6 +114,7 @@ func visitDeclarationPipe(
 }
 
 func visitDeclarationAlternatives(
+	ctx context.Context,
 	children []Expr,
 	argSchemas map[string][]ArgFieldSpec,
 	resolvers map[string]DeclarationResolver,
@@ -106,7 +123,7 @@ func visitDeclarationAlternatives(
 	inputFields map[string]*Value,
 ) error {
 	for _, child := range children {
-		if err := visitDeclarationReferences(child, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), inputFields); err != nil {
+		if err := visitDeclarationReferences(ctx, child, argSchemas, resolvers, meta, cloneDeclarationBindings(bindings), inputFields); err != nil {
 			return err
 		}
 	}
@@ -200,6 +217,7 @@ func sameStaticDeclarationValue(left, right *Value) bool {
 }
 
 func validateAtomDeclarationReferences(
+	ctx context.Context,
 	atom *Atom,
 	argSchemas map[string][]ArgFieldSpec,
 	resolvers map[string]DeclarationResolver,
@@ -208,7 +226,7 @@ func validateAtomDeclarationReferences(
 	inputFields map[string]*Value,
 ) error {
 	for _, field := range argSchemas[atom.Name] {
-		if err := validateAtomDeclarationReference(atom, field, resolvers, meta, bindings, inputFields); err != nil {
+		if err := validateAtomDeclarationReference(ctx, atom, field, resolvers, meta, bindings, inputFields); err != nil {
 			return err
 		}
 	}
@@ -216,6 +234,7 @@ func validateAtomDeclarationReferences(
 }
 
 func validateAtomDeclarationReference(
+	ctx context.Context,
 	atom *Atom,
 	field ArgFieldSpec,
 	resolvers map[string]DeclarationResolver,
@@ -243,7 +262,7 @@ func validateAtomDeclarationReference(
 	if !present || value == nil {
 		return nil
 	}
-	dynamic, err := normalizeDeclarationSymbol(atom, field, value, meta, bindings, position)
+	dynamic, err := normalizeDeclarationSymbol(ctx, atom, field, value, meta, bindings, position)
 	if err != nil || dynamic {
 		return err
 	}
@@ -251,6 +270,7 @@ func validateAtomDeclarationReference(
 }
 
 func normalizeDeclarationSymbol(
+	ctx context.Context,
 	atom *Atom,
 	field ArgFieldSpec,
 	value *Value,
@@ -261,7 +281,7 @@ func normalizeDeclarationSymbol(
 	if value.Kind != ValueBare {
 		return false, nil
 	}
-	if symbol, ok := ResolveSymbolValue(meta, value.Str); ok {
+	if symbol, ok := resolveSymbolValue(ctx, meta, value.Str); ok {
 		name, isString := symbol.(string)
 		if !isString {
 			return false, SourceError(position, "%s.%s: expected a %s declaration reference as a string, got %T", atom.Name, field.Name, field.DeclarationKind, symbol)

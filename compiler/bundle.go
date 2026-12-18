@@ -120,6 +120,9 @@ type Bundle struct {
 	Events               []EventSpec
 
 	AcceptedOptions []string
+	// ValidateOptions checks parsed @require values during bundle composition,
+	// including sources without executable atoms.
+	ValidateOptions func() error
 	Symbols         []SymbolNamespace
 
 	SelfTest func() []SelfTestSection

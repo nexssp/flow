@@ -48,6 +48,9 @@ func Bundle(opts map[string]string) compiler.Bundle {
 	bundle := BundleWithConfig(cfg)
 	bundle.AcceptedOptions = append([]string(nil), acceptedOptions...)
 	if configErr != nil {
+		bundle.ValidateOptions = func() error {
+			return fmt.Errorf("retry @require options: %w", configErr)
+		}
 		bundle.AtomAdvise = func(_ *compiler.Atom, _ *action.Builder[any, any]) error {
 			return fmt.Errorf("retry @require options: %w", configErr)
 		}
@@ -65,6 +68,12 @@ func BundleWithConfig(cfg Config) compiler.Bundle {
 		Build:           compiler.BuildExtension{Modifiers: []string{"retry"}},
 		Fixtures:        fixturesFS,
 		AcceptedOptions: append([]string(nil), acceptedOptions...),
+		ValidateOptions: func() error {
+			if configErr != nil {
+				return fmt.Errorf("retry configuration: %w", configErr)
+			}
+			return nil
+		},
 		AtomAdvise: func(atom *compiler.Atom, builder *action.Builder[any, any]) error {
 			if configErr != nil {
 				return fmt.Errorf("retry configuration: %w", configErr)

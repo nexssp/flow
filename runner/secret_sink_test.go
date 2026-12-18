@@ -269,7 +269,7 @@ func TestFinalOutputSanitizerCapturesOnlyDeclaredSecretFields(t *testing.T) {
 	}
 	scrubber := secret.NewScrubber()
 	scrubber.Capture(map[string]any{"api_key": token, "unrelated": "ordinary payload"}, reflect.TypeFor[response]())
-	ctx := secretScrubberContextKey.With(context.Background(), scrubber)
+	ctx := secret.WithScrubber(context.Background(), scrubber)
 	got := SanitizeOutputText(ctx, "server echoed "+token)
 	if strings.Contains(got, token) || !strings.Contains(got, secret.Redacted) {
 		t.Fatalf("final output = %q, want captured Secret redacted", got)

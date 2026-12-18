@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -13,10 +14,10 @@ import (
 )
 
 // SymbolNamespace groups compile-time symbolic values that .nflow programs
-// reference as `<namespace>.<name>`. Bundles register namespaces from init
-// so that programs in any repo use them without local declarations. Resolved
-// symbol values bind during build; unquoted names in ordinary data positions
-// are expressions, with validity determined by the available expression scope.
+// reference as `<namespace>.<name>`. Bundles attach namespaces to one build's
+// compile options; RegisterNamespace is reserved for process-global symbols.
+// Unquoted names in ordinary data positions are expressions, with validity
+// determined by the available expression scope.
 type SymbolNamespace struct {
 	Name    string
 	Symbols map[string]any
@@ -35,19 +36,76 @@ var (
 	symbolRegistry   = make(map[string]SymbolNamespace)
 )
 
-// RegisterNamespace adds or replaces a symbolic namespace. Bundles call it
-// from init(). Re-registration under the same name replaces the previous
-// definition, so tests and hot-reload do not need explicit cleanup. The
-// Symbols map is copied; the caller retains ownership of the original.
+// RegisterNamespace adds a symbolic namespace. Registering an existing name
+// panics; use ReplaceNamespace when replacement is intentional. The Symbols
+// map is copied, so the caller retains ownership of the original.
 func RegisterNamespace(ns SymbolNamespace) {
 	if ns.Name == "" || len(ns.Symbols) == 0 {
 		return
 	}
+	if err := registerNamespacesChecked([]symbolNamespaceRegistration{{namespace: ns}}); err != nil {
+		panic(err)
+	}
+}
+
+// ReplaceNamespace explicitly replaces a symbolic namespace. The Symbols map
+// is copied, so the caller retains ownership of the original.
+func ReplaceNamespace(ns SymbolNamespace) {
+	if ns.Name == "" || len(ns.Symbols) == 0 {
+		return
+	}
+	cp := cloneSymbolNamespace(ns)
+	symbolRegistryMu.Lock()
+	symbolRegistry[ns.Name] = cp
+	symbolRegistryMu.Unlock()
+}
+
+type symbolNamespaceRegistration struct {
+	bundleID  string
+	namespace SymbolNamespace
+}
+
+// registerNamespacesChecked validates the complete batch before changing the
+// registry, so collisions never leave partially registered namespaces.
+func registerNamespacesChecked(registrations []symbolNamespaceRegistration) error {
+	prepared := make([]symbolNamespaceRegistration, 0, len(registrations))
+	owners := make(map[string]string, len(registrations))
+	for _, registration := range registrations {
+		ns := registration.namespace
+		if ns.Name == "" || len(ns.Symbols) == 0 {
+			continue
+		}
+		if previous, exists := owners[ns.Name]; exists {
+			return fmt.Errorf("duplicate symbol namespace %q in %s and %s", ns.Name, previous, registration.bundleID)
+		}
+		owners[ns.Name] = registration.bundleID
+		prepared = append(prepared, symbolNamespaceRegistration{
+			bundleID:  registration.bundleID,
+			namespace: cloneSymbolNamespace(ns),
+		})
+	}
+
+	symbolRegistryMu.Lock()
+	defer symbolRegistryMu.Unlock()
+	for _, registration := range prepared {
+		if _, exists := symbolRegistry[registration.namespace.Name]; exists {
+			if registration.bundleID == "" {
+				return fmt.Errorf("symbol namespace %q is already registered", registration.namespace.Name)
+			}
+			return fmt.Errorf("bundle %q: symbol namespace %q is already registered", registration.bundleID, registration.namespace.Name)
+		}
+	}
+	for _, registration := range prepared {
+		ns := registration.namespace
+		symbolRegistry[ns.Name] = ns
+	}
+	return nil
+}
+
+func cloneSymbolNamespace(ns SymbolNamespace) SymbolNamespace {
 	cp := make(map[string]any, len(ns.Symbols))
 	maps.Copy(cp, ns.Symbols)
-	symbolRegistryMu.Lock()
-	symbolRegistry[ns.Name] = SymbolNamespace{Name: ns.Name, Symbols: cp}
-	symbolRegistryMu.Unlock()
+	return SymbolNamespace{Name: ns.Name, Symbols: cp}
 }
 
 // LookupSymbol looks up `<namespace>.<name>` in the global registry. The bool
@@ -111,7 +169,44 @@ func WithSymbolNamespaces(env map[string]any) map[string]any {
 	return out
 }
 
-var localSymbolsKey = xctx.NewKey[map[string]SymbolNamespace]("flow.local_symbols")
+var (
+	bundleSymbolsKey = xctx.NewKey[map[string]SymbolNamespace]("flow.bundle_symbols")
+	localSymbolsKey  = xctx.NewKey[map[string]SymbolNamespace]("flow.local_symbols")
+)
+
+func withBundleSymbols(ctx context.Context, syms map[string]SymbolNamespace) context.Context {
+	if ctx == nil || len(syms) == 0 {
+		return ctx
+	}
+	return bundleSymbolsKey.With(ctx, syms)
+}
+
+// WithBundleSymbolsFromOptions installs the bundle namespaces carried by opts
+// on a runtime context. Runner execution uses this after compilation so runtime
+// expressions see the same build-scoped symbols as the compiler.
+func WithBundleSymbolsFromOptions(ctx context.Context, opts []CompileOption) context.Context {
+	return withBundleSymbols(ctx, applyCompileOptions(opts).bundleSymbols)
+}
+
+func bundleSymbolsFromContext(ctx context.Context) map[string]SymbolNamespace {
+	if ctx == nil {
+		return nil
+	}
+	syms, _ := bundleSymbolsKey.From(ctx)
+	return syms
+}
+
+func symbolNamespacesForCompile(ctx context.Context, meta map[string]any) map[string]SymbolNamespace {
+	bundleSymbols := bundleSymbolsFromContext(ctx)
+	localSymbols := SymbolsFromMeta(meta)
+	if len(bundleSymbols) == 0 {
+		return localSymbols
+	}
+	syms := make(map[string]SymbolNamespace, len(bundleSymbols)+len(localSymbols))
+	maps.Copy(syms, bundleSymbols)
+	maps.Copy(syms, localSymbols)
+	return syms
+}
 
 // WithLocalSymbols installs file-local symbol namespaces for one
 // compilation. Program source reaches this through the compiler after
@@ -150,7 +245,17 @@ func SymbolsFromMeta(meta map[string]any) map[string]SymbolNamespace {
 // value. Explicit type metadata is unwrapped for compatibility with existing
 // consumers.
 func ResolveSymbolValue(meta map[string]any, reference string) (any, bool) {
-	value, ok := ResolveSymbolDeclaration(meta, reference)
+	return resolveSymbolValue(context.TODO(), meta, reference)
+}
+
+// ResolveSymbolValueContext resolves a symbol reference with ctx and returns
+// its native runtime value.
+func ResolveSymbolValueContext(ctx context.Context, meta map[string]any, reference string) (any, bool) {
+	return resolveSymbolValue(ctx, meta, reference)
+}
+
+func resolveSymbolValue(ctx context.Context, meta map[string]any, reference string) (any, bool) {
+	value, ok := resolveSymbolDeclaration(ctx, meta, reference)
 	if !ok {
 		return nil, false
 	}
@@ -160,12 +265,19 @@ func ResolveSymbolValue(meta map[string]any, reference string) (any, bool) {
 // ResolveSymbolDeclaration preserves an explicit TypedSymbolValue wrapper for
 // compile-time use sites that must check the declared type.
 func ResolveSymbolDeclaration(meta map[string]any, reference string) (any, bool) {
+	return resolveSymbolDeclaration(context.TODO(), meta, reference)
+}
+
+func resolveSymbolDeclaration(ctx context.Context, meta map[string]any, reference string) (any, bool) {
 	namespace, member, ok := strings.Cut(reference, ".")
 	if !ok || namespace == "" || member == "" {
 		return nil, false
 	}
 	if local, exists := SymbolsFromMeta(meta)[namespace]; exists {
 		return maputil.LookupPath(local.Symbols, member)
+	}
+	if bundle, exists := bundleSymbolsFromContext(ctx)[namespace]; exists {
+		return maputil.LookupPath(bundle.Symbols, member)
 	}
 	return LookupSymbol(namespace, member)
 }
@@ -193,13 +305,14 @@ func RuntimeSymbolValue(value any) any {
 	}
 }
 
-// MergeSymbolNamespaces returns a fresh environment containing every
-// registered global namespace, then any file-local namespace from ctx
-// (overriding globals of the same name), then the caller's env
-// (overriding both). Caller wins on collision, matching
-// WithSymbolNamespaces.
+// MergeSymbolNamespaces returns a fresh environment containing registered
+// global namespaces, then build-scoped namespaces, then file-local namespaces,
+// and finally the caller's env. Each later scope overrides an earlier one.
 func MergeSymbolNamespaces(ctx context.Context, env map[string]any) map[string]any {
 	out := WithSymbolNamespaces(nil)
+	for name, ns := range bundleSymbolsFromContext(ctx) {
+		out[name] = RuntimeSymbolValue(ns.Symbols)
+	}
 	for name, ns := range LocalSymbolsFrom(ctx) {
 		out[name] = RuntimeSymbolValue(ns.Symbols)
 	}

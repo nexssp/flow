@@ -1,7 +1,6 @@
 package macros
 
 import (
-	"context"
 	"testing"
 
 	"github.com/nexssp/kernel/xtest/ktest"
@@ -14,7 +13,7 @@ import (
 func runDirective(tb testing.TB, lines ...string) (map[string]any, compiler.DirectiveRes, error) {
 	tb.Helper()
 	out := map[string]any{}
-	res, err := handleDirective(context.Background(), compiler.DirectiveReq{
+	res, err := handleDirective(tb.Context(), compiler.DirectiveReq{
 		Lines: lines,
 		I:     0,
 		Out:   out,
@@ -142,9 +141,9 @@ func TestDirective_DuplicateNameUsesCompilerRegistry(t *testing.T) {
 		Out:   out,
 		File:  "<test>",
 	}
-	_, err := handleDirective(context.Background(), req)
+	_, err := handleDirective(t.Context(), req)
 	ktest.RequireNoError(t, err)
-	_, err = handleDirective(context.Background(), req)
+	_, err = handleDirective(t.Context(), req)
 	ktest.RequireErrorContains(t, err, `duplicate declaration @macro "dup"`)
 	ktest.RequireErrorContains(t, err, "first declared at")
 }

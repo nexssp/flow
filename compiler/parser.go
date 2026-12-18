@@ -185,10 +185,22 @@ func (p *Parser) ParseExpr(minPrec int) (Expr, error) {
 }
 
 func (p *Parser) SubParse(src string) (Expr, error) {
+	return p.SubParseWithContext(p.ctx, src)
+}
+
+// SubParseWithContext parses src as a child of p with the supplied context.
+// Parser extensions use it to carry state scoped to one parse tree.
+// Callers should derive ctx from p.Context() to preserve cancellation and values.
+//
+//nolint:contextcheck // This API intentionally accepts a caller-derived child context.
+func (p *Parser) SubParseWithContext(ctx context.Context, src string) (Expr, error) {
 	if p.depth >= maxParseDepth {
 		return nil, fmt.Errorf("core: parse depth exceeded (%d)", maxParseDepth)
 	}
-	sub := NewParserWithFileOffset(p.ctx, p.ops, p.primaries, src, p.file, p.lineBase)
+	if ctx == nil {
+		ctx = p.ctx
+	}
+	sub := NewParserWithFileOffset(ctx, p.ops, p.primaries, src, p.file, p.lineBase)
 	sub.depth = p.depth + 1
 	sub.lineModifiers = p.lineModifiers
 	return sub.Parse()

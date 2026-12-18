@@ -22,7 +22,7 @@ func TestSanitizedDiagnosticOfScrubsAndBoundsMetadata(t *testing.T) {
 	canary := "diagnostic-secret-canary"
 	scrubber := secret.NewScrubber()
 	scrubber.Capture(secret.New(canary), nil)
-	ctx := secretScrubberContextKey.With(context.Background(), scrubber)
+	ctx := secret.WithScrubber(context.Background(), scrubber)
 
 	frames := []CallFrame{{
 		Action:   "pipeline." + canary,
@@ -93,7 +93,7 @@ func TestSanitizedDiagnosticOfUsesStaticFallbacksForUnknownLabels(t *testing.T) 
 	const canary = "request-derived-diagnostic-label"
 	scrubber := secret.NewScrubber()
 	scrubber.Capture(secret.New(canary), nil)
-	ctx := secretScrubberContextKey.With(context.Background(), scrubber)
+	ctx := secret.WithScrubber(context.Background(), scrubber)
 	err := &DiagnosticError{detail: Diagnostic{
 		Code:  canary,
 		Stage: canary,
@@ -125,7 +125,7 @@ func TestSanitizedDiagnosticOfClassifiesTypedErrorsWithoutMessages(t *testing.T)
 	const canary = "typed-error-secret-canary"
 	scrubber := secret.NewScrubber()
 	scrubber.Capture(secret.New(canary), nil)
-	ctx := secretScrubberContextKey.With(context.Background(), scrubber)
+	ctx := secret.WithScrubber(context.Background(), scrubber)
 	err := xerr.BadRequest("raw message " + canary)
 
 	got, ok := SanitizedDiagnosticOf(ctx, err)
@@ -147,7 +147,7 @@ func TestSanitizedDiagnosticOfPreservesPositionAndFramesForUnwrappedErrors(t *te
 	const canary = `diagnostic\path-secret`
 	scrubber := secret.NewScrubber()
 	scrubber.Capture(secret.New(canary), nil)
-	ctx := secretScrubberContextKey.With(context.Background(), scrubber)
+	ctx := secret.WithScrubber(context.Background(), scrubber)
 	position := compiler.Position{File: `C:\private\module-` + canary + `.nflow`, Line: 0, Col: 0}
 	inner := compiler.SourceError(position, "compile failed: %w", xerr.BadRequest("invalid value: "+canary))
 	err := fmt.Errorf("action test.compile execution failed: %w", inner)

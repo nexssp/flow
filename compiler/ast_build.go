@@ -642,7 +642,7 @@ func (p *ParallelExpr) Build(ctx context.Context, bCtx *BuildContext) (action.An
 		if err != nil {
 			return nil, err
 		}
-		branches[i] = WithChildExpressionScopeAction(act)
+		branches[i] = WithParallelInputIsolationAction(WithChildExpressionScopeAction(act))
 	}
 	disambiguateParallelBranchKeys(branches, flat)
 	program := action.ParallelAny("parallel", branches...).Build()
@@ -1524,6 +1524,11 @@ func lookupSymbolValue(ctx context.Context, raw string) (any, bool) {
 		if local := LocalSymbolsFrom(ctx); local != nil {
 			if localNS, exists := local[ns]; exists {
 				return maputil.LookupPath(localNS.Symbols, name)
+			}
+		}
+		if bundles := bundleSymbolsFromContext(ctx); bundles != nil {
+			if bundleNS, exists := bundles[ns]; exists {
+				return maputil.LookupPath(bundleNS.Symbols, name)
 			}
 		}
 	}

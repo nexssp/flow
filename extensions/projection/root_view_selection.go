@@ -40,7 +40,7 @@ func (cache *programCache) rootViewSelection(
 		if err == nil {
 			plan.paths, plan.safe = analyzeProjectionCurrentRootPaths(source, rootBindings)
 		}
-		planValue, _ = cache.rootPathPlans.LoadOrStore(cacheKey, plan)
+		planValue = loadOrStoreBounded(&cache.rootPathPlans, &cache.rootPathPlanCount, cacheKey, plan)
 	}
 	plan, ok := planValue.(projectionRootPathPlan)
 	if !ok || !plan.safe {

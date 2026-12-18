@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/vm"
@@ -30,9 +31,9 @@ func DefaultEvaluator(_ context.Context, req Request) (any, error) {
 	return req.Input, nil
 }
 
-// NewExprEvaluator compiles each projection body once and caches it.
-// The transformation rules are documented in buildProgramSource and
-// preprocessDots.
+// NewExprEvaluator compiles projection bodies and caches a bounded set of
+// programs. The transformation rules are documented in buildProgramSource
+// and preprocessDots.
 func NewExprEvaluator() Evaluator {
 	cache := newProgramCache()
 	viewCache := newExpressionViewTypeCache()
@@ -112,11 +113,38 @@ func NewExprEvaluator() Evaluator {
 }
 
 type programCache struct {
-	entries       sync.Map
-	rootPathPlans sync.Map
+	entries           sync.Map
+	entryCount        atomic.Int64
+	rootPathPlans     sync.Map
+	rootPathPlanCount atomic.Int64
 }
 
+// Dynamic projection bodies and input binding sets must not grow these
+// process-lifetime caches without bound. New entries compile normally after
+// the cap but are not retained.
+const maxCachedProjectionEntries = 256
+
 func newProgramCache() *programCache { return &programCache{} }
+
+func loadOrStoreBounded(cache *sync.Map, count *atomic.Int64, key string, value any) any {
+	if cached, ok := cache.Load(key); ok {
+		return cached
+	}
+	for {
+		current := count.Load()
+		if current >= maxCachedProjectionEntries {
+			return value
+		}
+		if count.CompareAndSwap(current, current+1) {
+			break
+		}
+	}
+	actual, loaded := cache.LoadOrStore(key, value)
+	if loaded {
+		count.Add(-1)
+	}
+	return actual
+}
 
 func projectionRuntimeVisibleNames(ctx context.Context) map[string]struct{} {
 	names := map[string]struct{}{
@@ -173,7 +201,9 @@ func (c *programCache) compileWithKey(
 			return program, nil
 		}
 		// Cache corrupted or wrong type; fall through and recompile.
-		c.entries.Delete(key)
+		if c.entries.CompareAndDelete(key, cached) {
+			c.entryCount.Add(-1)
+		}
 	}
 
 	source, err := buildProgramSourceWithVisibleNames(raw, visibleNames, pipelineInputNames)
@@ -188,7 +218,7 @@ func (c *programCache) compileWithKey(
 		return nil, xerr.Validation(fmt.Sprintf("projection %q: %v", strings.TrimSpace(raw), err))
 	}
 
-	c.entries.Store(key, program)
+	loadOrStoreBounded(&c.entries, &c.entryCount, key, program)
 	return program, nil
 }
 

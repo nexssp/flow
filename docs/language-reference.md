@@ -159,6 +159,8 @@ The core parser obtains operators from the active table. In the shipped standard
 
 `if` branches are Flow expressions, not inline expression-language calculations. In a projection, `condition ? yes : no` chooses between values by a condition, while `value ?? fallback` uses the fallback only when `value` is null; these are distinct operators.
 
+Each parallel branch receives its own copy of map and slice input containers, including nested containers, so mutations to those values do not affect sibling branches or the caller's input. Other Go values—such as pointers and custom objects—retain their identity and must be treated as immutable while parallel branches run.
+
 `->` is the only sequential pipeline operator; `left | right` is rejected. Use
 `->` instead. This applies only to Flow steps: `|` inside expressions is
 unchanged, as are `&` and `||`.

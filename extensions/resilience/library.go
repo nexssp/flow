@@ -32,6 +32,9 @@ func Bundle(options map[string]string) compiler.Bundle {
 	bundle := BundleWithConfig(cfg)
 	bundle.AcceptedOptions = append([]string(nil), acceptedOptions...)
 	if configErr != nil {
+		bundle.ValidateOptions = func() error {
+			return fmt.Errorf("resilience @require options: %w", configErr)
+		}
 		bundle.AtomAdvise = func(*compiler.Atom, *action.Builder[any, any]) error {
 			return fmt.Errorf("resilience @require options: %w", configErr)
 		}
@@ -67,6 +70,12 @@ func bundleWithConfig(cfg Config, registry *action.CircuitBreakerRegistry) compi
 		Fixtures:        fixturesFS,
 		Modifiers:       Modifiers(),
 		AcceptedOptions: append([]string(nil), acceptedOptions...),
+		ValidateOptions: func() error {
+			if configErr != nil {
+				return fmt.Errorf("resilience configuration: %w", configErr)
+			}
+			return nil
+		},
 		AtomAdvise: func(atom *compiler.Atom, builder *action.Builder[any, any]) error {
 			if configErr != nil {
 				return fmt.Errorf("resilience configuration: %w", configErr)

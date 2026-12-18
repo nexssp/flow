@@ -22,19 +22,20 @@ const (
 	maxMacroDepth = 16
 )
 
+var expansionDepthKey = xctx.NewKey[*int]("macros.expansion_depth")
+
+func expansionDepth(p *compiler.Parser) *int {
+	if depth, ok := expansionDepthKey.From(p.Context()); ok && depth != nil {
+		return depth
+	}
+	return new(int)
+}
+
 // macroPrimary dispatches on TokAtPrompt. The parser hands every
 // @name token to Parse; if the name matches a declared macro, the
 // body is substituted and re-parsed in the caller's context.
 type macroPrimary struct {
 	byName map[string]Declaration
-
-	// depth tracks the current expansion nesting depth. Every nested
-	// call to Parse goes through the same macroPrimary instance (the
-	// sub-parser created by SubParse shares the primaries table), so a
-	// simple counter with increment/decrement via defer is sufficient.
-	// Reset to zero at the top of every successful expansion; a parse
-	// error unwinds the counter through deferred decrements.
-	depth int
 }
 
 func (m *macroPrimary) Name() string { return "macros.expand" }
@@ -56,8 +57,9 @@ func (m *macroPrimary) parse(p *compiler.Parser, qualifier string) (compiler.Exp
 	}
 	invokeLine := nameTok.Line
 	name := qualifier + nameTok.Lit
+	depth := expansionDepth(p)
 
-	if m.depth >= maxMacroDepth {
+	if *depth >= maxMacroDepth {
 		return nil, p.Fail(nameTok.Line,
 			"macro @%s: expansion depth exceeded (%d)", name, maxMacroDepth)
 	}
@@ -102,10 +104,11 @@ func (m *macroPrimary) parse(p *compiler.Parser, qualifier string) (compiler.Exp
 
 	body := substituteParams(declaration.Body, declaration.Params, args)
 
-	m.depth++
-	defer func() { m.depth-- }()
+	(*depth)++
+	defer func() { (*depth)-- }()
 
-	expr, subErr := p.SubParse(body)
+	childCtx := expansionDepthKey.With(p.Context(), depth)
+	expr, subErr := p.SubParseWithContext(childCtx, body)
 
 	// Record the expansion, whether it succeeded or failed. A failed
 	// expansion is the most important one to see: nflow expand renders
@@ -441,9 +444,8 @@ func substituteParams(body string, params, args []string) string {
 // byName map is the union of both, with this (newer) primary's
 // declarations winning on name collision.
 //
-// depth is intentionally reset: merges happen at table construction
-// time, before any parse begins, so a merged primary always starts at
-// depth 0.
+// Expansion depth lives in parser context, so merged primaries are immutable
+// and safe to reuse across concurrent compilations.
 func (m *macroPrimary) MergeWith(older compiler.PrimaryExtension) compiler.PrimaryExtension {
 	other, ok := older.(*macroPrimary)
 	if !ok {

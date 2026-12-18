@@ -81,7 +81,7 @@ func withExecutionContext(ctx context.Context, cfg Config, resolver compiler.Cap
 	ctx = compiler.WithExpressionMemoryBudget(ctx, cfg.ExpressionMemoryBudget)
 	ctx = flowevents.InstallPublisher(ctx, meta)
 	if cfg.secretScrubber != nil {
-		ctx = secretScrubberContextKey.With(ctx, cfg.secretScrubber)
+		ctx = secret.WithScrubber(ctx, cfg.secretScrubber)
 	}
 	ctx = contracts.WithCompiler(ctx, compilerAdapter{cfg: cfg, inheritedMeta: meta, compileContext: ctx})
 	ctx = contracts.WithActionResolver(ctx, resolver)
@@ -143,7 +143,7 @@ func ExecutePrepared(
 		cfg.secretScrubber = secret.NewScrubber()
 	}
 	defer cfg.secretScrubber.Clear()
-	ctx = secretScrubberContextKey.With(ctx, cfg.secretScrubber)
+	ctx = secret.WithScrubber(ctx, cfg.secretScrubber)
 	ctx, executionID, identityErr := ensureExecutionIdentity(ctx, cfg)
 	if identityErr != nil {
 		return Execution{}, newSanitizedDiagnosticError(ctx, identityErr, "setup")
@@ -181,6 +181,7 @@ func ExecutePrepared(
 		return result, newSanitizedDiagnosticError(ctx, fmt.Errorf("runner: entrypoint %q is not registered in the compiled source", entry.Name), "entrypoint")
 	}
 
+	ctx = compiler.WithBundleSymbolsFromOptions(ctx, cfg.CompileOpts)
 	if syms := compiler.SymbolsFromMeta(compiled.Meta); len(syms) > 0 {
 		ctx = compiler.WithLocalSymbols(ctx, syms)
 	}
@@ -441,7 +442,7 @@ func executeSource(
 		cfg.secretScrubber = secret.NewScrubber()
 	}
 	defer cfg.secretScrubber.Clear()
-	ctx = secretScrubberContextKey.With(ctx, cfg.secretScrubber)
+	ctx = secret.WithScrubber(ctx, cfg.secretScrubber)
 	ctx, executionID, identityErr := ensureExecutionIdentity(ctx, cfg)
 	if identityErr != nil {
 		return Execution{}, newSanitizedDiagnosticError(ctx, identityErr, "setup")
@@ -490,7 +491,7 @@ func ExecuteCompiled(ctx context.Context, cfg Config, compiled Compilation, src,
 		cfg.secretScrubber = secret.NewScrubber()
 	}
 	defer cfg.secretScrubber.Clear()
-	ctx = secretScrubberContextKey.With(ctx, cfg.secretScrubber)
+	ctx = secret.WithScrubber(ctx, cfg.secretScrubber)
 	ctx, executionID, identityErr := ensureExecutionIdentity(ctx, cfg)
 	if identityErr != nil {
 		return Execution{}, newSanitizedDiagnosticError(ctx, identityErr, "setup")
@@ -529,6 +530,7 @@ func executeCompiled(
 	}
 	var runStats runtime.MemStats
 
+	ctx = compiler.WithBundleSymbolsFromOptions(ctx, cfg.CompileOpts)
 	if syms := compiler.SymbolsFromMeta(compiled.Meta); len(syms) > 0 {
 		ctx = compiler.WithLocalSymbols(ctx, syms)
 	}
