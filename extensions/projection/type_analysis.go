@@ -282,6 +282,7 @@ func replaceProjectionReferences(source, name, replacement string) string {
 // CheckTypedSourceExpression is wired by the projection bundle so core control
 // expressions can be checked without coupling the compiler to expr-lang.
 func CheckTypedSourceExpression(source string, ctx compiler.TypeAnalysisContext, pos compiler.Position) (compiler.TypeDescriptor, error) {
+	source = wrapCollectionClosureMapLiterals(source)
 	source = compiler.PreprocessDotsWithRoots(source, projectionTypedPipelineInputNames(ctx))
 	env, staticTypes := typedProjectionEnvironment(ctx, projectionExpressionProxyDepth(source))
 	if parsed, parseErr := parser.Parse(source); parseErr == nil {
@@ -408,6 +409,8 @@ func projectionStaticSymbolValueType(value any) (reflect.Type, bool) {
 		}
 	case map[string]any:
 		return projectionStaticSymbolMapType(symbol)
+	case string:
+		return reflect.TypeFor[string](), true
 	}
 	return nil, false
 }

@@ -49,7 +49,8 @@ func buildProgramSourceWithVisibleNames(raw string, visibleNames map[string]stru
 	if err != nil {
 		return "", err
 	}
-	return compiler.PreprocessDotsWithRoots(letPrefix+object, typedNames), nil
+	programSource := wrapCollectionClosureMapLiterals(letPrefix + object)
+	return compiler.PreprocessDotsWithRoots(programSource, typedNames), nil
 }
 
 type projectionEntrySpan struct {
@@ -812,7 +813,7 @@ func projectionLetTerminator(raw string, position int) (int, error) {
 		switch {
 		case isProjectionQuote(c):
 			quote = c
-		case c == '#' && delimiters.paren == 0:
+		case c == '#' && (delimiters.paren == 0 || projectionHashLineComment(raw, position)):
 			position = skipProjectionComment(raw, position)
 			continue
 		case c == ';' && delimiters.empty():
@@ -877,7 +878,7 @@ func (s *projectionReferenceScanner) advance(raw string, position int) (int, boo
 	case isProjectionQuote(c):
 		s.quote = c
 		return position + 1, false
-	case c == '#' && s.parenDepth == 0:
+	case c == '#' && (s.parenDepth == 0 || projectionHashLineComment(raw, position)):
 		return skipProjectionComment(raw, position), false
 	case c == '(':
 		s.parenDepth++
@@ -967,7 +968,7 @@ func (s *projectionShorthandScanner) rewriteAt(index int) int {
 	switch {
 	case s.quote != 0:
 		return s.copyQuoted(index)
-	case c == '#' && s.parenDepth == 0:
+	case c == '#' && (s.parenDepth == 0 || projectionHashLineComment(s.raw, index)):
 		return s.copyComment(index)
 	case isProjectionQuote(c):
 		s.quote = c
@@ -1039,6 +1040,9 @@ func (s *projectionShorthandScanner) isBareField(end int) bool {
 }
 
 func (s *projectionShorthandScanner) isObjectEntryStart() bool {
+	if len(s.containers) == 0 || s.containers[len(s.containers)-1] != '{' {
+		return false
+	}
 	if s.lastSignificant == '{' {
 		return true
 	}
@@ -1067,9 +1071,13 @@ func (s *projectionShorthandScanner) copyByte(index int) int {
 	switch c {
 	case '(':
 		s.parenDepth++
+		s.containers = append(s.containers, '(')
 	case ')':
 		if s.parenDepth > 0 {
 			s.parenDepth--
+		}
+		if len(s.containers) > 1 && s.containers[len(s.containers)-1] == '(' {
+			s.containers = s.containers[:len(s.containers)-1]
 		}
 	case '[', '{':
 		s.containers = append(s.containers, c)
@@ -1099,7 +1107,7 @@ func isProjectionWhitespace(c byte) bool {
 func projectionEntryEndsAt(raw string, index, parenDepth int) bool {
 	for index < len(raw) {
 		c := raw[index]
-		if c == '#' && parenDepth == 0 {
+		if c == '#' && (parenDepth == 0 || projectionHashLineComment(raw, index)) {
 			for index < len(raw) && raw[index] != '\n' && raw[index] != '\r' {
 				index++
 			}
@@ -1335,7 +1343,7 @@ func (s *projectionObjectKeyScanner) advance(position int) (int, error) {
 		s.quote = current
 		return position + 1, nil
 	}
-	if current == '#' && s.parenDepth == 0 {
+	if current == '#' && (s.parenDepth == 0 || projectionHashLineComment(s.raw, position)) {
 		return skipProjectionComment(s.raw, position), nil
 	}
 	switch current {

@@ -109,6 +109,9 @@ func schemaElementAnalysisType(field schemaext.Field, visiting map[string]bool) 
 	if field.NestedSchema != nil {
 		return schemaAnalysisType(*field.NestedSchema, visiting)
 	}
+	if field.EnumType != "" {
+		return reflect.TypeFor[string]()
+	}
 	if field.Slice || field.Map {
 		return schemaNamedAnalysisType(field.ElemType)
 	}
