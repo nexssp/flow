@@ -42,6 +42,7 @@ func Library() action.Library {
 		Actions: []action.AnyAction{
 			Download,
 			ReadLinesAction,
+			RedactSecretsAction,
 		},
 		Sources: []action.AnyStreamAction{
 			WalkSource(),

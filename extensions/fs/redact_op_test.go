@@ -2,10 +2,23 @@ package fs
 
 import (
 	"bytes"
+	"context"
 	"testing"
 
 	"github.com/nexssp/kernel/xtest/ktest"
 )
+
+func TestRedactSecretsAction(t *testing.T) {
+	input := "token = \"abcdefghijklmnopqrstuvwx\"\n"
+	got, err := redactSecretsText(context.Background(), RedactSecretsRequest{Text: input})
+	ktest.RequireNoError(t, err)
+	ktest.RequireCondition(t, bytes.Contains([]byte(got), []byte("[REDACTED_CREDENTIAL]")), "secret was not redacted")
+	ktest.RequireCondition(t, !bytes.Contains([]byte(got), []byte("abcdefghijklmnopqrstuvwx")), "secret leaked")
+
+	kept, err := redactSecretsText(context.Background(), RedactSecretsRequest{Text: input, Disabled: true})
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, kept, input)
+}
 
 func TestRedactSecretsPreservesMetadataAndRedactsContent(t *testing.T) {
 	original := []byte("token = \"abcdefghijklmnopqrstuvwx\"\n")

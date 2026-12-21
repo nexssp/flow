@@ -20,9 +20,10 @@ func TestLibrary_HasSourceAndOperators(t *testing.T) {
 	t.Parallel()
 	lib := Library()
 	ktest.RequireEqual(t, len(lib.Sources), 1)
-	ktest.RequireEqual(t, len(lib.Actions), 2)
+	ktest.RequireEqual(t, len(lib.Actions), 3)
 	ktest.RequireEqual(t, lib.Actions[0].Describe().Name, "fs.download")
 	ktest.RequireEqual(t, lib.Actions[1].Describe().Name, "fs.read_lines")
+	ktest.RequireEqual(t, lib.Actions[2].Describe().Name, "redact.secrets")
 
 	wantOperators := map[string]bool{
 		"fs.filter": false, "fs.read": false, "fs.write": false,
