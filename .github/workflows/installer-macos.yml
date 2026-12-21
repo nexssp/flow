@@ -1,0 +1,39 @@
+name: macOS installer validation
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
+  push:
+    paths:
+      - install.sh
+      - validate-release-tag.sh
+      - .github/scripts/test-posix-installer.sh
+      - .github/workflows/installer-macos.yml
+  pull_request:
+    paths:
+      - install.sh
+      - validate-release-tag.sh
+      - .github/scripts/test-posix-installer.sh
+      - .github/workflows/installer-macos.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer-macos:
+    name: Installer validation (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Test POSIX installer and release tags
+        shell: bash
+        run: bash .github/scripts/test-posix-installer.sh
