@@ -388,6 +388,81 @@ func atomStreamParams(ctx context.Context, atom *Atom) (map[string]any, error) {
 	return params, nil
 }
 
+func atomStreamParamsRuntime(ctx context.Context, atom *Atom, request any) (map[string]any, error) {
+	params := ModifiersToMap(atom.Modifiers)
+	if len(atom.Params) > 0 {
+		if params == nil {
+			params = make(map[string]any, len(atom.Params))
+		}
+		for key, value := range atom.Params {
+			if _, exists := params[key]; !exists {
+				params[key] = value
+			}
+		}
+	}
+	for key, value := range atom.ParamValues {
+		if params == nil {
+			params = make(map[string]any, len(atom.ParamValues))
+		}
+		params[key] = value
+	}
+	state, _ := request.(map[string]any)
+	for key, value := range atom.Args {
+		if _, exists := params[key]; exists {
+			continue
+		}
+		resolved, err := resolveValue(ctx, value, state)
+		if err != nil {
+			return nil, err
+		}
+		if params == nil {
+			params = make(map[string]any, len(atom.Args))
+		}
+		params[key] = resolved
+	}
+	spreads, err := resolveArgumentSpreads(ctx, state, atom)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range spreads {
+		if _, exists := params[key]; !exists {
+			if params == nil {
+				params = make(map[string]any, len(spreads))
+			}
+			params[key] = value
+		}
+	}
+	return params, nil
+}
+
+func atomHasRuntimeArgument(atom *Atom) bool {
+	for _, value := range atom.Args {
+		if valueHasRuntimeExpression(value) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(atom.ArgSpreads, valueHasRuntimeExpression)
+}
+
+func valueHasRuntimeExpression(value *Value) bool {
+	if value == nil {
+		return false
+	}
+	switch value.Kind {
+	case ValueExpression:
+		return true
+	case ValueMap:
+		return slices.ContainsFunc(value.Map, func(entry MapEntry) bool {
+			return valueHasRuntimeExpression(entry.Value)
+		})
+	case ValueSlice:
+		return slices.ContainsFunc(value.Slice, valueHasRuntimeExpression)
+	case ValueString, ValueBare, ValueNumber, ValueBool, ValueNull, ValueRef, ValueTyped:
+		return false
+	}
+	return false
+}
+
 func buildStreamSource(
 	ctx context.Context,
 	bCtx *BuildContext,
@@ -428,7 +503,7 @@ func buildStreamSource(
 		src = &configuredSource{inner: src, cfg: headParams}
 	}
 
-	ops := make([]action.StreamOperator, 0, len(nodes)-1)
+	plans := make([]streamOperatorPlan, 0, len(nodes)-1)
 	for _, n := range nodes[1:] {
 		atom, ok := n.(*Atom)
 		if !ok {
@@ -446,26 +521,38 @@ func buildStreamSource(
 			return nil, xerr.NotFound(atom.Name + " is not a registered stream operator")
 		}
 
-		params, err := atomStreamParams(ctx, atom)
-		if err != nil {
-			return nil, err
-		}
-		if atom.ConfigInject {
-			cfg, _ := compileConfigFromCtx(ctx)
-			params, err = injectConfigIntoParams(params, named.ConfigType, cfg)
+		plan := streamOperatorPlan{name: named.Name}
+		if !atom.ConfigInject && atomHasRuntimeArgument(atom) {
+			operatorAtom := atom
+			plan.build = func(runCtx context.Context, request any) (action.StreamOperator, error) {
+				params, err := atomStreamParamsRuntime(runCtx, operatorAtom, request)
+				if err != nil {
+					return nil, err
+				}
+				return named.Build(params)
+			}
+		} else {
+			params, err := atomStreamParams(ctx, atom)
+			if err != nil {
+				return nil, err
+			}
+			if atom.ConfigInject {
+				cfg, _ := compileConfigFromCtx(ctx)
+				params, err = injectConfigIntoParams(params, named.ConfigType, cfg)
+				if err != nil {
+					return nil, xerr.Validation("operator "+atom.Name+": "+err.Error(), err)
+				}
+			}
+			op, err := named.Build(params)
 			if err != nil {
 				return nil, xerr.Validation("operator "+atom.Name+": "+err.Error(), err)
 			}
+			plan.build = func(context.Context, any) (action.StreamOperator, error) { return op, nil }
 		}
-
-		op, err := named.Build(params)
-		if err != nil {
-			return nil, xerr.Validation("operator "+atom.Name+": "+err.Error(), err)
-		}
-		ops = append(ops, op)
+		plans = append(plans, plan)
 	}
 
-	return newPipelineStream(src.Describe().Name, src, ops), nil
+	return newPipelineStreamFromPlans(src.Describe().Name, src, plans), nil
 }
 
 func analyzeStreamSegment(resolver CapabilityResolver, nodes []Expr) error {
@@ -492,15 +579,33 @@ func analyzeStreamSegment(resolver CapabilityResolver, nodes []Expr) error {
 type pipelineStream struct {
 	name   string
 	source action.AnyStreamAction
-	ops    []action.StreamOperator
+	plans  []streamOperatorPlan
+}
+
+type streamOperatorPlan struct {
+	name  string
+	build func(context.Context, any) (action.StreamOperator, error)
 }
 
 func newPipelineStream(name string, source action.AnyStreamAction, ops []action.StreamOperator) *pipelineStream {
-	return &pipelineStream{name: name, source: source, ops: ops}
+	plans := make([]streamOperatorPlan, len(ops))
+	for i, op := range ops {
+		plans[i] = streamOperatorPlan{
+			name: op.Name(),
+			build: func(context.Context, any) (action.StreamOperator, error) {
+				return op, nil
+			},
+		}
+	}
+	return newPipelineStreamFromPlans(name, source, plans)
+}
+
+func newPipelineStreamFromPlans(name string, source action.AnyStreamAction, plans []streamOperatorPlan) *pipelineStream {
+	return &pipelineStream{name: name, source: source, plans: plans}
 }
 
 func (p *pipelineStream) Introspection() action.IntrospectionComposition {
-	children := make([]action.IntrospectionChild, 0, len(p.ops)+1)
+	children := make([]action.IntrospectionChild, 0, len(p.plans)+1)
 	if p.source != nil {
 		meta := p.source.Describe()
 		children = append(children, action.IntrospectionChild{
@@ -508,11 +613,11 @@ func (p *pipelineStream) Introspection() action.IntrospectionComposition {
 			Relation: "source", Role: "source",
 		})
 	}
-	for _, op := range p.ops {
-		meta := &action.Meta{Name: op.Name(), Tags: []string{"stream", "operator"}}
+	for _, plan := range p.plans {
+		meta := &action.Meta{Name: plan.name, Tags: []string{"stream", "operator"}}
 		children = append(children, action.IntrospectionChild{
 			Node:     &streamStage{meta: meta, kind: "stream_operator"},
-			Relation: "operator", Role: "operator", Label: op.Name(),
+			Relation: "operator", Role: "operator", Label: plan.name,
 		})
 	}
 	return action.IntrospectionComposition{
@@ -561,7 +666,7 @@ func (p *pipelineStream) CloneWithHooks(hooks ...action.AnyHook) action.AnyStrea
 	return &pipelineStream{
 		name:   p.name,
 		source: p.source.CloneWithHooks(hooks...),
-		ops:    append([]action.StreamOperator(nil), p.ops...),
+		plans:  append([]streamOperatorPlan(nil), p.plans...),
 	}
 }
 
@@ -571,7 +676,11 @@ func (p *pipelineStream) DoStreamAny(ctx context.Context, req any) (action.AnySt
 		return nil, err
 	}
 	up = action.AnyStream(kernelstream.WithContext[any](ctx)(iter.Seq2[any, error](up)))
-	for _, op := range p.ops {
+	for _, plan := range p.plans {
+		op, buildErr := plan.build(ctx, req)
+		if buildErr != nil {
+			return nil, xerr.Validation("stream "+p.name+": operator "+plan.name+": "+buildErr.Error(), buildErr)
+		}
 		up, err = op.Apply(up)
 		if err != nil {
 			return nil, xerr.Internal("stream "+p.name+": operator "+op.Name()+": "+err.Error(), err)
