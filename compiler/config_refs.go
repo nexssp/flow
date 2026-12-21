@@ -307,10 +307,13 @@ func validateAllConfigRefs(ast Expr, cfg map[string]string) error {
 
 func validateAllFlagAndArgRefs(ast Expr, cliArgs []string) error {
 	knownFlags := make(map[string]struct{})
+	bareFlags := make(map[string]struct{})
 	var positional []string
 	for _, arg := range cliArgs {
 		if name, ok := flagNameFromArg(arg); ok {
 			knownFlags[name] = struct{}{}
+		} else if name, ok := bareFlagNameFromArg(arg); ok {
+			bareFlags[name] = struct{}{}
 		} else if !strings.HasPrefix(arg, "-") {
 			positional = append(positional, arg)
 		}
@@ -321,7 +324,7 @@ func validateAllFlagAndArgRefs(ast Expr, cliArgs []string) error {
 			return
 		}
 		firstErr = walkExprValues(node, func(atom *Atom, raw, where string) error {
-			if err := checkFlagRef(atom, raw, where, knownFlags); err != nil {
+			if err := checkFlagRef(atom, raw, where, knownFlags, bareFlags); err != nil {
 				return err
 			}
 			return checkArgRef(atom, raw, where, len(positional))
@@ -347,13 +350,17 @@ func checkConfigRef(atom *Atom, raw, where string, cfg map[string]string) error 
 		where, key, declaredConfigKeys(cfg))
 }
 
-func checkFlagRef(atom *Atom, raw, where string, known map[string]struct{}) error {
+func checkFlagRef(atom *Atom, raw, where string, known, bare map[string]struct{}) error {
 	expr, fallback, hasFallback := strings.Cut(raw, "??")
-	if hasFallback && strings.TrimSpace(fallback) != "" {
-		return nil
-	}
 	name, ok := strings.CutPrefix(strings.TrimSpace(expr), "@flag.")
 	if !ok {
+		return nil
+	}
+	if _, exists := bare[name]; exists {
+		return SourceError(atom.Pos,
+			"%s: --%s requires a value", where, name)
+	}
+	if hasFallback && strings.TrimSpace(fallback) != "" {
 		return nil
 	}
 	if _, exists := known[name]; exists {
@@ -410,6 +417,15 @@ func validateAllFlagRefs(ast Expr, cliArgs []string) error {
 			known[name] = struct{}{}
 		}
 	}
+	bare := make(map[string]struct{})
+	for _, arg := range cliArgs {
+		if _, ok := flagNameFromArg(arg); ok {
+			continue
+		}
+		if name, ok := bareFlagNameFromArg(arg); ok {
+			bare[name] = struct{}{}
+		}
+	}
 	var firstErr error
 	walkExpr(ast, func(node Expr) {
 		if firstErr != nil {
@@ -420,7 +436,7 @@ func validateAllFlagRefs(ast Expr, cliArgs []string) error {
 			return
 		}
 		firstErr = walkAtomValues(atom, func(raw, where string) error {
-			return checkFlagRef(atom, raw, where, known)
+			return checkFlagRef(atom, raw, where, known, bare)
 		})
 	})
 	return firstErr
@@ -545,6 +561,21 @@ func flagNameFromArg(arg string) (string, bool) {
 	name = strings.TrimPrefix(name, "--")
 	name = strings.TrimPrefix(name, "-")
 	if name == "" {
+		return "", false
+	}
+	return name, true
+}
+
+// bareFlagNameFromArg extracts the name of a standalone flag token without a
+// value (for example "--verbose"). It lets validation distinguish an absent
+// flag from a flag that was provided without its required value.
+func bareFlagNameFromArg(arg string) (string, bool) {
+	if strings.Contains(arg, "=") || !strings.HasPrefix(arg, "-") || arg == "-" || arg == "--" {
+		return "", false
+	}
+	name := strings.TrimPrefix(arg, "--")
+	name = strings.TrimPrefix(name, "-")
+	if name == "" || (len(arg) > 1 && arg[0] == '-' && arg[1] >= '0' && arg[1] <= '9') {
 		return "", false
 	}
 	return name, true

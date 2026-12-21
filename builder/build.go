@@ -769,17 +769,17 @@ func main() {
 				}
 			default:
 				if isSeparatedFlag(arg) && !isStandaloneSwitch(arg) {
-					if i+1 >= len(runArgs) {
-						fmt.Fprintf(os.Stderr, "run options: %s requires a value\n", arg)
-						os.Exit(2)
+					if i+1 < len(runArgs) {
+						next := runArgs[i+1]
+						if !isStandaloneSwitch(next) && !(isSwitchLike(next) && !isNegativeNumber(next)) {
+							i++
+							flags = append(flags, arg+"="+next)
+							continue
+						}
 					}
-					next := runArgs[i+1]
-					if isStandaloneSwitch(next) || (isSwitchLike(next) && !isNegativeNumber(next)) {
-						fmt.Fprintf(os.Stderr, "run options: %s requires a value\n", arg)
-						os.Exit(2)
-					}
-					i++
-					flags = append(flags, arg+"="+next)
+					// A bare flag may be a boolean schema input; leave its
+					// interpretation to the workflow CLI.
+					flags = append(flags, arg)
 					continue
 				}
 				flags = append(flags, arg)

@@ -150,8 +150,8 @@ func TestBuild_StandaloneFlagValueForms(t *testing.T) {
 			err := command.Run()
 			if tc.wantErr != "" {
 				exitErr, ok := errors.AsType[*exec.ExitError](err)
-				if !ok || exitErr.ExitCode() != 2 {
-					t.Fatalf("standalone error = %v, want exit code 2; stdout=%s stderr=%s", err, &stdout, &stderr)
+				if !ok || exitErr.ExitCode() != 1 {
+					t.Fatalf("standalone error = %v, want exit code 1; stdout=%s stderr=%s", err, &stdout, &stderr)
 				}
 				if !strings.Contains(stderr.String(), tc.wantErr) {
 					t.Fatalf("stderr = %q, want %q", stderr.String(), tc.wantErr)
@@ -166,4 +166,24 @@ func TestBuild_StandaloneFlagValueForms(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBuild_StandaloneForwardsBareWorkflowFlag(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping standalone build integration test in short mode")
+	}
+
+	workDir := t.TempDir()
+	flowPath := filepath.Join(workDir, "bare-flag.nflow")
+	ktest.RequireNoError(t, os.WriteFile(flowPath, []byte(`"fallback"`), 0o600))
+	binaryPath := filepath.Join(workDir, "bare-flag-flow"+exeSuffix())
+	ktest.RequireEqual(t, runBuild([]string{flowPath, "-o", binaryPath}), 0)
+
+	command := exec.CommandContext(t.Context(), binaryPath, "--no-mask")
+	var stdout, stderr bytes.Buffer
+	command.Stdout, command.Stderr = &stdout, &stderr
+	if err := command.Run(); err != nil {
+		t.Fatalf("standalone failed for a bare workflow flag: %v; stdout=%s stderr=%s", err, &stdout, &stderr)
+	}
+	ktest.RequireEqual(t, stdout.String(), "fallback\n")
 }
