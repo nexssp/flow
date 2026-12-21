@@ -43,9 +43,9 @@ New declarations can put those contracts in the pipeline signature:
 
 The request parameter may use any valid, non-reserved identifier. In the body,
 that name is an immutable lexical binding to the validated request value,
-including defaults. In an action-argument value, wrap the binding in parentheses
-to force lexical lookup, for example `(order_req.name)`; in a projection, use it
-directly without extra parentheses, for example `{ name: order_req.name }`.
+including defaults. It is an ordinary expression in projections and action
+arguments, so `name: order_req.name` and `{ name: order_req.name }` need no
+wrapper parentheses. Parentheses are only for grouping compound expressions.
 `input` remains the original invocation payload, and `.`
 remains the current pipeline value. Omit the input type with `()` when only an
 output contract is declared, as in `@pipeline status(): StatusResponse`. An
