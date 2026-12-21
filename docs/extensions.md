@@ -742,6 +742,10 @@ requirements remain version-pinned. An unversioned remote subpackage is
 reserved for packages already available through the current module or Go
 workspace; it does not request `latest`.
 
+For example, `@require github.com/nexssp/transport/tcli@v0.28.0` selects
+`github.com/nexssp/transport/tcli/nexssflow`; appending `/nexssflow` is only
+needed when selecting that adapter package explicitly.
+
 The standard `external` bundle provides `external.exec` (shell) and
 `http.request` (network). WASM is a separate opt-in bundle, so the standard
 CLI bundle set does not link Wazero. Add the package explicitly in an NFlow
