@@ -1,8 +1,8 @@
 // Package io ships process-stdio primitives: io.stdin reads newline-delimited
 // items from standard input; io.stdout and io.stderr write each item as a line
 // and pass it through. The io.write_text action writes raw rendered text to
-// stdout and passes its input through. Neither sink owns the stream — the CLI
-// still writes the final payload to stdout.
+// stdout; io.write_file writes raw text atomically to a file. Neither sink
+// owns the stream — the CLI still writes the final payload to stdout.
 package io
 
 import (
@@ -35,6 +35,7 @@ func Library() action.Library {
 		Name: ID,
 		Actions: []action.AnyAction{
 			WriteTextAction,
+			WriteFileAction,
 		},
 		Sources: []action.AnyStreamAction{
 			InSource(),
