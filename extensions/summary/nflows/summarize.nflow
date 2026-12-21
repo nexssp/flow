@@ -1,0 +1,7 @@
+@description "flow.summarize reports structural declarations without pipeline bodies"
+{
+  source: "@pipeline run\n  jobs.run\n@end\n",
+  name: "fixture.nflow",
+  profile: "arch"
+} -> flow.summarize as result
+-> { structure: result.summary, pipelines: result.pipelines }

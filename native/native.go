@@ -63,6 +63,7 @@ import (
 	"github.com/nexssp/flow/extensions/scope"
 	"github.com/nexssp/flow/extensions/selftestkit"
 	"github.com/nexssp/flow/extensions/stream_ops"
+	"github.com/nexssp/flow/extensions/summary"
 	"github.com/nexssp/flow/extensions/symbols"
 	"github.com/nexssp/flow/extensions/syntax"
 	"github.com/nexssp/flow/extensions/template"
@@ -121,6 +122,7 @@ func bundles(retryBundle compiler.Bundle) []compiler.Bundle {
 		nodes_sequence.Bundle(nil),
 		scope.Bundle(nil),
 		stream_ops.Bundle(nil),
+		summary.Bundle(nil),
 	}
 }
 

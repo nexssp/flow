@@ -1,16 +1,17 @@
-package summary
+package summary_test
 
 import (
 	"context"
 	"strings"
 	"testing"
 
+	summaryext "github.com/nexssp/flow/extensions/summary"
 	"github.com/nexssp/flow/native"
 	"github.com/nexssp/flow/runner"
 )
 
 func TestFlowSummarizeActionIsReachableFromNFlow(t *testing.T) {
-	cfg, err := runner.BuildConfig(append(native.Bundles(), Bundle(nil)))
+	cfg, err := runner.BuildConfig(native.Bundles())
 	if err != nil {
 		t.Fatalf("BuildConfig: %v", err)
 	}
@@ -23,7 +24,7 @@ func TestFlowSummarizeActionIsReachableFromNFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	got, ok := execution.Output.(SummarizeResult)
+	got, ok := execution.Output.(summaryext.SummarizeResult)
 	if !ok {
 		t.Fatalf("Output = %T; want SummarizeResult", execution.Output)
 	}

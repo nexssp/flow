@@ -9,7 +9,6 @@ import (
 
 	flowcompiler "github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/macros"
-	"github.com/nexssp/flow/native"
 )
 
 const maxNFlowMacroSummaryDepth = 16
@@ -138,7 +137,7 @@ func nflowSummaryLabel(profile string) string {
 
 func getFlowSummaryTools() flowSummaryToolset {
 	flowSummaryToolsOnce.Do(func() {
-		bundles := native.Bundles()
+		bundles := flowcompiler.RegisteredBundles()
 		var directives []flowcompiler.Directive
 		var operators []flowcompiler.Operator
 		var primaries []flowcompiler.PrimaryExtension

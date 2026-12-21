@@ -336,6 +336,29 @@ func Lookup(id string) (BundleFactory, bool) {
 	return f, ok
 }
 
+// RegisteredBundles returns bundles registered by the packages linked into the
+// current process, ordered by stable bundle ID. It snapshots the factories
+// before invoking them so registry access is not held during construction.
+func RegisteredBundles() []Bundle {
+	bundleMu.RLock()
+	ids := make([]string, 0, len(bundleFactories))
+	for id := range bundleFactories {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	factories := make([]BundleFactory, len(ids))
+	for i, id := range ids {
+		factories[i] = bundleFactories[id]
+	}
+	bundleMu.RUnlock()
+
+	out := make([]Bundle, 0, len(factories))
+	for _, factory := range factories {
+		out = append(out, factory(nil))
+	}
+	return out
+}
+
 // LookupBundleForModule provides backward compatibility for unit tests.
 func LookupBundleForModule(target string) (BundleFactory, bool) {
 	if f, ok := Lookup(target); ok {
