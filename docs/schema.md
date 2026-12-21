@@ -43,8 +43,10 @@ New declarations can put those contracts in the pipeline signature:
 
 The request parameter may use any valid, non-reserved identifier. In the body,
 that name is an immutable lexical binding to the validated request value,
-including defaults; use it in expression positions such as
-`(order_req.name)`. `input` remains the original invocation payload, and `.`
+including defaults. In an action-argument value, wrap the binding in parentheses
+to force lexical lookup, for example `(order_req.name)`; in a projection, use it
+directly without extra parentheses, for example `{ name: order_req.name }`.
+`input` remains the original invocation payload, and `.`
 remains the current pipeline value. Omit the input type with `()` when only an
 output contract is declared, as in `@pipeline status(): StatusResponse`. An
 input-only signature can omit the result type, and the existing `@pipeline
