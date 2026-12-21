@@ -55,6 +55,7 @@ func Library() action.Library {
 			StdoutOperator(),
 			OutFileOperator(),
 			RedactSecretsOperator(),
+			BudgetOperator(),
 		},
 	}
 }
