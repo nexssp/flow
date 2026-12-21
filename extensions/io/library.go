@@ -36,6 +36,7 @@ func Library() action.Library {
 		Actions: []action.AnyAction{
 			WriteTextAction,
 			WriteFileAction,
+			ReadFileAction,
 		},
 		Sources: []action.AnyStreamAction{
 			InSource(),
