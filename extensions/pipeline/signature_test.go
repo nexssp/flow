@@ -133,6 +133,15 @@ func TestPreparedSourceExposesPipelineSignatures(t *testing.T) {
 			t.Fatalf("pipeline signature[%d] = %#v, want %#v", i, got, want[i])
 		}
 	}
+	fromMeta := compiler.PipelineSignaturesFromMap(prepared.Metadata())
+	if len(fromMeta) != len(want) {
+		t.Fatalf("PipelineSignaturesFromMap() = %#v, want %#v", fromMeta, want)
+	}
+	for i := range want {
+		if got := fromMeta[i]; got != want[i] {
+			t.Fatalf("metadata pipeline signature[%d] = %#v, want %#v", i, got, want[i])
+		}
+	}
 
 	signatures[0].Input.Name = "changed"
 	if got := prepared.PipelineSignatures()[0].Input.Name; got != "Request" {

@@ -138,7 +138,14 @@ func (p *PreparedSource) PipelineSignatures() []PipelineSignature {
 	if p == nil {
 		return nil
 	}
-	scope, _ := p.meta[sourceScopeKey].(*sourceScope)
+	return PipelineSignaturesFromMap(p.meta)
+}
+
+// PipelineSignaturesFromMap returns the typed pipeline signatures recorded in
+// compiler metadata. Extension and transport bundles can inspect the same
+// declarations as PreparedSource.PipelineSignatures without reparsing source.
+func PipelineSignaturesFromMap(meta map[string]any) []PipelineSignature {
+	scope, _ := meta[sourceScopeKey].(*sourceScope)
 	if scope == nil {
 		return nil
 	}
