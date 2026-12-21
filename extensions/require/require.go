@@ -345,6 +345,10 @@ func parseRequirementSpec(spec string) (parsedRequirementSpec, error) {
 	if importPath == "" {
 		return parsedRequirementSpec{}, errors.New("missing module target")
 	}
+	if expanded := expandNexsspAlias(importPath); expanded != importPath {
+		importPath = expanded
+		targetRaw = expanded
+	}
 	parsed := parsedRequirementSpec{
 		targetRaw: targetRaw, importPath: importPath,
 		selectorStart: importToken.end, selectorEnd: importToken.end,
@@ -391,6 +395,17 @@ func parseRequirementSpec(spec string) (parsedRequirementSpec, error) {
 		parts = parts[1:]
 	}
 	return parsed, nil
+}
+
+// expandNexsspAlias maps the unambiguous Nexss ecosystem prefix to its
+// canonical GitHub module path. Other targets, including local paths, remain
+// unchanged.
+func expandNexsspAlias(importPath string) string {
+	const shortPrefix = "nexssp/"
+	if !strings.HasPrefix(importPath, shortPrefix) || len(importPath) == len(shortPrefix) {
+		return importPath
+	}
+	return "github.com/" + importPath
 }
 
 func splitAttachedSelector(raw string) (target, selector string, selectorOffset int, found bool) {

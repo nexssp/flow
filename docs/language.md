@@ -825,6 +825,21 @@ version-pinned; an unversioned remote package path is supported only for
 the existing same-module or Go-workspace subpackage case, not as a request
 to use `latest`.
 
+Nexss repositories have a reserved shorthand: `nexssp/...` expands to
+`github.com/nexssp/...`, so these are equivalent:
+
+```nflow
+@require nexssp/transport/tcli@v0.28.0
+@require github.com/nexssp/transport/tcli@v0.28.0
+@require nexssp/flow/extensions/summary@v0.128.12
+```
+
+Versions, `as` aliases, and option blocks continue to work unchanged. Omit
+the conventional `/nexssflow` suffix unless you explicitly need that adapter
+package or a named variant such as `nexssflow_dev`. A relative target such as
+`@require ./helpers` is resolved from the directory of the source file that
+contains the directive.
+
 ---
 
 ## 13. Modifiers you'll use

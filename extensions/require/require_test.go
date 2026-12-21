@@ -110,6 +110,53 @@ func TestCheckRegisteredBundleIDConflictAllowsNativeExtensionPath(t *testing.T) 
 	}
 }
 
+func TestParseNexsspShorthandAlias(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		spec, wantImport, version, alias, canonical string
+	}{
+		{
+			spec: "nexssp/transport/tcli@v0.28.0", wantImport: "github.com/nexssp/transport/tcli",
+			version: "v0.28.0", canonical: "github.com/nexssp/transport/tcli@v0.28.0",
+		},
+		{
+			spec: "nexssp/ai@v0.1.0 as ai", wantImport: "github.com/nexssp/ai",
+			version: "v0.1.0", alias: "ai", canonical: "github.com/nexssp/ai@v0.1.0 as ai",
+		},
+		{
+			spec: "nexssp/flow/extensions/summary@v0.128.12", wantImport: "github.com/nexssp/flow/extensions/summary",
+			version: "v0.128.12", canonical: "github.com/nexssp/flow/extensions/summary@v0.128.12",
+		},
+		{
+			spec: "nexssp/flow/extensions/render", wantImport: "github.com/nexssp/flow/extensions/render",
+			canonical: "github.com/nexssp/flow/extensions/render",
+		},
+		{
+			spec: "nexsspfoo/ai@v1.0.0", wantImport: "nexsspfoo/ai",
+			version: "v1.0.0", canonical: "nexsspfoo/ai@v1.0.0",
+		},
+	} {
+		t.Run(tc.spec, func(t *testing.T) {
+			t.Parallel()
+			got, err := Parse(tc.spec, "", nil, "test.nflow", 1)
+			if err != nil {
+				t.Fatalf("Parse(%q): %v", tc.spec, err)
+			}
+			if got.Import != tc.wantImport || got.Version != tc.version || got.Alias != tc.alias {
+				t.Fatalf("Parse(%q) = %+v; want import=%q version=%q alias=%q",
+					tc.spec, got, tc.wantImport, tc.version, tc.alias)
+			}
+			canonical, err := CanonicalizeSpec(tc.spec)
+			if err != nil {
+				t.Fatalf("CanonicalizeSpec(%q): %v", tc.spec, err)
+			}
+			if canonical != tc.canonical {
+				t.Fatalf("CanonicalizeSpec(%q) = %q; want %q", tc.spec, canonical, tc.canonical)
+			}
+		})
+	}
+}
+
 func TestCheckRegisteredBundleIDConflictRejectsUnrelatedAndLocalPaths(t *testing.T) {
 	for _, req := range []Requirement{
 		{Import: "github.com/acme/retry"},

@@ -241,6 +241,14 @@ Directives are preprocessed declarations, not ordinary action calls. The stock C
 | `@approval` | `@approval review { role: reviewer, reason: confirm, expires: 1h }`; declares an approval gate. |
 | `@on_error` | `@on_error TARGET` or a block with `when condition -> target` and optional `else -> target`; routes runtime failures. It does not recover standard caller cancellation. |
 
+`@require` normalizes a leading `nexssp/` to `github.com/nexssp/`, so
+`@require nexssp/transport/tcli@v0.28.0` is equivalent to
+`@require github.com/nexssp/transport/tcli@v0.28.0`. Versions, aliases, and
+options are unchanged by this expansion. The conventional `/nexssflow`
+adapter is appended during resolution and does not need to be written in the
+directive unless selecting a named variant. Relative requires resolve from
+the directory of the source file containing the directive.
+
 For a required source bundle, the qualifier before `:` is its local `@require` alias, while `AS` still controls the included module's namespace. For example, `@require github.com/nexssp/si-ai v1.2.3 as ai` followed by `@include ai:nflows/lib/critic.nflow AS critic` imports the critic pipeline as `critic.pipeline.*`. Bundle modules must be listed explicitly in `compiler.Bundle.ExportedModules`; see [Bundle source modules](bundle-source-modules.md) for the API and privacy rules.
 
 ### Multiline header modifiers

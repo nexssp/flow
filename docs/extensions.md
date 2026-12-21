@@ -746,6 +746,18 @@ For example, `@require github.com/nexssp/transport/tcli@v0.28.0` selects
 `github.com/nexssp/transport/tcli/nexssflow`; appending `/nexssflow` is only
 needed when selecting that adapter package explicitly.
 
+Within the Nexss ecosystem, the unambiguous `nexssp/` prefix is shorthand
+for `github.com/nexssp/`:
+
+```nflow
+@require nexssp/transport/tcli@v0.28.0
+@require nexssp/flow/extensions/summary@v0.128.12
+```
+
+The two forms resolve to the same module packages. Relative requires such
+as `@require ./bundle` resolve from the directory of the current source
+file.
+
 The standard `external` bundle provides `external.exec` (shell) and
 `http.request` (network). WASM is a separate opt-in bundle, so the standard
 CLI bundle set does not link Wazero. Add the package explicitly in an NFlow

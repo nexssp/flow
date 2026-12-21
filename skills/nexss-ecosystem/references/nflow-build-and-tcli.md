@@ -17,7 +17,7 @@ Keep the actual migration or other application behavior in NFlow and existing re
 The Transport README documents this TCLI binding and listener pattern; the pipeline body below uses current Flow literal syntax:
 
 ```nflow
-@require github.com/nexssp/transport/tcli
+@require nexssp/transport/tcli
 @pipeline hello:cli="hello:Greet someone"
   "Hello, Julia"
 @end
