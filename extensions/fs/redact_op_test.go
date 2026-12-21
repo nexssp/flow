@@ -11,8 +11,8 @@ func TestRedactSecretsPreservesMetadataAndRedactsContent(t *testing.T) {
 	original := []byte("token = \"abcdefghijklmnopqrstuvwx\"\n")
 	content := append([]byte(nil), original...)
 	item := FileContent{
-		FileMeta: FileMeta{Path: "config.txt", RelPath: "config.txt", Size: int64(len(content))},
-		Content:  content,
+		FileMeta{Path: "config.txt", RelPath: "config.txt", Size: int64(len(content))},
+		content,
 	}
 	upstream := func(yield func(FileContent, error) bool) {
 		yield(item, nil)

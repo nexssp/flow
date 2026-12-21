@@ -6,7 +6,7 @@ import (
 )
 
 func TestMaskSecretsRecognizedCredentialShapes(t *testing.T) {
-	repeat := func(char string, count int) string { return strings.Repeat(char, count) }
+	repeat := strings.Repeat
 	tests := []struct {
 		name        string
 		input       string
@@ -49,7 +49,7 @@ func TestMaskSecretsRecognizedCredentialShapes(t *testing.T) {
 }
 
 func TestMaskSecretsLeavesNearMissesAndImportPaths(t *testing.T) {
-	repeat := func(char string, count int) string { return strings.Repeat(char, count) }
+	repeat := strings.Repeat
 	tests := []struct {
 		name  string
 		input string
