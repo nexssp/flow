@@ -53,6 +53,7 @@ func Library() action.Library {
 			SortOperator(),
 			StdoutOperator(),
 			OutFileOperator(),
+			RedactSecretsOperator(),
 		},
 	}
 }
