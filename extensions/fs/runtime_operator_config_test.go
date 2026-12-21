@@ -59,4 +59,19 @@ pipeline.names
 	if got := run("*.txt"); strings.Contains(got, ".txt") {
 		t.Fatalf("runtime exclusion leaked files: %q", got)
 	}
+
+	const directSource = `fs.walk -> fs.filter (exclude: .exclude) -> out.stdout`
+	runDirect := func(exclude string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		code := runner.RunSource(t.Context(), cfg, directSource, "direct_operator_config.nflow",
+			map[string]any{"exclude": exclude}, runner.Opts{Stdout: &stdout, Stderr: &stderr})
+		if code != 0 {
+			t.Fatalf("RunSource direct(%q) returned %d: %s", exclude, code, stderr.String())
+		}
+		return stdout.String()
+	}
+	if got := runDirect("*.txt"); strings.Contains(got, ".txt") {
+		t.Fatalf("direct runtime exclusion leaked files: %q", got)
+	}
 }

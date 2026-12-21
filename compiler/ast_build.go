@@ -449,7 +449,7 @@ func valueHasRuntimeExpression(value *Value) bool {
 		return false
 	}
 	switch value.Kind {
-	case ValueExpression:
+	case ValueExpression, ValueRef:
 		return true
 	case ValueMap:
 		return slices.ContainsFunc(value.Map, func(entry MapEntry) bool {
@@ -457,7 +457,7 @@ func valueHasRuntimeExpression(value *Value) bool {
 		})
 	case ValueSlice:
 		return slices.ContainsFunc(value.Slice, valueHasRuntimeExpression)
-	case ValueString, ValueBare, ValueNumber, ValueBool, ValueNull, ValueRef, ValueTyped:
+	case ValueString, ValueBare, ValueNumber, ValueBool, ValueNull, ValueTyped:
 		return false
 	}
 	return false
