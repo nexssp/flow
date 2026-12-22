@@ -105,6 +105,9 @@ func (e *RaceExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.Type
 	}
 	output, ok := compiler.UnifyBranchTypes(outputs...)
 	if !ok {
+		if ctx.StrictTypes {
+			return compiler.TypeDescriptor{}, compiler.SourceError(compiler.Position{}, "strict type mode: race candidates have incompatible types")
+		}
 		return compiler.TypeDescriptor{}, nil
 	}
 	return output, nil

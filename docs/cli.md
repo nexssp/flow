@@ -62,6 +62,7 @@ following flags:
 | `--approval TOKEN` | Approve named `@approval` gates (comma-separated names or `all`). See [approval pause and resume](approval-resume.md). |
 | `--preserve-stdin` | Do not consume piped stdin as workflow input; reserve it for an action or transport such as an MCP stdio server. |
 | `--suppress-output` | Suppress the runner's final result on stdout. Output written directly by workflow actions or transports is unaffected. |
+| `--types=strict` | Require a statically known type at compile-time boundaries, require request and response schemas on every invoked `@pipeline`, reject unknown named arguments and missing required nested fields, and check object-form pipeline inputs. This is compile-time analysis, not runtime request validation. |
 
 When stdin is piped, `run` waits at most `NFLOW_STDIN_WAIT` (default 250ms,
 `0s` waits indefinitely) for the first byte before continuing without stdin
@@ -228,6 +229,9 @@ Use `--source-root DIR` when linting files that use repository-level relative
 ./nexssflow`. The root applies to in-process and external-harness linting;
 absolute includes and traversal outside the declared root remain rejected.
 
+`--types=strict` enables the same compile-time type strictness as `nflow run`:
+untyped pipeline boundaries and statically unknown values become lint errors.
+
 Three invocation shapes:
 
 | Target | Behavior |
@@ -373,6 +377,7 @@ Runtime options:
 | `--key VALUE` | Supply a CLI value to `@flag.key`. |
 | `--json` | Suppress the embedded version banner; run output is already JSON. |
 | `--suppress-output` | Suppress the runner's final result on stdout so a workflow transport can own the stream. Supported by `nflow run` and standalone binaries; output written directly by workflow actions remains visible. |
+| `--types=strict` | Require statically typed compile-time boundaries; see [Compile-time strict types](validation.md#compile-time-strict-types). |
 
 An action that renders its own final output can return `runner.SuppressOutput(value)`. The runner omits its additional stdout rendering while unwrapping `value` for post-run assertions and callers. Direct writes made by the action remain visible.
 

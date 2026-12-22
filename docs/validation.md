@@ -6,6 +6,30 @@ typed action requests into the validation hook from
 This is distinct from named `@schema` pipeline-boundary validation; see
 [`schema.md`](schema.md).
 
+## Compile-time strict types
+
+`--types=strict` is an opt-in compile-time type mode, separate from
+`@config:strict=true` runtime request validation. It is accepted by `nflow run`
+and `nflow lint`; the default mode keeps Flow's compatibility behavior.
+
+In strict type mode:
+
+- every invoked `@pipeline` must declare both a request and a response schema
+  (or equivalent typed pipeline signature); a schema-less pipeline fails with a
+  `strict type mode` error naming the untyped boundary;
+- statically unknown values entering a typed contract are rejected instead of
+  being left to runtime coercion; runtime input at the top-level entrypoint and
+  explicit `any` / dynamic schema fields remain allowed;
+- `{ ... } -> pipeline.foo` inputs are checked against the pipeline contract,
+  not only named-argument calls;
+- unknown named arguments are errors even when the pipeline's schema is
+  non-strict (without strict modes they only warn);
+- literal object arguments are recursively checked for required fields in
+  nested `@schema` objects and arrays.
+
+`@config:strict=true`, `:strict`, and `:lenient` remain runtime request
+validation controls and are unaffected by `--types=strict`.
+
 ## The problem
 
 Pipeline edges pass values through the action coercion boundary. For a Flow

@@ -100,6 +100,9 @@ func (g *ErrorGuardExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compile
 	}
 	unified, ok := compiler.UnifyBranchTypes(branchTypes...)
 	if !ok {
+		if ctx.StrictTypes {
+			return compiler.TypeDescriptor{}, compiler.SourceError(compiler.Position{}, "strict type mode: on_error branches have incompatible types")
+		}
 		return compiler.TypeDescriptor{}, nil
 	}
 	return unified, nil

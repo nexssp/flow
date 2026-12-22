@@ -33,8 +33,11 @@ type TypeAnalysisContext struct {
 	ArgSchemas            map[string][]ArgFieldSpec
 	CheckExpression       TypedSourceExpressionChecker
 	ExpressionCompiler    ExpressionCompiler
-	Warn                  func(CompileWarning)
-	projectionInput       bool
+	// StrictTypes rejects unproven static types at typed boundaries. It is
+	// distinct from runtime request-validation strictness.
+	StrictTypes     bool
+	Warn            func(CompileWarning)
+	projectionInput bool
 }
 
 // TypedExpressionAnalyzer is an optional static-analysis contract for AST
@@ -143,6 +146,9 @@ func analyzeTypedNode(ctx TypeAnalysisContext, node Expr) (TypeDescriptor, error
 //nolint:gocyclo // Explicit branches preserve the secret, schema and argument boundary checks.
 func analyzeTypedContractCall(ctx TypeAnalysisContext, node Expr, contract CapabilityContract) (TypeDescriptor, error) {
 	atom, isAtom := node.(*Atom)
+	if err := validateStrictPipelineBoundary(ctx, atom, contract); err != nil {
+		return TypeDescriptor{}, err
+	}
 	secretContract := contract.SecretBoundary || secret.TypeContains(contract.Input.Type)
 	if isAtom && atom != nil {
 		atom.SecretBoundary = atom.SecretBoundary || secretContract
@@ -202,12 +208,19 @@ func analyzeTypedContractCall(ctx TypeAnalysisContext, node Expr, contract Capab
 	// Object-form pipeline calls `{ ... } -> pipeline.foo` remain
 	// runtime-validated for compatibility in PR1; named-argument calls use
 	// the full schema object contract above. Secret boundaries stay strict.
-	skipSchemaBoundaryCheck := isAtom && !secretContract && contract.SchemaBoundary && !hasExplicit
+	skipSchemaBoundaryCheck := isAtom && !secretContract && contract.SchemaBoundary && !hasExplicit && !ctx.StrictTypes
 	namedArgsValidated := isolatedCall && contract.Input.Object != nil && !contract.Input.Object.Array && len(atom.ArgSpreads) == 0
 	if err == nil && !runtimeSecretInput && !skipSchemaBoundaryCheck && !namedArgsValidated {
-		if ctx.projectionInput {
+		if ctx.StrictTypes {
+			err = requireStrictKnownValue(input, contract.Input, "pipeline value", contract.Name)
+		}
+		if err == nil && ctx.StrictTypes && isAtom && !hasExplicit && !secretContract &&
+			contract.Input.Object != nil && !contract.Input.Object.Array {
+			err = validateStrictObjectDescriptor(input, contract.Input.Object, contract.Name)
+		}
+		if err == nil && ctx.projectionInput {
 			err = requireProjectionShapeCompatible(input, contract.Input, contract.Name)
-		} else {
+		} else if err == nil {
 			err = requireCompatible(input, contract.Input, "pipeline value", contract.Name)
 		}
 	}
@@ -359,7 +372,14 @@ func analyzeTypedProjection(ctx TypeAnalysisContext, projection *ProjectionExpr)
 	if projection.TypeCheck == nil {
 		return TypeDescriptor{}, nil
 	}
-	return projection.TypeCheck(ctx)
+	output, err := projection.TypeCheck(ctx)
+	if err != nil {
+		return TypeDescriptor{}, err
+	}
+	if ctx.StrictTypes && output.Object == nil && output.Type != nil {
+		output.Object = ObjectContractFromStructType(output.Type, false)
+	}
+	return output, nil
 }
 
 func analyzeTypedParallel(ctx TypeAnalysisContext, parallel *ParallelExpr) (TypeDescriptor, error) {
@@ -386,6 +406,9 @@ func analyzeTypedFallback(ctx TypeAnalysisContext, fallback *FallbackExpr) (Type
 	if unified, ok := UnifyBranchTypes(left, right); ok {
 		return unified, nil
 	}
+	if ctx.StrictTypes {
+		return TypeDescriptor{}, SourceError(fallback.Pos, "strict type mode: fallback branches have incompatible types")
+	}
 	return TypeDescriptor{}, nil
 }
 
@@ -410,6 +433,9 @@ func analyzeTypedConditional(ctx TypeAnalysisContext, conditional *ConditionalEx
 	}
 	if unified, ok := UnifyBranchTypes(thenType, elseType); ok {
 		return unified, nil
+	}
+	if ctx.StrictTypes {
+		return TypeDescriptor{}, SourceError(conditional.Pos, "strict type mode: conditional branches have incompatible types")
 	}
 	return TypeDescriptor{}, nil
 }
@@ -658,7 +684,8 @@ func validateNamedArgumentContract(ctx TypeAnalysisContext, atom *Atom, contract
 	if label == "" {
 		label = "request schema"
 	}
-	if len(unknown) > 0 && !object.Strict && ctx.Warn != nil {
+	strictUnknown := object.Strict || ctx.StrictTypes
+	if len(unknown) > 0 && !strictUnknown && ctx.Warn != nil {
 		ctx.Warn(CompileWarning{
 			Position: atom.Pos,
 			Kind:     "warning",
@@ -666,16 +693,11 @@ func validateNamedArgumentContract(ctx TypeAnalysisContext, atom *Atom, contract
 				atom.Name, label, strings.Join(unknown, ", ")),
 		})
 	}
-	if object.Strict {
-		// Unknown fields are errors on strict boundaries.
-		if len(unknown) == 0 && len(missing) == 0 {
-			return validateProvidedArgumentFields(atom, contract, object, provided, label, false)
-		}
-	} else {
+	if !strictUnknown {
 		unknown = nil
-		if len(missing) == 0 {
-			return validateProvidedArgumentFields(atom, contract, object, provided, label, false)
-		}
+	}
+	if len(unknown) == 0 && len(missing) == 0 {
+		return validateProvidedArgumentFields(atom, contract, object, provided, label, false, ctx.StrictTypes)
 	}
 	details := make([]string, 0, 2)
 	if len(unknown) > 0 {
@@ -701,10 +723,10 @@ func validateExplicitArgumentTypes(ctx TypeAnalysisContext, atom *Atom, contract
 	if label == "" {
 		label = "request schema"
 	}
-	return validateProvidedArgumentFields(atom, contract, object, provided, label, true)
+	return validateProvidedArgumentFields(atom, contract, object, provided, label, true, ctx.StrictTypes)
 }
 
-func validateProvidedArgumentFields(atom *Atom, contract CapabilityContract, object *ObjectContract, provided map[string]TypeDescriptor, label string, relaxed bool) error {
+func validateProvidedArgumentFields(atom *Atom, contract CapabilityContract, object *ObjectContract, provided map[string]TypeDescriptor, label string, relaxed, strict bool) error {
 	keys := make([]string, 0, len(provided))
 	for key := range provided {
 		keys = append(keys, key)
@@ -726,6 +748,18 @@ func validateProvidedArgumentFields(atom *Atom, contract CapabilityContract, obj
 			Object:          field.Nested,
 			ExplicitDynamic: field.ExplicitDynamic,
 		}
+		if strict {
+			if err := requireStrictKnownValue(provided[key], expected, "argument "+strconv.Quote(key), contract.Name); err != nil {
+				return SourceError(atom.Pos, "%s: expected %s; %s", atom.Name, label, err.Error())
+			}
+			if field.Nested != nil {
+				if literal := atom.Args[key]; literal != nil {
+					if err := validateLiteralObjectContract(literal, field.Nested, "field "+strconv.Quote(key)); err != nil {
+						return SourceError(atom.Pos, "%s: expected %s; %s", atom.Name, label, err.Error())
+					}
+				}
+			}
+		}
 		var err error
 		if relaxed {
 			err = requireArgumentCompatible(provided[key], expected, "argument "+strconv.Quote(key), contract.Name)
@@ -737,6 +771,153 @@ func validateProvidedArgumentFields(atom *Atom, contract CapabilityContract, obj
 		}
 	}
 	return nil
+}
+
+func validateLiteralObjectContract(value *Value, object *ObjectContract, path string) error {
+	if value == nil || object == nil {
+		return nil
+	}
+	//nolint:exhaustive // Only map and slice literals expose nested object fields.
+	switch value.Kind {
+	case ValueSlice:
+		for _, item := range value.Slice {
+			if err := validateLiteralObjectContract(item, object, path+"[]"); err != nil {
+				return err
+			}
+		}
+		return nil
+	case ValueMap:
+	default:
+		return nil
+	}
+	present := make(map[string]*Value, len(value.Map))
+	unknown := make([]string, 0)
+	for _, entry := range value.Map {
+		if _, exists := object.Fields[entry.Key]; !exists {
+			unknown = append(unknown, entry.Key)
+			continue
+		}
+		present[entry.Key] = entry.Value
+	}
+	missing := make([]string, 0)
+	for _, name := range object.OrderedFields {
+		if object.Fields[name].Required {
+			if _, exists := present[name]; !exists {
+				missing = append(missing, name)
+			}
+		}
+	}
+	slices.Sort(unknown)
+	slices.Sort(missing)
+	details := make([]string, 0, 2)
+	if len(unknown) > 0 {
+		details = append(details, "unknown argument(s): "+strings.Join(unknown, ", "))
+	}
+	if len(missing) > 0 {
+		details = append(details, "missing required fields: "+strings.Join(missing, ", "))
+	}
+	if len(details) > 0 {
+		return fmt.Errorf("%s: %s", path, strings.Join(details, "; "))
+	}
+	for _, name := range object.OrderedFields {
+		field := object.Fields[name]
+		if field.Nested == nil {
+			continue
+		}
+		if child, exists := present[name]; exists {
+			if err := validateLiteralObjectContract(child, field.Nested, path+"."+name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateStrictPipelineBoundary(ctx TypeAnalysisContext, atom *Atom, contract CapabilityContract) error {
+	if !ctx.StrictTypes || !contract.PipelineBoundary {
+		return nil
+	}
+	position := Position{}
+	if atom != nil {
+		position = atom.Pos
+	}
+	if contract.UntypedInput {
+		return SourceError(position, "strict type mode: %s has an untyped request boundary; declare a request schema with :request-schema=... or a typed pipeline signature", contract.Name)
+	}
+	if contract.UntypedOutput {
+		return SourceError(position, "strict type mode: %s has an untyped response boundary; declare a response schema with :response-schema=... or a typed pipeline signature", contract.Name)
+	}
+	return nil
+}
+
+func validateStrictObjectDescriptor(provided TypeDescriptor, expected *ObjectContract, consumer string) error {
+	if expected == nil || provided.Object == nil {
+		return nil
+	}
+	return validateStrictObjectContracts(provided.Object, expected, consumer, "")
+}
+
+func validateStrictObjectContracts(provided, expected *ObjectContract, consumer, path string) error {
+	unknown := make([]string, 0)
+	for name := range provided.Fields {
+		if _, exists := expected.Fields[name]; !exists {
+			unknown = append(unknown, name)
+		}
+	}
+	missing := make([]string, 0)
+	for _, name := range expected.OrderedFields {
+		if !expected.Fields[name].Required {
+			continue
+		}
+		if _, exists := provided.Fields[name]; !exists {
+			missing = append(missing, name)
+		}
+	}
+	slices.Sort(unknown)
+	slices.Sort(missing)
+	if len(unknown) > 0 || len(missing) > 0 {
+		details := make([]string, 0, 2)
+		if len(unknown) > 0 {
+			details = append(details, "unknown argument(s): "+strings.Join(unknown, ", "))
+		}
+		if len(missing) > 0 {
+			details = append(details, "missing required fields: "+strings.Join(missing, ", "))
+		}
+		if path != "" {
+			return xerr.Validation(fmt.Sprintf("strict type mode: %s: %s: %s", consumer, path, strings.Join(details, "; ")))
+		}
+		return xerr.Validation(fmt.Sprintf("strict type mode: %s: %s", consumer, strings.Join(details, "; ")))
+	}
+	for _, name := range expected.OrderedFields {
+		expectedField := expected.Fields[name]
+		if expectedField.Nested == nil {
+			continue
+		}
+		providedField, exists := provided.Fields[name]
+		if !exists || providedField.Nested == nil {
+			continue
+		}
+		childPath := "field " + strconv.Quote(name)
+		if path != "" {
+			childPath = path + "." + name
+		}
+		if err := validateStrictObjectContracts(providedField.Nested, expectedField.Nested, consumer, childPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func requireStrictKnownValue(produced, consumed TypeDescriptor, producer, consumer string) error {
+	if produced.Diverges || produced.ExplicitDynamic || produced.RuntimeInput || produced.Type != nil {
+		return nil
+	}
+	if consumed.ExplicitDynamic || consumed.Type == nil ||
+		consumed.Type.Kind() == reflect.Interface && consumed.Type.NumMethod() == 0 {
+		return nil
+	}
+	return xerr.Validation("contract mismatch " + producer + " -> " + consumer +
+		": strict type mode requires a statically known value type")
 }
 
 func validateNumericLiteralArgument(key string, literal *Value, expected reflect.Type) (bool, error) {
@@ -918,6 +1099,9 @@ func analyzeTypedValueUncached(ctx TypeAnalysisContext, pos Position, value *Val
 		return TypeDescriptor{}, nil
 	}
 	descriptor.ContainsSecret = descriptor.ContainsSecret || secret.TypeContains(descriptor.Type)
+	if ctx.StrictTypes && descriptor.Object == nil && descriptor.Type != nil {
+		descriptor.Object = ObjectContractFromStructType(descriptor.Type, false)
+	}
 	return descriptor, nil
 }
 

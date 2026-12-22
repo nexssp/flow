@@ -136,7 +136,7 @@ func objectContractFromSchema(schema schemaext.Schema, strict, isRequest bool, v
 			typeLabel = "dynamic JSON"
 		}
 		var nested *compiler.ObjectContract
-		if field.NestedSchema != nil && !field.Slice && !field.Map {
+		if field.NestedSchema != nil && !field.Map {
 			nested = objectContractFromSchema(*field.NestedSchema, strict, isRequest, visiting)
 		}
 		contract.Fields[jsonName] = compiler.FieldContract{

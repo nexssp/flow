@@ -25,8 +25,9 @@ type LintIssue struct {
 }
 
 type lintOptions struct {
-	sourceRoot string
-	targets    []string
+	sourceRoot  string
+	targets     []string
+	typesStrict bool
 }
 
 func lintIssueFromError(path, kind string, err error) LintIssue {
@@ -74,6 +75,9 @@ func runLintInInvocation(ctx context.Context, inv *invocation, args []string) in
 		fmt.Fprintf(os.Stderr, "nflow lint: %v\n", rootErr)
 		return 2
 	}
+	if options.typesStrict {
+		ctx = compiler.WithStrictTypesContext(ctx)
+	}
 
 	if shouldLintSingleTarget(options.targets) {
 		return withHarness(ctx, inv, "lint", options.targets[0], args, runLintInProcess)
@@ -101,12 +105,20 @@ func runLintInInvocation(ctx context.Context, inv *invocation, args []string) in
 	if options.sourceRoot != "" {
 		harnessArgs = append(harnessArgs, "--source-root", options.sourceRoot)
 	}
+	if options.typesStrict {
+		harnessArgs = append(harnessArgs, "--types=strict")
+	}
 	harnessArgs = append(harnessArgs, files...)
 	return builder.ExecHarnessWithRequirementsContext(ctx, bin, harnessArgs, runtimeRequirements)
 }
 
 func parseLintOptions(args []string) (lintOptions, error) {
 	var options lintOptions
+	var err error
+	options.typesStrict, args, err = extractTypeModeFlags(args)
+	if err != nil {
+		return lintOptions{}, err
+	}
 	sourceRootSeen := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -341,6 +353,9 @@ func runLintInProcess(ctx context.Context, inv *invocation, args []string) int {
 	ctx, rootErr := withLintSourceRoot(ctx, options)
 	if rootErr != nil {
 		return fatalf("nflow lint: %v", rootErr)
+	}
+	if options.typesStrict {
+		ctx = compiler.WithStrictTypesContext(ctx)
 	}
 	path := options.targets[0]
 

@@ -227,6 +227,9 @@ func (e *IfExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.TypeDe
 	if unified, ok := compiler.UnifyBranchTypes(thenType, elseType); ok {
 		return unified, nil
 	}
+	if ctx.StrictTypes {
+		return compiler.TypeDescriptor{}, compiler.SourceError(e.conditionPosition(), "strict type mode: if branches have incompatible types")
+	}
 	return compiler.TypeDescriptor{}, nil
 }
 

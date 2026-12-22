@@ -53,9 +53,9 @@ _nflow() {
     sub="${COMP_WORDS[1]}"
     op="${COMP_WORDS[2]}"
     case "$sub" in
-        run) flags="-v -vv -vvv --assert= --approval= --journal-dir= --execution-id= --preserve-stdin --suppress-output" ;;
+        run) flags="-v -vv -vvv --assert= --approval= --journal-dir= --execution-id= --preserve-stdin --suppress-output --types=" ;;
         build) flags="-o --output= --debug -d --no-trimpath --all-bundles" ;;
-        lint) flags="--source-root" ;;
+        lint) flags="--source-root --types=" ;;
         fmt) flags="--write --check --stdin --source-root" ;;
         completion) flags="bash zsh pwsh powershell" ;;
         self)
@@ -157,7 +157,7 @@ _nflow() {
         run)
             _arguments '1:flow file:_files -g "*.nflow"' \
                 '-v' '-vv' '-vvv' '--assert=' '--approval=' \
-                '--journal-dir=' '--execution-id=' '--preserve-stdin' '--suppress-output'
+                '--journal-dir=' '--execution-id=' '--preserve-stdin' '--suppress-output' '--types='
             ;;
         test)
             _arguments '1:directory:_files -/'
@@ -173,6 +173,7 @@ _nflow() {
             ;;
         lint)
             _arguments '--source-root=[confine filesystem @include paths to this directory]:directory:_files -/' \
+                '--types=[strict compile-time type analysis]:mode:(strict default)' \
                 '1:flow file:_files -g "*.nflow"'
             ;;
         fmt)
@@ -310,9 +311,9 @@ Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
     }
 
     $flags = switch ($sub) {
-        'run'   { @('-v', '-vv', '-vvv', '--assert=', '--approval=', '--journal-dir=', '--execution-id=', '--preserve-stdin', '--suppress-output') }
+        'run'   { @('-v', '-vv', '-vvv', '--assert=', '--approval=', '--journal-dir=', '--execution-id=', '--preserve-stdin', '--suppress-output', '--types=') }
         'build' { @('-o', '--output=', '--debug', '-d', '--no-trimpath', '--all-bundles') }
-        'lint' { @('--source-root') }
+        'lint' { @('--source-root', '--types=') }
         'fmt' { @('--write', '--check', '--stdin', '--source-root') }
 			'self' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'bench') { @('--path', '--iterations', '--warmup', '--profile', '--cpu-profile', '--json', '--list') } elseif ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'test') { @('--verbose', '--json', '--no-color', '--syntax-only') } else { @() } }
 		'require' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -in @('check', 'update', 'pin')) { @('--package') } else { @() } }

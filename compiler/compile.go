@@ -220,8 +220,14 @@ func runCompile(
 	if req.Prepared == nil && strings.TrimSpace(req.Source) == "" {
 		return CompileRes{}, xerr.BadRequest("compile: source is empty")
 	}
+	if cfg.typeModeErr != nil {
+		return CompileRes{}, xerr.Validation(fmt.Sprintf("compile options: %v", cfg.typeModeErr))
+	}
 
 	ctx = applyConfigToCtx(ctx, cfg)
+	if cfg.typeMode == TypeModeStrict {
+		ctx = WithStrictTypesContext(ctx)
+	}
 
 	prepared := req.Prepared
 	if prepared == nil {

@@ -34,9 +34,10 @@ var helpRegistry = map[string]helpText{
 	  --info              describe the pipeline instead of executing
 	  --preserve-stdin    leave piped stdin for a workflow transport
   --suppress-output   suppress the runner's final result on stdout
-  --journal-dir DIR   persist durable step results in DIR
-  --execution-id ID   replay/resume the same run (requires --journal-dir)
-  --approval TOKEN    approve named @approval gates (or all)`,
+	  --journal-dir DIR   persist durable step results in DIR
+	  --execution-id ID   replay/resume the same run (requires --journal-dir)
+	  --approval TOKEN    approve named @approval gates (or all)
+	  --types=strict      require statically typed pipeline boundaries and reject unknown types`,
 		Examples: []string{
 			`nflow run flows/client.nflow '{"user_id": 42}'`,
 			`nflow run flows/client.nflow --json > result.json`,
@@ -95,8 +96,8 @@ var helpRegistry = map[string]helpText{
 	},
 	"lint": {
 		Summary: "Run full compiler validation of .nflow sources, including @nflow_version. Builds or reuses an external harness for unlinked @require bundles when needed. Exits 1 and prints JSON issues on failure.",
-		Usage:   "nflow lint [--source-root DIR] <file.nflow | directory | ./...> [target...]",
-		Flags:   "      --source-root DIR  confine filesystem @include paths to this directory",
+		Usage:   "nflow lint [--source-root DIR] [--types=strict] <file.nflow | directory | ./...> [target...]",
+		Flags:   "      --source-root DIR  confine filesystem @include paths to this directory\n      --types=strict     require statically typed pipeline boundaries and reject unknown types",
 		Examples: []string{
 			`nflow lint flows/client.nflow`,
 			`nflow lint ./...`,

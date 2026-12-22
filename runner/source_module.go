@@ -81,6 +81,9 @@ func hasRegisteredContract(contract compiler.CapabilityContract) bool {
 		contract.Output.Object != nil ||
 		contract.IsolatedInput ||
 		contract.SchemaBoundary ||
+		contract.PipelineBoundary ||
+		contract.UntypedInput ||
+		contract.UntypedOutput ||
 		contract.SecretBoundary ||
 		contract.Diverges
 }

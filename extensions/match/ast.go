@@ -122,6 +122,9 @@ func (m *Expr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.TypeDesc
 	}
 	output, ok := compiler.UnifyBranchTypes(outputs...)
 	if !ok {
+		if ctx.StrictTypes {
+			return compiler.TypeDescriptor{}, compiler.SourceError(m.Pos, "strict type mode: match branches have incompatible types")
+		}
 		return compiler.TypeDescriptor{}, nil
 	}
 	return output, nil

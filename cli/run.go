@@ -420,6 +420,7 @@ func printEmbeddedHelp(w io.Writer, source string) {
 	fmt.Fprintln(w, "  --journal-dir DIR   Persist durable step results in DIR")
 	fmt.Fprintln(w, "  --execution-id ID   Resume the same run (requires --journal-dir)")
 	fmt.Fprintln(w, "  --approval TOKEN    Approve named @approval gates (or all)")
+	fmt.Fprintln(w, "  --types=strict      Require statically typed pipeline boundaries and reject unknown types")
 	fmt.Fprintln(w, "  -v | -vv | -vvv  Increase verbosity")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Examples:")
@@ -487,8 +488,15 @@ func runSourceInInvocation(ctx context.Context, inv *invocation, src, name strin
 	if err != nil {
 		return fatalf("run options: %v", err)
 	}
+	strictTypes, flags, err := extractTypeModeFlags(flags)
+	if err != nil {
+		return fatalf("run options: %v", err)
+	}
 	if approvalToken != "" {
 		ctx = xctx.WithApprovalToken(ctx, approvalToken)
+	}
+	if strictTypes {
+		ctx = compiler.WithStrictTypesContext(ctx)
 	}
 
 	prepareStart := time.Now()
@@ -946,7 +954,7 @@ func splitArgsWithMode(args []string, consumeTarget, parseJSONPayload bool) (tar
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case a == "--journal-dir" || a == "--execution-id" || a == "--approval" || a == "--assert":
+		case a == "--journal-dir" || a == "--execution-id" || a == "--approval" || a == "--assert" || a == typesFlag:
 			if i+1 < len(args) {
 				flags = append(flags, a+"="+args[i+1])
 				i++

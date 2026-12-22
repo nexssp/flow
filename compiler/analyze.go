@@ -33,6 +33,9 @@ type CapabilityContract struct {
 	Output                TypeDescriptor
 	IsolatedInput         bool
 	SchemaBoundary        bool
+	PipelineBoundary      bool
+	UntypedInput          bool
+	UntypedOutput         bool
 	SecretBoundary        bool
 	SecretInputNormalizer bool
 	Diverges              bool
@@ -179,6 +182,7 @@ func analyzeWithInitialBindingsContext(
 		CheckExpression:       checker,
 		ExpressionCompiler:    expressionCompiler,
 		ArgSchemas:            argSchemas,
+		StrictTypes:           StrictTypesFromContext(compileCtx),
 		Warn: func(warning CompileWarning) {
 			EmitCompileWarning(compileCtx, warning)
 		},
@@ -291,6 +295,12 @@ func objectContractFromStructTypeSeen(valueType reflect.Type, strict bool, seen 
 		elem := field.typeOf
 		for elem.Kind() == reflect.Pointer {
 			elem = elem.Elem()
+		}
+		if elem.Kind() == reflect.Slice || elem.Kind() == reflect.Array {
+			elem = elem.Elem()
+			for elem.Kind() == reflect.Pointer {
+				elem = elem.Elem()
+			}
 		}
 		if elem.Kind() == reflect.Struct && !isContractLeafStruct(elem) {
 			nested = objectContractFromStructTypeSeen(elem, strict, seen)

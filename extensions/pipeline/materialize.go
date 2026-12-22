@@ -198,6 +198,9 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 	contract := compiler.ActionContract(canonicalName, program)
 	contract.IsolatedInput = true
 	contract.SchemaBoundary = requestSchema != nil || responseSchema != nil
+	contract.PipelineBoundary = true
+	contract.UntypedInput = requestSchema == nil
+	contract.UntypedOutput = responseSchema == nil
 	if requestSchema != nil {
 		contract.Input = pipelineContractDescriptor(requestSchema, requestSelection.strict, true)
 	}
@@ -206,14 +209,13 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 	}
 	contract.SecretBoundary = secret.TypeContains(contract.Input.Type)
 	contract.SecretInputNormalizer = contract.SecretBoundary && requestSchema != nil
-	if requestSchema != nil || responseSchema != nil || definition.signature.inputName != "" {
-		registrar, ok := req.Resolver.(compiler.ContractRegistrar)
-		if !ok {
-			return false, fmt.Errorf("@pipeline %q: resolver cannot preserve the pipeline type contract", definition.name)
-		}
+	if registrar, ok := req.Resolver.(compiler.ContractRegistrar); ok {
 		if err := registrar.RegisterContract(canonicalName, contract); err != nil {
 			return false, fmt.Errorf("@pipeline %q: register contract: %w", definition.name, err)
 		}
+	} else if requestSchema != nil || responseSchema != nil || definition.signature.inputName != "" ||
+		compiler.StrictTypesFromContext(req.Ctx) {
+		return false, fmt.Errorf("@pipeline %q: resolver cannot preserve the pipeline type contract", definition.name)
 	}
 	return false, nil
 }

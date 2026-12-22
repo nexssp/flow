@@ -328,6 +328,15 @@ The implementation proof is [`extensions/schema/directive.go`](../extensions/sch
 
 A separate runtime strict mode is also available: `@config:strict=true` or `:strict` attaches the validation hook to typed action requests; `:lenient` suppresses it for that atom. This validates typed action request structs that carry validation tags. It is runtime request validation, not static payload checking and not a replacement for a named pipeline input schema. See [`compiler/strict.go`](../compiler/strict.go), [`compiler/ast_build.go`](../compiler/ast_build.go#L35-L55), and [`compiler/strict_test.go`](../compiler/strict_test.go).
 
+Compile-time type strictness is separately opt-in with `--types=strict` (on
+`run` and `lint`). It requires request and response schemas on every invoked
+`@pipeline`, rejects statically unknown values flowing into typed contracts,
+validates object-form pipeline inputs and nested required fields, and turns
+unknown named arguments on non-strict schemas into compile errors. Runtime
+input at the top-level entrypoint and explicitly dynamic schema fields remain
+allowed; runtime coercion and validation still run normally. See
+[Compile-time strict types](validation.md#compile-time-strict-types).
+
 ## Modifiers and policy
 
 An atom can carry modifiers as `action:flag` or `action:key=value`; multiple modifiers may be written together: `service.call:timeout=5s:retry=3`. They can decorate atoms, parenthesized expressions, projections, or supported keyword expressions. Each modifier name/value is interpreted by the active modifier table and extension advisors. Unknown names, invalid value types, and invalid registered values are compile-time errors; runtime effects belong to the Kernel action builder or extension.

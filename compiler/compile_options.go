@@ -50,6 +50,8 @@ type compileConfig struct {
 	bundleSymbols          map[string]SymbolNamespace
 	actionGraph            bool
 	actionIntrospection    bool
+	typeMode               string
+	typeModeErr            error
 }
 
 type CompileOption func(*compileConfig)
