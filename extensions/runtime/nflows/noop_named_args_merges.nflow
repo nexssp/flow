@@ -1,0 +1,6 @@
+@description "noop with named arguments returns the merged payload instead of the original input"
+@pipeline add_field
+  { a: 1 } -> noop(b: 2) -> { x: .b }
+@end
+pipeline.add_field
+@assert: x == 2

@@ -143,18 +143,7 @@ func collectAtoms(resolver CapabilityResolver) []AtomSpec {
 					spec.Example = raw
 				}
 			}
-			if typed, ok := act.(action.TypedPayload); ok {
-				spec.ReqFields = fieldsOf(typed.ReqPayload())
-				spec.ResFields = fieldsOf(typed.ResPayload())
-			}
-			if len(spec.ReqFields) == 0 && len(spec.ResFields) == 0 {
-				if provider, ok := resolver.(ContractProvider); ok {
-					if contract, found := provider.Contract(name); found {
-						spec.ReqFields = fieldsFromObjectContract(contract.Input.Object)
-						spec.ResFields = fieldsFromObjectContract(contract.Output.Object)
-					}
-				}
-			}
+			fillAtomContractFields(&spec, resolver, name, act)
 			out = append(out, spec)
 		}
 		return out
@@ -186,18 +175,7 @@ func collectAtoms(resolver CapabilityResolver) []AtomSpec {
 				spec.Example = raw
 			}
 		}
-		if typed, ok := act.(action.TypedPayload); ok {
-			spec.ReqFields = fieldsOf(typed.ReqPayload())
-			spec.ResFields = fieldsOf(typed.ResPayload())
-		}
-		if len(spec.ReqFields) == 0 && len(spec.ResFields) == 0 {
-			if provider, ok := resolver.(ContractProvider); ok {
-				if contract, found := provider.Contract(meta.Name); found {
-					spec.ReqFields = fieldsFromObjectContract(contract.Input.Object)
-					spec.ResFields = fieldsFromObjectContract(contract.Output.Object)
-				}
-			}
-		}
+		fillAtomContractFields(&spec, resolver, meta.Name, act)
 
 		out = append(out, spec)
 	}
@@ -352,6 +330,26 @@ func fieldsOf(payload any) []FieldSpec {
 	var out []FieldSpec
 	collectFields(t, &out)
 	return out
+}
+
+func fillAtomContractFields(spec *AtomSpec, resolver CapabilityResolver, name string, act action.AnyAction) {
+	if typed, ok := act.(action.TypedPayload); ok {
+		spec.ReqFields = fieldsOf(typed.ReqPayload())
+		spec.ResFields = fieldsOf(typed.ResPayload())
+	}
+	if len(spec.ReqFields) > 0 || len(spec.ResFields) > 0 {
+		return
+	}
+	provider, ok := resolver.(ContractProvider)
+	if !ok {
+		return
+	}
+	contract, found := provider.Contract(name)
+	if !found {
+		return
+	}
+	spec.ReqFields = fieldsFromObjectContract(contract.Input.Object)
+	spec.ResFields = fieldsFromObjectContract(contract.Output.Object)
 }
 
 func fieldsFromObjectContract(contract *ObjectContract) []FieldSpec {

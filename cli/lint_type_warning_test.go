@@ -22,3 +22,12 @@ func TestLintWarnsWhenPipelineParameterShadowsExpressionBuiltin(t *testing.T) {
 	ktest.RequireStringContains(t, issues[0].Message, `pipeline parameter "all" shadows expression built-in "all"`)
 	ktest.RequireEqual(t, lintIssuesExitCode(issues), 0)
 }
+
+func TestLintWarnsForUnknownArgumentOnNonStrictPipeline(t *testing.T) {
+	source := "@schema OptionalRequest {\n  name string `default:\"guest\"`\n}\n@pipeline greet(request: OptionalRequest)\n  noop\n@end\npipeline.greet(typo: 1)"
+	issues := lintOne(t, source)
+	ktest.RequireLen(t, issues, 1)
+	ktest.RequireEqual(t, issues[0].Kind, lintIssueWarning)
+	ktest.RequireStringContains(t, issues[0].Message, "unknown argument(s) for OptionalRequest: typo")
+	ktest.RequireEqual(t, lintIssuesExitCode(issues), 0)
+}

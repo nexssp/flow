@@ -1,0 +1,9 @@
+# @expect-compile-error expected integer
+@description "A fractional numeric literal is rejected for an integer pipeline field"
+@schema NumericRequest {
+  count! int
+}
+@pipeline accept(request: !NumericRequest)
+  noop
+@end
+pipeline.accept(count: 3.5)

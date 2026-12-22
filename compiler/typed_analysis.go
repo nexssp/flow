@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -122,7 +123,6 @@ func analyzeTypedExpressionWithBindings(
 	}
 }
 
-//nolint:gocyclo // This is the central typed dispatcher; explicit branches preserve boundary checks.
 func analyzeTypedNode(ctx TypeAnalysisContext, node Expr) (TypeDescriptor, error) {
 	if node == nil {
 		return TypeDescriptor{}, nil
@@ -135,96 +135,102 @@ func analyzeTypedNode(ctx TypeAnalysisContext, node Expr) (TypeDescriptor, error
 		return analyzer.AnalyzeTypes(ctx)
 	}
 	if contract, ok := contractForExpr(ctx.Resolver, node); ok {
-		atom, isAtom := node.(*Atom)
-		secretContract := contract.SecretBoundary || secret.TypeContains(contract.Input.Type)
-		if isAtom && atom != nil {
-			atom.SecretBoundary = atom.SecretBoundary || secretContract
-			if secret.TypeContains(contract.Input.Type) {
-				atom.SecretRequestType = contract.Input.Type
-			}
-			if secret.TypeContains(contract.Output.Type) {
-				atom.SecretResponseType = contract.Output.Type
-			}
-			if contract.SecretBoundary {
-				atom.SecretInputNormalizer = contract.SecretInputNormalizer
-			}
-		}
-		input := ctx.Input
-		var err error
-		hasExplicit := isAtom && atom != nil && hasExplicitArguments(atom)
-		isolatedCall := hasExplicit && contract.IsolatedInput
-		namedPipelineArgs := isAtom && atom != nil &&
-			(atom.NamedPipelineArgs || (isolatedCall && len(atom.ArgSpreads) == 0) || secretContract && atom.HasArgumentObject)
-		switch {
-		case secretContract && namedPipelineArgs:
-			input, err = analyzeTypedNamedPayload(ctx, atom)
-		case isolatedCall && len(atom.ArgSpreads) > 0:
-			// Spread keys are runtime data; keep type checking conservative here.
-			input = TypeDescriptor{}
-		case isolatedCall:
-			input, err = analyzeTypedNamedPayload(ctx, atom)
-		case secretContract && isAtom && atom != nil && atom.DirectInput != nil:
-			input, err = analyzeTypedValue(ctx, atom.Pos, atom.DirectInput)
-		default:
-			if isAtom && atom != nil && hasInjections(atom) && descriptorContainsSecret(input) {
-				if input.ContainsSecret && !secret.TypeContains(input.Type) {
-					err = secretBoundaryError(atom.Pos, contract.Name)
-				} else {
-					input.Type = secret.WithoutSecrets(input.Type)
-					input.ContainsSecret = false
-				}
-			} else if descriptorContainsSecret(input) && !secretContract {
-				position := Position{}
-				if isAtom && atom != nil {
-					position = atom.Pos
-				}
-				err = secretBoundaryError(position, contract.Name)
-			}
-		}
-		if err == nil && isolatedCall {
-			err = validateNamedArgumentContract(ctx, atom, contract)
-		}
-		if err == nil && hasExplicit && !isolatedCall && !secretContract && contract.Input.Object != nil && len(ctx.ArgSchemas[atom.Name]) == 0 {
-			// Ordinary actions merge arguments over the current input. Missing
-			// fields may still arrive from that input, but an explicitly
-			// supplied wrong-typed field is always an error.
-			err = validateExplicitArgumentTypes(ctx, atom, contract)
-		}
-		runtimeSecretInput := contract.SecretInputNormalizer && input.RuntimeInput && input.Type == nil &&
-			!descriptorContainsSecret(input) && secret.TypeContains(contract.Input.Type)
-		// Object-form pipeline calls `{ ... } -> pipeline.foo` remain
-		// runtime-validated for compatibility in PR1; named-argument calls use
-		// the full schema object contract above. Secret boundaries stay strict.
-		skipSchemaBoundaryCheck := isAtom && !secretContract && contract.SchemaBoundary && !hasExplicit
-		if err == nil && !runtimeSecretInput && !skipSchemaBoundaryCheck {
-			if ctx.projectionInput {
-				err = requireProjectionShapeCompatible(input, contract.Input, contract.Name)
-			} else {
-				err = requireCompatible(input, contract.Input, "pipeline value", contract.Name)
-			}
-		}
-		if err == nil && !runtimeSecretInput && secretContract && secret.TypeContains(contract.Input.Type) &&
-			!secret.FitsType(input.Type, contract.Input.Type) {
-			position := Position{}
-			if isAtom && atom != nil && !namedPipelineArgs {
-				position = atom.Pos
-			}
-			return TypeDescriptor{}, secretBoundaryError(position, contract.Name)
-		}
-		if err != nil {
-			return TypeDescriptor{}, err
-		}
-		if isAtom && atom != nil {
-			if err := analyzeTypedAtomValues(ctx, atom); err != nil {
-				return TypeDescriptor{}, err
-			}
-		}
-		if isIdentityAction(ctx.Resolver, node) {
-			return ctx.Input, nil
-		}
-		return contract.Output, nil
+		return analyzeTypedContractCall(ctx, node, contract)
 	}
 	return analyzeTypedExpressionNode(ctx, node)
+}
+
+//nolint:gocyclo // Explicit branches preserve the secret, schema and argument boundary checks.
+func analyzeTypedContractCall(ctx TypeAnalysisContext, node Expr, contract CapabilityContract) (TypeDescriptor, error) {
+	atom, isAtom := node.(*Atom)
+	secretContract := contract.SecretBoundary || secret.TypeContains(contract.Input.Type)
+	if isAtom && atom != nil {
+		atom.SecretBoundary = atom.SecretBoundary || secretContract
+		if secret.TypeContains(contract.Input.Type) {
+			atom.SecretRequestType = contract.Input.Type
+		}
+		if secret.TypeContains(contract.Output.Type) {
+			atom.SecretResponseType = contract.Output.Type
+		}
+		if contract.SecretBoundary {
+			atom.SecretInputNormalizer = contract.SecretInputNormalizer
+		}
+	}
+	input := ctx.Input
+	var err error
+	hasExplicit := isAtom && atom != nil && hasExplicitArguments(atom)
+	isolatedCall := hasExplicit && contract.IsolatedInput
+	namedPipelineArgs := isAtom && atom != nil &&
+		(atom.NamedPipelineArgs || (isolatedCall && len(atom.ArgSpreads) == 0) || secretContract && atom.HasArgumentObject)
+	switch {
+	case secretContract && namedPipelineArgs:
+		input, err = analyzeTypedNamedPayload(ctx, atom)
+	case isolatedCall && len(atom.ArgSpreads) > 0:
+		// Spread keys are runtime data; keep type checking conservative here.
+		input = TypeDescriptor{}
+	case isolatedCall:
+		input, err = analyzeTypedNamedPayload(ctx, atom)
+	case secretContract && isAtom && atom != nil && atom.DirectInput != nil:
+		input, err = analyzeTypedValue(ctx, atom.Pos, atom.DirectInput)
+	default:
+		if isAtom && atom != nil && hasInjections(atom) && descriptorContainsSecret(input) {
+			if input.ContainsSecret && !secret.TypeContains(input.Type) {
+				err = secretBoundaryError(atom.Pos, contract.Name)
+			} else {
+				input.Type = secret.WithoutSecrets(input.Type)
+				input.ContainsSecret = false
+			}
+		} else if descriptorContainsSecret(input) && !secretContract {
+			position := Position{}
+			if isAtom && atom != nil {
+				position = atom.Pos
+			}
+			err = secretBoundaryError(position, contract.Name)
+		}
+	}
+	if err == nil && isolatedCall {
+		err = validateNamedArgumentContract(ctx, atom, contract)
+	}
+	if err == nil && hasExplicit && !isolatedCall && !secretContract && contract.Input.Object != nil && len(ctx.ArgSchemas[atom.Name]) == 0 {
+		// Ordinary actions merge arguments over the current input. Missing
+		// fields may still arrive from that input, but an explicitly
+		// supplied wrong-typed field is always an error.
+		err = validateExplicitArgumentTypes(ctx, atom, contract)
+	}
+	runtimeSecretInput := contract.SecretInputNormalizer && input.RuntimeInput && input.Type == nil &&
+		!descriptorContainsSecret(input) && secret.TypeContains(contract.Input.Type)
+	// Object-form pipeline calls `{ ... } -> pipeline.foo` remain
+	// runtime-validated for compatibility in PR1; named-argument calls use
+	// the full schema object contract above. Secret boundaries stay strict.
+	skipSchemaBoundaryCheck := isAtom && !secretContract && contract.SchemaBoundary && !hasExplicit
+	namedArgsValidated := isolatedCall && contract.Input.Object != nil && !contract.Input.Object.Array && len(atom.ArgSpreads) == 0
+	if err == nil && !runtimeSecretInput && !skipSchemaBoundaryCheck && !namedArgsValidated {
+		if ctx.projectionInput {
+			err = requireProjectionShapeCompatible(input, contract.Input, contract.Name)
+		} else {
+			err = requireCompatible(input, contract.Input, "pipeline value", contract.Name)
+		}
+	}
+	if err == nil && !runtimeSecretInput && secretContract && secret.TypeContains(contract.Input.Type) &&
+		!secret.FitsType(input.Type, contract.Input.Type) {
+		position := Position{}
+		if isAtom && atom != nil && !namedPipelineArgs {
+			position = atom.Pos
+		}
+		return TypeDescriptor{}, secretBoundaryError(position, contract.Name)
+	}
+	if err != nil {
+		return TypeDescriptor{}, err
+	}
+	if isAtom && atom != nil {
+		if err := analyzeTypedAtomValues(ctx, atom); err != nil {
+			return TypeDescriptor{}, err
+		}
+	}
+	if isAtom && !hasExplicit && atom.DirectInput == nil && isIdentityAction(ctx.Resolver, node) {
+		return ctx.Input, nil
+	}
+	return contract.Output, nil
 }
 
 func isIdentityAction(resolver CapabilityResolver, node Expr) bool {
@@ -601,11 +607,7 @@ func hasExplicitArguments(atom *Atom) bool {
 		len(atom.ArgSpreads) > 0
 }
 
-func validateNamedArgumentContract(ctx TypeAnalysisContext, atom *Atom, contract CapabilityContract) error {
-	object := contract.Input.Object
-	if object == nil || object.Array || len(atom.ArgSpreads) > 0 {
-		return nil
-	}
+func collectProvidedArgumentTypes(ctx TypeAnalysisContext, atom *Atom) (map[string]TypeDescriptor, error) {
 	provided := make(map[string]TypeDescriptor, len(atom.Params)+len(atom.ParamValues)+len(atom.Args))
 	for key := range atom.Params {
 		provided[key] = TypeDescriptor{Type: reflect.TypeFor[string]()}
@@ -616,62 +618,74 @@ func validateNamedArgumentContract(ctx TypeAnalysisContext, atom *Atom, contract
 	for key, value := range atom.Args {
 		descriptor, err := analyzeTypedValue(ctx, atom.Pos, value)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		provided[key] = descriptor
 	}
-	unknown := make([]string, 0)
+	return provided, nil
+}
+
+func argumentContractProblems(object *ObjectContract, provided map[string]TypeDescriptor) (unknown, missing []string) {
 	for key := range provided {
-		if _, exists := object.Fields[key]; !exists && object.Strict {
+		if _, exists := object.Fields[key]; !exists {
 			unknown = append(unknown, key)
 		}
 	}
-	missing := make([]string, 0)
 	for _, name := range object.OrderedFields {
-		field := object.Fields[name]
-		if field.Required {
-			if _, exists := provided[name]; !exists {
-				missing = append(missing, name)
-			}
+		if !object.Fields[name].Required {
+			continue
+		}
+		if _, exists := provided[name]; !exists {
+			missing = append(missing, name)
 		}
 	}
 	slices.Sort(unknown)
 	slices.Sort(missing)
+	return unknown, missing
+}
+
+func validateNamedArgumentContract(ctx TypeAnalysisContext, atom *Atom, contract CapabilityContract) error {
+	object := contract.Input.Object
+	if object == nil || object.Array || len(atom.ArgSpreads) > 0 {
+		return nil
+	}
+	provided, err := collectProvidedArgumentTypes(ctx, atom)
+	if err != nil {
+		return err
+	}
+	unknown, missing := argumentContractProblems(object, provided)
 	label := object.SchemaName
 	if label == "" {
 		label = "request schema"
 	}
-	if len(unknown) > 0 || len(missing) > 0 {
-		details := make([]string, 0, 2)
-		if len(unknown) > 0 {
-			details = append(details, "unknown argument(s): "+strings.Join(unknown, ", "))
-		}
-		if len(missing) > 0 {
-			details = append(details, "missing required fields: "+strings.Join(missing, ", "))
-		}
-		return SourceError(atom.Pos, "%s: expected %s; %s; help: call %s with named fields or pass a %s value with { ... } -> %s",
-			atom.Name, label, strings.Join(details, "; "), atom.Name, label, atom.Name)
+	if len(unknown) > 0 && !object.Strict && ctx.Warn != nil {
+		ctx.Warn(CompileWarning{
+			Position: atom.Pos,
+			Kind:     "warning",
+			Message: fmt.Sprintf("%s: unknown argument(s) for %s: %s; this will become an error with strict types",
+				atom.Name, label, strings.Join(unknown, ", ")),
+		})
 	}
-	keys := make([]string, 0, len(provided))
-	for key := range provided {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	for _, key := range keys {
-		field, exists := object.Fields[key]
-		if !exists {
-			continue
+	if object.Strict {
+		// Unknown fields are errors on strict boundaries.
+		if len(unknown) == 0 && len(missing) == 0 {
+			return validateProvidedArgumentFields(atom, contract, object, provided, label, false)
 		}
-		expected := TypeDescriptor{
-			Type:            field.Type,
-			Object:          field.Nested,
-			ExplicitDynamic: field.ExplicitDynamic,
-		}
-		if err := requireCompatible(provided[key], expected, "argument "+strconv.Quote(key), contract.Name); err != nil {
-			return SourceError(atom.Pos, "%s: expected %s; %s", atom.Name, label, err.Error())
+	} else {
+		unknown = nil
+		if len(missing) == 0 {
+			return validateProvidedArgumentFields(atom, contract, object, provided, label, false)
 		}
 	}
-	return nil
+	details := make([]string, 0, 2)
+	if len(unknown) > 0 {
+		details = append(details, "unknown argument(s): "+strings.Join(unknown, ", "))
+	}
+	if len(missing) > 0 {
+		details = append(details, "missing required fields: "+strings.Join(missing, ", "))
+	}
+	return SourceError(atom.Pos, "%s: expected %s; %s; help: call %s with named fields or pass a %s value with { ... } -> %s",
+		atom.Name, label, strings.Join(details, "; "), atom.Name, label, atom.Name)
 }
 
 func validateExplicitArgumentTypes(ctx TypeAnalysisContext, atom *Atom, contract CapabilityContract) error {
@@ -679,32 +693,32 @@ func validateExplicitArgumentTypes(ctx TypeAnalysisContext, atom *Atom, contract
 	if object == nil || object.Array || len(atom.ArgSpreads) > 0 {
 		return nil
 	}
-	provided := make(map[string]TypeDescriptor, len(atom.Params)+len(atom.ParamValues)+len(atom.Args))
-	for key := range atom.Params {
-		provided[key] = TypeDescriptor{Type: reflect.TypeFor[string]()}
+	provided, err := collectProvidedArgumentTypes(ctx, atom)
+	if err != nil {
+		return err
 	}
-	for key, value := range atom.ParamValues {
-		provided[key] = TypeDescriptor{Type: reflect.TypeOf(value)}
+	label := object.SchemaName
+	if label == "" {
+		label = "request schema"
 	}
-	for key, value := range atom.Args {
-		descriptor, err := analyzeTypedValue(ctx, atom.Pos, value)
-		if err != nil {
-			return err
-		}
-		provided[key] = descriptor
-	}
+	return validateProvidedArgumentFields(atom, contract, object, provided, label, true)
+}
+
+func validateProvidedArgumentFields(atom *Atom, contract CapabilityContract, object *ObjectContract, provided map[string]TypeDescriptor, label string, relaxed bool) error {
 	keys := make([]string, 0, len(provided))
 	for key := range provided {
 		keys = append(keys, key)
 	}
 	slices.Sort(keys)
-	label := object.SchemaName
-	if label == "" {
-		label = "request schema"
-	}
 	for _, key := range keys {
 		field, exists := object.Fields[key]
 		if !exists {
+			continue
+		}
+		if handled, err := validateNumericLiteralArgument(key, atom.Args[key], field.Type); handled {
+			if err != nil {
+				return SourceError(atom.Pos, "%s: expected %s; %s", atom.Name, label, err.Error())
+			}
 			continue
 		}
 		expected := TypeDescriptor{
@@ -712,9 +726,65 @@ func validateExplicitArgumentTypes(ctx TypeAnalysisContext, atom *Atom, contract
 			Object:          field.Nested,
 			ExplicitDynamic: field.ExplicitDynamic,
 		}
-		if err := requireArgumentCompatible(provided[key], expected, "argument "+strconv.Quote(key), contract.Name); err != nil {
+		var err error
+		if relaxed {
+			err = requireArgumentCompatible(provided[key], expected, "argument "+strconv.Quote(key), contract.Name)
+		} else {
+			err = requireCompatible(provided[key], expected, "argument "+strconv.Quote(key), contract.Name)
+		}
+		if err != nil {
 			return SourceError(atom.Pos, "%s: expected %s; %s", atom.Name, label, err.Error())
 		}
+	}
+	return nil
+}
+
+func validateNumericLiteralArgument(key string, literal *Value, expected reflect.Type) (bool, error) {
+	if literal == nil || literal.Kind != ValueNumber || expected == nil {
+		return false, nil
+	}
+	for expected.Kind() == reflect.Pointer {
+		expected = expected.Elem()
+	}
+	switch kind := expected.Kind(); {
+	case kind >= reflect.Int && kind <= reflect.Int64:
+		return true, validateSignedIntegerLiteral(key, literal.Num, expected)
+	case kind >= reflect.Uint && kind <= reflect.Uintptr:
+		return true, validateUnsignedIntegerLiteral(key, literal.Num, expected)
+	case kind == reflect.Float32 || kind == reflect.Float64:
+		return true, validateFloatLiteral(key, literal.Num, expected)
+	default:
+		return false, nil
+	}
+}
+
+func validateSignedIntegerLiteral(key string, number float64, expected reflect.Type) error {
+	if !isIntegerNumber(number) {
+		return fmt.Errorf("argument %q: expected integer, got %v", key, number)
+	}
+	limit := math.Ldexp(1, expected.Bits()-1)
+	if number < -limit || number >= limit {
+		return fmt.Errorf("argument %q: %v is out of range for %s", key, number, expected)
+	}
+	return nil
+}
+
+func validateUnsignedIntegerLiteral(key string, number float64, expected reflect.Type) error {
+	if !isIntegerNumber(number) || number < 0 {
+		return fmt.Errorf("argument %q: expected unsigned integer, got %v", key, number)
+	}
+	if limit := math.Ldexp(1, expected.Bits()); number >= limit {
+		return fmt.Errorf("argument %q: %v is out of range for %s", key, number, expected)
+	}
+	return nil
+}
+
+func validateFloatLiteral(key string, number float64, expected reflect.Type) error {
+	if math.IsNaN(number) || math.IsInf(number, 0) {
+		return fmt.Errorf("argument %q: %v is not representable as %s", key, number, expected)
+	}
+	if expected.Kind() == reflect.Float32 && math.Abs(number) > math.MaxFloat32 {
+		return fmt.Errorf("argument %q: %v is not representable as %s", key, number, expected)
 	}
 	return nil
 }

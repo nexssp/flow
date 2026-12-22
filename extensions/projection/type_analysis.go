@@ -51,17 +51,7 @@ func analyzeProjectionTypes(
 	flowBindings []projectionBindingType,
 	ctxName string,
 ) (compiler.TypeDescriptor, error) {
-	if _, _, bindings, err := splitLeadingProjectionLets(raw); err == nil && ctx.Warn != nil {
-		for _, binding := range bindings {
-			if kind, collides := compiler.ExpressionBuiltinCollision(binding.name); collides {
-				ctx.Warn(compiler.CompileWarning{
-					Position: pos,
-					Kind:     "warning",
-					Message:  fmt.Sprintf("projection let %q shadows %s %q; rename it (for example, %q)", binding.name, kind, binding.name, binding.name+"_value"),
-				})
-			}
-		}
-	}
+	warnOnProjectionLetShadowing(raw, pos, ctx)
 	visibleNames := projectionTypeVisibleNames(ctx, flowBindings, ctxName)
 	typedInputNames := projectionTypedPipelineInputNames(ctx)
 	source, sourceErr := buildProgramSourceWithVisibleNames(raw, visibleNames, typedInputNames)
@@ -147,6 +137,25 @@ func analyzeProjectionTypes(
 		return compiler.TypeDescriptor{}, compiler.SourceError(pos, "projection: %v", err)
 	}
 	return compiler.TypeDescriptor{Type: projectionOutputTypeWithStaticTypes(program.Node(), staticTypes)}, nil
+}
+
+func warnOnProjectionLetShadowing(raw string, pos compiler.Position, ctx compiler.TypeAnalysisContext) {
+	if ctx.Warn == nil {
+		return
+	}
+	_, _, bindings, err := splitLeadingProjectionLets(raw)
+	if err != nil {
+		return
+	}
+	for _, binding := range bindings {
+		if kind, collides := compiler.ExpressionBuiltinCollision(binding.name); collides {
+			ctx.Warn(compiler.CompileWarning{
+				Position: pos,
+				Kind:     "warning",
+				Message:  fmt.Sprintf("projection let %q shadows %s %q; rename it (for example, %q)", binding.name, kind, binding.name, binding.name+"_value"),
+			})
+		}
+	}
 }
 
 func projectionTypedPipelineInputNames(ctx compiler.TypeAnalysisContext) map[string]struct{} {

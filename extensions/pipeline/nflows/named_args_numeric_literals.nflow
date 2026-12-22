@@ -1,0 +1,18 @@
+@description "Integer and floating numeric literals are valid named pipeline arguments"
+@schema NumericRequest {
+  name! string
+  count! int
+  score float64
+  tiny float32
+  offset uint
+}
+@pipeline accept(request: !NumericRequest)
+  { count: .count, score: .score, tiny: .tiny, offset: .offset }
+@end
+pipeline.accept(name: "echo", count: 3, score: 1.5, tiny: 0.25, offset: 2)
+@assert {
+  .count == 3
+  .score == 1.5
+  .tiny == 0.25
+  .offset == 2
+}
