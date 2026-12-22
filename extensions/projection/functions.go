@@ -585,58 +585,72 @@ func coerceFunctionValue(value any, target reflect.Type) (any, error) {
 	if source.Type().AssignableTo(target) {
 		return value, nil
 	}
+	//nolint:exhaustive // Slice and map need recursive coercion; scalar kinds are handled below.
 	switch target.Kind() {
 	case reflect.Slice:
-		if source.Kind() != reflect.Slice && source.Kind() != reflect.Array {
-			return nil, fmt.Errorf("got %s, want %s", source.Type(), target)
-		}
-		result := reflect.MakeSlice(target, source.Len(), source.Len())
-		for index := 0; index < source.Len(); index++ {
-			converted, err := coerceFunctionValue(source.Index(index).Interface(), target.Elem())
-			if err != nil {
-				return nil, fmt.Errorf("item %d: %w", index, err)
-			}
-			if converted == nil {
-				result.Index(index).SetZero()
-				continue
-			}
-			result.Index(index).Set(reflect.ValueOf(converted))
-		}
-		return result.Interface(), nil
+		return coerceFunctionSlice(source, target)
 	case reflect.Map:
-		if source.Kind() != reflect.Map {
-			return nil, fmt.Errorf("got %s, want %s", source.Type(), target)
-		}
-		result := reflect.MakeMapWithSize(target, source.Len())
-		iterator := source.MapRange()
-		for iterator.Next() {
-			key := iterator.Key()
-			if key.Kind() == reflect.Interface {
-				if key.IsNil() {
-					return nil, fmt.Errorf("map key is null, want %s", target.Key())
-				}
-				key = key.Elem()
-			}
-			if key.Kind() == reflect.String && target.Key().Kind() == reflect.String {
-				key = key.Convert(target.Key())
-			} else if !key.Type().AssignableTo(target.Key()) {
-				return nil, fmt.Errorf("got map key type %s, want %s", key.Type(), target.Key())
-			}
-			converted, err := coerceFunctionValue(iterator.Value().Interface(), target.Elem())
-			if err != nil {
-				return nil, fmt.Errorf("key %q: %w", key.String(), err)
-			}
-			if converted == nil {
-				result.SetMapIndex(key, reflect.Zero(target.Elem()))
-				continue
-			}
-			result.SetMapIndex(key, reflect.ValueOf(converted))
-		}
-		return result.Interface(), nil
+		return coerceFunctionMap(source, target)
 	}
+	return coerceScalarFunctionValue(value, source, target)
+}
+
+func coerceFunctionSlice(source reflect.Value, target reflect.Type) (any, error) {
+	if source.Kind() != reflect.Slice && source.Kind() != reflect.Array {
+		return nil, fmt.Errorf("got %s, want %s", source.Type(), target)
+	}
+	result := reflect.MakeSlice(target, source.Len(), source.Len())
+	for index := range source.Len() {
+		converted, err := coerceFunctionValue(source.Index(index).Interface(), target.Elem())
+		if err != nil {
+			return nil, fmt.Errorf("item %d: %w", index, err)
+		}
+		if converted == nil {
+			result.Index(index).SetZero()
+			continue
+		}
+		result.Index(index).Set(reflect.ValueOf(converted))
+	}
+	return result.Interface(), nil
+}
+
+func coerceFunctionMap(source reflect.Value, target reflect.Type) (any, error) {
+	if source.Kind() != reflect.Map {
+		return nil, fmt.Errorf("got %s, want %s", source.Type(), target)
+	}
+	result := reflect.MakeMapWithSize(target, source.Len())
+	iterator := source.MapRange()
+	for iterator.Next() {
+		key := iterator.Key()
+		if key.Kind() == reflect.Interface {
+			if key.IsNil() {
+				return nil, fmt.Errorf("map key is null, want %s", target.Key())
+			}
+			key = key.Elem()
+		}
+		if key.Kind() == reflect.String && target.Key().Kind() == reflect.String {
+			key = key.Convert(target.Key())
+		} else if !key.Type().AssignableTo(target.Key()) {
+			return nil, fmt.Errorf("got map key type %s, want %s", key.Type(), target.Key())
+		}
+		converted, err := coerceFunctionValue(iterator.Value().Interface(), target.Elem())
+		if err != nil {
+			return nil, fmt.Errorf("key %q: %w", key.String(), err)
+		}
+		if converted == nil {
+			result.SetMapIndex(key, reflect.Zero(target.Elem()))
+			continue
+		}
+		result.SetMapIndex(key, reflect.ValueOf(converted))
+	}
+	return result.Interface(), nil
+}
+
+func coerceScalarFunctionValue(value any, source reflect.Value, target reflect.Type) (any, error) {
 	if !source.Type().ConvertibleTo(target) {
 		return nil, fmt.Errorf("got %s, want %s", source.Type(), target)
 	}
+	//nolint:exhaustive // Only integer, float64, string, and bool targets are accepted.
 	switch target.Kind() {
 	case reflect.Int, reflect.Int64:
 		number, ok := numericFloat64(value)
@@ -663,13 +677,6 @@ func coerceFunctionValue(value any, target reflect.Type) (any, error) {
 		return source.Convert(target).Interface(), nil
 	case reflect.String, reflect.Bool:
 		return nil, fmt.Errorf("got %T, want %s", value, target)
-	case reflect.Invalid, reflect.Int8, reflect.Int16, reflect.Int32,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32,
-		reflect.Uint64, reflect.Uintptr, reflect.Float32, reflect.Complex64,
-		reflect.Complex128, reflect.Array, reflect.Chan, reflect.Func,
-		reflect.Interface, reflect.Pointer,
-		reflect.Struct, reflect.UnsafePointer:
-		return nil, fmt.Errorf("unsupported type %s", target)
 	default:
 		return nil, fmt.Errorf("unsupported type %s", target)
 	}

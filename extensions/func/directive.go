@@ -13,8 +13,10 @@ import (
 	"github.com/nexssp/flow/internal/lexical"
 )
 
-const functionMetadataKey = "nflow_functions"
-const supportedTypesDescription = "int, int64, float64, string, bool, any, []T, map[string]T"
+const (
+	functionMetadataKey       = "nflow_functions"
+	supportedTypesDescription = "int, int64, float64, string, bool, any, []T, map[string]T"
+)
 
 // FunctionDeclaration is the source-level representation stored by @func.
 type FunctionDeclaration struct {

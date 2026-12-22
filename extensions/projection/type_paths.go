@@ -203,6 +203,7 @@ func projectionASTNodeType(node ast.Node, staticTypes map[string]reflect.Type) (
 	}
 }
 
+//nolint:gocyclo // Builtin result kinds are a flat dispatch table keyed by expr builtin names.
 func projectionASTBuiltinType(node *ast.BuiltinNode, staticTypes map[string]reflect.Type) (reflect.Type, bool, error) {
 	switch node.Name {
 	case "map":
@@ -270,6 +271,7 @@ func projectionASTBuiltinType(node *ast.BuiltinNode, staticTypes map[string]refl
 	return nil, false, nil
 }
 
+//nolint:gocyclo // Each operator family has a distinct static-result rule.
 func projectionASTBinaryType(node *ast.BinaryNode, staticTypes map[string]reflect.Type) (reflect.Type, bool, error) {
 	switch node.Operator {
 	case "&&", "and", "||", "or", "==", "!=", "<", "<=", ">", ">=",
