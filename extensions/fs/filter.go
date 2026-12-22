@@ -15,6 +15,7 @@ type FilterConfig struct {
 	Generated bool   `json:"generated"`
 	Deps      bool   `json:"deps"`
 	Examples  bool   `json:"examples"`
+	Include   string `json:"include"`
 	Exclude   string `json:"exclude"`
 }
 
@@ -22,6 +23,7 @@ type FilterConfig struct {
 // the configured exclusion rules.
 func Filter(cfg FilterConfig) action.StreamOp[FileMeta, FileMeta] {
 	extSet := parseExtSet(cfg.Ext)
+	includePatterns := splitList(cfg.Include)
 	excludePatterns := splitList(cfg.Exclude)
 
 	return action.StreamFilter(func(meta FileMeta) bool {
@@ -35,6 +37,9 @@ func Filter(cfg FilterConfig) action.StreamOp[FileMeta, FileMeta] {
 			return false
 		}
 		if cfg.Examples && isExamplePath(meta.RelPath) {
+			return false
+		}
+		if len(includePatterns) > 0 && !matchesExclude(meta.RelPath, includePatterns) {
 			return false
 		}
 		if len(excludePatterns) > 0 && matchesExclude(meta.RelPath, excludePatterns) {
