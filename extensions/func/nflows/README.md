@@ -13,3 +13,12 @@ These small `.nflow` files demonstrate pure, typed helpers used in everyday busi
 | [`reusable_shipping_fee.nflow`](reusable_shipping_fee.nflow) | `subtotal_minor`, `destination_zone` | The compact one-line `= expression` form, typed schemas, and reuse across pipelines. |
 
 The `@func` bodies are pure expr-lang expressions. The top-level projections use local `let` bindings to apply defaults and avoid repeating intermediate calculations; they perform no I/O or Flow actions. The compact equals form remains supported, as shown in `reusable_shipping_fee.nflow`.
+
+Parameters and results also support `any`, arrays `[]T`, and objects `map[string]T`, recursively. Collection inputs are converted to the declared element/value types; use concrete types when the shape is known and `any` only for deliberately open JSON:
+
+```nflow
+@func events.appendLine(lines []string, event map[string]any) string {
+  let kept = reverse(take(reverse(lines), 500));
+  join(concat(kept, [replace(toJSON(event), "\n", " ")]), "\n")
+}
+```

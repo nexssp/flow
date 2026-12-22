@@ -135,6 +135,83 @@ func TestFuncSupportsForwardReferencesAndNestedCalls(t *testing.T) {
 	}
 }
 
+func TestFuncSupportsArraysAndObjects(t *testing.T) {
+	t.Parallel()
+	cfg := nativeConfig(t)
+	source := `
+@func collections.appendLine(lines []string, event map[string]any) string {
+  let kept = reverse(take(reverse(lines), 2));
+  join(concat(kept, [replace(toJSON(event), "\n", " ")]), "\n")
+}
+@func collections.eventName(event map[string]any) string = string(event["app"] ?? "")
+@func collections.sum(values []int) int = sum(values)
+@func collections.firstTwo(values []int) []int = take(values, 2)
+@func collections.snapshot(event map[string]any) map[string]any = event
+@func collections.describe(value any) string = string(value)
+{
+  text: collections.appendLine(.lines, .event),
+  app: collections.eventName(.event),
+  total: collections.sum(.values),
+  first_two: collections.firstTwo(.values),
+  snapshot: collections.snapshot(.event),
+  described: collections.describe(.event)
+}
+`
+	execution, err := runner.Execute(t.Context(), cfg, source, "collection-functions.nflow", map[string]any{
+		"lines":  []any{"one", "two", "three"},
+		"event":  map[string]any{"app": "nex", "seq": 4},
+		"values": []any{2, 4, 6},
+	})
+	if err != nil {
+		t.Fatalf("execute collection helpers: %v", err)
+	}
+	result, ok := execution.Output.(map[string]any)
+	if !ok {
+		t.Fatalf("output = %T (%#v), want map[string]any", execution.Output, execution.Output)
+	}
+	if got, want := result["text"], "two\nthree\n{   \"app\": \"nex\",   \"seq\": 4 }"; got != want {
+		t.Errorf("text = %#v, want %#v", got, want)
+	}
+	if got := result["app"]; got != "nex" {
+		t.Errorf("app = %#v, want nex", got)
+	}
+	if got := fmt.Sprint(result["total"]); got != "12" {
+		t.Errorf("total = %#v, want 12", result["total"])
+	}
+	if got := fmt.Sprint(result["first_two"]); got != "[2 4]" {
+		t.Errorf("first_two = %#v, want [2 4]", result["first_two"])
+	}
+	snapshot, ok := result["snapshot"].(map[string]any)
+	if !ok || snapshot["app"] != "nex" || snapshot["seq"] != 4 {
+		t.Errorf("snapshot = %#v, want event object", result["snapshot"])
+	}
+	if got := result["described"]; got == nil || got == "" {
+		t.Errorf("described = %#v, want stringified event", got)
+	}
+
+	strictCfg := cfg
+	strictCfg.CompileOpts = append(append([]compiler.CompileOption(nil), cfg.CompileOpts...), compiler.WithStrictTypes())
+	strictSource := `
+@schema CollectionsInput {
+  lines! []string
+  event! map[string]any
+}
+@schema CollectionsResult {
+  lines! []string
+  event! map[string]any
+}
+@func collections.sameLines(lines []string) []string = lines
+@func collections.sameEvent(event map[string]any) map[string]any = event
+@pipeline collections_roundtrip(req: CollectionsInput): !CollectionsResult
+  { lines: collections.sameLines(req.lines), event: collections.sameEvent(req.event) }
+@end
+pipeline.collections_roundtrip
+`
+	if _, err := runner.Compile(t.Context(), strictCfg, strictSource, "collection-functions-strict.nflow"); err != nil {
+		t.Fatalf("strict compile of collection function results: %v", err)
+	}
+}
+
 func TestExpressionMemoryBudgetAppliesToProjectionsAndNestedFunctions(t *testing.T) {
 	t.Parallel()
 	items := strings.TrimSuffix(strings.Repeat("1,", 1000), ",")
@@ -378,7 +455,7 @@ func TestFuncCompileDiagnostics(t *testing.T) {
 	}{
 		{
 			name: "unsupported parameter type",
-			src:  "@func commerce.bad(value any) int = 1\n{ value: commerce.bad(1) }",
+			src:  "@func commerce.bad(value map[int]string) int = 1\n{ value: commerce.bad(1) }",
 			want: "unsupported parameter type",
 		},
 		{

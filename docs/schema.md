@@ -89,8 +89,11 @@ before the pipeline body runs, so a function sees the effective defaulted input.
 {} -> pipeline.checkout
 ```
 
-Function parameters/results support `int`, `int64`, `float64`, `string`, and
-`bool`; a body may use `= expression` or a braced, multiline expression block.
+Function parameters/results support `int`, `int64`, `float64`, `string`,
+`bool`, `any`, arrays `[]T`, and objects `map[string]T`, with nesting; a body
+may use `= expression` or a braced, multiline expression block. Use `any` only
+for deliberately dynamic JSON values. Collection arguments are converted
+recursively to the declared type and collection results are checked against it.
 Inside a braced body, ordered expr-lang `let` bindings may precede a final
 expression, which supplies the result. These bindings are local to the function;
 the body is not Go syntax and does not allow I/O or workflow actions. See the

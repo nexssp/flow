@@ -14,6 +14,7 @@ import (
 )
 
 const functionMetadataKey = "nflow_functions"
+const supportedTypesDescription = "int, int64, float64, string, bool, any, []T, map[string]T"
 
 // FunctionDeclaration is the source-level representation stored by @func.
 type FunctionDeclaration struct {
@@ -25,8 +26,9 @@ type FunctionDeclaration struct {
 }
 
 // Directive parses pure, typed function declarations. Its signature follows
-// Go's name-then-type convention; braced bodies may use ordered expr-lang let
-// bindings followed by a final expression that supplies the result.
+// Go's name-then-type convention, including any, []T, and map[string]T types;
+// braced bodies may use ordered expr-lang let bindings followed by a final
+// expression that supplies the result.
 var Directive = compiler.Directive{
 	Name: "func",
 	Example: `@func commerce.totalMinor(subtotal_minor int, discount_minor int, tax_rate_percent int) int {
@@ -103,7 +105,7 @@ func parseBlockDeclaration(raw string) (FunctionDeclaration, error) {
 	}
 	declaration.Result = strings.TrimSpace(tail)
 	if !supportedType(declaration.Result) {
-		return FunctionDeclaration{}, fmt.Errorf("unsupported result type %q (supported: int, int64, float64, string, bool)", declaration.Result)
+		return FunctionDeclaration{}, fmt.Errorf("unsupported result type %q (supported: %s)", declaration.Result, supportedTypesDescription)
 	}
 	return declaration, nil
 }
@@ -119,7 +121,7 @@ func parseDeclaration(raw string) (FunctionDeclaration, error) {
 	}
 	declaration.Result = strings.TrimSpace(resultText)
 	if !supportedType(declaration.Result) {
-		return FunctionDeclaration{}, fmt.Errorf("unsupported result type %q (supported: int, int64, float64, string, bool)", declaration.Result)
+		return FunctionDeclaration{}, fmt.Errorf("unsupported result type %q (supported: %s)", declaration.Result, supportedTypesDescription)
 	}
 	declaration.Body = strings.TrimSpace(bodyText)
 	if declaration.Body == "" {
@@ -256,7 +258,7 @@ func parseParameters(raw string) ([]projection.FunctionParameter, error) {
 			return nil, fmt.Errorf("duplicate parameter %q", name)
 		}
 		if !supportedType(typeName) {
-			return nil, fmt.Errorf("unsupported parameter type %q for %q (supported: int, int64, float64, string, bool)", typeName, name)
+			return nil, fmt.Errorf("unsupported parameter type %q for %q (supported: %s)", typeName, name, supportedTypesDescription)
 		}
 		seen[name] = struct{}{}
 		parameters = append(parameters, projection.FunctionParameter{Name: name, Type: typeName})
@@ -281,12 +283,8 @@ func findFunction(declarations []FunctionDeclaration, name string) (FunctionDecl
 func isSpace(value byte) bool { return value == ' ' || value == '\t' }
 
 func supportedType(name string) bool {
-	switch name {
-	case "int", "int64", "float64", "string", "bool":
-		return true
-	default:
-		return false
-	}
+	_, ok := projection.ParseFunctionType(name)
+	return ok
 }
 
 func inheritFunctions(parentMeta, childMeta map[string]any) error {

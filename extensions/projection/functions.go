@@ -286,7 +286,9 @@ func (s *FunctionSet) compileFunctions() error {
 		}
 		env[s.contextName] = context.Background()
 		compileOptions := append([]expr.Option{expr.Env(env), expr.DisableBuiltin("now")}, options...)
-		compileOptions = append(compileOptions, resultTypeOption(definition.Result))
+		if resultOption := resultTypeOption(definition.Result); resultOption != nil {
+			compileOptions = append(compileOptions, resultOption)
+		}
 		program, compileErr := compiler.CompileExpression(rewritten, compileOptions...)
 		if compileErr != nil {
 			return compiler.SourceError(definition.Position, "@func %s: invalid expression: %v", definition.Name, compileErr)
@@ -530,23 +532,91 @@ func functionType(name string) (reflect.Type, bool) {
 		return reflect.TypeFor[string](), true
 	case "bool":
 		return reflect.TypeFor[bool](), true
-	default:
-		return nil, false
+	case "any":
+		return reflect.TypeFor[any](), true
 	}
+	if element, ok := strings.CutPrefix(name, "[]"); ok {
+		elementType, valid := functionType(element)
+		if !valid {
+			return nil, false
+		}
+		return reflect.SliceOf(elementType), true
+	}
+	if value, ok := strings.CutPrefix(name, "map[string]"); ok {
+		valueType, valid := functionType(value)
+		if !valid {
+			return nil, false
+		}
+		return reflect.MapOf(reflect.TypeFor[string](), valueType), true
+	}
+	return nil, false
+}
+
+// ParseFunctionType resolves a supported @func parameter or result type.
+// It accepts the scalar types plus any, recursively nested []T and map[string]T.
+func ParseFunctionType(name string) (reflect.Type, bool) {
+	return functionType(name)
 }
 
 func resultTypeOption(name string) expr.Option {
 	typeOf, _ := functionType(name)
+	if typeOf.Kind() == reflect.Interface {
+		return nil
+	}
 	return expr.AsKind(typeOf.Kind())
 }
 
 func coerceFunctionValue(value any, target reflect.Type) (any, error) {
+	if target.Kind() == reflect.Interface && target.NumMethod() == 0 {
+		return value, nil
+	}
 	if value == nil {
 		return nil, fmt.Errorf("cannot use null as %s", target)
 	}
 	source := reflect.ValueOf(value)
 	if source.Type().AssignableTo(target) {
 		return value, nil
+	}
+	switch target.Kind() {
+	case reflect.Slice:
+		if source.Kind() != reflect.Slice && source.Kind() != reflect.Array {
+			return nil, fmt.Errorf("got %s, want %s", source.Type(), target)
+		}
+		result := reflect.MakeSlice(target, source.Len(), source.Len())
+		for index := 0; index < source.Len(); index++ {
+			converted, err := coerceFunctionValue(source.Index(index).Interface(), target.Elem())
+			if err != nil {
+				return nil, fmt.Errorf("item %d: %w", index, err)
+			}
+			if converted == nil {
+				result.Index(index).SetZero()
+				continue
+			}
+			result.Index(index).Set(reflect.ValueOf(converted))
+		}
+		return result.Interface(), nil
+	case reflect.Map:
+		if source.Kind() != reflect.Map {
+			return nil, fmt.Errorf("got %s, want %s", source.Type(), target)
+		}
+		result := reflect.MakeMapWithSize(target, source.Len())
+		iterator := source.MapRange()
+		for iterator.Next() {
+			key := iterator.Key()
+			if !key.Type().AssignableTo(target.Key()) {
+				return nil, fmt.Errorf("got map key type %s, want %s", key.Type(), target.Key())
+			}
+			converted, err := coerceFunctionValue(iterator.Value().Interface(), target.Elem())
+			if err != nil {
+				return nil, fmt.Errorf("key %q: %w", key.String(), err)
+			}
+			if converted == nil {
+				result.SetMapIndex(key, reflect.Zero(target.Elem()))
+				continue
+			}
+			result.SetMapIndex(key, reflect.ValueOf(converted))
+		}
+		return result.Interface(), nil
 	}
 	if !source.Type().ConvertibleTo(target) {
 		return nil, fmt.Errorf("got %s, want %s", source.Type(), target)
@@ -581,7 +651,7 @@ func coerceFunctionValue(value any, target reflect.Type) (any, error) {
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32,
 		reflect.Uint64, reflect.Uintptr, reflect.Float32, reflect.Complex64,
 		reflect.Complex128, reflect.Array, reflect.Chan, reflect.Func,
-		reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice,
+		reflect.Interface, reflect.Pointer,
 		reflect.Struct, reflect.UnsafePointer:
 		return nil, fmt.Errorf("unsupported type %s", target)
 	default:
