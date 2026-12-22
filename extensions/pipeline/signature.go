@@ -14,6 +14,7 @@ type pipelineSignature struct {
 	inputName string
 	input     *schemaSelection
 	output    *schemaSelection
+	explicit  bool
 }
 
 // parsePipelineDeclarationHeader extracts the optional signature and delegates
@@ -72,7 +73,7 @@ func parsePipelineSignature(req compiler.DirectiveReq, line string, nameEnd int)
 		return pipelineSignature{}, 0, err
 	}
 
-	signature := pipelineSignature{inputName: inputName}
+	signature := pipelineSignature{inputName: inputName, explicit: true}
 	if hasInput {
 		signature.input = &input
 	}

@@ -139,7 +139,7 @@ func analyzeWithInitialBindings(
 ) error {
 	return analyzeWithInitialBindingsContext(
 		context.Background(), resolver, expr, checker, expressionCompiler, input, argSchemas,
-		initialBindings, initialPipelineInputBindings, symbolNamespaces...,
+		initialBindings, initialPipelineInputBindings, nil, symbolNamespaces...,
 	)
 }
 
@@ -153,6 +153,7 @@ func analyzeWithInitialBindingsContext(
 	argSchemas map[string][]ArgFieldSpec,
 	initialBindings map[string]TypeDescriptor,
 	initialPipelineInputBindings map[string]struct{},
+	expectedOutput *TypeDescriptor,
 	symbolNamespaces ...map[string]SymbolNamespace,
 ) error {
 	if resolver == nil {
@@ -172,7 +173,7 @@ func analyzeWithInitialBindingsContext(
 		localSymbols = symbolNamespaces[0]
 	}
 	originalInput := input
-	return analyzeTypedExpressions(TypeAnalysisContext{
+	typedContext := TypeAnalysisContext{
 		Resolver:              resolver,
 		Input:                 input,
 		OriginalInput:         &originalInput,
@@ -186,7 +187,12 @@ func analyzeWithInitialBindingsContext(
 		Warn: func(warning CompileWarning) {
 			EmitCompileWarning(compileCtx, warning)
 		},
-	}, expr)
+	}
+	output, err := analyzeTypedRoot(typedContext, expr)
+	if err != nil {
+		return err
+	}
+	return validateStrictPipelineBodyOutput(typedContext, output, expectedOutput)
 }
 
 func contractForExpr(resolver CapabilityResolver, expr Expr) (CapabilityContract, bool) {

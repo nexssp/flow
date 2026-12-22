@@ -16,7 +16,10 @@ In strict type mode:
 
 - every invoked `@pipeline` must declare both a request and a response schema
   (or equivalent typed pipeline signature); a schema-less pipeline fails with a
-  `strict type mode` error naming the untyped boundary;
+  `strict type mode` error naming the untyped boundary; an explicit zero-input
+  signature such as `@pipeline p(): !Response` is allowed;
+- the inferred output of a pipeline body is checked against its declared
+  response schema;
 - statically unknown values entering a typed contract are rejected instead of
   being left to runtime coercion; runtime input at the top-level entrypoint and
   explicit `any` / dynamic schema fields remain allowed;

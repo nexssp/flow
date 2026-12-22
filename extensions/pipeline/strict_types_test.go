@@ -84,6 +84,74 @@ func TestStrictTypesRejectMissingNestedRequiredFields(t *testing.T) {
 	}
 }
 
+func TestStrictTypesRejectNestedNonLiteralRequiredFields(t *testing.T) {
+	cfg := pipelineTestConfig(t)
+	source := "@schema Inner {\n  id! string\n}\n" +
+		"@schema Request {\n  nested! Inner\n}\n" +
+		"@schema Response {\n  ok bool\n}\n" +
+		"@pipeline submit(request: !Request): Response\n  { ok: true }\n@end\n" +
+		"{ a: 1 } as obj\n" +
+		"-> pipeline.submit(nested: obj)"
+	if _, err := runner.Compile(t.Context(), cfg, source, "strict-nested-binding.nflow"); err != nil {
+		t.Fatalf("default compile failed: %v", err)
+	}
+	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-nested-binding.nflow")
+	if err == nil || !strings.Contains(err.Error(), `field "nested"`) ||
+		!strings.Contains(err.Error(), "missing required fields: id") {
+		t.Fatalf("strict compile error = %v, want nested non-literal field failure", err)
+	}
+}
+
+func TestStrictTypesCheckPipelineBodyAgainstResponseSchema(t *testing.T) {
+	cfg := pipelineTestConfig(t)
+	source := "@schema Request {\n  id! string\n}\n" +
+		"@schema Response {\n  ok! bool\n}\n" +
+		"@pipeline bad(request: !Request): !Response\n  { wrong_field: 1 }\n@end\n" +
+		"pipeline.bad(id: \"x\")"
+	if _, err := runner.Compile(t.Context(), cfg, source, "strict-bad-response.nflow"); err != nil {
+		t.Fatalf("default compile failed: %v", err)
+	}
+	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-bad-response.nflow")
+	if err == nil || !strings.Contains(err.Error(), "wrong_field") ||
+		!strings.Contains(err.Error(), "missing required fields: ok") {
+		t.Fatalf("strict compile error = %v, want body response-schema mismatch", err)
+	}
+}
+
+func TestStrictTypesRejectUnknownPipelineBodyOutput(t *testing.T) {
+	unknown := action.New("strict.unknown", func(_ context.Context, value any) (any, error) {
+		return value, nil
+	}).Build()
+	cfg, err := runner.BuildConfig(append(native.Bundles(), compiler.Bundle{
+		ID:        "strict-body-output-test",
+		Libraries: []action.Library{{Name: "strict", Actions: []action.AnyAction{unknown}}},
+	}))
+	if err != nil {
+		t.Fatalf("build config: %v", err)
+	}
+	source := "@schema Request {\n  id! string\n}\n" +
+		"@schema Response {\n  ok! bool\n}\n" +
+		"@pipeline bad(request: !Request): !Response\n  strict.unknown\n@end\n" +
+		"pipeline.bad(id: \"x\")"
+	if _, err := runner.Compile(t.Context(), cfg, source, "strict-unknown-response.nflow"); err != nil {
+		t.Fatalf("default compile failed: %v", err)
+	}
+	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-unknown-response.nflow")
+	if err == nil || !strings.Contains(err.Error(), "strict type mode requires a statically known value type") {
+		t.Fatalf("strict compile error = %v, want unknown body output failure", err)
+	}
+}
+
+func TestStrictTypesAllowExplicitZeroInputPipeline(t *testing.T) {
+	cfg := pipelineTestConfig(t)
+	source := "@schema CreateResponse {\n  name! string\n}\n" +
+		"@pipeline fixed_response(): !CreateResponse\n  { name: \"created\" }\n@end\n" +
+		"pipeline.fixed_response"
+	if _, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-zero-input.nflow"); err != nil {
+		t.Fatalf("strict compile rejected explicit zero-input pipeline: %v", err)
+	}
+}
+
 func TestStrictTypesCheckObjectFormPipelineInput(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema Req {\n  id! string\n}\n" +

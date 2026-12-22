@@ -24,6 +24,9 @@ type CompileReq struct {
 	TypeAnalysisBindings map[string]TypeDescriptor
 	// TypeAnalysisPipelineInputBindings distinguishes typed pipeline inputs from `as` outputs.
 	TypeAnalysisPipelineInputBindings map[string]struct{}
+	// TypeAnalysisOutput, when set by a materializer, is the expected response
+	// contract checked against the analyzed body in strict type mode.
+	TypeAnalysisOutput *TypeDescriptor
 }
 
 // PreparedSource is the result of preprocessing one source. Its fields are
@@ -279,6 +282,7 @@ func runCompile(
 		effectiveCfg.argSchemas,
 		req.TypeAnalysisBindings,
 		req.TypeAnalysisPipelineInputBindings,
+		req.TypeAnalysisOutput,
 		symbolNamespacesForCompile(ctx, prepared.meta),
 	); analyzeErr != nil {
 		return CompileRes{}, analyzeErr

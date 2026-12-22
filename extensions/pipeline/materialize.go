@@ -150,7 +150,12 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 			definition.signature.inputName: analysisInput,
 		}
 	}
-	program, err := compilePipelineProgram(req, definition, canonicalName, compileValues, compileMods, analysisInput, analysisBindings)
+	var expectedOutput *compiler.TypeDescriptor
+	if responseSchema != nil {
+		outputDescriptor := pipelineContractDescriptor(responseSchema, responseSelection.strict, false)
+		expectedOutput = &outputDescriptor
+	}
+	program, err := compilePipelineProgram(req, definition, canonicalName, compileValues, compileMods, analysisInput, analysisBindings, expectedOutput)
 	if err != nil {
 		return pipelineCompileFailure(definition, compileValues, pending, err)
 	}
@@ -199,13 +204,13 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 	contract.IsolatedInput = true
 	contract.SchemaBoundary = requestSchema != nil || responseSchema != nil
 	contract.PipelineBoundary = true
-	contract.UntypedInput = requestSchema == nil
+	contract.UntypedInput = requestSchema == nil && !definition.signature.explicit
 	contract.UntypedOutput = responseSchema == nil
 	if requestSchema != nil {
 		contract.Input = pipelineContractDescriptor(requestSchema, requestSelection.strict, true)
 	}
-	if responseSchema != nil {
-		contract.Output = pipelineContractDescriptor(responseSchema, responseSelection.strict, false)
+	if expectedOutput != nil {
+		contract.Output = *expectedOutput
 	}
 	contract.SecretBoundary = secret.TypeContains(contract.Input.Type)
 	contract.SecretInputNormalizer = contract.SecretBoundary && requestSchema != nil
@@ -291,7 +296,10 @@ func withPipelineInputBinding(inner action.AnyAction, name string) action.AnyAct
 	}).Build()
 }
 
-func compilePipelineProgram(req compiler.MaterializeReq, definition *pipelineDefinition, canonicalName string, compileValues []compiler.ModifierValue, compileMods []string, analysisInput compiler.TypeDescriptor, analysisBindings map[string]compiler.TypeDescriptor) (action.AnyAction, error) {
+func compilePipelineProgram(req compiler.MaterializeReq, definition *pipelineDefinition, canonicalName string, compileValues []compiler.ModifierValue, compileMods []string, analysisInput compiler.TypeDescriptor, analysisBindings map[string]compiler.TypeDescriptor, expectedOutput *compiler.TypeDescriptor) (action.AnyAction, error) {
+	if req.CompileWithAnalysisOutput != nil {
+		return req.CompileWithAnalysisOutput(canonicalName, definition.source, compileValues, analysisInput, analysisBindings, expectedOutput)
+	}
 	if req.CompileWithAnalysisBindings != nil {
 		return req.CompileWithAnalysisBindings(canonicalName, definition.source, compileValues, analysisInput, analysisBindings)
 	}

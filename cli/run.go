@@ -420,7 +420,6 @@ func printEmbeddedHelp(w io.Writer, source string) {
 	fmt.Fprintln(w, "  --journal-dir DIR   Persist durable step results in DIR")
 	fmt.Fprintln(w, "  --execution-id ID   Resume the same run (requires --journal-dir)")
 	fmt.Fprintln(w, "  --approval TOKEN    Approve named @approval gates (or all)")
-	fmt.Fprintln(w, "  --types=strict      Require statically typed pipeline boundaries and reject unknown types")
 	fmt.Fprintln(w, "  -v | -vv | -vvv  Increase verbosity")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Examples:")

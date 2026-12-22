@@ -64,14 +64,11 @@ type TypedExpressionCheck func(TypeAnalysisContext) (TypeDescriptor, error)
 // the static input and binding types available at that point in the AST.
 type TypedSourceExpressionChecker func(string, TypeAnalysisContext, Position) (TypeDescriptor, error)
 
-// analyzeTypedExpressions propagates declared action output types through
-// linear pipelines and lets typed AST extensions validate expressions against
-// those types. Unknown or dynamic payloads remain unchecked rather than being
-// rejected speculatively.
-func analyzeTypedExpressions(ctx TypeAnalysisContext, root Expr) error {
+// analyzeTypedRoot propagates declared action output types through linear
+// pipelines and returns the root's inferred descriptor for boundary checks.
+func analyzeTypedRoot(ctx TypeAnalysisContext, root Expr) (TypeDescriptor, error) {
 	ctx = withPipelineBindingNames(ctx)
-	_, err := analyzeTypedNode(ctx, root)
-	return err
+	return analyzeTypedNode(ctx, root)
 }
 
 // AnalyzeTypedExpression analyzes one AST node with the supplied static
@@ -758,6 +755,11 @@ func validateProvidedArgumentFields(atom *Atom, contract CapabilityContract, obj
 						return SourceError(atom.Pos, "%s: expected %s; %s", atom.Name, label, err.Error())
 					}
 				}
+				if provided[key].Object != nil {
+					if err := validateStrictObjectContracts(provided[key].Object, field.Nested, contract.Name, "field "+strconv.Quote(key)); err != nil {
+						return SourceError(atom.Pos, "%s: expected %s; %s", atom.Name, label, err.Error())
+					}
+				}
 			}
 		}
 		var err error
@@ -918,6 +920,26 @@ func requireStrictKnownValue(produced, consumed TypeDescriptor, producer, consum
 	}
 	return xerr.Validation("contract mismatch " + producer + " -> " + consumer +
 		": strict type mode requires a statically known value type")
+}
+
+func validateStrictPipelineBodyOutput(ctx TypeAnalysisContext, output TypeDescriptor, expected *TypeDescriptor) error {
+	if !ctx.StrictTypes || expected == nil {
+		return nil
+	}
+	expectedDescriptor := *expected
+	consumer := "response schema"
+	if expectedDescriptor.Object != nil && expectedDescriptor.Object.SchemaName != "" {
+		consumer += " " + expectedDescriptor.Object.SchemaName
+	}
+	if err := requireStrictKnownValue(output, expectedDescriptor, "pipeline body", consumer); err != nil {
+		return err
+	}
+	if output.Object != nil && expectedDescriptor.Object != nil && !expectedDescriptor.Object.Array {
+		if err := validateStrictObjectContracts(output.Object, expectedDescriptor.Object, consumer, ""); err != nil {
+			return err
+		}
+	}
+	return requireCompatible(output, expectedDescriptor, "pipeline body", consumer)
 }
 
 func validateNumericLiteralArgument(key string, literal *Value, expected reflect.Type) (bool, error) {

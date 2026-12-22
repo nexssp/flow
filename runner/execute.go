@@ -278,7 +278,7 @@ func compileSource(ctx context.Context, cfg Config, prepared *compiler.PreparedS
 	}
 	topContribs := prepared.Contributions()
 
-	compileSubValuesWithInputAndBindings := func(subName, subSource string, modifiers []compiler.ModifierValue, analysisInput compiler.TypeDescriptor, analysisBindings map[string]compiler.TypeDescriptor) (action.AnyAction, error) {
+	compileSubValuesWithInputBindingsAndOutput := func(subName, subSource string, modifiers []compiler.ModifierValue, analysisInput compiler.TypeDescriptor, analysisBindings map[string]compiler.TypeDescriptor, analysisOutput *compiler.TypeDescriptor) (action.AnyAction, error) {
 		var pipelineInputBindings map[string]struct{}
 		if len(analysisBindings) > 0 {
 			pipelineInputBindings = make(map[string]struct{}, len(analysisBindings))
@@ -316,6 +316,7 @@ func compileSource(ctx context.Context, cfg Config, prepared *compiler.PreparedS
 			TypeAnalysisInput:                 analysisInput,
 			TypeAnalysisBindings:              analysisBindings,
 			TypeAnalysisPipelineInputBindings: pipelineInputBindings,
+			TypeAnalysisOutput:                analysisOutput,
 		})
 		if subErr != nil {
 			return nil, subErr
@@ -339,6 +340,9 @@ func compileSource(ctx context.Context, cfg Config, prepared *compiler.PreparedS
 			program = applied
 		}
 		return program, nil
+	}
+	compileSubValuesWithInputAndBindings := func(subName, subSource string, modifiers []compiler.ModifierValue, analysisInput compiler.TypeDescriptor, analysisBindings map[string]compiler.TypeDescriptor) (action.AnyAction, error) {
+		return compileSubValuesWithInputBindingsAndOutput(subName, subSource, modifiers, analysisInput, analysisBindings, nil)
 	}
 	compileSubValuesWithInput := func(subName, subSource string, modifiers []compiler.ModifierValue, analysisInput compiler.TypeDescriptor) (action.AnyAction, error) {
 		return compileSubValuesWithInputAndBindings(subName, subSource, modifiers, analysisInput, nil)
@@ -368,6 +372,7 @@ func compileSource(ctx context.Context, cfg Config, prepared *compiler.PreparedS
 			CompileValues:               compileSubValues,
 			CompileWithAnalysisInput:    compileSubValuesWithInput,
 			CompileWithAnalysisBindings: compileSubValuesWithInputAndBindings,
+			CompileWithAnalysisOutput:   compileSubValuesWithInputBindingsAndOutput,
 			EventSpecs:                  eventSpecs,
 			Introspection:               prepared.ActionIntrospectionEnabled(),
 		}); matErr != nil {

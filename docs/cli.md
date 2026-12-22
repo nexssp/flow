@@ -377,7 +377,6 @@ Runtime options:
 | `--key VALUE` | Supply a CLI value to `@flag.key`. |
 | `--json` | Suppress the embedded version banner; run output is already JSON. |
 | `--suppress-output` | Suppress the runner's final result on stdout so a workflow transport can own the stream. Supported by `nflow run` and standalone binaries; output written directly by workflow actions remains visible. |
-| `--types=strict` | Require statically typed compile-time boundaries; see [Compile-time strict types](validation.md#compile-time-strict-types). |
 
 An action that renders its own final output can return `runner.SuppressOutput(value)`. The runner omits its additional stdout rendering while unwrapping `value` for post-run assertions and callers. Direct writes made by the action remain visible.
 
