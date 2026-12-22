@@ -331,6 +331,13 @@ func (s *FunctionSet) expressionOptions() ([]expr.Option, error) {
 			if !ok {
 				return nil, compiler.SourceError(definition.Position, "@func %s: unsupported parameter type %q", definition.Name, parameter.Type)
 			}
+			// Collection literals are inferred by expr as []any/map[string]any,
+			// even when every runtime value matches the declared concrete type.
+			// Keep the public call signature dynamic for those parameters and
+			// perform the declared recursive coercion in the invoker.
+			if typeOf.Kind() == reflect.Slice || typeOf.Kind() == reflect.Map || typeOf.Kind() == reflect.Interface {
+				typeOf = reflect.TypeFor[any]()
+			}
 			parameterTypes[i+1] = typeOf
 		}
 		resultType, ok := functionType(definition.Result)
@@ -521,6 +528,7 @@ func scanQualifiedIdentifier(source string, start int) int {
 }
 
 func functionType(name string) (reflect.Type, bool) {
+	name = strings.TrimSpace(name)
 	switch name {
 	case "int":
 		return reflect.TypeFor[int](), true
@@ -536,14 +544,14 @@ func functionType(name string) (reflect.Type, bool) {
 		return reflect.TypeFor[any](), true
 	}
 	if element, ok := strings.CutPrefix(name, "[]"); ok {
-		elementType, valid := functionType(element)
+		elementType, valid := functionType(strings.TrimSpace(element))
 		if !valid {
 			return nil, false
 		}
 		return reflect.SliceOf(elementType), true
 	}
 	if value, ok := strings.CutPrefix(name, "map[string]"); ok {
-		valueType, valid := functionType(value)
+		valueType, valid := functionType(strings.TrimSpace(value))
 		if !valid {
 			return nil, false
 		}
@@ -559,8 +567,8 @@ func ParseFunctionType(name string) (reflect.Type, bool) {
 }
 
 func resultTypeOption(name string) expr.Option {
-	typeOf, _ := functionType(name)
-	if typeOf.Kind() == reflect.Interface {
+	typeOf, ok := functionType(name)
+	if !ok || typeOf == nil || typeOf.Kind() == reflect.Interface {
 		return nil
 	}
 	return expr.AsKind(typeOf.Kind())
@@ -603,7 +611,15 @@ func coerceFunctionValue(value any, target reflect.Type) (any, error) {
 		iterator := source.MapRange()
 		for iterator.Next() {
 			key := iterator.Key()
-			if !key.Type().AssignableTo(target.Key()) {
+			if key.Kind() == reflect.Interface {
+				if key.IsNil() {
+					return nil, fmt.Errorf("map key is null, want %s", target.Key())
+				}
+				key = key.Elem()
+			}
+			if key.Kind() == reflect.String && target.Key().Kind() == reflect.String {
+				key = key.Convert(target.Key())
+			} else if !key.Type().AssignableTo(target.Key()) {
 				return nil, fmt.Errorf("got map key type %s, want %s", key.Type(), target.Key())
 			}
 			converted, err := coerceFunctionValue(iterator.Value().Interface(), target.Elem())

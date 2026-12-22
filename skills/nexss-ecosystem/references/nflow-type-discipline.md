@@ -29,7 +29,7 @@ Use this reference when designing or reviewing an NFlow application, auditing an
 - `any` for deliberately dynamic JSON values;
 - arrays `[]T` and objects `map[string]T`, recursively, for example `[]string`, `[]int`, `map[string]any`, `[]map[string]any`.
 
-Collection arguments are converted recursively to the declared element/value types; results are checked against the declared type. Use concrete collection types when the shape is known, and `any` inside a collection only for genuinely open JSON.
+Collection arguments are converted and validated recursively against the declared element/value types at call time; results are checked against the declared type. Scalar argument types remain compile-time checked. Use concrete collection types when the shape is known, and `any` inside a collection only for genuinely open JSON.
 
 ```nflow
 @func events.appendLine(lines []string, event map[string]any) string {

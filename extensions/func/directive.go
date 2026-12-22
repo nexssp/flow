@@ -247,10 +247,10 @@ func parseParameters(raw string) ([]projection.FunctionParameter, error) {
 	seen := make(map[string]struct{}, len(parts))
 	for _, part := range parts {
 		fields := strings.Fields(strings.TrimSpace(part))
-		if len(fields) != 2 {
+		if len(fields) < 2 {
 			return nil, errors.New("each parameter must be written `name type`")
 		}
-		name, typeName := fields[0], fields[1]
+		name, typeName := fields[0], strings.Join(fields[1:], "")
 		if !identifier.IsValid(name) {
 			return nil, fmt.Errorf("invalid parameter name %q", name)
 		}

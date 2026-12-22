@@ -1,0 +1,18 @@
+@description "Pure functions accept and return collections and dynamic any values"
+@func collections.firstTwo(items []int) []int = take(items, 2)
+@func collections.tag(event map[string]any) string = string(event["tag"] ?? "")
+@func collections.identity(v any) any = v
+
+{
+  numbers: collections.firstTwo([10, 20, 30]),
+  tag: collections.tag({ tag: "audit", id: 42 }),
+  dynamic: collections.identity("pass")
+}
+
+@assert {
+  len(numbers) == 2
+  numbers[0] == 10
+  numbers[1] == 20
+  tag == "audit"
+  dynamic == "pass"
+}

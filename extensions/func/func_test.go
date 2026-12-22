@@ -143,8 +143,8 @@ func TestFuncSupportsArraysAndObjects(t *testing.T) {
   let kept = reverse(take(reverse(lines), 2));
   join(concat(kept, [replace(toJSON(event), "\n", " ")]), "\n")
 }
-@func collections.eventName(event map[string]any) string = string(event["app"] ?? "")
-@func collections.sum(values []int) int = sum(values)
+@func collections.eventName(event map[string] any) string = string(event["app"] ?? "")
+@func collections.sum(values [] int) int = sum(values)
 @func collections.firstTwo(values []int) []int = take(values, 2)
 @func collections.snapshot(event map[string]any) map[string]any = event
 @func collections.describe(value any) string = string(value)
