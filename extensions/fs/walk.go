@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"iter"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -72,6 +73,10 @@ func walkOneDir(
 		yield(FileMeta{}, err)
 		return false
 	}
+	walkRoot := absPath
+	if info, statErr := os.Stat(absPath); statErr == nil && !info.IsDir() {
+		walkRoot = filepath.Dir(absPath)
+	}
 
 	stop := false
 	walkErr := filepath.WalkDir(absPath, func(path string, d fs.DirEntry, walkErr error) error {
@@ -92,7 +97,7 @@ func walkOneDir(
 			}
 			return nil
 		}
-		return visitEntry(path, d, absPath, config, skipSet, extSet, &stop, yield)
+		return visitEntry(path, d, walkRoot, config, skipSet, extSet, &stop, yield)
 	})
 	if walkErr != nil && !stop {
 		yield(FileMeta{}, walkErr)

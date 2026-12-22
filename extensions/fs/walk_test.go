@@ -109,6 +109,12 @@ func TestWalkSource_RealFilesystem(t *testing.T) {
 		got := collectPaths(t, WalkConfig{Dir: root, IncludeAll: true})
 		ktest.RequireCondition(t, contains(got, "node_modules/dep.go"), "expected dep.go in %v", got)
 	})
+
+	t.Run("single file uses basename relative path", func(t *testing.T) {
+		t.Parallel()
+		got := collectPaths(t, WalkConfig{Dir: filepath.Join(root, "a.go")})
+		ktest.RequireEqual(t, got, []string{"a.go"})
+	})
 }
 
 func TestWalkCarriesRootProvenanceForConfinedRead(t *testing.T) {
