@@ -860,6 +860,11 @@ func projectionOutputTypeWithStaticTypes(node ast.Node, staticTypes map[string]r
 	case *ast.ArrayNode:
 		return projectionArrayOutputType(current, staticTypes)
 	case *ast.BinaryNode:
+		if len(staticTypes) > 0 {
+			if valueType, known, err := projectionASTNodeType(current, staticTypes); err == nil && known && valueType != nil {
+				return valueType
+			}
+		}
 		if current.Operator == "+" &&
 			projectionOutputTypeWithStaticTypes(current.Left, staticTypes) == reflect.TypeFor[string]() &&
 			projectionOutputTypeWithStaticTypes(current.Right, staticTypes) == reflect.TypeFor[string]() {

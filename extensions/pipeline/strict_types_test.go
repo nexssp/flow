@@ -317,3 +317,18 @@ func TestStrictTypesPropagateIncludedPipelineContracts(t *testing.T) {
 	ktest.RequireErrorContains(t, err, "strict type mode")
 	ktest.RequireErrorContains(t, err, "untyped request boundary and an untyped response boundary")
 }
+
+func TestStrictTypesInferOperatorsAndCollectionResults(t *testing.T) {
+	cfg := pipelineTestConfig(t)
+	source := "@schema Input {\n  items! []int\n  names! []string\n}\n" +
+		"@schema Result {\n  doubled! []int\n  picked! []string\n  filtered! []string\n  ready! bool\n  label! string\n}\n" +
+		"@pipeline transform(req: Input): !Result\n" +
+		"  {\n" +
+		"    doubled: .items | map(# * 2),\n" +
+		"    picked: .names | map(upper(#)),\n" +
+		"    filtered: .names | filter(# != \"x\"),\n" +
+		"    ready: len(req.names) > 0,\n    label: len(req.names) > 0 ? \"ready\" : \"empty\"\n  }\n" +
+		"@end\npipeline.transform"
+	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-collection-inference.nflow")
+	ktest.RequireNoError(t, err)
+}

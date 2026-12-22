@@ -181,6 +181,17 @@ func projectionASTNodeType(node ast.Node, staticTypes map[string]reflect.Type) (
 		return projectionASTMemberType(current, staticTypes)
 	case *ast.CallNode:
 		return projectionASTCallType(current, staticTypes)
+	case *ast.BuiltinNode:
+		return projectionASTBuiltinType(current, staticTypes)
+	case *ast.BinaryNode:
+		return projectionASTBinaryType(current, staticTypes)
+	case *ast.UnaryNode:
+		return projectionASTUnaryType(current, staticTypes)
+	case *ast.ConditionalNode:
+		return projectionASTConditionalType(current, staticTypes)
+	case *ast.PointerNode:
+		valueType, exists := staticTypes["#"]
+		return valueType, exists, nil
 	case *ast.ChainNode:
 		return projectionASTNodeType(current.Node, staticTypes)
 	case *ast.SliceNode:
@@ -190,6 +201,160 @@ func projectionASTNodeType(node ast.Node, staticTypes map[string]reflect.Type) (
 	default:
 		return nil, false, nil
 	}
+}
+
+func projectionASTBuiltinType(node *ast.BuiltinNode, staticTypes map[string]reflect.Type) (reflect.Type, bool, error) {
+	switch node.Name {
+	case "map":
+		if len(node.Arguments) != 2 {
+			return nil, false, nil
+		}
+		inputType := projectionOutputTypeWithStaticTypes(node.Arguments[0], staticTypes)
+		predicate, ok := node.Arguments[1].(*ast.PredicateNode)
+		if !ok || inputType == nil || (inputType.Kind() != reflect.Slice && inputType.Kind() != reflect.Array) {
+			return nil, false, nil
+		}
+		previous, hadPointer := staticTypes["#"]
+		staticTypes["#"] = inputType.Elem()
+		defer func() {
+			if hadPointer {
+				staticTypes["#"] = previous
+			} else {
+				delete(staticTypes, "#")
+			}
+		}()
+		elementType := projectionOutputTypeWithStaticTypes(predicate.Node, staticTypes)
+		if elementType == nil {
+			return nil, false, nil
+		}
+		return reflect.SliceOf(elementType), true, nil
+	case "filter", "sort", "sortBy", "uniq":
+		if len(node.Arguments) == 0 {
+			return nil, false, nil
+		}
+		inputType := projectionOutputTypeWithStaticTypes(node.Arguments[0], staticTypes)
+		if inputType != nil && (inputType.Kind() == reflect.Slice || inputType.Kind() == reflect.Array) {
+			return inputType, true, nil
+		}
+	case "reverse", "take":
+		if len(node.Arguments) == 0 {
+			return nil, false, nil
+		}
+		inputType := projectionOutputTypeWithStaticTypes(node.Arguments[0], staticTypes)
+		if inputType != nil && (inputType.Kind() == reflect.Slice || inputType.Kind() == reflect.Array) {
+			return inputType, true, nil
+		}
+		if inputType == reflect.TypeFor[string]() {
+			return inputType, true, nil
+		}
+	case "flatten":
+		if len(node.Arguments) != 1 {
+			return nil, false, nil
+		}
+		inputType := projectionOutputTypeWithStaticTypes(node.Arguments[0], staticTypes)
+		if inputType != nil && (inputType.Kind() == reflect.Slice || inputType.Kind() == reflect.Array) &&
+			(inputType.Elem().Kind() == reflect.Slice || inputType.Elem().Kind() == reflect.Array) {
+			return inputType.Elem(), true, nil
+		}
+	case "join":
+		return reflect.TypeFor[string](), true, nil
+	case "len":
+		return reflect.TypeFor[int](), true, nil
+	case "upper", "lower", "trim", "trimPrefix", "trimSuffix", "replace":
+		return reflect.TypeFor[string](), true, nil
+	case "hasPrefix", "hasSuffix", "all", "any", "none", "one", "contains":
+		return reflect.TypeFor[bool](), true, nil
+	case "split":
+		return reflect.TypeFor[[]string](), true, nil
+	}
+	return nil, false, nil
+}
+
+func projectionASTBinaryType(node *ast.BinaryNode, staticTypes map[string]reflect.Type) (reflect.Type, bool, error) {
+	switch node.Operator {
+	case "&&", "and", "||", "or", "==", "!=", "<", "<=", ">", ">=",
+		"in", "not in", "contains", "startsWith", "endsWith", "matches":
+		return reflect.TypeFor[bool](), true, nil
+	case "??":
+		if leftType, leftKnown, err := projectionASTNodeType(node.Left, staticTypes); err != nil {
+			return nil, false, err
+		} else if leftKnown && leftType != nil && leftType.Kind() != reflect.Interface {
+			return leftType, true, nil
+		}
+		if rightType, rightKnown, err := projectionASTNodeType(node.Right, staticTypes); err != nil {
+			return nil, false, err
+		} else if rightKnown && rightType != nil && rightType.Kind() != reflect.Interface {
+			return rightType, true, nil
+		}
+		return nil, false, nil
+	}
+	leftType, leftKnown, err := projectionASTNodeType(node.Left, staticTypes)
+	if err != nil {
+		return nil, false, err
+	}
+	rightType, rightKnown, err := projectionASTNodeType(node.Right, staticTypes)
+	if err != nil {
+		return nil, false, err
+	}
+	if !leftKnown || !rightKnown || leftType == nil || rightType == nil {
+		if inferred := node.Type(); inferred != nil && inferred.Kind() != reflect.Interface {
+			return inferred, true, nil
+		}
+		return nil, false, nil
+	}
+	switch node.Operator {
+	case "+":
+		if leftType.Kind() == reflect.String && rightType.Kind() == reflect.String {
+			return reflect.TypeFor[string](), true, nil
+		}
+		fallthrough
+	case "-", "*", "/", "%":
+		if leftType.Kind() >= reflect.Int && leftType.Kind() <= reflect.Float64 {
+			if leftType.Kind() == reflect.Float64 || rightType.Kind() == reflect.Float64 {
+				return reflect.TypeFor[float64](), true, nil
+			}
+			if leftType == rightType {
+				return leftType, true, nil
+			}
+		}
+	}
+	if inferred := node.Type(); inferred != nil && inferred.Kind() != reflect.Interface {
+		return inferred, true, nil
+	}
+	return nil, false, nil
+}
+
+func projectionASTUnaryType(node *ast.UnaryNode, staticTypes map[string]reflect.Type) (reflect.Type, bool, error) {
+	switch node.Operator {
+	case "!", "not":
+		return reflect.TypeFor[bool](), true, nil
+	case "+", "-":
+		if valueType, known, err := projectionASTNodeType(node.Node, staticTypes); err != nil || (known && valueType != nil) {
+			return valueType, known, err
+		}
+	}
+	if inferred := node.Type(); inferred != nil && inferred.Kind() != reflect.Interface {
+		return inferred, true, nil
+	}
+	return nil, false, nil
+}
+
+func projectionASTConditionalType(node *ast.ConditionalNode, staticTypes map[string]reflect.Type) (reflect.Type, bool, error) {
+	firstType, firstKnown, err := projectionASTNodeType(node.Exp1, staticTypes)
+	if err != nil || !firstKnown || firstType == nil {
+		return nil, false, err
+	}
+	secondType, secondKnown, err := projectionASTNodeType(node.Exp2, staticTypes)
+	if err != nil || !secondKnown || secondType == nil {
+		return nil, false, err
+	}
+	if firstType == secondType {
+		return firstType, true, nil
+	}
+	if inferred := node.Type(); inferred != nil && inferred.Kind() != reflect.Interface {
+		return inferred, true, nil
+	}
+	return nil, false, nil
 }
 
 func projectionASTMemberType(member *ast.MemberNode, staticTypes map[string]reflect.Type) (reflect.Type, bool, error) {
