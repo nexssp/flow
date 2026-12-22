@@ -1,0 +1,12 @@
+@description "runtime.debug and runtime.print preserve a typed projection for downstream fields"
+@pipeline typed_passthrough
+  cov.typed_projection
+  -> debug
+  -> print
+  -> { out: .stdout, id: .nested.request_id }
+@end
+pipeline.typed_passthrough
+@assert {
+  out == "typed result"
+  id == "request-42"
+}

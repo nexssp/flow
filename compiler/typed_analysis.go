@@ -32,6 +32,7 @@ type TypeAnalysisContext struct {
 	ArgSchemas            map[string][]ArgFieldSpec
 	CheckExpression       TypedSourceExpressionChecker
 	ExpressionCompiler    ExpressionCompiler
+	Warn                  func(CompileWarning)
 	projectionInput       bool
 }
 
@@ -107,6 +108,7 @@ func analyzeTypedExpressionWithBindings(
 		if err := validateTypedPipelineInputRebinding(ctx, current.Name, current.Pos); err != nil {
 			return TypeDescriptor{}, nil, err
 		}
+		warnOnBindingShadowing(ctx, current.Name, current.Pos)
 		output, bindings, err := analyzeTypedExpressionWithBindings(ctx, current.Inner)
 		if err == nil {
 			bindings[current.Name] = output
@@ -149,10 +151,17 @@ func analyzeTypedNode(ctx TypeAnalysisContext, node Expr) (TypeDescriptor, error
 		}
 		input := ctx.Input
 		var err error
+		hasExplicit := isAtom && atom != nil && hasExplicitArguments(atom)
+		isolatedCall := hasExplicit && contract.IsolatedInput
 		namedPipelineArgs := isAtom && atom != nil &&
-			(atom.NamedPipelineArgs || secretContract && atom.HasArgumentObject)
+			(atom.NamedPipelineArgs || (isolatedCall && len(atom.ArgSpreads) == 0) || secretContract && atom.HasArgumentObject)
 		switch {
 		case secretContract && namedPipelineArgs:
+			input, err = analyzeTypedNamedPayload(ctx, atom)
+		case isolatedCall && len(atom.ArgSpreads) > 0:
+			// Spread keys are runtime data; keep type checking conservative here.
+			input = TypeDescriptor{}
+		case isolatedCall:
 			input, err = analyzeTypedNamedPayload(ctx, atom)
 		case secretContract && isAtom && atom != nil && atom.DirectInput != nil:
 			input, err = analyzeTypedValue(ctx, atom.Pos, atom.DirectInput)
@@ -172,9 +181,22 @@ func analyzeTypedNode(ctx TypeAnalysisContext, node Expr) (TypeDescriptor, error
 				err = secretBoundaryError(position, contract.Name)
 			}
 		}
+		if err == nil && isolatedCall {
+			err = validateNamedArgumentContract(ctx, atom, contract)
+		}
+		if err == nil && hasExplicit && !isolatedCall && !secretContract && contract.Input.Object != nil && len(ctx.ArgSchemas[atom.Name]) == 0 {
+			// Ordinary actions merge arguments over the current input. Missing
+			// fields may still arrive from that input, but an explicitly
+			// supplied wrong-typed field is always an error.
+			err = validateExplicitArgumentTypes(ctx, atom, contract)
+		}
 		runtimeSecretInput := contract.SecretInputNormalizer && input.RuntimeInput && input.Type == nil &&
 			!descriptorContainsSecret(input) && secret.TypeContains(contract.Input.Type)
-		if err == nil && !runtimeSecretInput {
+		// Object-form pipeline calls `{ ... } -> pipeline.foo` remain
+		// runtime-validated for compatibility in PR1; named-argument calls use
+		// the full schema object contract above. Secret boundaries stay strict.
+		skipSchemaBoundaryCheck := isAtom && !secretContract && contract.SchemaBoundary && !hasExplicit
+		if err == nil && !runtimeSecretInput && !skipSchemaBoundaryCheck {
 			if ctx.projectionInput {
 				err = requireProjectionShapeCompatible(input, contract.Input, contract.Name)
 			} else {
@@ -230,6 +252,7 @@ func analyzeTypedPipelineNode(ctx TypeAnalysisContext, node Expr) (TypeDescripto
 		if err := validateTypedPipelineInputRebinding(ctx, current.Name, current.Pos); err != nil {
 			return TypeDescriptor{}, true, err
 		}
+		warnOnBindingShadowing(ctx, current.Name, current.Pos)
 		output, err := analyzeTypedNode(ctx, current.Inner)
 		if err == nil {
 			// The caller owns a cloned binding map for this analysis scope.
@@ -263,6 +286,7 @@ func analyzeTypedPipeWithBindings(
 			if err := validateTypedPipelineInputRebinding(ctx, binding.Name, binding.Pos); err != nil {
 				return TypeDescriptor{}, nil, err
 			}
+			warnOnBindingShadowing(ctx, binding.Name, binding.Pos)
 		}
 		stepContext := ctx
 		stepContext.Input = state
@@ -353,8 +377,8 @@ func analyzeTypedFallback(ctx TypeAnalysisContext, fallback *FallbackExpr) (Type
 	if err != nil {
 		return TypeDescriptor{}, err
 	}
-	if left == right {
-		return left, nil
+	if unified, ok := UnifyBranchTypes(left, right); ok {
+		return unified, nil
 	}
 	return TypeDescriptor{}, nil
 }
@@ -378,8 +402,8 @@ func analyzeTypedConditional(ctx TypeAnalysisContext, conditional *ConditionalEx
 	if err != nil {
 		return TypeDescriptor{}, err
 	}
-	if thenType == elseType {
-		return thenType, nil
+	if unified, ok := UnifyBranchTypes(thenType, elseType); ok {
+		return unified, nil
 	}
 	return TypeDescriptor{}, nil
 }
@@ -566,6 +590,164 @@ func analyzeTypedNamedPayload(ctx TypeAnalysisContext, atom *Atom) (TypeDescript
 	return TypeDescriptor{Type: reflect.StructOf(fields), ContainsSecret: containsSecret}, nil
 }
 
+func hasExplicitArguments(atom *Atom) bool {
+	if atom == nil {
+		return false
+	}
+	return atom.HasArgumentObject ||
+		len(atom.Params) > 0 ||
+		len(atom.ParamValues) > 0 ||
+		len(atom.Args) > 0 ||
+		len(atom.ArgSpreads) > 0
+}
+
+func validateNamedArgumentContract(ctx TypeAnalysisContext, atom *Atom, contract CapabilityContract) error {
+	object := contract.Input.Object
+	if object == nil || object.Array || len(atom.ArgSpreads) > 0 {
+		return nil
+	}
+	provided := make(map[string]TypeDescriptor, len(atom.Params)+len(atom.ParamValues)+len(atom.Args))
+	for key := range atom.Params {
+		provided[key] = TypeDescriptor{Type: reflect.TypeFor[string]()}
+	}
+	for key, value := range atom.ParamValues {
+		provided[key] = TypeDescriptor{Type: reflect.TypeOf(value)}
+	}
+	for key, value := range atom.Args {
+		descriptor, err := analyzeTypedValue(ctx, atom.Pos, value)
+		if err != nil {
+			return err
+		}
+		provided[key] = descriptor
+	}
+	unknown := make([]string, 0)
+	for key := range provided {
+		if _, exists := object.Fields[key]; !exists && object.Strict {
+			unknown = append(unknown, key)
+		}
+	}
+	missing := make([]string, 0)
+	for _, name := range object.OrderedFields {
+		field := object.Fields[name]
+		if field.Required {
+			if _, exists := provided[name]; !exists {
+				missing = append(missing, name)
+			}
+		}
+	}
+	slices.Sort(unknown)
+	slices.Sort(missing)
+	label := object.SchemaName
+	if label == "" {
+		label = "request schema"
+	}
+	if len(unknown) > 0 || len(missing) > 0 {
+		details := make([]string, 0, 2)
+		if len(unknown) > 0 {
+			details = append(details, "unknown argument(s): "+strings.Join(unknown, ", "))
+		}
+		if len(missing) > 0 {
+			details = append(details, "missing required fields: "+strings.Join(missing, ", "))
+		}
+		return SourceError(atom.Pos, "%s: expected %s; %s; help: call %s with named fields or pass a %s value with { ... } -> %s",
+			atom.Name, label, strings.Join(details, "; "), atom.Name, label, atom.Name)
+	}
+	keys := make([]string, 0, len(provided))
+	for key := range provided {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		field, exists := object.Fields[key]
+		if !exists {
+			continue
+		}
+		expected := TypeDescriptor{
+			Type:            field.Type,
+			Object:          field.Nested,
+			ExplicitDynamic: field.ExplicitDynamic,
+		}
+		if err := requireCompatible(provided[key], expected, "argument "+strconv.Quote(key), contract.Name); err != nil {
+			return SourceError(atom.Pos, "%s: expected %s; %s", atom.Name, label, err.Error())
+		}
+	}
+	return nil
+}
+
+func validateExplicitArgumentTypes(ctx TypeAnalysisContext, atom *Atom, contract CapabilityContract) error {
+	object := contract.Input.Object
+	if object == nil || object.Array || len(atom.ArgSpreads) > 0 {
+		return nil
+	}
+	provided := make(map[string]TypeDescriptor, len(atom.Params)+len(atom.ParamValues)+len(atom.Args))
+	for key := range atom.Params {
+		provided[key] = TypeDescriptor{Type: reflect.TypeFor[string]()}
+	}
+	for key, value := range atom.ParamValues {
+		provided[key] = TypeDescriptor{Type: reflect.TypeOf(value)}
+	}
+	for key, value := range atom.Args {
+		descriptor, err := analyzeTypedValue(ctx, atom.Pos, value)
+		if err != nil {
+			return err
+		}
+		provided[key] = descriptor
+	}
+	keys := make([]string, 0, len(provided))
+	for key := range provided {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	label := object.SchemaName
+	if label == "" {
+		label = "request schema"
+	}
+	for _, key := range keys {
+		field, exists := object.Fields[key]
+		if !exists {
+			continue
+		}
+		expected := TypeDescriptor{
+			Type:            field.Type,
+			Object:          field.Nested,
+			ExplicitDynamic: field.ExplicitDynamic,
+		}
+		if err := requireArgumentCompatible(provided[key], expected, "argument "+strconv.Quote(key), contract.Name); err != nil {
+			return SourceError(atom.Pos, "%s: expected %s; %s", atom.Name, label, err.Error())
+		}
+	}
+	return nil
+}
+
+// requireArgumentCompatible is the conservative check for explicit arguments
+// of ordinary actions, whose runtime payload merges the current input and
+// accepts JSON coercions. It rejects known JSON-shape mismatches but leaves
+// numeric widening and unknown/interface values to the runtime contract.
+func requireArgumentCompatible(produced, expected TypeDescriptor, producer, consumer string) error {
+	if produced.ExplicitDynamic || expected.ExplicitDynamic || produced.Type == nil || expected.Type == nil {
+		return nil
+	}
+	producedType, expectedType := produced.Type, expected.Type
+	for producedType.Kind() == reflect.Pointer {
+		producedType = producedType.Elem()
+	}
+	for expectedType.Kind() == reflect.Pointer {
+		expectedType = expectedType.Elem()
+	}
+	if producedType.Kind() == reflect.Interface || expectedType.Kind() == reflect.Interface {
+		return nil
+	}
+	if isNumericKind(producedType.Kind()) && isNumericKind(expectedType.Kind()) {
+		return nil
+	}
+	producedShape, expectedShape := jsonShape(producedType), jsonShape(expectedType)
+	if producedShape == reflect.Invalid || expectedShape == reflect.Invalid || producedShape == expectedShape {
+		return nil
+	}
+	return xerr.Validation(fmt.Sprintf("contract mismatch %s -> %s: JSON value type %s is not compatible with %s",
+		producer, consumer, producedType, expectedType))
+}
+
 func analyzeTypedValue(ctx TypeAnalysisContext, pos Position, value *Value) (TypeDescriptor, error) {
 	if value == nil {
 		return TypeDescriptor{}, nil
@@ -735,6 +917,19 @@ func validateTypedPipelineInputRebinding(ctx TypeAnalysisContext, name string, p
 		return SourceError(pos, "duplicate pipeline binding %q", name)
 	}
 	return nil
+}
+
+func warnOnBindingShadowing(ctx TypeAnalysisContext, name string, pos Position) {
+	if ctx.Warn == nil {
+		return
+	}
+	if kind, collides := ExpressionBuiltinCollision(name); collides {
+		ctx.Warn(CompileWarning{
+			Position: pos,
+			Kind:     "warning",
+			Message:  fmt.Sprintf("alias %q shadows %s %q; rename it (for example, %q)", name, kind, name, name+"_value"),
+		})
+	}
 }
 
 func cloneTypeBindings(bindings map[string]TypeDescriptor) map[string]TypeDescriptor {

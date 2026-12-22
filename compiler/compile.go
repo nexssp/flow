@@ -263,7 +263,8 @@ func runCompile(
 		return CompileRes{}, validationErr
 	}
 	normalizeImplicitArgumentExpressions(ctx, ast, effectiveCfg.argSchemas, effectiveCfg.atomValueNormalizers)
-	if analyzeErr := analyzeWithInitialBindings(
+	if analyzeErr := analyzeWithInitialBindingsContext(
+		ctx,
 		resolver,
 		ast,
 		effectiveCfg.typedExpressionChecker,

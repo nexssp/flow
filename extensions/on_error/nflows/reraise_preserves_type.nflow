@@ -1,0 +1,13 @@
+@description "on_error with a diverging reraise branch preserves the protected typed output"
+@pipeline typed_guard
+  cov.typed_projection ? on_error {
+    xerr.KindUnavailable -> cov.typed_projection,
+    else -> error.reraise
+  }
+  -> { out: .stdout, id: .nested.request_id }
+@end
+pipeline.typed_guard
+@assert {
+  out == "typed result"
+  id == "request-42"
+}

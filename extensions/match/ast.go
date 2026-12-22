@@ -84,10 +84,8 @@ func (m *Expr) Analyze(resolver compiler.CapabilityResolver) error {
 }
 
 func (m *Expr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.TypeDescriptor, error) {
-	var output compiler.TypeDescriptor
-	hasOutput := false
+	outputs := make([]compiler.TypeDescriptor, 0, len(m.Cases)+1)
 	hasDefault := false
-	commonOutput := true
 	subjectType := ctx.Input
 	if m.Subject != "" && ctx.CheckExpression != nil {
 		var err error
@@ -116,22 +114,14 @@ func (m *Expr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.TypeDesc
 		if err != nil {
 			return compiler.TypeDescriptor{}, err
 		}
-		if !hasOutput {
-			output, hasOutput = branchOutput, true
-		} else if branchOutput != output {
-			commonOutput = false
-		}
+		outputs = append(outputs, branchOutput)
 		hasDefault = hasDefault || current.IsDefault
 	}
 	if !hasDefault {
-		if !hasOutput {
-			return ctx.Input, nil
-		}
-		if ctx.Input != output {
-			commonOutput = false
-		}
+		outputs = append(outputs, ctx.Input)
 	}
-	if !commonOutput {
+	output, ok := compiler.UnifyBranchTypes(outputs...)
+	if !ok {
 		return compiler.TypeDescriptor{}, nil
 	}
 	return output, nil

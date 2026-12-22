@@ -26,5 +26,5 @@ var Debug = action.New("runtime.debug", func(_ context.Context, in any) (any, er
 	fmt.Fprintf(os.Stderr, "[debug%s] %s\n", suffix, string(data))
 	return in, nil
 }).Description("Print input as JSON to stderr, pass through unchanged").
-	Tag("base", "debug").
+	Tag("base", "debug", "identity").
 	Build()

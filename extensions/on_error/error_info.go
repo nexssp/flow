@@ -50,7 +50,7 @@ var ErrorReraiseAction = action.New("error.reraise", func(ctx context.Context, r
 	return nil, xerr.Internal("error.reraise: no recovered error available")
 }).
 	Description("Propagate the recovered error back up the pipeline").
-	Tag("error", "recovery").
+	Tag("error", "recovery", "diverging").
 	Build()
 
 // ErrorPassthroughAction returns the original request, discarding the

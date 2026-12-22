@@ -20,7 +20,7 @@ var Fail = action.New("runtime.fail", func(_ context.Context, in any) (any, erro
 	kind := strings.TrimSpace(readStringArg(m, "kind"))
 	return nil, failError(kind, msg)
 }).Description("Always return an error; kind configurable (default Internal)").
-	Tag("base", "error").
+	Tag("base", "error", "diverging").
 	Build()
 
 func failError(kind, msg string) *xerr.AppError {

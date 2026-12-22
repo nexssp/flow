@@ -9,6 +9,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/expr-lang/expr/builtin"
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xctx"
 )
@@ -48,6 +49,21 @@ func ValidateExpressionBindingName(name string) error {
 		return fmt.Errorf("pipeline binding name %q is reserved", name)
 	}
 	return nil
+}
+
+// ExpressionBuiltinCollision reports identifiers that Flow's expression scope
+// already gives a builtin or operator meaning to. Payload fields may still use
+// these names (`.count`, `.len`); only lexical names such as `as name`, pipeline
+// parameter names and projection `let` declarations collide.
+func ExpressionBuiltinCollision(name string) (kind string, collides bool) {
+	if _, isBuiltin := builtin.Index[name]; isBuiltin {
+		return "expression built-in", true
+	}
+	switch name {
+	case "not", "in", "or", "and", "matches", "contains", "startsWith", "endsWith", "let", "if", "else":
+		return "expression keyword", true
+	}
+	return "", false
 }
 
 func isExpressionIdentStart(char byte) bool {

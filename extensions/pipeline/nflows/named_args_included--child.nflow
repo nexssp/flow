@@ -1,0 +1,7 @@
+@description "Schema-bound child pipeline imported by the contract include fixture"
+@schema IncludedRequest {
+  name! string
+}
+@pipeline lookup(request: !IncludedRequest)
+  { name: .name }
+@end

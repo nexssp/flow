@@ -1,0 +1,10 @@
+# @expect-compile-error contract mismatch
+@description "Reject a named pipeline call with a statically wrong argument type"
+@schema ToolInvokeInput {
+  name! string
+  count! int
+}
+@pipeline invoke_mcp_tool(request: !ToolInvokeInput)
+  noop
+@end
+pipeline.invoke_mcp_tool(name: "echo", count: "not-an-int")

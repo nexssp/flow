@@ -95,22 +95,16 @@ func (e *RaceExpr) Analyze(resolver compiler.CapabilityResolver) error {
 }
 
 func (e *RaceExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.TypeDescriptor, error) {
-	var output compiler.TypeDescriptor
-	commonOutput := true
-	for index, candidate := range e.candidates {
+	outputs := make([]compiler.TypeDescriptor, 0, len(e.candidates))
+	for _, candidate := range e.candidates {
 		candidateOutput, err := compiler.AnalyzeTypedExpression(ctx, candidate)
 		if err != nil {
 			return compiler.TypeDescriptor{}, err
 		}
-		if index == 0 {
-			output = candidateOutput
-			continue
-		}
-		if candidateOutput != output {
-			commonOutput = false
-		}
+		outputs = append(outputs, candidateOutput)
 	}
-	if !commonOutput {
+	output, ok := compiler.UnifyBranchTypes(outputs...)
+	if !ok {
 		return compiler.TypeDescriptor{}, nil
 	}
 	return output, nil

@@ -1,11 +1,14 @@
 package compiler
 
 import (
+	"context"
 	"encoding"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/nexssp/kernel/action"
@@ -15,18 +18,46 @@ import (
 )
 
 type TypeDescriptor struct {
-	Type           reflect.Type
-	Stream         bool
-	ContainsSecret bool
-	RuntimeInput   bool
+	Type            reflect.Type
+	Stream          bool
+	ContainsSecret  bool
+	RuntimeInput    bool
+	Object          *ObjectContract
+	ExplicitDynamic bool
+	Diverges        bool
 }
 
 type CapabilityContract struct {
 	Name                  string
 	Input                 TypeDescriptor
 	Output                TypeDescriptor
+	IsolatedInput         bool
+	SchemaBoundary        bool
 	SecretBoundary        bool
 	SecretInputNormalizer bool
+	Diverges              bool
+}
+
+type FieldContract struct {
+	Name            string
+	Type            reflect.Type
+	TypeLabel       string
+	Required        bool
+	HasDefault      bool
+	ExplicitDynamic bool
+	Nested          *ObjectContract
+}
+
+type ObjectContract struct {
+	SchemaName       string
+	Strict           bool
+	Array            bool
+	ItemType         reflect.Type
+	ItemLabel        string
+	ItemObject       *ObjectContract
+	HasDynamicSpread bool
+	Fields           map[string]FieldContract
+	OrderedFields    []string
 }
 
 type ContractProvider interface {
@@ -103,6 +134,24 @@ func analyzeWithInitialBindings(
 	initialPipelineInputBindings map[string]struct{},
 	symbolNamespaces ...map[string]SymbolNamespace,
 ) error {
+	return analyzeWithInitialBindingsContext(
+		context.Background(), resolver, expr, checker, expressionCompiler, input, argSchemas,
+		initialBindings, initialPipelineInputBindings, symbolNamespaces...,
+	)
+}
+
+func analyzeWithInitialBindingsContext(
+	compileCtx context.Context,
+	resolver CapabilityResolver,
+	expr Expr,
+	checker TypedSourceExpressionChecker,
+	expressionCompiler ExpressionCompiler,
+	input TypeDescriptor,
+	argSchemas map[string][]ArgFieldSpec,
+	initialBindings map[string]TypeDescriptor,
+	initialPipelineInputBindings map[string]struct{},
+	symbolNamespaces ...map[string]SymbolNamespace,
+) error {
 	if resolver == nil {
 		return xerr.Internal("analyze: capability resolver is nil")
 	}
@@ -130,6 +179,9 @@ func analyzeWithInitialBindings(
 		CheckExpression:       checker,
 		ExpressionCompiler:    expressionCompiler,
 		ArgSchemas:            argSchemas,
+		Warn: func(warning CompileWarning) {
+			EmitCompileWarning(compileCtx, warning)
+		},
 	}, expr)
 }
 
@@ -164,12 +216,197 @@ func contractForExpr(resolver CapabilityResolver, expr Expr) (CapabilityContract
 }
 
 func actionContract(name string, act action.AnyAction) CapabilityContract {
-	contract := CapabilityContract{Name: name}
+	contract := CapabilityContract{
+		Name:          name,
+		IsolatedInput: actionIsolatesInput(act),
+		Diverges:      hasActionTag(act, "diverging"),
+	}
+	if contract.Diverges {
+		contract.Output.Diverges = true
+	}
 	if typed, ok := act.(action.TypedPayload); ok {
-		contract.Input.Type = payloadType(typed.ReqPayload())
-		contract.Output.Type = payloadType(typed.ResPayload())
+		inputType := payloadType(typed.ReqPayload())
+		outputType := payloadType(typed.ResPayload())
+		contract.Input = TypeDescriptor{
+			Type:   inputType,
+			Object: ObjectContractFromStructType(inputType, contract.IsolatedInput),
+		}
+		contract.Output = TypeDescriptor{
+			Type:     outputType,
+			Object:   ObjectContractFromStructType(outputType, false),
+			Diverges: contract.Diverges,
+		}
 	}
 	return contract
+}
+
+func hasActionTag(act action.AnyAction, tag string) bool {
+	if act == nil {
+		return false
+	}
+	meta := act.Describe()
+	return meta != nil && slices.Contains(meta.Tags, tag)
+}
+
+// ObjectContractFromStructType describes a Go request/response struct in the
+// same shape Flow schemas use. A nil result means "no object information".
+func ObjectContractFromStructType(valueType reflect.Type, strict bool) *ObjectContract {
+	return objectContractFromStructTypeSeen(valueType, strict, make(map[reflect.Type]bool))
+}
+
+func objectContractFromStructTypeSeen(valueType reflect.Type, strict bool, seen map[reflect.Type]bool) *ObjectContract {
+	for valueType != nil && valueType.Kind() == reflect.Pointer {
+		valueType = valueType.Elem()
+	}
+	if valueType == nil || valueType.Kind() != reflect.Struct || isContractLeafStruct(valueType) {
+		return nil
+	}
+	if seen[valueType] {
+		return nil
+	}
+	seen[valueType] = true
+	defer delete(seen, valueType)
+
+	fields, err := jsonTypeFields(valueType)
+	if err != nil {
+		return nil
+	}
+	contract := &ObjectContract{
+		SchemaName:    valueType.Name(),
+		Strict:        strict,
+		Fields:        make(map[string]FieldContract, len(fields)),
+		OrderedFields: make([]string, 0, len(fields)),
+	}
+	for _, field := range fields {
+		structField, ok := structFieldByIndex(valueType, field.index)
+		if !ok {
+			continue
+		}
+		explicitDynamic := isExplicitDynamicType(field.typeOf)
+		typeLabel := field.typeOf.String()
+		if explicitDynamic {
+			typeLabel = "dynamic JSON"
+		}
+		var nested *ObjectContract
+		elem := field.typeOf
+		for elem.Kind() == reflect.Pointer {
+			elem = elem.Elem()
+		}
+		if elem.Kind() == reflect.Struct && !isContractLeafStruct(elem) {
+			nested = objectContractFromStructTypeSeen(elem, strict, seen)
+		}
+		contract.Fields[field.name] = FieldContract{
+			Name:            field.name,
+			Type:            field.typeOf,
+			TypeLabel:       typeLabel,
+			Required:        hasTopLevelRequiredTag(structField.Tag.Get("validate")),
+			ExplicitDynamic: explicitDynamic,
+			Nested:          nested,
+		}
+		contract.OrderedFields = append(contract.OrderedFields, field.name)
+	}
+	return contract
+}
+
+func structFieldByIndex(valueType reflect.Type, index []int) (reflect.StructField, bool) {
+	current := valueType
+	var field reflect.StructField
+	for _, idx := range index {
+		for current.Kind() == reflect.Pointer {
+			current = current.Elem()
+		}
+		if current.Kind() != reflect.Struct || idx < 0 || idx >= current.NumField() {
+			return reflect.StructField{}, false
+		}
+		field = current.Field(idx)
+		current = field.Type
+	}
+	return field, len(index) > 0
+}
+
+func isContractLeafStruct(valueType reflect.Type) bool {
+	return secret.IsSecretType(valueType) ||
+		(valueType.PkgPath() == "time" && valueType.Name() == "Time")
+}
+
+func isExplicitDynamicType(valueType reflect.Type) bool {
+	if valueType == nil {
+		return false
+	}
+	if isJSONValueType(valueType) {
+		return true
+	}
+	return valueType.Kind() == reflect.Interface && valueType.NumMethod() == 0
+}
+
+func hasTopLevelRequiredTag(tag string) bool {
+	for rule := range strings.SplitSeq(tag, ",") {
+		switch strings.TrimSpace(rule) {
+		case "dive":
+			return false
+		case "required":
+			return true
+		}
+	}
+	return false
+}
+
+func SameTypeDescriptor(left, right TypeDescriptor) bool {
+	return left.Type == right.Type &&
+		left.Stream == right.Stream &&
+		left.ContainsSecret == right.ContainsSecret &&
+		left.RuntimeInput == right.RuntimeInput &&
+		left.ExplicitDynamic == right.ExplicitDynamic &&
+		left.Diverges == right.Diverges &&
+		sameObjectContract(left.Object, right.Object)
+}
+
+func sameObjectContract(left, right *ObjectContract) bool {
+	if left == right {
+		return true
+	}
+	if left == nil || right == nil {
+		return false
+	}
+	return left.SchemaName == right.SchemaName &&
+		left.Strict == right.Strict &&
+		left.Array == right.Array &&
+		left.ItemType == right.ItemType &&
+		left.HasDynamicSpread == right.HasDynamicSpread &&
+		slices.Equal(left.OrderedFields, right.OrderedFields) &&
+		maps.EqualFunc(left.Fields, right.Fields, func(a, b FieldContract) bool {
+			return a.Name == b.Name &&
+				a.Type == b.Type &&
+				a.Required == b.Required &&
+				a.HasDefault == b.HasDefault &&
+				a.ExplicitDynamic == b.ExplicitDynamic &&
+				sameObjectContract(a.Nested, b.Nested)
+		}) &&
+		sameObjectContract(left.ItemObject, right.ItemObject)
+}
+
+// UnifyBranchTypes merges normal-returning branches. Diverging branches never
+// produce a value and therefore do not constrain the result type.
+func UnifyBranchTypes(descriptors ...TypeDescriptor) (TypeDescriptor, bool) {
+	var chosen TypeDescriptor
+	hasChosen := false
+	for _, descriptor := range descriptors {
+		if descriptor.Diverges {
+			continue
+		}
+		if !hasChosen {
+			chosen = descriptor
+			hasChosen = true
+			continue
+		}
+		if !SameTypeDescriptor(chosen, descriptor) {
+			return TypeDescriptor{}, false
+		}
+	}
+	if !hasChosen {
+		return TypeDescriptor{Diverges: true}, true
+	}
+	return chosen, true
 }
 
 func ActionContract(name string, act action.AnyAction) CapabilityContract {

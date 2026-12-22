@@ -90,20 +90,19 @@ func (g *ErrorGuardExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compile
 	handlerBindings["error"] = compiler.TypeDescriptor{Type: reflect.TypeFor[map[string]any]()}
 	handlerContext := ctx
 	handlerContext.Bindings = handlerBindings
-	commonOutput := true
+	branchTypes := []compiler.TypeDescriptor{output}
 	for i := range g.Cases {
 		handlerOutput, err := compiler.AnalyzeTypedExpression(handlerContext, g.Cases[i].Body)
 		if err != nil {
 			return compiler.TypeDescriptor{}, err
 		}
-		if handlerOutput != output {
-			commonOutput = false
-		}
+		branchTypes = append(branchTypes, handlerOutput)
 	}
-	if !commonOutput {
+	unified, ok := compiler.UnifyBranchTypes(branchTypes...)
+	if !ok {
 		return compiler.TypeDescriptor{}, nil
 	}
-	return output, nil
+	return unified, nil
 }
 
 func (g *ErrorGuardExpr) Build(ctx context.Context, buildCtx *compiler.BuildContext) (action.AnyAction, error) {

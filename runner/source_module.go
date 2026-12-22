@@ -8,7 +8,6 @@ import (
 	"github.com/nexssp/kernel/action"
 
 	"github.com/nexssp/flow/compiler"
-	"github.com/nexssp/flow/compiler/secret"
 )
 
 func mountSourceModule(cfg Config, parent compiler.CapabilityResolver, imported compiler.SourceImport, child Compilation) error {
@@ -49,7 +48,7 @@ func mountSourceModule(cfg Config, parent compiler.CapabilityResolver, imported 
 				continue
 			}
 			contract, found := local.Contract(sourceAction.Describe().Name)
-			if !found || !contract.SecretBoundary && !secret.TypeContains(contract.Input.Type) && !secret.TypeContains(contract.Output.Type) {
+			if !found || !hasRegisteredContract(contract) {
 				continue
 			}
 			contractName := qualified.Actions[actionIndex].Describe().Name
@@ -65,14 +64,25 @@ func mountSourceModule(cfg Config, parent compiler.CapabilityResolver, imported 
 	root.mu.Unlock()
 	registrar, ok := parent.(compiler.ContractRegistrar)
 	if len(contracts) > 0 && !ok {
-		return compiler.SourceError(imported.Position, "@include: parent source resolver cannot preserve Secret-typed pipeline contracts")
+		return compiler.SourceError(imported.Position, "@include: parent source resolver cannot preserve pipeline contracts")
 	}
 	for _, contract := range contracts {
 		if err := registrar.RegisterContract(contract.name, contract.contract); err != nil {
-			return compiler.SourceError(imported.Position, "@include: register Secret-typed contract for %q: %w", contract.name, err)
+			return compiler.SourceError(imported.Position, "@include: register contract for %q: %w", contract.name, err)
 		}
 	}
 	return nil
+}
+
+func hasRegisteredContract(contract compiler.CapabilityContract) bool {
+	return contract.Input.Type != nil ||
+		contract.Input.Object != nil ||
+		contract.Output.Type != nil ||
+		contract.Output.Object != nil ||
+		contract.IsolatedInput ||
+		contract.SchemaBoundary ||
+		contract.SecretBoundary ||
+		contract.Diverges
 }
 
 func sourceName(prepared *compiler.PreparedSource) string {

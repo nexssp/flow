@@ -1,0 +1,5 @@
+# @expect-compile-error unknown argument(s): req; missing required fields: name
+@description "Included schema-bound pipelines keep their request contract"
+@include "./child.nflow" AS child
+{ name: "from include" } as req
+-> child.pipeline.lookup(req)

@@ -147,6 +147,14 @@ func collectAtoms(resolver CapabilityResolver) []AtomSpec {
 				spec.ReqFields = fieldsOf(typed.ReqPayload())
 				spec.ResFields = fieldsOf(typed.ResPayload())
 			}
+			if len(spec.ReqFields) == 0 && len(spec.ResFields) == 0 {
+				if provider, ok := resolver.(ContractProvider); ok {
+					if contract, found := provider.Contract(name); found {
+						spec.ReqFields = fieldsFromObjectContract(contract.Input.Object)
+						spec.ResFields = fieldsFromObjectContract(contract.Output.Object)
+					}
+				}
+			}
 			out = append(out, spec)
 		}
 		return out
@@ -181,6 +189,14 @@ func collectAtoms(resolver CapabilityResolver) []AtomSpec {
 		if typed, ok := act.(action.TypedPayload); ok {
 			spec.ReqFields = fieldsOf(typed.ReqPayload())
 			spec.ResFields = fieldsOf(typed.ResPayload())
+		}
+		if len(spec.ReqFields) == 0 && len(spec.ResFields) == 0 {
+			if provider, ok := resolver.(ContractProvider); ok {
+				if contract, found := provider.Contract(meta.Name); found {
+					spec.ReqFields = fieldsFromObjectContract(contract.Input.Object)
+					spec.ResFields = fieldsFromObjectContract(contract.Output.Object)
+				}
+			}
 		}
 
 		out = append(out, spec)
@@ -336,6 +352,26 @@ func fieldsOf(payload any) []FieldSpec {
 	var out []FieldSpec
 	collectFields(t, &out)
 	return out
+}
+
+func fieldsFromObjectContract(contract *ObjectContract) []FieldSpec {
+	if contract == nil || len(contract.OrderedFields) == 0 {
+		return nil
+	}
+	fields := make([]FieldSpec, 0, len(contract.OrderedFields))
+	for _, name := range contract.OrderedFields {
+		field := contract.Fields[name]
+		typeName := field.TypeLabel
+		if typeName == "" && field.Type != nil {
+			typeName = field.Type.String()
+		}
+		fields = append(fields, FieldSpec{
+			Name:     field.Name,
+			Type:     typeName,
+			Required: field.Required,
+		})
+	}
+	return fields
 }
 
 func collectFields(t reflect.Type, out *[]FieldSpec) {

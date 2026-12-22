@@ -441,10 +441,37 @@ func lintFile(path, src string, cfg runner.Config) []LintIssue {
 }
 
 func lintFileWithContext(ctx context.Context, path, src string, cfg runner.Config) []LintIssue {
+	var warnings []compiler.CompileWarning
+	ctx = compiler.WithCompileWarningObserver(ctx, func(warning compiler.CompileWarning) {
+		warnings = append(warnings, warning)
+	})
 	if _, err := runner.Compile(ctx, cfg, src, path); err != nil {
 		return []LintIssue{lintIssueFromError(path, lintIssueCompile, err)}
 	}
-	return lintStringReduceIssues(path, src)
+	issues := lintStringReduceIssues(path, src)
+	seen := make(map[string]struct{}, len(issues)+len(warnings))
+	for _, issue := range issues {
+		seen[fmt.Sprintf("%s:%d:%d:%s", issue.File, issue.Line, issue.Column, issue.Message)] = struct{}{}
+	}
+	for _, warning := range warnings {
+		file := path
+		if warning.Position.File != "" {
+			file = warning.Position.File
+		}
+		key := fmt.Sprintf("%s:%d:%d:%s", file, warning.Position.Line, warning.Position.Col, warning.Message)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		issues = append(issues, LintIssue{
+			File:    file,
+			Line:    warning.Position.Line,
+			Column:  warning.Position.Col,
+			Kind:    lintIssueWarning,
+			Message: warning.Message,
+		})
+	}
+	return issues
 }
 
 func lintIssuesExitCode(issues []LintIssue) int {

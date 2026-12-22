@@ -127,6 +127,15 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 	compileMods := resolvedSchemas.compileModifiers
 	requestSchema := resolvedSchemas.requestSchema
 	responseSchema := resolvedSchemas.responseSchema
+	if definition.signature.inputName != "" {
+		if kind, collides := compiler.ExpressionBuiltinCollision(definition.signature.inputName); collides {
+			compiler.EmitCompileWarning(req.Ctx, compiler.CompileWarning{
+				Position: definition.pos,
+				Kind:     "warning",
+				Message:  fmt.Sprintf("pipeline parameter %q shadows %s %q; rename it (for example, %q)", definition.signature.inputName, kind, definition.signature.inputName, definition.signature.inputName+"_input"),
+			})
+		}
+	}
 
 	compileValues := make([]compiler.ModifierValue, 0, len(compileMods))
 	for _, modifier := range modifiers {
@@ -187,21 +196,23 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 		return false, fmt.Errorf("mount sub-pipeline %q: %w", definition.name, err)
 	}
 	contract := compiler.ActionContract(canonicalName, program)
-	if secretInput := pipelineSecretDescriptor(requestSchema); secretInput.Type != nil {
-		contract.Input = secretInput
+	contract.IsolatedInput = true
+	contract.SchemaBoundary = requestSchema != nil || responseSchema != nil
+	if requestSchema != nil {
+		contract.Input = pipelineContractDescriptor(requestSchema, requestSelection.strict, true)
 	}
-	if secretOutput := pipelineSecretDescriptor(responseSchema); secretOutput.Type != nil {
-		contract.Output = secretOutput
+	if responseSchema != nil {
+		contract.Output = pipelineContractDescriptor(responseSchema, responseSelection.strict, false)
 	}
 	contract.SecretBoundary = secret.TypeContains(contract.Input.Type)
 	contract.SecretInputNormalizer = contract.SecretBoundary && requestSchema != nil
-	if secret.TypeContains(contract.Input.Type) || secret.TypeContains(contract.Output.Type) {
+	if requestSchema != nil || responseSchema != nil || definition.signature.inputName != "" {
 		registrar, ok := req.Resolver.(compiler.ContractRegistrar)
 		if !ok {
-			return false, fmt.Errorf("@pipeline %q: resolver cannot enforce a secret-typed boundary", definition.name)
+			return false, fmt.Errorf("@pipeline %q: resolver cannot preserve the pipeline type contract", definition.name)
 		}
 		if err := registrar.RegisterContract(canonicalName, contract); err != nil {
-			return false, fmt.Errorf("@pipeline %q: register secret-typed contract: %w", definition.name, err)
+			return false, fmt.Errorf("@pipeline %q: register contract: %w", definition.name, err)
 		}
 	}
 	return false, nil

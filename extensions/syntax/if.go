@@ -224,8 +224,8 @@ func (e *IfExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.TypeDe
 			return compiler.TypeDescriptor{}, err
 		}
 	}
-	if thenType == elseType {
-		return thenType, nil
+	if unified, ok := compiler.UnifyBranchTypes(thenType, elseType); ok {
+		return unified, nil
 	}
 	return compiler.TypeDescriptor{}, nil
 }

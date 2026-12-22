@@ -61,7 +61,7 @@ var Print = action.New("runtime.print", func(_ context.Context, in any) (any, er
 	return data, nil
 }).
 	Description("Pretty-print the input with size limits; strips its own config keys before passing through").
-	Tag("base", "debug", "print").
+	Tag("base", "debug", "print", "identity").
 	Build()
 
 func printStream(name string) io.Writer {

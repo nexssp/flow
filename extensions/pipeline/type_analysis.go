@@ -55,6 +55,116 @@ func pipelineSecretDescriptor(contract *schemaBoundaryContract) compiler.TypeDes
 	return compiler.TypeDescriptor{Type: payloadType, ContainsSecret: true}
 }
 
+func pipelineContractDescriptor(boundary *schemaBoundaryContract, strict, isRequest bool) compiler.TypeDescriptor {
+	if boundary == nil {
+		return compiler.TypeDescriptor{}
+	}
+	descriptor := pipelineAnalysisInput(boundary)
+	descriptor.ContainsSecret = secret.TypeContains(descriptor.Type)
+	descriptor.Object = objectContractFromBoundary(boundary, strict, isRequest, make(map[string]bool))
+	return descriptor
+}
+
+func objectContractFromBoundary(boundary *schemaBoundaryContract, strict, isRequest bool, visiting map[string]bool) *compiler.ObjectContract {
+	if boundary == nil {
+		return nil
+	}
+	if boundary.array {
+		itemLabel := boundary.itemType
+		var itemObject *compiler.ObjectContract
+		var itemType reflect.Type
+		if boundary.schema != nil {
+			itemLabel = boundary.schema.Name
+			itemType = schemaAnalysisType(*boundary.schema, make(map[string]bool))
+			itemObject = objectContractFromSchema(*boundary.schema, strict, isRequest, visiting)
+		} else {
+			itemType = schemaNamedAnalysisType(boundary.itemType)
+		}
+		return &compiler.ObjectContract{
+			SchemaName: "[]" + itemLabel,
+			Strict:     strict,
+			Array:      true,
+			ItemType:   itemType,
+			ItemLabel:  itemLabel,
+			ItemObject: itemObject,
+		}
+	}
+	if boundary.schema == nil {
+		return nil
+	}
+	return objectContractFromSchema(*boundary.schema, strict, isRequest, visiting)
+}
+
+func objectContractFromSchema(schema schemaext.Schema, strict, isRequest bool, visiting map[string]bool) *compiler.ObjectContract {
+	if visiting[schema.Name] {
+		return nil
+	}
+	visiting[schema.Name] = true
+	defer delete(visiting, schema.Name)
+
+	contract := &compiler.ObjectContract{
+		SchemaName:    schema.Name,
+		Strict:        strict,
+		Fields:        make(map[string]compiler.FieldContract, len(schema.Fields)),
+		OrderedFields: make([]string, 0, len(schema.Fields)),
+	}
+	for i := range schema.Fields {
+		field := &schema.Fields[i]
+		if field.JSONName == "-" {
+			continue
+		}
+		jsonName := field.JSONName
+		if jsonName == "" && field.Name != "" {
+			jsonName = strings.ToLower(field.Name[:1]) + field.Name[1:]
+		}
+		if jsonName == "" {
+			continue
+		}
+		_, hasDefault := field.Tags["default"]
+		hasDefault = hasDefault || field.HasTypedDefault
+		required := field.Required || hasTopLevelRequired(field.Tags["validate"])
+		if isRequest && hasDefault {
+			required = false
+		}
+		fieldType := schemaFieldAnalysisType(*field, make(map[string]bool))
+		typeLabel := field.Type
+		if field.EnumType != "" {
+			typeLabel = field.EnumType
+		}
+		explicitDynamic := field.Kind == schemaext.KindAny && !field.Slice && !field.Map
+		if explicitDynamic {
+			typeLabel = "dynamic JSON"
+		}
+		var nested *compiler.ObjectContract
+		if field.NestedSchema != nil && !field.Slice && !field.Map {
+			nested = objectContractFromSchema(*field.NestedSchema, strict, isRequest, visiting)
+		}
+		contract.Fields[jsonName] = compiler.FieldContract{
+			Name:            jsonName,
+			Type:            fieldType,
+			TypeLabel:       typeLabel,
+			Required:        required,
+			HasDefault:      hasDefault,
+			ExplicitDynamic: explicitDynamic,
+			Nested:          nested,
+		}
+		contract.OrderedFields = append(contract.OrderedFields, jsonName)
+	}
+	return contract
+}
+
+func hasTopLevelRequired(tag string) bool {
+	for part := range strings.SplitSeq(tag, ",") {
+		switch strings.TrimSpace(part) {
+		case "dive":
+			return false
+		case "required":
+			return true
+		}
+	}
+	return false
+}
+
 func schemaAnalysisType(schema schemaext.Schema, visiting map[string]bool) reflect.Type {
 	if visiting[schema.Name] {
 		return reflect.TypeFor[any]()

@@ -1,0 +1,12 @@
+# @expect-compile-error missing required fields: mode, name
+@description "Reject a named pipeline call whose explicit arguments miss required schema fields"
+@schema ToolInvokeInput {
+  mode! string
+  name! string
+  arguments any
+}
+@pipeline invoke_mcp_tool(request: !ToolInvokeInput)
+  noop
+@end
+{ mode: "stdio", name: "echo" } as req
+-> pipeline.invoke_mcp_tool(req)
