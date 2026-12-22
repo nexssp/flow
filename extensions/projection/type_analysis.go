@@ -1077,16 +1077,20 @@ func projectionSchemaFields(valueType reflect.Type) ([]reflect.StructField, bool
 		if len(aliases) == 0 {
 			continue
 		}
-		if field.Tag.Get("flow_projection") != "true" {
+		schemaField := field.Tag.Get("flow_input_schema") == "true"
+		if field.Tag.Get("flow_projection") != "true" && !schemaField {
 			// A Go struct's runtime view exposes its exact Go and JSON names as
 			// separate keys; projectionStaticType already emits each as a proxy.
 			continue
 		}
 		alias := aliases[0]
+		if schemaField && field.JSONName != "" {
+			alias = field.JSONName
+		}
 		fields = append(fields, reflect.StructField{
 			Name: fmt.Sprintf("Field%d", len(fields)),
 			Type: field.Type,
-			Tag:  reflect.StructTag("expr:" + strconv.Quote(alias) + " flow_projection:\"true\""),
+			Tag:  projectionOutputFieldTag(alias),
 		})
 	}
 	if len(fields) == 0 {

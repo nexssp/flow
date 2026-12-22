@@ -23,6 +23,8 @@ func TestExtractTypeModeFlags(t *testing.T) {
 
 	_, _, err = extractTypeModeFlags([]string{"--types=typo"})
 	ktest.RequireErrorContains(t, err, "unknown --types value")
+	_, _, err = extractTypeModeFlags([]string{"--types="})
+	ktest.RequireErrorContains(t, err, "unknown --types value")
 }
 
 func TestStrictTypeFlagRejectsUntypedPipelineInRun(t *testing.T) {
@@ -39,7 +41,7 @@ func TestStrictTypeFlagRejectsUntypedPipelineInRun(t *testing.T) {
 	})
 	ktest.RequireCondition(t, code != 0, "strict run unexpectedly succeeded")
 	ktest.RequireStringContains(t, stderr, "strict type mode")
-	ktest.RequireStringContains(t, stderr, "untyped request boundary")
+	ktest.RequireStringContains(t, stderr, "untyped request and response boundaries")
 }
 
 func TestStrictTypeFlagRejectsUntypedPipelineInLint(t *testing.T) {

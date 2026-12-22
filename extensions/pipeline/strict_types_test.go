@@ -2,10 +2,12 @@ package pipeline_test
 
 import (
 	"context"
-	"strings"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/nexssp/kernel/action"
+	"github.com/nexssp/kernel/xtest/ktest"
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/native"
@@ -13,21 +15,25 @@ import (
 )
 
 func withStrictTypeMode(cfg runner.Config) runner.Config {
-	cfg.CompileOpts = append(append([]compiler.CompileOption(nil), cfg.CompileOpts...), compiler.WithTypeStrict())
+	cfg.CompileOpts = append(append([]compiler.CompileOption(nil), cfg.CompileOpts...), compiler.WithStrictTypes())
 	return cfg
+}
+
+func requireStrictCompileError(t *testing.T, err error, parts ...string) {
+	t.Helper()
+	ktest.RequireCondition(t, err != nil, "expected a strict compile error")
+	for _, part := range parts {
+		ktest.RequireErrorContains(t, err, part)
+	}
 }
 
 func TestStrictTypesRequireTypedPipelineBoundaries(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@pipeline untyped\n  noop\n@end\npipeline.untyped"
-	if _, err := runner.Compile(t.Context(), cfg, source, "strict-untyped-pipeline.nflow"); err != nil {
-		t.Fatalf("default compile failed: %v", err)
-	}
-	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-untyped-pipeline.nflow")
-	if err == nil || !strings.Contains(err.Error(), "strict type mode") ||
-		!strings.Contains(err.Error(), "untyped request boundary") {
-		t.Fatalf("strict compile error = %v, want untyped request boundary failure", err)
-	}
+	_, err := runner.Compile(t.Context(), cfg, source, "strict-untyped-pipeline.nflow")
+	ktest.RequireNoError(t, err)
+	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-untyped-pipeline.nflow")
+	requireStrictCompileError(t, err, "strict type mode", "untyped request and response boundaries")
 }
 
 func TestStrictTypesAllowTypedPipelineEntrypoint(t *testing.T) {
@@ -36,9 +42,8 @@ func TestStrictTypesAllowTypedPipelineEntrypoint(t *testing.T) {
 		"@schema Response {\n  ok bool\n}\n" +
 		"@pipeline accept(request: !Request): Response\n  { ok: true }\n@end\n" +
 		"pipeline.accept"
-	if _, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-valid-entrypoint.nflow"); err != nil {
-		t.Fatalf("strict compile of typed entrypoint failed: %v", err)
-	}
+	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-valid-entrypoint.nflow")
+	ktest.RequireNoError(t, err)
 }
 
 func TestStrictTypesAllowExplicitDynamicSchemaField(t *testing.T) {
@@ -47,9 +52,8 @@ func TestStrictTypesAllowExplicitDynamicSchemaField(t *testing.T) {
 		"@schema Response {\n  ok bool\n}\n" +
 		"@pipeline accept(request: Request): Response\n  { ok: true }\n@end\n" +
 		"pipeline.accept(payload: { anything: 1 })"
-	if _, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-explicit-dynamic.nflow"); err != nil {
-		t.Fatalf("strict compile rejected explicit dynamic schema field: %v", err)
-	}
+	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-explicit-dynamic.nflow")
+	ktest.RequireNoError(t, err)
 }
 
 func TestStrictTypesRejectUnknownNamedArgumentOnNonStrictPipeline(t *testing.T) {
@@ -58,13 +62,10 @@ func TestStrictTypesRejectUnknownNamedArgumentOnNonStrictPipeline(t *testing.T) 
 		"@schema GreetingResponse {\n  name string\n}\n" +
 		"@pipeline greet(request: OptionalRequest): GreetingResponse\n  noop\n@end\n" +
 		"pipeline.greet(typo: 1)"
-	if _, err := runner.Compile(t.Context(), cfg, source, "strict-unknown-arg.nflow"); err != nil {
-		t.Fatalf("default compile failed: %v", err)
-	}
-	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-unknown-arg.nflow")
-	if err == nil || !strings.Contains(err.Error(), "unknown argument(s): typo") {
-		t.Fatalf("strict compile error = %v, want unknown typo argument failure", err)
-	}
+	_, err := runner.Compile(t.Context(), cfg, source, "strict-unknown-arg.nflow")
+	ktest.RequireNoError(t, err)
+	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-unknown-arg.nflow")
+	requireStrictCompileError(t, err, "unknown argument(s): typo")
 }
 
 func TestStrictTypesRejectMissingNestedRequiredFields(t *testing.T) {
@@ -74,14 +75,10 @@ func TestStrictTypesRejectMissingNestedRequiredFields(t *testing.T) {
 		"@schema Response {\n  ok bool\n}\n" +
 		"@pipeline submit(request: !Request): Response\n  { ok: true }\n@end\n" +
 		"pipeline.submit(nested: {})"
-	if _, err := runner.Compile(t.Context(), cfg, source, "strict-nested-required.nflow"); err != nil {
-		t.Fatalf("default compile failed: %v", err)
-	}
-	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-nested-required.nflow")
-	if err == nil || !strings.Contains(err.Error(), `field "nested"`) ||
-		!strings.Contains(err.Error(), "missing required fields: id") {
-		t.Fatalf("strict compile error = %v, want nested required-field failure", err)
-	}
+	_, err := runner.Compile(t.Context(), cfg, source, "strict-nested-required.nflow")
+	ktest.RequireNoError(t, err)
+	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-nested-required.nflow")
+	requireStrictCompileError(t, err, `field "nested"`, "missing required fields: id")
 }
 
 func TestStrictTypesRejectNestedNonLiteralRequiredFields(t *testing.T) {
@@ -92,14 +89,10 @@ func TestStrictTypesRejectNestedNonLiteralRequiredFields(t *testing.T) {
 		"@pipeline submit(request: !Request): Response\n  { ok: true }\n@end\n" +
 		"{ a: 1 } as obj\n" +
 		"-> pipeline.submit(nested: obj)"
-	if _, err := runner.Compile(t.Context(), cfg, source, "strict-nested-binding.nflow"); err != nil {
-		t.Fatalf("default compile failed: %v", err)
-	}
-	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-nested-binding.nflow")
-	if err == nil || !strings.Contains(err.Error(), `field "nested"`) ||
-		!strings.Contains(err.Error(), "missing required fields: id") {
-		t.Fatalf("strict compile error = %v, want nested non-literal field failure", err)
-	}
+	_, err := runner.Compile(t.Context(), cfg, source, "strict-nested-binding.nflow")
+	ktest.RequireNoError(t, err)
+	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-nested-binding.nflow")
+	requireStrictCompileError(t, err, `field "nested"`, "missing required fields: id")
 }
 
 func TestStrictTypesCheckPipelineBodyAgainstResponseSchema(t *testing.T) {
@@ -108,14 +101,12 @@ func TestStrictTypesCheckPipelineBodyAgainstResponseSchema(t *testing.T) {
 		"@schema Response {\n  ok! bool\n}\n" +
 		"@pipeline bad(request: !Request): !Response\n  { wrong_field: 1 }\n@end\n" +
 		"pipeline.bad(id: \"x\")"
-	if _, err := runner.Compile(t.Context(), cfg, source, "strict-bad-response.nflow"); err != nil {
-		t.Fatalf("default compile failed: %v", err)
-	}
-	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-bad-response.nflow")
-	if err == nil || !strings.Contains(err.Error(), "wrong_field") ||
-		!strings.Contains(err.Error(), "missing required fields: ok") {
-		t.Fatalf("strict compile error = %v, want body response-schema mismatch", err)
-	}
+	_, err := runner.Compile(t.Context(), cfg, source, "strict-bad-response.nflow")
+	ktest.RequireNoError(t, err)
+	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-bad-response.nflow")
+	requireStrictCompileError(t, err, "wrong_field", "missing required fields: ok")
+	pos, positioned := compiler.PositionOf(err)
+	ktest.RequireCondition(t, positioned && pos.Line > 0, "body response error has no source position: %v", err)
 }
 
 func TestStrictTypesRejectUnknownPipelineBodyOutput(t *testing.T) {
@@ -126,20 +117,15 @@ func TestStrictTypesRejectUnknownPipelineBodyOutput(t *testing.T) {
 		ID:        "strict-body-output-test",
 		Libraries: []action.Library{{Name: "strict", Actions: []action.AnyAction{unknown}}},
 	}))
-	if err != nil {
-		t.Fatalf("build config: %v", err)
-	}
+	ktest.RequireNoError(t, err)
 	source := "@schema Request {\n  id! string\n}\n" +
 		"@schema Response {\n  ok! bool\n}\n" +
 		"@pipeline bad(request: !Request): !Response\n  strict.unknown\n@end\n" +
 		"pipeline.bad(id: \"x\")"
-	if _, err := runner.Compile(t.Context(), cfg, source, "strict-unknown-response.nflow"); err != nil {
-		t.Fatalf("default compile failed: %v", err)
-	}
+	_, err = runner.Compile(t.Context(), cfg, source, "strict-unknown-response.nflow")
+	ktest.RequireNoError(t, err)
 	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-unknown-response.nflow")
-	if err == nil || !strings.Contains(err.Error(), "strict type mode requires a statically known value type") {
-		t.Fatalf("strict compile error = %v, want unknown body output failure", err)
-	}
+	requireStrictCompileError(t, err, "strict type mode requires a statically known value type")
 }
 
 func TestStrictTypesAllowExplicitZeroInputPipeline(t *testing.T) {
@@ -147,9 +133,8 @@ func TestStrictTypesAllowExplicitZeroInputPipeline(t *testing.T) {
 	source := "@schema CreateResponse {\n  name! string\n}\n" +
 		"@pipeline fixed_response(): !CreateResponse\n  { name: \"created\" }\n@end\n" +
 		"pipeline.fixed_response"
-	if _, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-zero-input.nflow"); err != nil {
-		t.Fatalf("strict compile rejected explicit zero-input pipeline: %v", err)
-	}
+	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-zero-input.nflow")
+	ktest.RequireNoError(t, err)
 }
 
 func TestStrictTypesCheckObjectFormPipelineInput(t *testing.T) {
@@ -158,13 +143,12 @@ func TestStrictTypesCheckObjectFormPipelineInput(t *testing.T) {
 		"@schema Res {\n  ok bool\n}\n" +
 		"@pipeline accept(request: !Req): Res\n  { ok: true }\n@end\n" +
 		"{ id: 7 } -> pipeline.accept"
-	if _, err := runner.Compile(t.Context(), cfg, source, "strict-object-form.nflow"); err != nil {
-		t.Fatalf("default compile failed: %v", err)
-	}
-	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-object-form.nflow")
-	if err == nil || !strings.Contains(err.Error(), "contract mismatch") {
-		t.Fatalf("strict compile error = %v, want input contract mismatch", err)
-	}
+	_, err := runner.Compile(t.Context(), cfg, source, "strict-object-form.nflow")
+	ktest.RequireNoError(t, err)
+	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-object-form.nflow")
+	requireStrictCompileError(t, err, "contract mismatch")
+	pos, positioned := compiler.PositionOf(err)
+	ktest.RequireCondition(t, positioned && pos.Line > 0, "object-form error has no source position: %v", err)
 }
 
 func TestStrictTypesRejectObjectFormUnknownMissingAndNestedFields(t *testing.T) {
@@ -185,13 +169,10 @@ func TestStrictTypesRejectObjectFormUnknownMissingAndNestedFields(t *testing.T) 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			source := prefix + tc.input + " -> pipeline.accept"
-			if _, err := runner.Compile(t.Context(), cfg, source, "strict-object-form-fields.nflow"); err != nil {
-				t.Fatalf("default compile failed: %v", err)
-			}
-			_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-object-form-fields.nflow")
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("strict compile error = %v, want %q", err, tc.want)
-			}
+			_, err := runner.Compile(t.Context(), cfg, source, "strict-object-form-fields.nflow")
+			ktest.RequireNoError(t, err)
+			_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-object-form-fields.nflow")
+			requireStrictCompileError(t, err, tc.want)
 		})
 	}
 }
@@ -215,27 +196,116 @@ func TestStrictTypesRejectUnknownIntermediateValue(t *testing.T) {
 		ID:        "strict-types-test",
 		Libraries: []action.Library{{Name: "strict", Actions: []action.AnyAction{unknown, consume}}},
 	}))
-	if err != nil {
-		t.Fatalf("build config: %v", err)
-	}
+	ktest.RequireNoError(t, err)
 	source := "strict.unknown -> strict.consume"
-	if _, err := runner.Compile(t.Context(), cfg, source, "strict-unknown-value.nflow"); err != nil {
-		t.Fatalf("default compile failed: %v", err)
-	}
+	_, err = runner.Compile(t.Context(), cfg, source, "strict-unknown-value.nflow")
+	ktest.RequireNoError(t, err)
 	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-unknown-value.nflow")
-	if err == nil || !strings.Contains(err.Error(), "strict type mode requires a statically known value type") {
-		t.Fatalf("strict compile error = %v, want unknown intermediate value failure", err)
-	}
+	requireStrictCompileError(t, err, "strict type mode requires a statically known value type")
 }
 
 func TestStrictTypesRejectIncompatibleBranches(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := `true ? "text" : 1`
-	if _, err := runner.Compile(t.Context(), cfg, source, "strict-branches.nflow"); err != nil {
-		t.Fatalf("default compile failed: %v", err)
+	_, err := runner.Compile(t.Context(), cfg, source, "strict-branches.nflow")
+	ktest.RequireNoError(t, err)
+	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-branches.nflow")
+	requireStrictCompileError(t, err, "conditional branches have incompatible types")
+}
+
+func TestStrictTypeErrorsArePositioned(t *testing.T) {
+	cfg := pipelineTestConfig(t)
+	for _, tc := range []struct {
+		name   string
+		source string
+		want   string
+	}{
+		{name: "race", source: `race { "text", 1 }`, want: "race branches have incompatible types"},
+		{name: "on_error", source: `1 ? on_error { else -> "text" }`, want: "on_error branches have incompatible types"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), tc.source, tc.name+".nflow")
+			requireStrictCompileError(t, err, tc.want)
+			pos, ok := compiler.PositionOf(err)
+			ktest.RequireCondition(t, ok && pos.Line > 0, "strict type error has no source position: %v", err)
+		})
 	}
-	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-branches.nflow")
-	if err == nil || !strings.Contains(err.Error(), "conditional branches have incompatible types") {
-		t.Fatalf("strict compile error = %v, want incompatible-branch failure", err)
-	}
+}
+
+func TestStrictTypesRejectNoopBodyAgainstResponseSchema(t *testing.T) {
+	cfg := pipelineTestConfig(t)
+	source := "@schema Request {\n  id! string\n}\n" +
+		"@schema Response {\n  ok! bool\n}\n" +
+		"@pipeline bad(request: !Request): !Response\n  noop\n@end\n" +
+		"pipeline.bad(id: \"x\")"
+	_, err := runner.Compile(t.Context(), cfg, source, "strict-noop-body.nflow")
+	ktest.RequireNoError(t, err)
+	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-noop-body.nflow")
+	ktest.RequireErrorContains(t, err, "missing required fields: ok")
+	ktest.RequireErrorContains(t, err, "unknown argument(s): id")
+}
+
+func TestStrictTypesRejectParallelBodyAgainstResponseSchema(t *testing.T) {
+	cfg := pipelineTestConfig(t)
+	source := "@schema Request {\n  id! string\n}\n" +
+		"@schema Response {\n  ok! bool\n}\n" +
+		"@pipeline bad(request: !Request): !Response\n  parallel { wrong: true }\n@end\n" +
+		"pipeline.bad(id: \"x\")"
+	_, err := runner.Compile(t.Context(), cfg, source, "strict-parallel-body.nflow")
+	ktest.RequireNoError(t, err)
+	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-parallel-body.nflow")
+	ktest.RequireErrorContains(t, err, "missing required fields: ok")
+	ktest.RequireErrorContains(t, err, "unknown argument(s): wrong")
+}
+
+func TestStrictTypesAllowProjectionSpreadOfSchemaInput(t *testing.T) {
+	cfg := pipelineTestConfig(t)
+	source := "@schema Request {\n  id! string\n}\n" +
+		"@schema Response {\n  id! string\n  ok! bool\n}\n" +
+		"@pipeline copy(request: !Request): !Response\n  { ..., ok: true }\n@end\n" +
+		"pipeline.copy(id: \"x\")"
+	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-spread-input.nflow")
+	ktest.RequireNoError(t, err)
+}
+
+func TestStrictTypesAllowEmptySliceLiteral(t *testing.T) {
+	cfg := pipelineTestConfig(t)
+	source := "@schema Item {\n  id! string\n}\n" +
+		"@schema Request {\n  items! []Item\n}\n" +
+		"@schema Response {\n  ok bool\n}\n" +
+		"@pipeline accept(request: !Request): Response\n  { ok: true }\n@end\n" +
+		"pipeline.accept(items: [])"
+	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-empty-slice.nflow")
+	ktest.RequireNoError(t, err)
+}
+
+func TestStrictTypesCheckArrayBoundaryElements(t *testing.T) {
+	cfg := pipelineTestConfig(t)
+	source := "@schema Item {\n  id! string\n}\n" +
+		"@pipeline bad(): []Item\n  [{ wrong: 1 }]\n@end\n" +
+		"pipeline.bad"
+	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-array-boundary.nflow")
+	ktest.RequireErrorContains(t, err, "missing required fields: id")
+	ktest.RequireErrorContains(t, err, "unknown argument(s): wrong")
+}
+
+func TestStrictTypesPropagateIncludedPipelineContracts(t *testing.T) {
+	cfg := pipelineTestConfig(t)
+	dir := t.TempDir()
+	validChild := "@schema IncludedRequest {\n  id! string\n}\n" +
+		"@schema IncludedResponse {\n  ok! bool\n}\n" +
+		"@pipeline included(request: !IncludedRequest): !IncludedResponse\n  { ok: true }\n@end\n"
+	childPath := filepath.Join(dir, "child.nflow")
+	ktest.RequireNoError(t, os.WriteFile(childPath, []byte(validChild), 0o600))
+	parentPath := filepath.Join(dir, "main.nflow")
+	validParent := "@include \"./child.nflow\" AS child\nchild.pipeline.included(id: \"x\")"
+	ktest.RequireNoError(t, os.WriteFile(parentPath, []byte(validParent), 0o600))
+	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), validParent, parentPath)
+	ktest.RequireNoError(t, err)
+
+	untypedChild := "@pipeline included\n  noop\n@end\n"
+	ktest.RequireNoError(t, os.WriteFile(childPath, []byte(untypedChild), 0o600))
+	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), validParent, parentPath)
+	ktest.RequireErrorContains(t, err, "strict type mode")
+	ktest.RequireErrorContains(t, err, "untyped request and response boundaries")
 }

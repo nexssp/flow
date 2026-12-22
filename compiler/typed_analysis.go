@@ -124,6 +124,18 @@ func analyzeTypedExpressionWithBindings(
 }
 
 func analyzeTypedNode(ctx TypeAnalysisContext, node Expr) (TypeDescriptor, error) {
+	output, err := analyzeTypedNodeUncached(ctx, node)
+	return ensureStrictObjectContract(ctx, output), err
+}
+
+func ensureStrictObjectContract(ctx TypeAnalysisContext, output TypeDescriptor) TypeDescriptor {
+	if ctx.StrictTypes && output.Object == nil && output.Type != nil && !output.Diverges {
+		output.Object = objectContractFromType(output.Type, false)
+	}
+	return output
+}
+
+func analyzeTypedNodeUncached(ctx TypeAnalysisContext, node Expr) (TypeDescriptor, error) {
 	if node == nil {
 		return TypeDescriptor{}, nil
 	}
@@ -212,7 +224,7 @@ func analyzeTypedContractCall(ctx TypeAnalysisContext, node Expr, contract Capab
 			err = requireStrictKnownValue(input, contract.Input, "pipeline value", contract.Name)
 		}
 		if err == nil && ctx.StrictTypes && isAtom && !hasExplicit && !secretContract &&
-			contract.Input.Object != nil && !contract.Input.Object.Array {
+			contract.Input.Object != nil {
 			err = validateStrictObjectDescriptor(input, contract.Input.Object, contract.Name)
 		}
 		if err == nil && ctx.projectionInput {
@@ -230,6 +242,11 @@ func analyzeTypedContractCall(ctx TypeAnalysisContext, node Expr, contract Capab
 		return TypeDescriptor{}, secretBoundaryError(position, contract.Name)
 	}
 	if err != nil {
+		if isAtom && atom != nil {
+			if _, positioned := PositionOf(err); !positioned {
+				return TypeDescriptor{}, SourceError(atom.Pos, "%w", err)
+			}
+		}
 		return TypeDescriptor{}, err
 	}
 	if isAtom && atom != nil {
@@ -369,14 +386,7 @@ func analyzeTypedProjection(ctx TypeAnalysisContext, projection *ProjectionExpr)
 	if projection.TypeCheck == nil {
 		return TypeDescriptor{}, nil
 	}
-	output, err := projection.TypeCheck(ctx)
-	if err != nil {
-		return TypeDescriptor{}, err
-	}
-	if ctx.StrictTypes && output.Object == nil && output.Type != nil {
-		output.Object = ObjectContractFromStructType(output.Type, false)
-	}
-	return output, nil
+	return projection.TypeCheck(ctx)
 }
 
 func analyzeTypedParallel(ctx TypeAnalysisContext, parallel *ParallelExpr) (TypeDescriptor, error) {
@@ -400,13 +410,7 @@ func analyzeTypedFallback(ctx TypeAnalysisContext, fallback *FallbackExpr) (Type
 	if err != nil {
 		return TypeDescriptor{}, err
 	}
-	if unified, ok := UnifyBranchTypes(left, right); ok {
-		return unified, nil
-	}
-	if ctx.StrictTypes {
-		return TypeDescriptor{}, SourceError(fallback.Pos, "strict type mode: fallback branches have incompatible types")
-	}
-	return TypeDescriptor{}, nil
+	return UnifyBranchTypesInContext(ctx, fallback.Pos, "fallback", left, right)
 }
 
 func analyzeTypedConditional(ctx TypeAnalysisContext, conditional *ConditionalExpr) (TypeDescriptor, error) {
@@ -428,13 +432,7 @@ func analyzeTypedConditional(ctx TypeAnalysisContext, conditional *ConditionalEx
 	if err != nil {
 		return TypeDescriptor{}, err
 	}
-	if unified, ok := UnifyBranchTypes(thenType, elseType); ok {
-		return unified, nil
-	}
-	if ctx.StrictTypes {
-		return TypeDescriptor{}, SourceError(conditional.Pos, "strict type mode: conditional branches have incompatible types")
-	}
-	return TypeDescriptor{}, nil
+	return UnifyBranchTypesInContext(ctx, conditional.Pos, "conditional", thenType, elseType)
 }
 
 func analyzeTypedLoop(ctx TypeAnalysisContext, loop *LoopExpr) (TypeDescriptor, error) {
@@ -755,8 +753,15 @@ func validateProvidedArgumentFields(atom *Atom, contract CapabilityContract, obj
 						return SourceError(atom.Pos, "%s: expected %s; %s", atom.Name, label, err.Error())
 					}
 				}
-				if provided[key].Object != nil {
-					if err := validateStrictObjectContracts(provided[key].Object, field.Nested, contract.Name, "field "+strconv.Quote(key)); err != nil {
+				providedObject := provided[key].Object
+				if providedObject == nil && isSliceOrArrayType(provided[key].Type) {
+					providedObject = objectContractFromType(provided[key].Type, false)
+				}
+				if isSliceOrArrayType(field.Type) && providedObject != nil && providedObject.Array {
+					providedObject = providedObject.ItemObject
+				}
+				if providedObject != nil {
+					if err := validateStrictObjectContracts(providedObject, field.Nested, contract.Name, "field "+strconv.Quote(key)); err != nil {
 						return SourceError(atom.Pos, "%s: expected %s; %s", atom.Name, label, err.Error())
 					}
 				}
@@ -843,6 +848,9 @@ func validateStrictPipelineBoundary(ctx TypeAnalysisContext, atom *Atom, contrac
 	if atom != nil {
 		position = atom.Pos
 	}
+	if contract.UntypedInput && contract.UntypedOutput {
+		return SourceError(position, "strict type mode: %s has untyped request and response boundaries; declare both a request schema and a response schema", contract.Name)
+	}
 	if contract.UntypedInput {
 		return SourceError(position, "strict type mode: %s has an untyped request boundary; declare a request schema with :request-schema=... or a typed pipeline signature", contract.Name)
 	}
@@ -860,6 +868,9 @@ func validateStrictObjectDescriptor(provided TypeDescriptor, expected *ObjectCon
 }
 
 func validateStrictObjectContracts(provided, expected *ObjectContract, consumer, path string) error {
+	if expected.Array || provided.Array {
+		return validateStrictArrayContracts(provided, expected, consumer, path)
+	}
 	unknown := make([]string, 0)
 	for name := range provided.Fields {
 		if _, exists := expected.Fields[name]; !exists {
@@ -910,6 +921,17 @@ func validateStrictObjectContracts(provided, expected *ObjectContract, consumer,
 	return nil
 }
 
+func validateStrictArrayContracts(provided, expected *ObjectContract, consumer, path string) error {
+	if !expected.Array || !provided.Array || provided.ItemObject == nil || expected.ItemObject == nil {
+		return nil
+	}
+	childPath := path + "[]"
+	if path == "" {
+		childPath = "[]"
+	}
+	return validateStrictObjectContracts(provided.ItemObject, expected.ItemObject, consumer, childPath)
+}
+
 func requireStrictKnownValue(produced, consumed TypeDescriptor, producer, consumer string) error {
 	if produced.Diverges || produced.ExplicitDynamic || produced.RuntimeInput || produced.Type != nil {
 		return nil
@@ -922,9 +944,18 @@ func requireStrictKnownValue(produced, consumed TypeDescriptor, producer, consum
 		": strict type mode requires a statically known value type")
 }
 
-func validateStrictPipelineBodyOutput(ctx TypeAnalysisContext, output TypeDescriptor, expected *TypeDescriptor) error {
+func validateStrictPipelineBodyOutput(ctx TypeAnalysisContext, output TypeDescriptor, expected *TypeDescriptor, pos Position) error {
 	if !ctx.StrictTypes || expected == nil {
 		return nil
+	}
+	wrap := func(err error) error {
+		if err == nil {
+			return nil
+		}
+		if _, positioned := PositionOf(err); positioned {
+			return err
+		}
+		return SourceError(pos, "%w", err)
 	}
 	expectedDescriptor := *expected
 	consumer := "response schema"
@@ -932,14 +963,14 @@ func validateStrictPipelineBodyOutput(ctx TypeAnalysisContext, output TypeDescri
 		consumer += " " + expectedDescriptor.Object.SchemaName
 	}
 	if err := requireStrictKnownValue(output, expectedDescriptor, "pipeline body", consumer); err != nil {
-		return err
+		return wrap(err)
 	}
-	if output.Object != nil && expectedDescriptor.Object != nil && !expectedDescriptor.Object.Array {
+	if output.Object != nil && expectedDescriptor.Object != nil {
 		if err := validateStrictObjectContracts(output.Object, expectedDescriptor.Object, consumer, ""); err != nil {
-			return err
+			return wrap(err)
 		}
 	}
-	return requireCompatible(output, expectedDescriptor, "pipeline body", consumer)
+	return wrap(requireCompatible(output, expectedDescriptor, "pipeline body", consumer))
 }
 
 func validateNumericLiteralArgument(key string, literal *Value, expected reflect.Type) (bool, error) {
@@ -1108,7 +1139,11 @@ func analyzeTypedValueUncached(ctx TypeAnalysisContext, pos Position, value *Val
 				}
 			}
 		}
-		descriptor = TypeDescriptor{Type: reflect.SliceOf(elementType), ContainsSecret: containsSecret}
+		descriptor = TypeDescriptor{
+			Type:           reflect.SliceOf(elementType),
+			ContainsSecret: containsSecret,
+			EmptySlice:     len(value.Slice) == 0,
+		}
 	case ValueTyped:
 		descriptor.Type = reflect.TypeOf(value.Typed)
 	case ValueString, ValueBare:
@@ -1121,10 +1156,7 @@ func analyzeTypedValueUncached(ctx TypeAnalysisContext, pos Position, value *Val
 		return TypeDescriptor{}, nil
 	}
 	descriptor.ContainsSecret = descriptor.ContainsSecret || secret.TypeContains(descriptor.Type)
-	if ctx.StrictTypes && descriptor.Object == nil && descriptor.Type != nil {
-		descriptor.Object = ObjectContractFromStructType(descriptor.Type, false)
-	}
-	return descriptor, nil
+	return ensureStrictObjectContract(ctx, descriptor), nil
 }
 
 func descriptorContainsSecret(descriptor TypeDescriptor) bool {

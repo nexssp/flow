@@ -255,8 +255,16 @@ func compilePrepared(ctx context.Context, cfg Config, prepared *compiler.Prepare
 	return compileSource(ctx, cfg, prepared, true)
 }
 
+func withCompileOptionStrictTypesContext(ctx context.Context, cfg Config) context.Context {
+	if compiler.StrictTypesFromOptions(cfg.CompileOpts) {
+		return compiler.WithStrictTypesContext(ctx)
+	}
+	return ctx
+}
+
 func compileSource(ctx context.Context, cfg Config, prepared *compiler.PreparedSource, runtimeEntryInput bool) (Compilation, error) {
 	meta := prepared.Metadata()
+	ctx = withCompileOptionStrictTypesContext(ctx, cfg)
 	ctx = compiler.WithLocalSymbols(ctx, compiler.SymbolsFromMeta(meta))
 	resolver, err := newExecutionResolverWithScrubber(cfg.Resolver, cfg.Hooks, cfg.secretScrubber)
 	if err != nil {

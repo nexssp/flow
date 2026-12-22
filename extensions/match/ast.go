@@ -120,14 +120,7 @@ func (m *Expr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.TypeDesc
 	if !hasDefault {
 		outputs = append(outputs, ctx.Input)
 	}
-	output, ok := compiler.UnifyBranchTypes(outputs...)
-	if !ok {
-		if ctx.StrictTypes {
-			return compiler.TypeDescriptor{}, compiler.SourceError(m.Pos, "strict type mode: match branches have incompatible types")
-		}
-		return compiler.TypeDescriptor{}, nil
-	}
-	return output, nil
+	return compiler.UnifyBranchTypesInContext(ctx, m.Pos, "match", outputs...)
 }
 
 func (m *Expr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.AnyAction, error) {

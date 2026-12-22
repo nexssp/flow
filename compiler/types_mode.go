@@ -33,6 +33,13 @@ func StrictTypesFromContext(ctx context.Context) bool {
 	return strict
 }
 
+// StrictTypesFromOptions reports whether the compile options select strict
+// compile-time type analysis. Runner/materializer code uses it to normalize
+// the strict mode into the compilation context before child compilation.
+func StrictTypesFromOptions(opts []CompileOption) bool {
+	return applyCompileOptions(opts).typeMode == TypeModeStrict
+}
+
 func parseTypeMode(mode string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "", TypeModeDefault, "lenient":
@@ -57,17 +64,7 @@ func WithTypeMode(mode string) CompileOption {
 	}
 }
 
-// WithTypesMode is an alias for WithTypeMode.
-func WithTypesMode(mode string) CompileOption {
-	return WithTypeMode(mode)
-}
-
-// WithTypeStrict enables strict compile-time type analysis.
-func WithTypeStrict() CompileOption {
-	return WithTypeMode(TypeModeStrict)
-}
-
-// WithStrictTypes is an alias for WithTypeStrict.
+// WithStrictTypes enables strict compile-time type analysis.
 func WithStrictTypes() CompileOption {
-	return WithTypeStrict()
+	return WithTypeMode(TypeModeStrict)
 }

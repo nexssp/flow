@@ -39,7 +39,7 @@ func extractTypeModeFlags(flags []string) (strict bool, remaining []string, err 
 		}
 		seen = true
 		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "", "default", "lenient":
+		case "default", "lenient":
 			strict = false
 		case "strict":
 			strict = true

@@ -224,13 +224,7 @@ func (e *IfExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.TypeDe
 			return compiler.TypeDescriptor{}, err
 		}
 	}
-	if unified, ok := compiler.UnifyBranchTypes(thenType, elseType); ok {
-		return unified, nil
-	}
-	if ctx.StrictTypes {
-		return compiler.TypeDescriptor{}, compiler.SourceError(e.conditionPosition(), "strict type mode: if branches have incompatible types")
-	}
-	return compiler.TypeDescriptor{}, nil
+	return compiler.UnifyBranchTypesInContext(ctx, e.conditionPosition(), "if", thenType, elseType)
 }
 
 func (e *IfExpr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.AnyAction, error) {

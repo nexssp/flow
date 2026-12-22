@@ -23,9 +23,12 @@ type ErrorGuardCase struct {
 type ErrorGuardExpr struct {
 	Protected compiler.Expr
 	Cases     []ErrorGuardCase
+	Pos       compiler.Position
 }
 
 func (*ErrorGuardExpr) Node() {}
+
+func (g *ErrorGuardExpr) Position() compiler.Position { return g.Pos }
 
 func (g *ErrorGuardExpr) Children() []compiler.Expr {
 	children := make([]compiler.Expr, 0, len(g.Cases)+1)
@@ -98,14 +101,7 @@ func (g *ErrorGuardExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compile
 		}
 		branchTypes = append(branchTypes, handlerOutput)
 	}
-	unified, ok := compiler.UnifyBranchTypes(branchTypes...)
-	if !ok {
-		if ctx.StrictTypes {
-			return compiler.TypeDescriptor{}, compiler.SourceError(compiler.Position{}, "strict type mode: on_error branches have incompatible types")
-		}
-		return compiler.TypeDescriptor{}, nil
-	}
-	return unified, nil
+	return compiler.UnifyBranchTypesInContext(ctx, g.Pos, "on_error", branchTypes...)
 }
 
 func (g *ErrorGuardExpr) Build(ctx context.Context, buildCtx *compiler.BuildContext) (action.AnyAction, error) {
@@ -218,6 +214,7 @@ func (errorGuardPrimary) MatchesPostfix(p *compiler.Parser) bool {
 }
 
 func (errorGuardPrimary) ParsePostfix(p *compiler.Parser, protected compiler.Expr) (compiler.Expr, error) {
+	pos := p.Position()
 	p.Advance() // ?
 	p.Advance() // on_error
 
@@ -241,6 +238,7 @@ func (errorGuardPrimary) ParsePostfix(p *compiler.Parser, protected compiler.Exp
 		return &ErrorGuardExpr{
 			Protected: protected,
 			Cases:     []ErrorGuardCase{{IsElse: true, Body: body}},
+			Pos:       pos,
 		}, nil
 	}
 
@@ -278,7 +276,7 @@ func (errorGuardPrimary) ParsePostfix(p *compiler.Parser, protected compiler.Exp
 		return nil, p.Fail(p.Current().Line, "on_error guard requires at least one case")
 	}
 	p.Advance()
-	return &ErrorGuardExpr{Protected: protected, Cases: cases}, nil
+	return &ErrorGuardExpr{Protected: protected, Cases: cases, Pos: pos}, nil
 }
 
 func parseErrorGuardCase(

@@ -17,6 +17,7 @@ func (raceKeyword) Name() string    { return "race" }
 func (raceKeyword) Keyword() string { return raceKeywordName }
 
 func (raceKeyword) Parse(p *compiler.Parser) (compiler.Expr, error) {
+	pos := p.Position()
 	p.Advance() // consume "race"
 	if p.Current().Type != compiler.TokLBrace {
 		return nil, p.Fail(p.Current().Line, "expected '{' after race")
@@ -39,13 +40,13 @@ func (raceKeyword) Parse(p *compiler.Parser) (compiler.Expr, error) {
 			p.Advance()
 			if p.Current().Type == compiler.TokRBrace {
 				p.Advance()
-				return &RaceExpr{candidates: candidates}, nil
+				return &RaceExpr{candidates: candidates, Pos: pos}, nil
 			}
 		case compiler.TokInvalid:
 			return nil, p.Fail(p.Current().Line, "unexpected character %q", p.Current().Lit)
 		case compiler.TokRBrace:
 			p.Advance()
-			return &RaceExpr{candidates: candidates}, nil
+			return &RaceExpr{candidates: candidates, Pos: pos}, nil
 		case compiler.TokEOF, compiler.TokIdent, compiler.TokString, compiler.TokNumber,
 			compiler.TokArrow, compiler.TokPipe, compiler.TokAmpersand, compiler.TokOrOr,
 			compiler.TokLParen, compiler.TokRParen, compiler.TokLBrace, compiler.TokLBracket,
@@ -62,9 +63,12 @@ func (raceKeyword) Parse(p *compiler.Parser) (compiler.Expr, error) {
 // joins all launched work before returning.
 type RaceExpr struct {
 	candidates []compiler.Expr
+	Pos        compiler.Position
 }
 
 func (*RaceExpr) Node() {}
+
+func (e *RaceExpr) Position() compiler.Position { return e.Pos }
 
 func (e *RaceExpr) Children() []compiler.Expr {
 	children := make([]compiler.Expr, len(e.candidates))
@@ -103,14 +107,7 @@ func (e *RaceExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.Type
 		}
 		outputs = append(outputs, candidateOutput)
 	}
-	output, ok := compiler.UnifyBranchTypes(outputs...)
-	if !ok {
-		if ctx.StrictTypes {
-			return compiler.TypeDescriptor{}, compiler.SourceError(compiler.Position{}, "strict type mode: race candidates have incompatible types")
-		}
-		return compiler.TypeDescriptor{}, nil
-	}
-	return output, nil
+	return compiler.UnifyBranchTypesInContext(ctx, e.Pos, "race", outputs...)
 }
 
 func (e *RaceExpr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.AnyAction, error) {

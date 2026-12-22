@@ -143,7 +143,7 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 			compileValues = append(compileValues, modifier)
 		}
 	}
-	analysisInput := pipelineAnalysisInput(requestSchema)
+	analysisInput := pipelineContractDescriptor(requestSchema, requestSelection.strict, true)
 	var analysisBindings map[string]compiler.TypeDescriptor
 	if definition.signature.inputName != "" {
 		analysisBindings = map[string]compiler.TypeDescriptor{

@@ -157,7 +157,8 @@ _nflow() {
         run)
             _arguments '1:flow file:_files -g "*.nflow"' \
                 '-v' '-vv' '-vvv' '--assert=' '--approval=' \
-                '--journal-dir=' '--execution-id=' '--preserve-stdin' '--suppress-output' '--types='
+                '--journal-dir=' '--execution-id=' '--preserve-stdin' '--suppress-output' \
+                '--types=[strict compile-time type analysis]:mode:(strict default)'
             ;;
         test)
             _arguments '1:directory:_files -/'

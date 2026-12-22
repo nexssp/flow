@@ -24,6 +24,7 @@ type TypeDescriptor struct {
 	RuntimeInput    bool
 	Object          *ObjectContract
 	ExplicitDynamic bool
+	EmptySlice      bool
 	Diverges        bool
 }
 
@@ -192,7 +193,7 @@ func analyzeWithInitialBindingsContext(
 	if err != nil {
 		return err
 	}
-	return validateStrictPipelineBodyOutput(typedContext, output, expectedOutput)
+	return validateStrictPipelineBodyOutput(typedContext, output, expectedOutput, expressionPosition(expr))
 }
 
 func contractForExpr(resolver CapabilityResolver, expr Expr) (CapabilityContract, bool) {
@@ -262,6 +263,29 @@ func hasActionTag(act action.AnyAction, tag string) bool {
 // same shape Flow schemas use. A nil result means "no object information".
 func ObjectContractFromStructType(valueType reflect.Type, strict bool) *ObjectContract {
 	return objectContractFromStructTypeSeen(valueType, strict, make(map[reflect.Type]bool))
+}
+
+// objectContractFromType also describes slice/array shapes for strict object
+// validation. Scalar item types keep ItemObject nil.
+func objectContractFromType(valueType reflect.Type, strict bool) *ObjectContract {
+	for valueType != nil && valueType.Kind() == reflect.Pointer {
+		valueType = valueType.Elem()
+	}
+	if valueType == nil {
+		return nil
+	}
+	if valueType.Kind() == reflect.Slice || valueType.Kind() == reflect.Array {
+		itemType := valueType.Elem()
+		return &ObjectContract{
+			SchemaName: "[]" + itemType.String(),
+			Strict:     strict,
+			Array:      true,
+			ItemType:   itemType,
+			ItemLabel:  itemType.String(),
+			ItemObject: objectContractFromType(itemType, strict),
+		}
+	}
+	return ObjectContractFromStructType(valueType, strict)
 }
 
 func objectContractFromStructTypeSeen(valueType reflect.Type, strict bool, seen map[reflect.Type]bool) *ObjectContract {
@@ -373,6 +397,7 @@ func SameTypeDescriptor(left, right TypeDescriptor) bool {
 		left.ContainsSecret == right.ContainsSecret &&
 		left.RuntimeInput == right.RuntimeInput &&
 		left.ExplicitDynamic == right.ExplicitDynamic &&
+		left.EmptySlice == right.EmptySlice &&
 		left.Diverges == right.Diverges &&
 		sameObjectContract(left.Object, right.Object)
 }
@@ -425,6 +450,33 @@ func UnifyBranchTypes(descriptors ...TypeDescriptor) (TypeDescriptor, bool) {
 	return chosen, true
 }
 
+// UnifyBranchTypesInContext merges branch descriptors and reports a positioned
+// strict-mode diagnostic when the branches have incompatible types.
+func UnifyBranchTypesInContext(ctx TypeAnalysisContext, pos Position, construct string, descriptors ...TypeDescriptor) (TypeDescriptor, error) {
+	unified, ok := UnifyBranchTypes(descriptors...)
+	if ok {
+		return unified, nil
+	}
+	if !ctx.StrictTypes {
+		return TypeDescriptor{}, nil
+	}
+	labels := make([]string, 0, len(descriptors))
+	for _, descriptor := range descriptors {
+		if descriptor.Diverges {
+			continue
+		}
+		label := "unknown"
+		if descriptor.Type != nil {
+			label = descriptor.Type.String()
+		} else if descriptor.ExplicitDynamic {
+			label = "dynamic"
+		}
+		labels = append(labels, label)
+	}
+	return TypeDescriptor{}, SourceError(pos, "strict type mode: %s branches have incompatible types (%s)",
+		construct, strings.Join(labels, " vs "))
+}
+
 func ActionContract(name string, act action.AnyAction) CapabilityContract {
 	return actionContract(name, act)
 }
@@ -446,21 +498,9 @@ func requireCompatible(produced, consumed TypeDescriptor, producer, consumer str
 				": stream and unary payloads are incompatible")
 	}
 	if hasSecret {
-		if produced.Type == nil || consumed.Type == nil || produced.ContainsSecret && !secret.TypeContains(produced.Type) || !secret.FitsType(produced.Type, consumed.Type) {
-			return xerr.Validation(
-				"contract mismatch " + producer + " -> " + consumer +
-					": payload containing a secret requires a matching secret-typed contract")
-		}
-		producedWire, consumedWire := secret.WireType(produced.Type), secret.WireType(consumed.Type)
-		if producedWire == nil || consumedWire == nil {
-			return xerr.Validation("contract mismatch " + producer + " -> " + consumer + ": cannot validate secret-bearing JSON shape")
-		}
-		if err := valueDependentCoercion(producedWire, consumedWire); err != nil {
-			return xerr.Validation("contract mismatch " + producer + " -> " + consumer + ": " + err.Error())
-		}
-		if err := coerceCheck(producedWire, consumedWire); err != nil {
-			return xerr.Validation("contract mismatch " + producer + " -> " + consumer + ": " + err.Error())
-		}
+		return requireSecretCompatible(produced, consumed, producer, consumer)
+	}
+	if produced.EmptySlice && isSliceOrArrayType(consumed.Type) {
 		return nil
 	}
 	if produced.Type == nil || consumed.Type == nil {
@@ -489,12 +529,34 @@ func requireCompatible(produced, consumed TypeDescriptor, producer, consumer str
 	return nil
 }
 
+func requireSecretCompatible(produced, consumed TypeDescriptor, producer, consumer string) error {
+	if produced.Type == nil || consumed.Type == nil || produced.ContainsSecret && !secret.TypeContains(produced.Type) || !secret.FitsType(produced.Type, consumed.Type) {
+		return xerr.Validation(
+			"contract mismatch " + producer + " -> " + consumer +
+				": payload containing a secret requires a matching secret-typed contract")
+	}
+	producedWire, consumedWire := secret.WireType(produced.Type), secret.WireType(consumed.Type)
+	if producedWire == nil || consumedWire == nil {
+		return xerr.Validation("contract mismatch " + producer + " -> " + consumer + ": cannot validate secret-bearing JSON shape")
+	}
+	if err := valueDependentCoercion(producedWire, consumedWire); err != nil {
+		return xerr.Validation("contract mismatch " + producer + " -> " + consumer + ": " + err.Error())
+	}
+	if err := coerceCheck(producedWire, consumedWire); err != nil {
+		return xerr.Validation("contract mismatch " + producer + " -> " + consumer + ": " + err.Error())
+	}
+	return nil
+}
+
 func requireProjectionShapeCompatible(produced, consumed TypeDescriptor, consumer string) error {
 	if produced.ContainsSecret || secret.TypeContains(produced.Type) {
 		return requireCompatible(produced, consumed, "pipeline value", consumer)
 	}
 	if produced.Stream != consumed.Stream {
 		return requireCompatible(produced, consumed, "pipeline value", consumer)
+	}
+	if produced.EmptySlice && isSliceOrArrayType(consumed.Type) {
+		return nil
 	}
 	mismatch := findProjectionTypeShapeMismatch(
 		produced.Type,
@@ -510,6 +572,13 @@ func requireProjectionShapeCompatible(produced, consumed TypeDescriptor, consume
 		detail = fmt.Sprintf("field %q: %s", mismatch.field, detail)
 	}
 	return xerr.Validation(fmt.Sprintf("contract mismatch pipeline value -> %s: %s", consumer, detail))
+}
+
+func isSliceOrArrayType(valueType reflect.Type) bool {
+	for valueType != nil && valueType.Kind() == reflect.Pointer {
+		valueType = valueType.Elem()
+	}
+	return valueType != nil && (valueType.Kind() == reflect.Slice || valueType.Kind() == reflect.Array)
 }
 
 type projectionTypeShapeMismatch struct {
