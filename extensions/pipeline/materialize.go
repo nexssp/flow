@@ -157,7 +157,7 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 	}
 	program, err := compilePipelineProgram(req, definition, canonicalName, compileValues, compileMods, analysisInput, analysisBindings, expectedOutput)
 	if err != nil {
-		return pipelineCompileFailure(definition, compileValues, pending, err)
+		return pipelineCompileFailure(definition, pending, err)
 	}
 	if requestSchema != nil && program != nil {
 		if meta := program.Describe(); meta != nil && meta.Example != nil {
@@ -318,10 +318,12 @@ func compilePipelineProgram(req compiler.MaterializeReq, definition *pipelineDef
 	return req.Compile(canonicalName, definition.source, compileMods...)
 }
 
-func pipelineCompileFailure(definition *pipelineDefinition, compileValues []compiler.ModifierValue, pending map[string]struct{}, err error) (bool, error) {
+func pipelineCompileFailure(definition *pipelineDefinition, pending map[string]struct{}, err error) (bool, error) {
 	wrapped := fmt.Errorf("compile sub-pipeline %q: %w", definition.name, err)
-	if hasTypedPipelineModifier(compileValues) && definition.pos.Line > 0 {
-		wrapped = compiler.SourceError(definition.pos, "%w", wrapped)
+	if definition.pos.Line > 0 {
+		if _, positioned := compiler.PositionOf(wrapped); !positioned {
+			wrapped = compiler.SourceError(definition.pos, "%w", wrapped)
+		}
 	}
 	return isPendingPipelineDependency(err, pending), wrapped
 }
@@ -353,15 +355,6 @@ func isSchemaSelectionModifier(name string) bool {
 	return name == schemaext.SchemaModifierName || name == schemaext.RequestSchemaModifierName ||
 		name == schemaext.ResponseSchemaModifierName || name == schemaext.InSchemaModifierName ||
 		name == schemaext.OutSchemaModifierName
-}
-
-func hasTypedPipelineModifier(values []compiler.ModifierValue) bool {
-	for _, value := range values {
-		if value.Typed {
-			return true
-		}
-	}
-	return false
 }
 
 func selectedBoundarySchema(meta map[string]any, pipelineName string, selection schemaSelection, modifierName string, rejectDefaults bool) (schemaBoundaryContract, bool, error) {

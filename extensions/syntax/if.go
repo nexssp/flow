@@ -224,7 +224,7 @@ func (e *IfExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.TypeDe
 			return compiler.TypeDescriptor{}, err
 		}
 	}
-	return compiler.UnifyBranchTypesInContext(ctx, e.conditionPosition(), "if", thenType, elseType)
+	return compiler.UnifyBranchTypesInContext(ctx, e.conditionPosition(), "if branches", thenType, elseType)
 }
 
 func (e *IfExpr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.AnyAction, error) {

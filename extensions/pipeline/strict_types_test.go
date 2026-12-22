@@ -33,7 +33,7 @@ func TestStrictTypesRequireTypedPipelineBoundaries(t *testing.T) {
 	_, err := runner.Compile(t.Context(), cfg, source, "strict-untyped-pipeline.nflow")
 	ktest.RequireNoError(t, err)
 	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-untyped-pipeline.nflow")
-	requireStrictCompileError(t, err, "strict type mode", "untyped request and response boundaries")
+	requireStrictCompileError(t, err, "strict type mode", "untyped request boundary and an untyped response boundary")
 }
 
 func TestStrictTypesAllowTypedPipelineEntrypoint(t *testing.T) {
@@ -220,7 +220,7 @@ func TestStrictTypeErrorsArePositioned(t *testing.T) {
 		source string
 		want   string
 	}{
-		{name: "race", source: `race { "text", 1 }`, want: "race branches have incompatible types"},
+		{name: "race", source: `race { "text", 1 }`, want: "race candidates have incompatible types"},
 		{name: "on_error", source: `1 ? on_error { else -> "text" }`, want: "on_error branches have incompatible types"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -236,7 +236,7 @@ func TestStrictTypesRejectNoopBodyAgainstResponseSchema(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema Request {\n  id! string\n}\n" +
 		"@schema Response {\n  ok! bool\n}\n" +
-		"@pipeline bad(request: !Request): !Response\n  noop\n@end\n" +
+		"@pipeline bad(request: Request): !Response\n  noop\n@end\n" +
 		"pipeline.bad(id: \"x\")"
 	_, err := runner.Compile(t.Context(), cfg, source, "strict-noop-body.nflow")
 	ktest.RequireNoError(t, err)
@@ -247,10 +247,9 @@ func TestStrictTypesRejectNoopBodyAgainstResponseSchema(t *testing.T) {
 
 func TestStrictTypesRejectParallelBodyAgainstResponseSchema(t *testing.T) {
 	cfg := pipelineTestConfig(t)
-	source := "@schema Request {\n  id! string\n}\n" +
-		"@schema Response {\n  ok! bool\n}\n" +
-		"@pipeline bad(request: !Request): !Response\n  parallel { wrong: true }\n@end\n" +
-		"pipeline.bad(id: \"x\")"
+	source := "@schema Response {\n  ok! bool\n}\n" +
+		"@pipeline bad(): !Response\n  parallel { wrong: true }\n@end\n" +
+		"pipeline.bad"
 	_, err := runner.Compile(t.Context(), cfg, source, "strict-parallel-body.nflow")
 	ktest.RequireNoError(t, err)
 	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-parallel-body.nflow")
@@ -276,6 +275,15 @@ func TestStrictTypesAllowEmptySliceLiteral(t *testing.T) {
 		"@pipeline accept(request: !Request): Response\n  { ok: true }\n@end\n" +
 		"pipeline.accept(items: [])"
 	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-empty-slice.nflow")
+	ktest.RequireNoError(t, err)
+}
+
+func TestStrictTypesAllowEmptySlicePipelineBody(t *testing.T) {
+	cfg := pipelineTestConfig(t)
+	source := "@schema Item {\n  id! string\n}\n" +
+		"@pipeline empty(): []Item\n  []\n@end\n" +
+		"pipeline.empty"
+	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-empty-slice-body.nflow")
 	ktest.RequireNoError(t, err)
 }
 
@@ -307,5 +315,5 @@ func TestStrictTypesPropagateIncludedPipelineContracts(t *testing.T) {
 	ktest.RequireNoError(t, os.WriteFile(childPath, []byte(untypedChild), 0o600))
 	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), validParent, parentPath)
 	ktest.RequireErrorContains(t, err, "strict type mode")
-	ktest.RequireErrorContains(t, err, "untyped request and response boundaries")
+	ktest.RequireErrorContains(t, err, "untyped request boundary and an untyped response boundary")
 }

@@ -120,7 +120,7 @@ func (m *Expr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.TypeDesc
 	if !hasDefault {
 		outputs = append(outputs, ctx.Input)
 	}
-	return compiler.UnifyBranchTypesInContext(ctx, m.Pos, "match", outputs...)
+	return compiler.UnifyBranchTypesInContext(ctx, m.Pos, "match branches", outputs...)
 }
 
 func (m *Expr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.AnyAction, error) {

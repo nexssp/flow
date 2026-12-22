@@ -107,7 +107,7 @@ func (e *RaceExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.Type
 		}
 		outputs = append(outputs, candidateOutput)
 	}
-	return compiler.UnifyBranchTypesInContext(ctx, e.Pos, "race", outputs...)
+	return compiler.UnifyBranchTypesInContext(ctx, e.Pos, "race candidates", outputs...)
 }
 
 func (e *RaceExpr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.AnyAction, error) {

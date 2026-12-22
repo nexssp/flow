@@ -36,8 +36,12 @@ func StrictTypesFromContext(ctx context.Context) bool {
 // StrictTypesFromOptions reports whether the compile options select strict
 // compile-time type analysis. Runner/materializer code uses it to normalize
 // the strict mode into the compilation context before child compilation.
-func StrictTypesFromOptions(opts []CompileOption) bool {
-	return applyCompileOptions(opts).typeMode == TypeModeStrict
+func StrictTypesFromOptions(opts ...CompileOption) (bool, error) {
+	cfg := applyCompileOptions(opts)
+	if cfg.typeModeErr != nil {
+		return false, cfg.typeModeErr
+	}
+	return cfg.typeMode == TypeModeStrict, nil
 }
 
 func parseTypeMode(mode string) (string, error) {

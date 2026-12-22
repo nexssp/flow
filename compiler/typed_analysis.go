@@ -242,7 +242,7 @@ func analyzeTypedContractCall(ctx TypeAnalysisContext, node Expr, contract Capab
 		return TypeDescriptor{}, secretBoundaryError(position, contract.Name)
 	}
 	if err != nil {
-		if isAtom && atom != nil {
+		if isAtom && atom != nil && atom.Pos.File != "" {
 			if _, positioned := PositionOf(err); !positioned {
 				return TypeDescriptor{}, SourceError(atom.Pos, "%w", err)
 			}
@@ -410,7 +410,7 @@ func analyzeTypedFallback(ctx TypeAnalysisContext, fallback *FallbackExpr) (Type
 	if err != nil {
 		return TypeDescriptor{}, err
 	}
-	return UnifyBranchTypesInContext(ctx, fallback.Pos, "fallback", left, right)
+	return UnifyBranchTypesInContext(ctx, fallback.Pos, "fallback branches", left, right)
 }
 
 func analyzeTypedConditional(ctx TypeAnalysisContext, conditional *ConditionalExpr) (TypeDescriptor, error) {
@@ -432,7 +432,7 @@ func analyzeTypedConditional(ctx TypeAnalysisContext, conditional *ConditionalEx
 	if err != nil {
 		return TypeDescriptor{}, err
 	}
-	return UnifyBranchTypesInContext(ctx, conditional.Pos, "conditional", thenType, elseType)
+	return UnifyBranchTypesInContext(ctx, conditional.Pos, "conditional branches", thenType, elseType)
 }
 
 func analyzeTypedLoop(ctx TypeAnalysisContext, loop *LoopExpr) (TypeDescriptor, error) {
@@ -849,7 +849,8 @@ func validateStrictPipelineBoundary(ctx TypeAnalysisContext, atom *Atom, contrac
 		position = atom.Pos
 	}
 	if contract.UntypedInput && contract.UntypedOutput {
-		return SourceError(position, "strict type mode: %s has untyped request and response boundaries; declare both a request schema and a response schema", contract.Name)
+		return SourceError(position, "strict type mode: %s has an untyped request boundary and an untyped response boundary; declare both schemas (for example, @pipeline %s(request: Request): Response)",
+			contract.Name, strings.TrimPrefix(contract.Name, "pipeline."))
 	}
 	if contract.UntypedInput {
 		return SourceError(position, "strict type mode: %s has an untyped request boundary; declare a request schema with :request-schema=... or a typed pipeline signature", contract.Name)
@@ -953,6 +954,9 @@ func validateStrictPipelineBodyOutput(ctx TypeAnalysisContext, output TypeDescri
 			return nil
 		}
 		if _, positioned := PositionOf(err); positioned {
+			return err
+		}
+		if pos.File == "" && pos.Line == 0 {
 			return err
 		}
 		return SourceError(pos, "%w", err)

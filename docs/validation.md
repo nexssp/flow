@@ -25,11 +25,12 @@ In strict type mode:
   explicit `any` / dynamic schema fields remain allowed;
 - `{ ... } -> pipeline.foo` inputs are checked against the pipeline contract,
   not only named-argument calls;
-- strict object checks treat every statically known object boundary as closed:
-  unknown fields in named arguments, object-form inputs, and pipeline body /
-  response checks are errors even when the runtime schema does not carry `!`
-  (without strict types they only warn). Explicit `any` / dynamic fields remain
-  allowed; `!` still controls runtime-only schema strictness independently;
+- under `--types=strict`, all schema boundaries (named arguments,
+  `{ ... } -> pipeline.foo` object-form inputs, and `@pipeline` response
+  bodies) reject undeclared fields even when the runtime schema does not carry
+  `!` (without strict types they only warn). Explicit `any` / dynamic fields
+  remain allowed; `!` still controls runtime-only schema strictness
+  independently;
 - literal and typed-binding object arguments are recursively checked for
   required and unknown fields in nested `@schema` objects and arrays;
 - the top-level runtime input has no static field types. Passing `.field`

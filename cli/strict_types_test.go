@@ -41,7 +41,7 @@ func TestStrictTypeFlagRejectsUntypedPipelineInRun(t *testing.T) {
 	})
 	ktest.RequireCondition(t, code != 0, "strict run unexpectedly succeeded")
 	ktest.RequireStringContains(t, stderr, "strict type mode")
-	ktest.RequireStringContains(t, stderr, "untyped request and response boundaries")
+	ktest.RequireStringContains(t, stderr, "untyped request boundary and an untyped response boundary")
 }
 
 func TestStrictTypeFlagRejectsUntypedPipelineInLint(t *testing.T) {

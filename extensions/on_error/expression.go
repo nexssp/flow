@@ -101,7 +101,7 @@ func (g *ErrorGuardExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compile
 		}
 		branchTypes = append(branchTypes, handlerOutput)
 	}
-	return compiler.UnifyBranchTypesInContext(ctx, g.Pos, "on_error", branchTypes...)
+	return compiler.UnifyBranchTypesInContext(ctx, g.Pos, "on_error branches", branchTypes...)
 }
 
 func (g *ErrorGuardExpr) Build(ctx context.Context, buildCtx *compiler.BuildContext) (action.AnyAction, error) {

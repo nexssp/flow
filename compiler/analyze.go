@@ -193,7 +193,25 @@ func analyzeWithInitialBindingsContext(
 	if err != nil {
 		return err
 	}
-	return validateStrictPipelineBodyOutput(typedContext, output, expectedOutput, expressionPosition(expr))
+	return validateStrictPipelineBodyOutput(typedContext, output, expectedOutput, lastExprPos(expr))
+}
+
+func lastExprPos(expr Expr) Position {
+	switch node := expr.(type) {
+	case *PipeExpr:
+		if node.R != nil {
+			return lastExprPos(node.R)
+		}
+	case *BindingExpr:
+		if node.Inner != nil {
+			return lastExprPos(node.Inner)
+		}
+	case *DecoratedExpr:
+		if node.Inner != nil {
+			return lastExprPos(node.Inner)
+		}
+	}
+	return expressionPosition(expr)
 }
 
 func contractForExpr(resolver CapabilityResolver, expr Expr) (CapabilityContract, bool) {
@@ -453,28 +471,51 @@ func UnifyBranchTypes(descriptors ...TypeDescriptor) (TypeDescriptor, bool) {
 // UnifyBranchTypesInContext merges branch descriptors and reports a positioned
 // strict-mode diagnostic when the branches have incompatible types.
 func UnifyBranchTypesInContext(ctx TypeAnalysisContext, pos Position, construct string, descriptors ...TypeDescriptor) (TypeDescriptor, error) {
-	unified, ok := UnifyBranchTypes(descriptors...)
-	if ok {
-		return unified, nil
-	}
-	if !ctx.StrictTypes {
-		return TypeDescriptor{}, nil
-	}
-	labels := make([]string, 0, len(descriptors))
-	for _, descriptor := range descriptors {
+	var chosen TypeDescriptor
+	hasChosen := false
+	for index, descriptor := range descriptors {
 		if descriptor.Diverges {
 			continue
 		}
-		label := "unknown"
-		if descriptor.Type != nil {
-			label = descriptor.Type.String()
-		} else if descriptor.ExplicitDynamic {
-			label = "dynamic"
+		if !hasChosen {
+			chosen = descriptor
+			hasChosen = true
+			continue
 		}
-		labels = append(labels, label)
+		if !SameTypeDescriptor(chosen, descriptor) {
+			if !ctx.StrictTypes {
+				return TypeDescriptor{}, nil
+			}
+			return TypeDescriptor{}, SourceError(pos,
+				"strict type mode: %s have incompatible types (branch 1 is %s, branch %d is %s)",
+				construct, describeTypeDescriptor(chosen), index+1, describeTypeDescriptor(descriptor))
+		}
 	}
-	return TypeDescriptor{}, SourceError(pos, "strict type mode: %s branches have incompatible types (%s)",
-		construct, strings.Join(labels, " vs "))
+	if !hasChosen {
+		return TypeDescriptor{Diverges: true}, nil
+	}
+	return chosen, nil
+}
+
+const streamTypeLabel = "stream"
+
+func describeTypeDescriptor(descriptor TypeDescriptor) string {
+	switch {
+	case descriptor.Diverges:
+		return "diverging"
+	case descriptor.Stream:
+		return streamTypeLabel
+	case descriptor.Object != nil && descriptor.Object.SchemaName != "":
+		return descriptor.Object.SchemaName
+	case descriptor.Type != nil:
+		return descriptor.Type.String()
+	case descriptor.ExplicitDynamic:
+		return "dynamic"
+	case descriptor.RuntimeInput:
+		return "runtime input"
+	default:
+		return "unknown"
+	}
 }
 
 func ActionContract(name string, act action.AnyAction) CapabilityContract {
