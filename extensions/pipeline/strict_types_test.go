@@ -321,12 +321,13 @@ func TestStrictTypesPropagateIncludedPipelineContracts(t *testing.T) {
 func TestStrictTypesInferOperatorsAndCollectionResults(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema Input {\n  items! []int\n  names! []string\n}\n" +
-		"@schema Result {\n  doubled! []int\n  picked! []string\n  filtered! []string\n  ready! bool\n  label! string\n}\n" +
+		"@schema Result {\n  doubled! []int\n  picked! []string\n  filtered! []string\n  combined! []string\n  ready! bool\n  label! string\n}\n" +
 		"@pipeline transform(req: Input): !Result\n" +
 		"  {\n" +
 		"    doubled: .items | map(# * 2),\n" +
 		"    picked: .names | map(upper(#)),\n" +
 		"    filtered: .names | filter(# != \"x\"),\n" +
+		"    combined: concat(req.names, [\"tail\"]),\n" +
 		"    ready: len(req.names) > 0,\n    label: len(req.names) > 0 ? \"ready\" : \"empty\"\n  }\n" +
 		"@end\npipeline.transform"
 	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-collection-inference.nflow")

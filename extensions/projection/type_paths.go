@@ -257,6 +257,22 @@ func projectionASTBuiltinType(node *ast.BuiltinNode, staticTypes map[string]refl
 			(inputType.Elem().Kind() == reflect.Slice || inputType.Elem().Kind() == reflect.Array) {
 			return inputType.Elem(), true, nil
 		}
+	case "concat":
+		if len(node.Arguments) == 0 {
+			return nil, false, nil
+		}
+		firstType := projectionOutputTypeWithStaticTypes(node.Arguments[0], staticTypes)
+		if firstType == nil || (firstType.Kind() != reflect.Slice && firstType.Kind() != reflect.Array) {
+			return nil, false, nil
+		}
+		for _, argument := range node.Arguments[1:] {
+			nextType := projectionOutputTypeWithStaticTypes(argument, staticTypes)
+			if nextType == nil || (nextType.Kind() != reflect.Slice && nextType.Kind() != reflect.Array) ||
+				nextType.Elem() != firstType.Elem() {
+				return nil, false, nil
+			}
+		}
+		return reflect.SliceOf(firstType.Elem()), true, nil
 	case "join":
 		return reflect.TypeFor[string](), true, nil
 	case "len":
