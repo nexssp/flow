@@ -6,16 +6,20 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/require"
-	"github.com/nexssp/flow/native"
 )
 
-// SourceRequires resolves @require declarations using the shipped native directives.
+// SourceRequires resolves @require declarations using the native directives
+// installed with SetNativeIntegration.
 func SourceRequires(ctx context.Context, path string) ([]require.Requirement, error) {
 	source, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	_, meta, err := compiler.Preprocess(ctx, native.Directives(), string(source), path)
+	directives, err := nativeDirectives()
+	if err != nil {
+		return nil, err
+	}
+	_, meta, err := compiler.Preprocess(ctx, directives, string(source), path)
 	if err != nil {
 		return nil, err
 	}

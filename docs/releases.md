@@ -4,6 +4,8 @@ Prebuilt `nflow` command-line binaries are published on the [GitHub Releases pag
 
 ## Compatibility and behavior notes
 
+- **Native bundle wiring for Go embedders.** Direct Go callers of the exported `builder.EnsureHarness*` / `builder.SourceRequires`, `cli.Run*` / `cli.RunWithBundles*`, or `selftest.Run` / `selftest.Sections` functions must install the shipped native wiring first: `builder.SetNativeIntegration(builder.NativeIntegration{Directives: native.Directives, PlanBuild: native.PlanBuild})`, `cli.SetNativeFactories(native.Bundles, native.SelftestBundlesFrom)`, and `selftest.SetDefaultBundlesFactory(native.SelftestBundles)`. The shipped `cmd/nflow` does this at startup; generated harnesses supply their linked native bundle subset through `RunWithBundleFactoriesAndNative`. Harness builds strip symbols by default and link only the native bundles selected for the source.
+
 - **Generated bundle glue.** `nflow require` registers external bundle factories by normalized bundle ID and now rejects qualified or local requirements that collide with an ID already registered in the host. Loose local packages without a `go.mod` cannot be imported by generated Go glue; add a module file before generating it. `require.GenerateGlue` now interprets its second string argument as a compiler-package import path, not a CLI package path; callers supplying a custom path should update it.
 
 - **Compiler-version directive.** Use `@nflow_version`; `@flow_version` is unsupported. The technical `flow_version` extension package, bundle ID, and Go import paths are unchanged.

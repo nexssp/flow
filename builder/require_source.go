@@ -16,7 +16,6 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/require"
-	"github.com/nexssp/flow/native"
 )
 
 // RequirementChange describes a direct declaration in the named source file.
@@ -76,7 +75,10 @@ func manageRequirementSource(ctx context.Context, file, operation, pattern strin
 		return result, err
 	}
 	if table == nil {
-		table = native.Directives()
+		table, err = nativeDirectives()
+		if err != nil {
+			return result, err
+		}
 	}
 	_, meta, err := compiler.Preprocess(ctx, table, string(original), absolute)
 	if err != nil {

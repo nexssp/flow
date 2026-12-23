@@ -6,7 +6,7 @@
 }
 
 @pipeline concat_sources(): !ByteConcatResult
-  fs.walk (dir: "extensions/bytes/nflows", ext: "nflow")
+  fs.walk (dir: ".", ext: "nflow")
     -> fs.sort
     -> fs.read
     -> stream.map (expression: "item.Content")
@@ -18,5 +18,5 @@
 pipeline.concat_sources
 
 @assert {
-  len(content) > 0
+  content == "# first\n# second\n"
 }

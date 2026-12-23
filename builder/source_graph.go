@@ -8,7 +8,6 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/require"
-	"github.com/nexssp/flow/native"
 )
 
 // buildSources collects the existing preprocessor's lifecycle. It neither
@@ -60,7 +59,10 @@ func buildSourcesFromWithDirectives(ctx context.Context, path, source string, di
 		})
 	})
 	if directives == nil {
-		directives = native.Directives()
+		directives, err = nativeDirectives()
+		if err != nil {
+			return nil, err
+		}
 	}
 	_, _, err = compiler.Preprocess(ctx, directives, source, path)
 	if err != nil {
@@ -70,7 +72,7 @@ func buildSourcesFromWithDirectives(ctx context.Context, path, source string, di
 }
 
 func nativeBundlesForSources(sources []compiler.BuildSource, requirements []require.Requirement, all bool) ([]nativeBundleInfo, error) {
-	plan, err := native.PlanBuild(sources, requirements, all)
+	plan, err := planNativeBuild(sources, requirements, all)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +103,7 @@ func nativeBundlesForSources(sources []compiler.BuildSource, requirements []requ
 	return bundles, nil
 }
 
-func nativeRequirementFor(bundle native.BuildBundle, requirements []require.Requirement) (require.Requirement, bool) {
+func nativeRequirementFor(bundle NativeBundle, requirements []require.Requirement) (require.Requirement, bool) {
 	for i := range requirements {
 		requirement := requirements[i]
 		if requirement.Import == bundle.ID || requirement.Import == bundle.ImportPath ||

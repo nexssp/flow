@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -16,8 +15,8 @@ func TestAcquireHarnessLockRefreshesPIDMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire lock: %v", err)
 	}
-	defer unlock()
-	data, err := os.ReadFile(filepath.Join(dir, "build.lock"))
+	unlock()
+	data, err := os.ReadFile(harnessLockPath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +33,7 @@ func TestAcquireHarnessLockSerializesCallers(t *testing.T) {
 	}
 	defer firstUnlock()
 
-	file, err := os.OpenFile(filepath.Join(dir, "build.lock"), os.O_RDWR, 0o600)
+	file, err := os.OpenFile(harnessLockPath(dir), os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +58,7 @@ func TestAcquireHarnessLockSerializesCallers(t *testing.T) {
 		t.Fatalf("acquire after release: %v", err)
 	}
 	secondUnlock()
-	if _, err := os.Stat(filepath.Join(dir, "build.lock")); err != nil {
+	if _, err := os.Stat(harnessLockPath(dir)); err != nil {
 		t.Fatalf("persistent lock file missing after release: %v", err)
 	}
 }
@@ -81,7 +80,8 @@ func TestHarnessLockReleaseDoesNotDeleteReplacementPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquire lock: %v", err)
 	}
-	path := filepath.Join(dir, "build.lock")
+	unlock()
+	path := harnessLockPath(dir)
 	if err := os.Remove(path); err != nil {
 		t.Fatalf("replace lock path: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestAcquireHarnessLockWaitsUntilReleased(t *testing.T) {
 	}()
 
 	// The independently opened descriptor confirms contention before release.
-	file, err := os.OpenFile(filepath.Join(dir, "build.lock"), os.O_RDWR, 0o600)
+	file, err := os.OpenFile(harnessLockPath(dir), os.O_RDWR, 0o600)
 	if err != nil {
 		releaseFirst()
 		t.Fatal(err)

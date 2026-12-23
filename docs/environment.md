@@ -7,8 +7,9 @@ nflow env
 This offline, read-only command shows only two categories:
 
 - **NFlow configuration:** `NFLOW_GO_VERBOSE`, `NFLOW_GO_TIMEOUT`,
-  `NFLOW_STDIN_WAIT`, `NFLOW_HARNESS_CACHE`, `NFLOW_HARNESS`,
-  `LOG_LEVEL`, `LOG_FORMAT`.
+  `NFLOW_STDIN_WAIT`, `NFLOW_HARNESS_CACHE`,
+  `NFLOW_HARNESS_CACHE_MAX_BYTES`, `NFLOW_HARNESS`, `LOG_LEVEL`,
+  `LOG_FORMAT`.
 - **Standard variables also read directly by NFlow:** `NO_COLOR`, `GOBIN`,
   `GOPATH`, `GOWORK`, `TEMP`, `TMP`.
 

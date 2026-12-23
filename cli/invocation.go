@@ -62,6 +62,15 @@ func runWithBundleFactories(
 	if err != nil {
 		return fatalf("flow host: %v", err)
 	}
+	return runWithRegisteredBundles(ctx, inv, construct, dispatch)
+}
+
+func runWithRegisteredBundles(
+	ctx context.Context,
+	inv *invocation,
+	construct func(func(compiler.Bundle) error) error,
+	dispatch func(*invocation, context.Context) int,
+) int {
 	return runInvocation(ctx, inv, func(runCtx context.Context) int {
 		if construct != nil {
 			if err := construct(func(bundle compiler.Bundle) error {

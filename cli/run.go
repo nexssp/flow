@@ -71,10 +71,21 @@ func RunWithBundleFactoriesAndNative(
 	construct func(func(compiler.Bundle) error) error,
 ) int {
 	return withSignalContext(context.Background(), registerProcessSignals, func(ctx context.Context) int {
-		return runWithBundleFactories(ctx, targets, construct, func(inv *invocation, runCtx context.Context) int {
-			inv.nativeFactory = nativeFactory
-			inv.replaceRequiredNative = true
-			return runCLI(runCtx, inv, args)
+		// Start from a plain invocation: this entry point is used by generated
+		// harnesses that link only the native bundles they imported. Calling
+		// newNativeInvocation here would reference the full native package and
+		// defeat tree-shaking.
+		inv, err := newInvocation(nil, targets)
+		if err != nil {
+			return fatalf("flow host: %v", err)
+		}
+		inv.nativeFactory = nativeFactory
+		inv.replaceRequiredNative = true
+		return runWithRegisteredBundles(ctx, inv, construct, func(current *invocation, runCtx context.Context) int {
+			if bundles, nativeErr := current.nativeBundles(); nativeErr == nil {
+				configureBuilderIntegration(bundles)
+			}
+			return runCLI(runCtx, current, args)
 		})
 	})
 }

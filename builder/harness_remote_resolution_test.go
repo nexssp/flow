@@ -138,6 +138,46 @@ func TestResolveRequirementPackagesSeparatesConflictingSharedModuleSelectors(t *
 	}
 }
 
+func TestResolveRemotePackageProvidersDoesNotRequireDriverDependencies(t *testing.T) {
+	driverRoot := t.TempDir()
+	driverMod := "module github.com/nexssp/flow\n\ngo 1.27.5\n\nrequire example.invalid/unneeded v1.0.0\n"
+	if err := os.WriteFile(filepath.Join(driverRoot, "go.mod"), []byte(driverMod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var resolverMod string
+	runGo := func(_ context.Context, dir string, args ...string) ([]byte, error) {
+		data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+		if err != nil {
+			return nil, err
+		}
+		resolverMod = string(data)
+		switch args[0] {
+		case "get":
+			return nil, nil
+		case "list":
+			return []byte(`{"ImportPath":"example.invalid/repo/nexssflow","Module":{"Path":"example.invalid/repo","Version":"v1.2.0"}}` + "\n"), nil
+		default:
+			return nil, fmt.Errorf("unexpected Go command %q", args[0])
+		}
+	}
+	if _, err := resolveRemotePackageProvidersWithRunner(
+		t.Context(),
+		[]remotePackageQuery{{packagePath: "example.invalid/repo/nexssflow", version: "v1.2.0"}},
+		driverRoot,
+		"v1.0.0",
+		"",
+		runGo,
+	); err != nil {
+		t.Fatalf("resolve remote provider: %v", err)
+	}
+	if strings.Contains(resolverMod, "example.invalid/unneeded") {
+		t.Fatalf("resolver module must not require driver dependencies:\n%s", resolverMod)
+	}
+	if !strings.Contains(resolverMod, "replace github.com/nexssp/flow =>") {
+		t.Fatalf("resolver module must keep driver replacements:\n%s", resolverMod)
+	}
+}
+
 func TestResolveRemotePackageProvidersRetriesConflictsByVersion(t *testing.T) {
 	queries := []remotePackageQuery{
 		{packagePath: "example.invalid/shared/repo/pkg_a", version: "v1.3.0"},

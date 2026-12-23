@@ -43,7 +43,7 @@ _nflow() {
     local cur prev subcommands flags sub op
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    subcommands="init run test build lint explain expand catalog list show completion self require pin info help version env fmt lsp toolchain"
+    subcommands="init run test build lint explain expand catalog list show completion self require pin info help version env cache fmt lsp toolchain"
 
     if [ "$COMP_CWORD" -eq 1 ]; then
         COMPREPLY=($(compgen -W "$subcommands" -- "$cur"))
@@ -62,6 +62,11 @@ _nflow() {
             if [ "$COMP_CWORD" -eq 2 ]; then flags="up test bench"
             elif [[ "$op" == "bench" ]]; then flags="--path --iterations --warmup --profile --cpu-profile --json --list"
             elif [[ "$op" == "test" ]]; then flags="--verbose --json --no-color --syntax-only"
+            else flags=""
+            fi ;;
+        cache)
+            if [ "$COMP_CWORD" -eq 2 ]; then flags="info clean"
+            elif [[ "$op" == "clean" ]]; then flags="--harness --toolchains --all"
             else flags=""
             fi ;;
         require)
@@ -99,6 +104,14 @@ _nflow() {
         self)
             if [ "$COMP_CWORD" -eq 2 ]; then
                 COMPREPLY=($(compgen -W "up test bench" -- "$cur"))
+            else
+                COMPREPLY=()
+            fi ;;
+        cache)
+            if [ "$COMP_CWORD" -eq 2 ]; then
+                COMPREPLY=($(compgen -W "info clean" -- "$cur"))
+            elif [[ "$op" == "clean" ]]; then
+                COMPREPLY=($(compgen -W "--harness --toolchains --all" -- "$cur"))
             else
                 COMPREPLY=()
             fi ;;
@@ -142,6 +155,7 @@ _nflow() {
         'version:print build info'
         'help:print usage'
         'env:show NFlow environment settings'
+        'cache:inspect or clean cached harness runners and toolchains'
         'fmt:format .nflow source'
         'lsp:start the language server'
         'toolchain:pin an NFlow release in nflow.lock'
@@ -208,6 +222,13 @@ _nflow() {
         completion)
             _values 'shell' bash zsh pwsh powershell
             ;;
+        cache)
+            if (( CURRENT == 3 )); then
+                _values 'operation' info clean
+            elif [[ "${words[3]}" == "clean" ]]; then
+                _values 'option' --harness --toolchains --all
+            fi
+            ;;
         version)
             if (( CURRENT == 3 )); then
                 _values 'operation' check
@@ -241,7 +262,7 @@ const pwshCompletion = `# nflow PowerShell completion.
 Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
 
-    $subcommands = @('init', 'run', 'test', 'build', 'lint', 'explain', 'expand', 'catalog', 'list', 'show', 'completion', 'self', 'require', 'pin', 'info', 'help', 'version', 'env', 'fmt', 'lsp', 'toolchain')
+    $subcommands = @('init', 'run', 'test', 'build', 'lint', 'explain', 'expand', 'catalog', 'list', 'show', 'completion', 'self', 'require', 'pin', 'info', 'help', 'version', 'env', 'cache', 'fmt', 'lsp', 'toolchain')
     $shells      = @('bash', 'zsh', 'pwsh', 'powershell')
 
     function emit([string[]]$values, [string]$kind) {
@@ -295,6 +316,19 @@ Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
         return
     }
 
+    if ($sub -eq 'cache') {
+        if ($tokens.Count -le 2 -or
+            ($tokens.Count -eq 3 -and $tokens[2].ToString() -notin @('info', 'clean'))) {
+            emit @('info', 'clean') 'ParameterValue'
+            return
+        }
+        if ($tokens[2].ToString() -eq 'clean') {
+            emit @('--harness', '--toolchains', '--all') 'ParameterName'
+            return
+        }
+        return
+    }
+
     if ($sub -eq 'self' -and ($tokens.Count -le 2 -or
         ($tokens.Count -eq 3 -and $tokens[2].ToString() -notin @('up', 'test', 'bench')))) {
         emit @('up', 'test', 'bench') 'ParameterValue'
@@ -316,6 +350,7 @@ Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
         'build' { @('-o', '--output=', '--debug', '-d', '--no-trimpath', '--all-bundles') }
         'lint' { @('--source-root', '--types=') }
         'fmt' { @('--write', '--check', '--stdin', '--source-root') }
+        'cache' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'clean') { @('--harness', '--toolchains', '--all') } else { @() } }
 			'self' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'bench') { @('--path', '--iterations', '--warmup', '--profile', '--cpu-profile', '--json', '--list') } elseif ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'test') { @('--verbose', '--json', '--no-color', '--syntax-only') } else { @() } }
 		'require' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -in @('check', 'update', 'pin')) { @('--package') } else { @() } }
         'pin' { @('--package') }

@@ -152,10 +152,8 @@ func ensureHarnessContextWithGraph(ctx context.Context, mode harnessMode, reqs [
 		return "", err
 	}
 
-	bin := filepath.Join(dir, "runner"+exeSuffix())
-	if _, statErr := os.Stat(bin); statErr == nil {
-		fmt.Fprint(os.Stderr, cachedHarnessMessage(key, mode))
-		reportHarnessTiming(mode, key, prepareDuration, 0, true)
+	bin := filepath.Join(dir, harnessRunnerName())
+	if cachedHarnessRunner(bin, key, mode, prepareDuration) {
 		return bin, nil
 	}
 
@@ -165,9 +163,13 @@ func ensureHarnessContextWithGraph(ctx context.Context, mode harnessMode, reqs [
 	}
 	defer unlock()
 
-	if _, statErr := os.Stat(bin); statErr == nil {
-		fmt.Fprint(os.Stderr, cachedHarnessMessage(key, mode))
-		reportHarnessTiming(mode, key, prepareDuration, 0, true)
+	// A concurrent cache eviction may have removed the entry directory while
+	// this process was waiting for its lock. Recreate it before building.
+	if err = os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("harness: cache dir: %w", err)
+	}
+
+	if cachedHarnessRunner(bin, key, mode, prepareDuration) {
 		return bin, nil
 	}
 
@@ -190,7 +192,7 @@ func ensureHarnessContextWithGraph(ctx context.Context, mode harnessMode, reqs [
 		buildStep.Complete("failed")
 		return "", err
 	}
-	buildErr := runGoContext(ctx, buildDir, "build", "-mod=mod", "-trimpath", "-o", tmp, ".")
+	buildErr := runGoContext(ctx, buildDir, "build", "-mod=mod", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", tmp, ".")
 	if buildErr != nil {
 		buildStep.Complete("failed")
 		return "", explainBuildError(buildErr, external)
@@ -201,9 +203,34 @@ func ensureHarnessContextWithGraph(ctx context.Context, mode harnessMode, reqs [
 		_ = os.Remove(tmp)
 		return "", fmt.Errorf("harness: install: %w", err)
 	}
+	touchHarnessCacheEntry(bin)
+	pruneHarnessCacheAfterInstall(dir)
 	fmt.Fprintf(os.Stderr, "✓ nflow: runner ready\n")
 	reportHarnessTiming(mode, key, prepareDuration, time.Since(buildStart), false)
 	return bin, nil
+}
+
+// cachedHarnessRunner reports whether a complete cached runner exists,
+// refreshes its LRU timestamp, and emits the cache-hit message and timing.
+func cachedHarnessRunner(bin, key string, mode harnessMode, prepareDuration time.Duration) bool {
+	if _, err := os.Stat(bin); err != nil {
+		return false
+	}
+	touchHarnessCacheEntry(bin)
+	fmt.Fprint(os.Stderr, cachedHarnessMessage(key, mode))
+	reportHarnessTiming(mode, key, prepareDuration, 0, true)
+	return true
+}
+
+func pruneHarnessCacheAfterInstall(dir string) {
+	removed, freed, err := pruneHarnessCache(harnessCacheRoot(), harnessCacheMaxBytes(), filepath.Base(dir))
+	if err != nil {
+		slog.Warn("harness: cache pruning failed", "error", err)
+		return
+	}
+	if removed > 0 {
+		fmt.Fprintf(os.Stderr, "🧹 nflow: removed %d cached runner(s), freed %s\n", removed, humanBytes(freed))
+	}
 }
 
 func cachedHarnessMessage(key string, mode harnessMode) string {
@@ -292,13 +319,13 @@ func acquireHarnessLock(ctx context.Context, dir string) (func(), error) {
 
 // acquireHarnessLockWithBusyObserver lets tests synchronize on actual lock contention.
 func acquireHarnessLockWithBusyObserver(ctx context.Context, dir string, onBusy func()) (func(), error) {
-	lockPath := filepath.Join(dir, "build.lock")
+	lockPath := harnessLockPath(dir)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := openHarnessLockFile(lockPath)
 	if err != nil {
-		return nil, fmt.Errorf("harness: open lock %s: %w", lockPath, err)
+		return nil, err
 	}
 
 	const pollInterval = 25 * time.Millisecond
@@ -372,6 +399,17 @@ func acquireHarnessLockWithBusyObserver(ctx context.Context, dir string, onBusy 
 		case <-timer.C:
 		}
 	}
+}
+
+func openHarnessLockFile(lockPath string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		return nil, fmt.Errorf("harness: create lock directory %s: %w", filepath.Dir(lockPath), err)
+	}
+	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("harness: open lock %s: %w", lockPath, err)
+	}
+	return file, nil
 }
 
 func sameHarnessLockFile(file *os.File, lockPath string) bool {
@@ -1633,7 +1671,7 @@ func resolveRemotePackageProvidersWithRunner(ctx context.Context, queries []remo
 	return providers, nil
 }
 
-func resolveRemotePackageProviderBatchWithRunner(ctx context.Context, queries []remotePackageQuery, driverRoot, driverVersion, goworkPath string, runGo goOutputRunner) (map[remotePackageQuery]remotePackageProvider, error) {
+func resolveRemotePackageProviderBatchWithRunner(ctx context.Context, queries []remotePackageQuery, driverRoot, _, goworkPath string, runGo goOutputRunner) (map[remotePackageQuery]remotePackageProvider, error) {
 	ordered, err := uniqueRemotePackageQueries(queries)
 	if err != nil {
 		return nil, err
@@ -1648,7 +1686,7 @@ func resolveRemotePackageProviderBatchWithRunner(ctx context.Context, queries []
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	mod := harnessGoMod(driverRoot, driverVersion, goworkPath, nil)
+	mod := resolverGoMod(driverRoot, goworkPath)
 	if writeErr := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o600); writeErr != nil {
 		return nil, fmt.Errorf("write resolver go.mod: %w", writeErr)
 	}
@@ -2331,22 +2369,24 @@ func goDirectiveForToolchain(version string) string {
 	return "go " + version
 }
 
-func harnessGoMod(driverRoot, driverVersion, goworkPath string, reqs []require.Requirement, sourceDirs ...string) string {
-	var b strings.Builder
-	b.WriteString("module nflow-harness\n\n")
-
+func harnessGoVersionLine(driverRoot string) string {
 	goVersion := defaultHarnessGoDirective()
 	if driverRoot != "" {
 		if driverMod, err := os.ReadFile(filepath.Join(driverRoot, "go.mod")); err == nil {
 			for line := range strings.SplitSeq(string(driverMod), "\n") {
 				if strings.HasPrefix(strings.TrimSpace(line), "go ") {
-					goVersion = strings.TrimSpace(line)
-					break
+					return strings.TrimSpace(line)
 				}
 			}
 		}
 	}
-	b.WriteString(goVersion + "\n\n")
+	return goVersion
+}
+
+func harnessGoMod(driverRoot, driverVersion, goworkPath string, reqs []require.Requirement, sourceDirs ...string) string {
+	var b strings.Builder
+	b.WriteString("module nflow-harness\n\n")
+	b.WriteString(harnessGoVersionLine(driverRoot) + "\n\n")
 
 	writeRequires(&b, reqs, driverVersion, driverRoot)
 	replacedModules := writeReplaces(&b, driverRoot, reqs, workspaceReplacementSelectors(goworkPath))
@@ -2355,6 +2395,21 @@ func harnessGoMod(driverRoot, driverVersion, goworkPath string, reqs []require.R
 		writeCurrentModuleReplace(&b, sourceDirs[0], driverRoot, goworkPath, reqs)
 	}
 
+	return b.String()
+}
+
+// resolverGoMod is the module used only for remote provider discovery. It
+// deliberately omits the driver's require list: `go get` would otherwise need
+// every Flow dependency, including test-only indirect modules, to be present
+// in the module cache or proxy even when resolving an unrelated remote bundle.
+// Replacements are kept so workspace and driver overrides still shape the
+// resolver module graph.
+func resolverGoMod(driverRoot, goworkPath string) string {
+	var b strings.Builder
+	b.WriteString("module nflow-harness\n\n")
+	b.WriteString(harnessGoVersionLine(driverRoot) + "\n\n")
+	replacedModules := writeReplaces(&b, driverRoot, nil, workspaceReplacementSelectors(goworkPath))
+	writeWorkspaceReplaces(&b, goworkPath, replacedModules)
 	return b.String()
 }
 

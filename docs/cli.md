@@ -98,12 +98,27 @@ process, when repeating side effects would be unsafe.
 If the file declares `@require`, the CLI builds or reuses a harness
 binary that links the requested modules and runs the flow through it.
 The harness is cached under `$XDG_CACHE_HOME/nflow/harness` (or the
-platform equivalent. Changing only runtime-effective `@require` options
+platform equivalent). Changing only runtime-effective `@require` options
 reuses the same compiled runner; the current options are supplied for each
 invocation. Changes to linked module versions or source, the Flow driver,
 native bundle set, Go toolchain, or effective Go build settings select a new
 runner. Batch commands reject conflicting option sets for the same bundle
 rather than choosing one file's configuration for the others.
+
+Harness builds are release builds: symbols are stripped (`-ldflags="-s -w"`),
+source paths are trimmed, VCS metadata is disabled, and only the native bundles
+used by the source are linked. The cache is bounded to 2 GiB by default; when a
+new runner would exceed the budget, least-recently-used runners are evicted.
+Set `NFLOW_HARNESS_CACHE_MAX_BYTES` to change the byte budget (`0` disables
+eviction). Build locks live in a separate `locks/` directory so cache entries
+can be removed on Windows while no build holds them.
+
+```sh
+nflow cache info                 # show harness and toolchain cache roots, entries and sizes
+nflow cache clean                # remove cached harness runners (default)
+nflow cache clean --toolchains   # remove downloaded toolchains
+nflow cache clean --all          # remove both
+```
 
 **Trust boundary:** the CLI is not a sandbox. A flow can invoke the capabilities
 in its active registry, including shipped filesystem and process-execution
@@ -706,6 +721,10 @@ effective Go build-setting change selects a different cached runner. Batch
 format, lint, and LSP invocations with conflicting options for one bundle fail
 closed because their shared process cannot safely apply two configurations at
 once.
+
+Harness runners are cached per key; the LRU budget defaults to 2 GiB and is
+controlled by `NFLOW_HARNESS_CACHE_MAX_BYTES`. Use `nflow cache info` to inspect
+the cache and `nflow cache clean [--harness|--toolchains|--all]` to reclaim space.
 
 For external-module `nflow run` calls, the CLI may use a thin runner when
 the command is exactly `nflow run FILE [JSON_OBJECT] [--json]`, stdin is a

@@ -11,6 +11,7 @@ package selftest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,9 +20,24 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/internal/terminal"
-	"github.com/nexssp/flow/native"
 	flowrunner "github.com/nexssp/flow/runner"
 )
+
+var defaultBundlesFactory func() []compiler.Bundle
+
+// SetDefaultBundlesFactory installs the bundle factory used by Run and
+// Sections. The full CLI wires native.SelftestBundles; generated harnesses do
+// not import the complete native bundle set.
+func SetDefaultBundlesFactory(factory func() []compiler.Bundle) {
+	defaultBundlesFactory = factory
+}
+
+func defaultBundles() ([]compiler.Bundle, error) {
+	if defaultBundlesFactory == nil {
+		return nil, errors.New("self test: default bundle factory is not configured")
+	}
+	return defaultBundlesFactory(), nil
+}
 
 // Options configures a self-test run.
 type Options struct {
@@ -45,14 +61,18 @@ type filterResult struct {
 // selected feature passes, 1 when at least one fails, 2 on configuration
 // error or when any requested filter matches nothing.
 func Run(ctx context.Context, opts Options) int {
-	bundles := native.SelftestBundles()
+	bundles, err := defaultBundles()
+	if err != nil {
+		fmt.Fprintf(optionOutput(opts), "self test: %v\n", err)
+		return 1
+	}
 	host := flowrunner.NewHost()
-	if err := host.OwnAll(bundles); err != nil {
+	if err = host.OwnAll(bundles); err != nil {
 		fmt.Fprintf(optionOutput(opts), "self test: host: %v\n", err)
 		return 1
 	}
 	code := 1
-	err := host.Run(ctx, func(runCtx context.Context) error {
+	err = host.Run(ctx, func(runCtx context.Context) error {
 		code = RunWithHost(runCtx, opts, bundles, host)
 		return nil
 	})

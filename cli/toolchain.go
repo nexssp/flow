@@ -65,17 +65,25 @@ var (
 )
 
 func newToolchainResolver() (*toolchainResolver, error) {
-	cache, err := os.UserCacheDir()
+	cacheDir, err := toolchainCacheRoot()
 	if err != nil {
-		return nil, fmt.Errorf("toolchain cache: %w", err)
+		return nil, err
 	}
 	return &toolchainResolver{
 		apiURL:   githubReleaseAPI,
-		cacheDir: filepath.Join(cache, "nflow", "toolchains"),
+		cacheDir: cacheDir,
 		client:   &http.Client{Timeout: 30 * time.Second},
 		goos:     runtime.GOOS,
 		goarch:   runtime.GOARCH,
 	}, nil
+}
+
+func toolchainCacheRoot() (string, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("toolchain cache: %w", err)
+	}
+	return filepath.Join(cache, "nflow", "toolchains"), nil
 }
 
 func (r *toolchainResolver) listReleases(ctx context.Context) ([]githubRelease, error) {
@@ -703,7 +711,7 @@ func toolchainSourceFiles(ctx context.Context, args []string) ([]string, error) 
 			return nil, err
 		}
 		return discoverLintFiles(options.targets)
-	case "lsp", versionCommand, completionCommand, toolchainCommand, "self", "init", "test", catalogCommand, "list", "show", requireCommand, "pin":
+	case "lsp", versionCommand, completionCommand, toolchainCommand, "self", "init", "test", catalogCommand, "list", "show", requireCommand, "pin", "cache", "env":
 		return nil, nil
 	case "run", buildCommand, "info", explainCommand, expandCommand:
 		target, _, _, err := splitArgs(rest)
@@ -1007,7 +1015,7 @@ func isFileBasedRuntimeInvocation(ctx context.Context, args []string) bool {
 	switch args[0] {
 	case "run":
 		rest = args[1:]
-	case "init", buildCommand, "lsp", "lint", explainCommand, "fmt", expandCommand, catalogCommand, "list", "show", completionCommand, versionCommand, "--version", "-v", "help", toolchainCommand, "self", requireCommand, "pin", "info", "test":
+	case "init", buildCommand, "lsp", "lint", explainCommand, "fmt", expandCommand, catalogCommand, "list", "show", completionCommand, versionCommand, "--version", "-v", "help", toolchainCommand, "self", requireCommand, "pin", "info", "test", "cache", "env":
 		return false
 	}
 	if hasFlag(rest, "--info") || hasFlag(rest, "-info") {
