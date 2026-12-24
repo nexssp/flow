@@ -397,6 +397,7 @@ func typedProjectionEnvironment(ctx compiler.TypeAnalysisContext, proxyDepth int
 		}
 		// Lexical bindings take precedence over same-named payload aliases;
 		// explicit `.name` reads the payload field.
+		delete(env, name)
 		setStaticEnvValue(env, name, bindingValue)
 		staticTypes[name] = bindingType
 	}

@@ -62,6 +62,8 @@ func TestBuildProgramSourceSpreadDiagnostics(t *testing.T) {
 		{name: "spaced original-input spread after a field", raw: `status: "ready", ... input.state`, want: `original-input spreads must use "...input" or "...input.path" with no whitespace`},
 		{name: "spaced original-input spread in a nested object", raw: `nested: { ... input.state }`, want: `original-input spreads must use "...input" or "...input.path" with no whitespace`},
 		{name: "spaced whole original-input spread", raw: `status: "ready", ... input`, want: `original-input spreads must use "...input" or "...input.path" with no whitespace`},
+		{name: "spaced whole original-input spread before comment", raw: `... input # comment`, want: `original-input spreads must use "...input" or "...input.path" with no whitespace`},
+		{name: "spaced whole original-input spread before fields", raw: `... input { a: 1 }`, want: `original-input spreads must use "...input" or "...input.path" with no whitespace`},
 		{name: "unknown identifier spread", raw: `...missing`, want: `cannot spread unknown identifier "missing" (use "... .missing" for a current input field)`},
 		{name: "spaced unknown identifier spread", raw: `... missing`, want: `cannot spread unknown identifier "missing"`},
 		{name: "duplicate explicit fields around a spread", raw: `status: "first", ... .state, status: "last"`, want: `duplicate key "status"`},

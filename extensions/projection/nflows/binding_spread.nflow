@@ -5,9 +5,11 @@
   -> { marker: "current", ctx: { a: 999, collision: true } }
   -> {
     let merged = { ...ctx, local_flag: true };
+    let local_flag = "local";
     binding: { ...ctx },
     nested_binding: { ...ctx.nested },
     local_binding: merged,
+    local_flag,
     original: { ...input },
     current_ctx_a: .ctx.a,
     marker: .marker,
@@ -29,6 +31,7 @@
   nested_binding.x == 10
   local_binding.a == 1
   local_binding.local_flag == true
+  local_flag == "local"
   original.marker == "original"
   original.original_only == true
   original.a == 999

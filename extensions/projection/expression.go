@@ -62,11 +62,8 @@ func buildProgramSourceWithScopes(raw string, visibleNames, spreadableNames map[
 		return "", err
 	}
 	programSource := wrapCollectionClosureMapLiterals(letPrefix + object)
-	extraRoots := make(map[string]struct{}, len(typedNames)+len(localNames)+len(spreadableNames))
+	extraRoots := make(map[string]struct{}, len(typedNames)+len(spreadableNames))
 	for name := range typedNames {
-		extraRoots[name] = struct{}{}
-	}
-	for name := range localNames {
 		extraRoots[name] = struct{}{}
 	}
 	for name := range spreadableNames {
@@ -1374,7 +1371,7 @@ func parseProjectionSpreadEntry(entry string, scopes ...map[string]struct{}) (so
 	after := trimmed[3:]
 	if after != "" && isProjectionWhitespace(after[0]) {
 		candidate := strings.TrimLeft(after, " \t\n\r")
-		if candidate == expressionInputName {
+		if strings.HasPrefix(candidate, expressionInputName) && projectionSpreadRefEndsAt(candidate, len(expressionInputName)) {
 			return "", "", true, errors.New(`projection: original-input spreads must use "...input" or "...input.path" with no whitespace after "..."`)
 		}
 		if end, ok := projectionInputPathAt(candidate); ok && projectionSpreadRefEndsAt(candidate, end) {

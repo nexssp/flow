@@ -40,11 +40,20 @@ func sourceCLICommands(source string) map[string]struct{} {
 
 func pipelineDeclarationLines(source string) map[int]struct{} {
 	lines := make(map[int]struct{})
+	sourceLines := strings.Split(source, "\n")
 	lexer := NewLexer(source)
 	for token := lexer.Next(); token.Type != TokEOF; token = lexer.Next() {
 		if token.Type == TokAtPrompt && strings.HasPrefix(token.Lit, "pipeline") &&
 			(len(token.Lit) == len("pipeline") || token.Lit[len("pipeline")] == ' ' || token.Lit[len("pipeline")] == '\t') {
-			lines[token.Line-1] = struct{}{}
+			index := token.Line - 1
+			if index < 0 || index >= len(sourceLines) {
+				continue
+			}
+			trimmed := strings.TrimLeft(sourceLines[index], " \t\r")
+			if strings.HasPrefix(trimmed, "@pipeline") &&
+				(len(trimmed) == len("@pipeline") || trimmed[len("@pipeline")] == ' ' || trimmed[len("@pipeline")] == '\t') {
+				lines[index] = struct{}{}
+			}
 		}
 	}
 	return lines

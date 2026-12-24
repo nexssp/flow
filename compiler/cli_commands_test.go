@@ -52,6 +52,7 @@ func TestSourceDeclaresCLICommand(t *testing.T) {
 #   :cli="hidden"
 /* @pipeline hiddenblock :cli="hiddenblock" */
 noop # :cli="trailing"
+noop @pipeline version :cli="inlinepipeline"
 `,
 	}
 	for _, command := range []string{"version", "--version", "flag-alias", "backtick", "unquoted", "escaped"} {
@@ -59,7 +60,7 @@ noop # :cli="trailing"
 			t.Fatalf("SourceDeclaresCLICommand(%q) = false, want true", command)
 		}
 	}
-	for _, command := range []string{"", "help", "info", "blockcomment", "stringfake", "hidden", "hiddenblock", "trailing", "version-extra"} {
+	for _, command := range []string{"", "help", "info", "blockcomment", "stringfake", "hidden", "hiddenblock", "trailing", "inlinepipeline", "version-extra"} {
 		if compiler.SourceDeclaresCLICommand(sources, command) {
 			t.Fatalf("SourceDeclaresCLICommand(%q) = true, want false", command)
 		}

@@ -143,6 +143,45 @@ func TestProjectionStaticAnalysisAllowsUnambiguousInputAndUnusedOverlap(t *testi
 	}
 }
 
+func TestProjectionStaticAnalysisBindingWinsOverSameNamedPayloadField(t *testing.T) {
+	t.Parallel()
+	type payloadContext struct {
+		A         int  `json:"a"`
+		Collision bool `json:"collision"`
+	}
+	type payload struct {
+		Marker string         `json:"marker"`
+		Ctx    payloadContext `json:"ctx"`
+	}
+	type nested struct {
+		X int `json:"x"`
+	}
+	type binding struct {
+		Nested nested `json:"nested"`
+	}
+	for _, tc := range []struct {
+		name        string
+		bindingType reflect.Type
+		raw         string
+	}{
+		{name: "struct binding nested path", bindingType: reflect.TypeFor[binding](), raw: `nested_binding: { ...ctx.nested }`},
+		{name: "dynamic binding", bindingType: nil, raw: `binding: { ...ctx }`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := compiler.TypeAnalysisContext{
+				Input: compiler.TypeDescriptor{Type: reflect.TypeFor[payload]()},
+				Bindings: map[string]compiler.TypeDescriptor{
+					"ctx": {Type: tc.bindingType},
+				},
+				PipelineBindings: map[string]struct{}{"ctx": {}},
+			}
+			if _, err := analyzeProjectionTypes(tc.raw, compiler.Position{}, ctx, nil, nil, ""); err != nil {
+				t.Fatalf("analyzeProjectionTypes(%q) = %v, want binding to win over payload field", tc.raw, err)
+			}
+		})
+	}
+}
+
 func TestProjectionRuntimeRejectsDynamicInputBindingCollisionWithoutValues(t *testing.T) {
 	ctx := compiler.WithExpressionScope(context.Background(), nil)
 	if err := compiler.BindExpressionValue(ctx, "tool", map[string]any{"name": "binding-secret"}); err != nil {

@@ -28,6 +28,7 @@ func TestProjectionBindingAndInputSpreadFixture(t *testing.T) {
 		`result.nested_binding.x == 10`,
 		`result.local_binding.a == 1`,
 		`result.local_binding.local_flag == true`,
+		`result.local_flag == "local"`,
 		`result.original.marker == "original"`,
 		`result.original.original_only == true`,
 		`result.original.a == 999`,
