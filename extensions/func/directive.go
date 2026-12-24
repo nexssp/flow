@@ -294,6 +294,7 @@ func inheritFunctions(parentMeta, childMeta map[string]any) error {
 	if len(parent) == 0 {
 		return nil
 	}
+	hadLocalFunctions := len(functionsFromMeta(childMeta)) > 0
 	declarations := make([]FunctionDeclaration, len(parent))
 	for i, definition := range parent {
 		declarations[i] = FunctionDeclaration{
@@ -302,6 +303,11 @@ func inheritFunctions(parentMeta, childMeta map[string]any) error {
 		}
 	}
 	childMeta[functionMetadataKey] = declarations
+	if !hadLocalFunctions {
+		if set, ok := compiler.ExpressionCompilerFromMeta(parentMeta).(*projection.FunctionSet); ok && set != nil {
+			compiler.SetExpressionCompiler(childMeta, set)
+		}
+	}
 	return nil
 }
 

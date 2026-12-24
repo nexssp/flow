@@ -46,7 +46,7 @@ func materialize(req compiler.MaterializeReq) error {
 	sort.Slice(definitions, func(i, j int) bool {
 		return definitions[i].name < definitions[j].name
 	})
-	return materializePipelines(req, definitions)
+	return materializePipelines(req, orderPipelineDefinitions(definitions))
 }
 
 type pipelineDefinition struct {
@@ -56,6 +56,63 @@ type pipelineDefinition struct {
 	quoted    []bool
 	signature pipelineSignature
 	pos       compiler.Position
+}
+
+func orderPipelineDefinitions(definitions []pipelineDefinition) []pipelineDefinition {
+	if len(definitions) <= 1 {
+		return definitions
+	}
+	names := make([]string, len(definitions))
+	state := make([]uint8, len(definitions))
+	ordered := make([]pipelineDefinition, 0, len(definitions))
+	for i := range definitions {
+		names[i] = pipelineActionName(definitions[i].name)
+	}
+	var visit func(int)
+	visit = func(index int) {
+		if state[index] != 0 {
+			return
+		}
+		state[index] = 1
+		for dep := range definitions {
+			if dep != index && containsPipelineReference(definitions[index].source, names[dep]) {
+				visit(dep)
+			}
+		}
+		state[index] = 2
+		ordered = append(ordered, definitions[index])
+	}
+	for i := range definitions {
+		visit(i)
+	}
+	return ordered
+}
+
+func containsPipelineReference(source, name string) bool {
+	if name == "" {
+		return false
+	}
+	for offset := 0; offset <= len(source)-len(name); {
+		index := strings.Index(source[offset:], name)
+		if index < 0 {
+			return false
+		}
+		start := offset + index
+		end := start + len(name)
+		if (start == 0 || !isPipelineReferenceByte(source[start-1])) &&
+			(end == len(source) || !isPipelineReferenceByte(source[end])) {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
+}
+
+func isPipelineReferenceByte(value byte) bool {
+	return value == '_' || value == '.' ||
+		value >= '0' && value <= '9' ||
+		value >= 'A' && value <= 'Z' ||
+		value >= 'a' && value <= 'z'
 }
 
 func materializePipelines(req compiler.MaterializeReq, definitions []pipelineDefinition) error {

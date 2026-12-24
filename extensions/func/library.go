@@ -30,7 +30,10 @@ func Bundle(_ map[string]string) compiler.Bundle {
 		Directives:   []compiler.Directive{Directive},
 		InheritScope: inheritFunctions,
 		OnPreprocess: func(meta map[string]any) compiler.PreprocessContributions {
-			set := functionSetFromMeta(meta)
+			set, _ := compiler.ExpressionCompilerFromMeta(meta).(*projection.FunctionSet)
+			if set == nil {
+				set = functionSetFromMeta(meta)
+			}
 			if set == nil {
 				return compiler.PreprocessContributions{}
 			}
