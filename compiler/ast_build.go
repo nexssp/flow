@@ -1464,38 +1464,46 @@ func resolveValue(ctx context.Context, v *Value, state any) (any, error) {
 		}
 		return v.Program.Evaluate(ctx, state)
 	case ValueMap:
-		out := make(map[string]any, len(v.Map)+len(v.Spreads))
-		for _, spread := range v.Spreads {
-			resolved, err := resolveValue(ctx, spread, state)
-			if err != nil {
-				return nil, err
-			}
-			object, ok := objectMapValue(resolved)
-			if !ok {
-				return nil, xerr.Validation("object spread must resolve to an object")
-			}
-			maps.Copy(out, object)
-		}
-		for _, e := range v.Map {
-			resolved, err := resolveValue(ctx, e.Value, state)
-			if err != nil {
-				return nil, err
-			}
-			out[e.Key] = resolved
-		}
-		return out, nil
+		return resolveMapValue(ctx, v, state)
 	case ValueSlice:
-		out := make([]any, len(v.Slice))
-		for i, e := range v.Slice {
-			resolved, err := resolveValue(ctx, e, state)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = resolved
-		}
-		return out, nil
+		return resolveSliceValue(ctx, v, state)
 	}
 	return nil, xerr.Validation(fmt.Sprintf("unsupported argument value kind %d", v.Kind))
+}
+
+func resolveMapValue(ctx context.Context, v *Value, state any) (any, error) {
+	out := make(map[string]any, len(v.Map)+len(v.Spreads))
+	for _, spread := range v.Spreads {
+		resolved, err := resolveValue(ctx, spread, state)
+		if err != nil {
+			return nil, err
+		}
+		object, ok := objectMapValue(resolved)
+		if !ok {
+			return nil, xerr.Validation("object spread must resolve to an object")
+		}
+		maps.Copy(out, object)
+	}
+	for _, e := range v.Map {
+		resolved, err := resolveValue(ctx, e.Value, state)
+		if err != nil {
+			return nil, err
+		}
+		out[e.Key] = resolved
+	}
+	return out, nil
+}
+
+func resolveSliceValue(ctx context.Context, v *Value, state any) (any, error) {
+	out := make([]any, len(v.Slice))
+	for i, e := range v.Slice {
+		resolved, err := resolveValue(ctx, e, state)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = resolved
+	}
+	return out, nil
 }
 
 func rejectUnavailableExpressionBinding(ctx context.Context, source string, input any) error {

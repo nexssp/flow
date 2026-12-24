@@ -48,6 +48,14 @@ type TypedExpressionAnalyzer interface {
 	AnalyzeTypes(TypeAnalysisContext) (TypeDescriptor, error)
 }
 
+// TypedExpressionBinding is implemented by pass-through expressions that
+// introduce a lexical binding for subsequent pipeline steps, such as `let`.
+// The returned output remains the current pipeline value; binding is added to
+// the pipeline's local binding maps by analyzeTypedPipeWithBindings.
+type TypedExpressionBinding interface {
+	AnalyzeTypesWithBinding(TypeAnalysisContext) (output TypeDescriptor, name string, binding TypeDescriptor, err error)
+}
+
 // TypedProjectionOutput marks expressions whose inferred output is a Flow
 // projection and therefore uses projection-specific edge compatibility.
 type TypedProjectionOutput interface {
@@ -326,13 +334,25 @@ func analyzeTypedPipeWithBindings(
 		stepContext.projectionInput = projectionInput
 		stepContext.Bindings = localBindings
 		stepContext.PipelineBindings = localBindingNames
-		output, err := analyzeTypedNode(stepContext, inner)
+		var output TypeDescriptor
+		var bindingName string
+		var bindingType TypeDescriptor
+		var err error
+		if letExpression, ok := inner.(TypedExpressionBinding); ok {
+			output, bindingName, bindingType, err = letExpression.AnalyzeTypesWithBinding(stepContext)
+		} else {
+			output, err = analyzeTypedNode(stepContext, inner)
+		}
 		if err != nil {
 			return TypeDescriptor{}, nil, err
 		}
 		if binding != nil {
 			localBindings[binding.Name] = output
 			localBindingNames[binding.Name] = struct{}{}
+		}
+		if bindingName != "" {
+			localBindings[bindingName] = bindingType
+			localBindingNames[bindingName] = struct{}{}
 		}
 		state = output
 		projectionInput = isProjectionOutput(inner)
@@ -788,6 +808,7 @@ func validateLiteralObjectContract(value *Value, object *ObjectContract, path st
 	if value == nil || object == nil {
 		return nil
 	}
+	var hasSpread bool
 	//nolint:exhaustive // Only map and slice literals expose nested object fields.
 	switch value.Kind {
 	case ValueSlice:
@@ -798,9 +819,7 @@ func validateLiteralObjectContract(value *Value, object *ObjectContract, path st
 		}
 		return nil
 	case ValueMap:
-		if len(value.Spreads) > 0 {
-			return nil
-		}
+		hasSpread = len(value.Spreads) > 0
 	default:
 		return nil
 	}
@@ -813,9 +832,10 @@ func validateLiteralObjectContract(value *Value, object *ObjectContract, path st
 		}
 		present[entry.Key] = entry.Value
 	}
+	// A spread may supply required keys, but explicit entries remain checkable.
 	missing := make([]string, 0)
 	for _, name := range object.OrderedFields {
-		if object.Fields[name].Required {
+		if object.Fields[name].Required && !hasSpread {
 			if _, exists := present[name]; !exists {
 				missing = append(missing, name)
 			}

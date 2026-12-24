@@ -116,9 +116,9 @@ func CompileRuntimeExpressionWithRoots(
 	}
 	clean := PreprocessDotsWithRoots(rewritten, pipelineInputRoots)
 	if expressionCompiler != nil {
-		program, err := expressionCompiler.Compile(clean, position)
-		if err != nil {
-			return nil, SourceError(position, "%v", err)
+		program, compileErr := expressionCompiler.Compile(clean, position)
+		if compileErr != nil {
+			return nil, SourceError(position, "%v", compileErr)
 		}
 		if program == nil {
 			return nil, SourceError(position, "expression compiler returned a nil program")

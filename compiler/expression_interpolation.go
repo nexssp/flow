@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -16,42 +17,10 @@ func RewriteInterpolatedStrings(source string) (string, error) {
 	var out strings.Builder
 	out.Grow(len(source))
 	for i := 0; i < len(source); {
-		if source[i] == '#' && lexical.HashStartsComment(source, i) {
-			end := sourceLineEnd(source, i)
-			out.WriteString(source[i:end])
-			i = end
-			continue
-		}
-		if source[i] == '/' && i+1 < len(source) && source[i+1] == '/' {
-			end := sourceLineEnd(source, i)
-			out.WriteString(source[i:end])
-			i = end
-			continue
-		}
-		if source[i] == '/' && i+1 < len(source) && source[i+1] == '*' {
-			end := strings.Index(source[i+2:], "*/")
-			if end < 0 {
-				out.WriteString(source[i:])
-				break
-			}
-			end = i + 2 + end + 2
-			out.WriteString(source[i:end])
-			i = end
-			continue
-		}
-		if source[i] == 'f' && i+1 < len(source) && (source[i+1] == '"' || source[i+1] == '\'') &&
-			(i == 0 || !isExpressionIdentContinue(source[i-1])) {
-			rewritten, end, err := rewriteInterpolatedString(source, i+1)
-			if err != nil {
-				return "", err
-			}
-			out.WriteString(rewritten)
-			i = end
-			continue
-		}
-		if source[i] == '"' || source[i] == '\'' || source[i] == '`' {
+		if isExpressionQuote(source[i]) {
 			end, err := skipExpressionQuoted(source, i)
 			if err != nil {
+				// Leave malformed ordinary strings verbatim for the expression parser.
 				out.WriteString(source[i:])
 				break
 			}
@@ -59,10 +28,69 @@ func RewriteInterpolatedStrings(source string) (string, error) {
 			i = end
 			continue
 		}
-		out.WriteByte(source[i])
-		i++
+		next, err := writeRewrittenToken(&out, source, i)
+		if err != nil {
+			return "", err
+		}
+		i = next
 	}
 	return out.String(), nil
+}
+
+// writeRewrittenToken copies the next verbatim token or comment, or rewrites
+// one interpolated string, returning the next source offset.
+func writeRewrittenToken(out *strings.Builder, source string, start int) (int, error) {
+	if end, ok := expressionCommentEnd(source, start); ok {
+		out.WriteString(source[start:end])
+		return end, nil
+	}
+	if quoteIndex, ok := interpolatedStringQuoteIndex(source, start); ok {
+		rewritten, next, err := rewriteInterpolatedString(source, quoteIndex)
+		if err != nil {
+			return 0, err
+		}
+		out.WriteString(rewritten)
+		return next, nil
+	}
+	out.WriteByte(source[start])
+	return start + 1, nil
+}
+
+// expressionCommentEnd returns the end offset of a comment starting at start.
+func expressionCommentEnd(source string, start int) (int, bool) {
+	switch {
+	case source[start] == '#' && lexical.HashStartsComment(source, start):
+		return sourceLineEnd(source, start), true
+	case strings.HasPrefix(source[start:], "//"):
+		return sourceLineEnd(source, start), true
+	case strings.HasPrefix(source[start:], "/*"):
+		end := strings.Index(source[start+2:], "*/")
+		if end < 0 {
+			return len(source), true
+		}
+		return start + 2 + end + 2, true
+	default:
+		return start, false
+	}
+}
+
+// interpolatedStringQuoteIndex reports the opening quote index when start
+// begins an f-string prefix (`f"` or `f'`).
+func interpolatedStringQuoteIndex(source string, start int) (int, bool) {
+	if source[start] != 'f' || start+1 >= len(source) {
+		return 0, false
+	}
+	if source[start+1] != '"' && source[start+1] != '\'' {
+		return 0, false
+	}
+	if start > 0 && isExpressionIdentContinue(source[start-1]) {
+		return 0, false
+	}
+	return start + 1, true
+}
+
+func isExpressionQuote(char byte) bool {
+	return char == '"' || char == '\'' || char == '`'
 }
 
 func sourceLineEnd(source string, index int) int {
@@ -72,7 +100,7 @@ func sourceLineEnd(source string, index int) int {
 	return index
 }
 
-func rewriteInterpolatedString(source string, quoteIndex int) (string, int, error) {
+func rewriteInterpolatedString(source string, quoteIndex int) (rewritten string, next int, err error) {
 	quote := source[quoteIndex]
 	i := quoteIndex + 1
 	var literal strings.Builder
@@ -148,6 +176,10 @@ func scanInterpolatedExpressionEnd(source string, start int) (int, error) {
 			}
 			continue
 		}
+		if commentEnd, ok := expressionCommentEnd(source, i); ok {
+			i = commentEnd - 1 // Let the loop increment resume after the comment.
+			continue
+		}
 		switch c {
 		case '"', '\'', '`':
 			quote = c
@@ -160,7 +192,7 @@ func scanInterpolatedExpressionEnd(source string, start int) (int, error) {
 			}
 		}
 	}
-	return len(source), fmt.Errorf(`unclosed interpolation; expected "}"`)
+	return len(source), errors.New(`unclosed interpolation; expected "}"`)
 }
 
 func skipExpressionQuoted(source string, start int) (int, error) {
@@ -175,7 +207,7 @@ func skipExpressionQuoted(source string, start int) (int, error) {
 			return i + 1, nil
 		}
 	}
-	return len(source), fmt.Errorf("unterminated string literal")
+	return len(source), errors.New("unterminated string literal")
 }
 
 func interpolationError(source string, offset int, message string) error {

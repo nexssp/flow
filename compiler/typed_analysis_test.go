@@ -172,6 +172,38 @@ func TestAnalyzeTypedAssertChecksMessageExpression(t *testing.T) {
 	}
 }
 
+func TestValidateLiteralObjectContractChecksExplicitFieldsWithSpread(t *testing.T) {
+	object := &ObjectContract{
+		Fields:        map[string]FieldContract{"team": {Name: "team"}},
+		OrderedFields: []string{"team"},
+	}
+	value := &Value{
+		Kind:    ValueMap,
+		Spreads: []*Value{{Kind: ValueRef, Ref: "defaults"}},
+		Map:     []MapEntry{{Key: "teem", Value: &Value{Kind: ValueString, Str: "flow"}}},
+	}
+
+	err := validateLiteralObjectContract(value, object, "request")
+	if err == nil || !strings.Contains(err.Error(), "unknown argument(s): teem") {
+		t.Fatalf("validation error = %v, want unknown explicit field diagnostic", err)
+	}
+}
+
+func TestValidateLiteralObjectContractDefersRequiredFieldsWithSpread(t *testing.T) {
+	object := &ObjectContract{
+		Fields:        map[string]FieldContract{"team": {Name: "team", Required: true}},
+		OrderedFields: []string{"team"},
+	}
+	value := &Value{
+		Kind:    ValueMap,
+		Spreads: []*Value{{Kind: ValueRef, Ref: "defaults"}},
+	}
+
+	if err := validateLiteralObjectContract(value, object, "request"); err != nil {
+		t.Fatalf("validation error = %v, want spread to defer missing required fields", err)
+	}
+}
+
 func TestAnalyzeTypedAssertRejectsKnownNonStringMessage(t *testing.T) {
 	resolver, err := NewDynamicResolver()
 	if err != nil {

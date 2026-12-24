@@ -1,9 +1,35 @@
 package compiler
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
+
+func TestCompileRuntimeExpressionInterpolationComments(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+	}{
+		{name: "block comment", source: `f"${1 /* } */ + 2}"`},
+		{name: "line comment", source: "f\"${1 // }\n + 2}\""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			program, err := CompileRuntimeExpression(tc.source, Position{}, nil)
+			if err != nil {
+				t.Fatalf("CompileRuntimeExpression: %v", err)
+			}
+			got, err := program.Evaluate(context.Background(), nil)
+			if err != nil {
+				t.Fatalf("evaluate interpolated expression: %v", err)
+			}
+			if got != "3" {
+				t.Fatalf("result = %#v, want %q", got, "3")
+			}
+		})
+	}
+}
 
 func TestRewriteInterpolatedStrings(t *testing.T) {
 	t.Parallel()
@@ -42,6 +68,16 @@ func TestRewriteInterpolatedStrings(t *testing.T) {
 			name:   "braces in interpolation",
 			source: `f"total ${len(items)} end"`,
 			want:   `("total " + string((len(items))) + " end")`,
+		},
+		{
+			name:   "brace in block comment",
+			source: `f"${1 /* } */ + 2}"`,
+			want:   `(string((1 /* } */ + 2)))`,
+		},
+		{
+			name:   "brace in line comment",
+			source: "f\"${1 // }\n + 2}\"",
+			want:   "(string((1 // }\n + 2)))",
 		},
 		{
 			name:   "comment is untouched",

@@ -30,7 +30,7 @@ func Bundle(_ map[string]string) compiler.Bundle {
 		ID:        ID,
 		Libraries: []action.Library{{Name: ID}},
 		Operators: []compiler.Operator{pipe, parallel, fallback},
-		Primaries: []compiler.PrimaryExtension{namedParallelKeyword{}, raceKeyword{}, ifKeyword{}, namedBindingPostfix{}},
+		Primaries: []compiler.PrimaryExtension{namedParallelKeyword{}, raceKeyword{}, ifKeyword{}, letKeyword{}, namedBindingPostfix{}},
 		Fixtures:  fixturesFS,
 	}
 }
