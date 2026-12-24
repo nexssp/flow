@@ -45,12 +45,36 @@ func TestProjectionRootViewSelectionMatchesFullViewForStaticPaths(t *testing.T) 
 	if !ok {
 		t.Fatalf("partial current root = %T, want map[string]any", partialEnvironment[expressionRootName])
 	}
-	if _, ok := partialRoot["unused"].(*recursiveProjectionNode); !ok {
-		t.Fatalf("unselected root field was converted: %T", partialRoot["unused"])
+	if _, exists := partialRoot["config"]; !exists {
+		t.Fatal("selected root field config is missing")
+	}
+	if _, exists := partialRoot["unused"]; exists {
+		t.Fatal("unselected root field was retained in the sparse root view")
 	}
 	if _, exists := input["config"].(map[string]any)["profile_name"]; exists {
 		t.Fatal("selective conversion added aliases to the input map")
 	}
+
+	got, err := NewExprEvaluator()(ctx, Request{Raw: raw, Input: input})
+	if err != nil {
+		t.Fatalf("evaluate with selective root view: %v", err)
+	}
+	want, err := evaluateProjectionWithFullRootView(ctx, raw, input)
+	if err != nil {
+		t.Fatalf("evaluate with full root view: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("selective result = %#v, full result = %#v", got, want)
+	}
+}
+
+func TestProjectionRootViewSelectionPreservesBareSelectedBindings(t *testing.T) {
+	ctx := context.Background()
+	input := map[string]any{
+		"selected": "value",
+		"unused":   &recursiveProjectionNode{Name: "not needed"},
+	}
+	const raw = "value: selected"
 
 	got, err := NewExprEvaluator()(ctx, Request{Raw: raw, Input: input})
 	if err != nil {

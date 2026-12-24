@@ -53,12 +53,16 @@ func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 		pipelineInputNames := compiler.ExpressionPipelineInputBindingNames(ctx)
 		bindingNames := projectionLexicalBindingNameSet(ctx)
 		environment := compiler.MergeSymbolNamespaces(ctx, buildEnv(req.Input))
+		var conflictRootBindings projectionRuntimeRootBindings
+		hasMapRoot := false
 		var rootSelection *expressionRootViewSelection
 		var selectionVisibleNames map[string]struct{}
 		var selectionProgramKey string
 		if root, ok := environment[expressionRootName].(expressionEnvironmentRoot); ok {
 			if rootMap, ok := root.value.(map[string]any); ok {
-				rootBindings := expressionRootMapVisibleBindings(rootMap, bindingNames)
+				rootBindings, protectedRootBindings := expressionRootMapBindingSets(rootMap, bindingNames)
+				conflictRootBindings = projectionRuntimeRootBindings{visible: rootBindings, protected: protectedRootBindings}
+				hasMapRoot = true
 				selectionVisibleNames = projectionRuntimeVisibleNames(ctx)
 				for name := range environment {
 					selectionVisibleNames[name] = struct{}{}
@@ -81,11 +85,15 @@ func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 		for name := range env {
 			visibleNames[name] = struct{}{}
 		}
-		if rootSelection != nil && !sameProjectionVisibleNames(selectionVisibleNames, visibleNames) {
-			env = normalizeExpressionEnvironmentForProjection(ctx, environment, viewCache, body, bindingNames)
-			visibleNames = projectionRuntimeVisibleNames(ctx)
-			for name := range env {
-				visibleNames[name] = struct{}{}
+		if rootSelection != nil {
+			if projectionVisibleNamesSubset(visibleNames, selectionVisibleNames) {
+				visibleNames = selectionVisibleNames
+			} else {
+				env = normalizeExpressionEnvironmentForProjection(ctx, environment, viewCache, body, bindingNames)
+				visibleNames = projectionRuntimeVisibleNames(ctx)
+				for name := range env {
+					visibleNames[name] = struct{}{}
+				}
 			}
 		}
 		if err := rejectUnavailableProjectionBindings(body, compiler.ExpressionUnavailableBindingNames(ctx), env); err != nil {
@@ -101,7 +109,11 @@ func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 		if err != nil {
 			return nil, err
 		}
-		if conflictErr := rejectRuntimeProjectionBindingConflict(ctx, body, env[expressionRootName]); conflictErr != nil {
+		conflictInput := env[expressionRootName]
+		if hasMapRoot {
+			conflictInput = conflictRootBindings
+		}
+		if conflictErr := rejectRuntimeProjectionBindingConflict(ctx, body, conflictInput); conflictErr != nil {
 			return nil, conflictErr
 		}
 

@@ -9,12 +9,19 @@ import (
 )
 
 func BenchmarkProjectionActionInjectedRoot(b *testing.B) {
+	benchmarkProjectionActionInjectedRoot(b, 32)
+}
+
+func BenchmarkProjectionActionInjectedRootWide(b *testing.B) {
+	benchmarkProjectionActionInjectedRoot(b, 4096)
+}
+
+func benchmarkProjectionActionInjectedRoot(b *testing.B, unusedFields int) {
 	const raw = "name: .name, selected: .nested.selected.value"
-	root := map[string]any{
-		"name":   "Julia",
-		"nested": map[string]any{"selected": map[string]any{"value": 42}, "unused": "ignored"},
-	}
-	for index := range 32 {
+	root := make(map[string]any, unusedFields+2)
+	root["name"] = "Julia"
+	root["nested"] = map[string]any{"selected": map[string]any{"value": 42}, "unused": "ignored"}
+	for index := range unusedFields {
 		root[fmt.Sprintf("unused_%d", index)] = index
 	}
 	input := map[string]any{"raw": raw, expressionRootName: root}

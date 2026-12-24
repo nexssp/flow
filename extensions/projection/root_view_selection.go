@@ -22,8 +22,8 @@ type projectionRootPathPlan struct {
 }
 
 // rootViewSelection returns a partial current-root view only when the generated
-// expression uses statically named current-root paths. The root map itself keeps
-// every key; only unreferenced values are left unconverted.
+// expression uses statically named exact-key paths. Dynamic and aliased paths
+// keep the established full-view behavior.
 func (cache *programCache) rootViewSelection(
 	raw string,
 	visibleNames map[string]struct{},
@@ -305,15 +305,24 @@ func projectionNodeHasCurrentRootBase(node ast.Node, rootBindings map[string]str
 // expressionRootMapVisibleBindings mirrors the fields made available as bare
 // expression bindings by normalizeExpressionEnvironment.
 func expressionRootMapVisibleBindings(root map[string]any, protected map[string]struct{}) map[string]struct{} {
-	bindings := make(map[string]struct{}, len(root)*2)
+	bindings, _ := expressionRootMapBindingSets(root, protected)
+	return bindings
+}
+
+func expressionRootMapBindingSets(root map[string]any, protected map[string]struct{}) (visibleBindings, protectedBindings map[string]struct{}) {
+	visibleBindings = make(map[string]struct{}, len(root)*2)
 	add := func(name string) {
 		if name == expressionRootName || name == expressionStateName || name == expressionInputName || projectionFieldIsBuiltin(name) {
 			return
 		}
 		if _, isProtected := protected[name]; isProtected {
+			if protectedBindings == nil {
+				protectedBindings = make(map[string]struct{})
+			}
+			protectedBindings[name] = struct{}{}
 			return
 		}
-		bindings[name] = struct{}{}
+		visibleBindings[name] = struct{}{}
 	}
 	for name := range root {
 		add(name)
@@ -324,7 +333,7 @@ func expressionRootMapVisibleBindings(root map[string]any, protected map[string]
 			}
 		}
 	}
-	return bindings
+	return visibleBindings, protectedBindings
 }
 
 func expressionRootMapFieldForStaticPath(root map[string]any, selector string) (field string, exists, safe bool) {
@@ -359,12 +368,40 @@ func expressionValueViewWithRootSelection(value any, typeCache *expressionViewTy
 		}
 		activeIndex = state.pushActive(key)
 	}
-	view := expressionStringAnyMapSelectedView(root, selection, state, activeIndex)
+	view := expressionStringAnyMapRootSelectionView(root, selection, state, activeIndex)
 	state.popActive(activeIndex)
 	if state.partialReference {
 		return expressionValueViewWithCache(value, typeCache)
 	}
 	return view
+}
+
+func expressionStringAnyMapRootSelectionView(value map[string]any, selection *expressionRootViewSelection, state *expressionViewState, activeIndex int) any {
+	if value == nil {
+		return nil
+	}
+	// The analyzer admits only exact-key root paths here. Any path that needs
+	// aliases or dynamic lookup uses the full-view fallback instead.
+	out := make(map[string]any, len(selection.topLevelFields))
+	state.setActivePartialView(activeIndex, out)
+	for name := range selection.topLevelFields {
+		child, exists := value[name]
+		if !exists {
+			continue
+		}
+		nested := selection.nestedFields[name]
+		if nested == nil {
+			if !expressionValueViewIsScalar(child) {
+				child = expressionValueViewDepth(reflect.ValueOf(child), state)
+			}
+		} else if childMap, ok := child.(map[string]any); ok {
+			child = expressionValueViewSelectedMap(childMap, nested, state)
+		} else if !expressionValueViewIsScalar(child) {
+			child = expressionValueViewDepth(reflect.ValueOf(child), state)
+		}
+		out[name] = child
+	}
+	return out
 }
 
 func expressionStringAnyMapSelectedView(value map[string]any, selection *expressionRootViewSelection, state *expressionViewState, activeIndex int) any {
@@ -424,6 +461,15 @@ func expressionValueViewSelectedMap(value map[string]any, selection *expressionR
 	view := expressionStringAnyMapSelectedView(value, selection, state, activeIndex)
 	state.popActive(activeIndex)
 	return view
+}
+
+func projectionVisibleNamesSubset(names, superset map[string]struct{}) bool {
+	for name := range names {
+		if _, exists := superset[name]; !exists {
+			return false
+		}
+	}
+	return true
 }
 
 func sameProjectionVisibleNames(left, right map[string]struct{}) bool {

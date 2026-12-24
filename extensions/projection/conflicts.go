@@ -217,6 +217,11 @@ func projectionSourcePosition(base compiler.Position, source string, offset int)
 	return position
 }
 
+type projectionRuntimeRootBindings struct {
+	visible   map[string]struct{}
+	protected map[string]struct{}
+}
+
 func rejectRuntimeProjectionBindingConflict(ctx context.Context, source string, inputView any) error {
 	bindingNames := compiler.ExpressionBindingNames(ctx)
 	pipelineInputBindings := compiler.ExpressionPipelineInputBindingNames(ctx)
@@ -224,8 +229,16 @@ func rejectRuntimeProjectionBindingConflict(ctx context.Context, source string, 
 	if len(references) == 0 {
 		return nil
 	}
-	fields, ok := inputView.(map[string]any)
-	if !ok {
+	var fields map[string]any
+	var rootBindings projectionRuntimeRootBindings
+	useRootBindings := false
+	switch current := inputView.(type) {
+	case map[string]any:
+		fields = current
+	case projectionRuntimeRootBindings:
+		rootBindings = current
+		useRootBindings = true
+	default:
 		return nil
 	}
 	for _, reference := range references {
@@ -235,7 +248,16 @@ func rejectRuntimeProjectionBindingConflict(ctx context.Context, source string, 
 		if reference.name == expressionInputName || reference.name == expressionRootName || reference.name == expressionStateName || projectionFieldIsBuiltin(reference.name) {
 			continue
 		}
-		if _, collision := fields[reference.name]; !collision {
+		var collision bool
+		if useRootBindings {
+			_, collision = rootBindings.visible[reference.name]
+			if !collision {
+				_, collision = rootBindings.protected[reference.name]
+			}
+		} else {
+			_, collision = fields[reference.name]
+		}
+		if !collision {
 			continue
 		}
 		return xerr.Conflict(fmt.Sprintf(
