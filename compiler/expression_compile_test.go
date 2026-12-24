@@ -93,3 +93,22 @@ func TestCompileExpressionNumericSeparators(t *testing.T) {
 		})
 	}
 }
+
+func TestCompileExpression_MergeReturnsStringKeyedMap(t *testing.T) {
+	t.Parallel()
+	program, err := compiler.CompileExpression(`merge({a: 1}, {b: 2}, {a: 3})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := compiler.RunExpression(t.Context(), program, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, ok := out.(map[string]any)
+	if !ok {
+		t.Fatalf("merge result type = %T, want map[string]any", out)
+	}
+	if result["a"] != 3 || result["b"] != 2 || len(result) != 2 {
+		t.Fatalf("merge result = %#v", result)
+	}
+}

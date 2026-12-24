@@ -711,8 +711,10 @@ func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "version", "--version":
-			fmt.Printf("flow binary (version: %s, commit: %s, built at: %s)\n", Version, Commit, BuiltAt)
-			os.Exit(0)
+			if !embeddedDeclaresCLICommand(os.Args[1]) {
+				fmt.Printf("flow binary (version: %s, commit: %s, built at: %s)\n", Version, Commit, BuiltAt)
+				os.Exit(0)
+			}
 		}
 	}
 
@@ -754,8 +756,12 @@ func main() {
 				showBanner = false
 				flags = append(flags, arg)
 			case arg == "info" && i == 0:
-				opts.Info = true
-				showBanner = false
+				if embeddedDeclaresCLICommand(arg) {
+					flags = append(flags, arg)
+				} else {
+					opts.Info = true
+					showBanner = false
+				}
 			case arg == "--json":
 				showBanner = false
 				flags = append(flags, arg)
@@ -881,6 +887,14 @@ func countVerbosity(flags []string) int {
 		}
 	}
 	return n
+}
+
+func embeddedDeclaresCLICommand(command string) bool {
+	var sources compiler.SourceMap
+	if err := json.Unmarshal(sourceManifest, &sources); err != nil {
+		return false
+	}
+	return compiler.SourceDeclaresCLICommand(sources, command)
 }
 
 // Keep separated-value forwarding aligned with transport/tcli/binder.go.

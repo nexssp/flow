@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -23,7 +24,9 @@ func CompileExpression(source string, options ...expr.Option) (*vm.Program, erro
 		return nil, err
 	}
 	var config *conf.Config
-	opts := append(slices.Clone(options), func(c *conf.Config) { config = c })
+	opts := append([]expr.Option{expr.Function("merge", mergeExpressionObjects,
+		new(func(...any) (map[string]any, error)))}, slices.Clone(options)...)
+	opts = append(opts, func(c *conf.Config) { config = c })
 	program, err := expr.Compile(source, opts...)
 	if err == nil {
 		return program, nil
@@ -64,4 +67,33 @@ func CompileExpression(source string, options ...expr.Option) (*vm.Program, erro
 		hints = append(hints, fmt.Sprintf("%q resolves to a built-in expression function; for a payload field use .%s", name, name))
 	}
 	return nil, fmt.Errorf("%w; %s", err, strings.Join(hints, "; "))
+}
+
+// mergeExpressionObjects implements Flow's merge() with JSON-style string keys.
+// expr-lang's built-in merge returns map[interface{}]interface{}, which breaks
+// dot lookups and projections expecting map[string]any.
+func mergeExpressionObjects(params ...any) (any, error) {
+	if len(params) < 2 {
+		return nil, fmt.Errorf("invalid number of arguments (expected at least 2, got %d)", len(params))
+	}
+	out := make(map[string]any)
+	for _, param := range params {
+		value := reflect.ValueOf(param)
+		if !value.IsValid() || value.Kind() != reflect.Map {
+			kind := "nil"
+			if value.IsValid() {
+				kind = value.Kind().String()
+			}
+			return nil, fmt.Errorf("cannot merge %s", kind)
+		}
+		iterator := value.MapRange()
+		for iterator.Next() {
+			key := iterator.Key()
+			if key.Kind() != reflect.String {
+				return nil, fmt.Errorf("cannot merge map with non-string key type %s", key.Type())
+			}
+			out[key.String()] = iterator.Value().Interface()
+		}
+	}
+	return out, nil
 }

@@ -1,0 +1,16 @@
+@description "Projection: spread visible pipeline bindings and the whole original input"
+@pipeline binding_spread
+  { a: 1, b: 2, nested: { x: 10 }, items: ["p", "q"] } as ctx
+  -> { marker: "current" }
+  -> {
+    ...ctx,
+    ...input,
+    marker: .marker,
+    c: 3,
+    rows: map(ctx.items, {
+      ...ctx,
+      item: #
+    })
+  }
+@end
+pipeline.binding_spread

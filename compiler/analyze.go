@@ -473,8 +473,15 @@ func UnifyBranchTypes(descriptors ...TypeDescriptor) (TypeDescriptor, bool) {
 func UnifyBranchTypesInContext(ctx TypeAnalysisContext, pos Position, construct string, descriptors ...TypeDescriptor) (TypeDescriptor, error) {
 	var chosen TypeDescriptor
 	hasChosen := false
+	hasUnknown := false
+	containsSecret := false
 	for index, descriptor := range descriptors {
 		if descriptor.Diverges {
+			continue
+		}
+		containsSecret = containsSecret || descriptor.ContainsSecret
+		if isUnknownTypeDescriptor(descriptor) {
+			hasUnknown = true
 			continue
 		}
 		if !hasChosen {
@@ -491,10 +498,22 @@ func UnifyBranchTypesInContext(ctx TypeAnalysisContext, pos Position, construct 
 				construct, describeTypeDescriptor(chosen), index+1, describeTypeDescriptor(descriptor))
 		}
 	}
+	if hasUnknown {
+		return TypeDescriptor{ContainsSecret: containsSecret}, nil
+	}
 	if !hasChosen {
 		return TypeDescriptor{Diverges: true}, nil
 	}
+	chosen.ContainsSecret = containsSecret
 	return chosen, nil
+}
+
+func isUnknownTypeDescriptor(descriptor TypeDescriptor) bool {
+	return descriptor.Type == nil &&
+		descriptor.Object == nil &&
+		!descriptor.Stream &&
+		!descriptor.RuntimeInput &&
+		!descriptor.ExplicitDynamic
 }
 
 const streamTypeLabel = "stream"

@@ -80,7 +80,7 @@ func validateProjectionBareValuesInScope(raw string, visibleNames map[string]str
 	for _, binding := range bindings {
 		localNames[binding.name] = struct{}{}
 	}
-	entries, err := projectionNonSpreadEntries(body)
+	entries, err := projectionNonSpreadEntries(body, localNames, visibleNames)
 	if err != nil {
 		return err
 	}
@@ -113,7 +113,7 @@ func rejectUnavailableProjectionBindings(raw string, unavailableNames []string, 
 			return unavailableErr
 		}
 	}
-	entries, err := projectionNonSpreadEntries(body)
+	entries, err := projectionNonSpreadEntries(body, localNames)
 	if err != nil {
 		return err
 	}
@@ -235,7 +235,7 @@ func buildProjectionObjectBody(raw string, localNames, visibleNames, typedNames 
 		if projectionEntryIsTrivia(entry) {
 			continue
 		}
-		source, fields, spread, err := parseProjectionSpreadEntry(entry)
+		source, fields, spread, err := parseProjectionSpreadEntry(entry, localNames, visibleNames)
 		if err != nil {
 			return "", false, nil, err
 		}
@@ -326,14 +326,14 @@ func projectionEntryIsTrivia(raw string) bool {
 
 // projectionNonSpreadEntries returns fields that need ordinary projection
 // validation, preserving source order while omitting spread sources.
-func projectionNonSpreadEntries(raw string) ([]string, error) {
+func projectionNonSpreadEntries(raw string, scopes ...map[string]struct{}) ([]string, error) {
 	var entries []string
 	for _, span := range splitProjectionEntrySpans(raw) {
 		entry := raw[span.start:span.end]
 		if projectionEntryIsTrivia(entry) {
 			continue
 		}
-		_, fields, spread, err := parseProjectionSpreadEntry(entry)
+		_, fields, spread, err := parseProjectionSpreadEntry(entry, scopes...)
 		if err != nil {
 			return nil, err
 		}
@@ -1256,7 +1256,44 @@ func validateProjectionInputSpreadSpacing(raw string) error {
 	return nil
 }
 
-func parseProjectionSpreadEntry(entry string) (source, fields string, spread bool, err error) {
+func projectionBindingSpreadNameEnd(after string, scopes []map[string]struct{}) int {
+	if after == "" || !isProjectionIdentifierStart(after[0]) {
+		return 0
+	}
+	end := 1
+	for end < len(after) && isProjectionIdentifierContinue(after[end]) {
+		end++
+	}
+	name := after[:end]
+	for _, scope := range scopes {
+		if _, ok := scope[name]; ok {
+			return end
+		}
+	}
+	return 0
+}
+
+func parseProjectionSpreadSource(after string, scopes []map[string]struct{}) (source, rest string, matched bool) {
+	if strings.HasPrefix(after, expressionInputName) && projectionSpreadRefEndsAt(after, len(expressionInputName)) {
+		return expressionInputName, after[len(expressionInputName):], true
+	}
+	if end, ok := projectionInputPathAt(after); ok && projectionSpreadRefEndsAt(after, end) {
+		return after[:end], after[end:], true
+	}
+	if end := projectionBindingSpreadNameEnd(after, scopes); end > 0 && projectionSpreadRefEndsAt(after, end) {
+		return after[:end], after[end:], true
+	}
+	if after != "" && !isProjectionWhitespace(after[0]) && after[0] != '{' {
+		return "", "", false
+	}
+	after = strings.TrimLeft(after, " \t\n\r")
+	if end, _, ok := projectionPathAt(after, 0); ok && projectionSpreadRefEndsAt(after, end) {
+		return after[:end], after[end:], true
+	}
+	return expressionRootName, after, true
+}
+
+func parseProjectionSpreadEntry(entry string, scopes ...map[string]struct{}) (source, fields string, spread bool, err error) {
 	trimmed := strings.TrimSpace(entry)
 	if !strings.HasPrefix(trimmed, "...") {
 		return "", "", false, nil
@@ -1269,21 +1306,9 @@ func parseProjectionSpreadEntry(entry string) (source, fields string, spread boo
 			return "", "", true, errors.New(`projection: original-input spreads must use "...input.path" with no whitespace after "..."`)
 		}
 	}
-
-	if end, ok := projectionInputPathAt(after); ok && projectionSpreadRefEndsAt(after, end) {
-		source = after[:end]
-		after = after[end:]
-	} else {
-		if after != "" && !isProjectionWhitespace(after[0]) && after[0] != '{' {
-			return "", "", false, nil
-		}
-		after = strings.TrimLeft(after, " \t\n\r")
-		if end, _, ok := projectionPathAt(after, 0); ok && projectionSpreadRefEndsAt(after, end) {
-			source = after[:end]
-			after = after[end:]
-		} else {
-			source = expressionRootName
-		}
+	source, after, matched := parseProjectionSpreadSource(after, scopes)
+	if !matched {
+		return "", "", false, nil
 	}
 
 	after = strings.TrimLeft(after, " \t\n\r")

@@ -23,6 +23,9 @@ In strict type mode:
 - statically unknown values entering a typed contract are rejected instead of
   being left to runtime coercion; runtime input at the top-level entrypoint and
   explicit `any` / dynamic schema fields remain allowed;
+- an unknown branch type in `match`, conditional, `race`, or `on_error` propagates
+  as unknown instead of being reported as incompatible with a known branch;
+  strict mode still rejects that unknown value when it reaches a typed contract;
 - `{ ... } -> pipeline.foo` inputs are checked against the pipeline contract,
   not only named-argument calls;
 - under `--types=strict`, all schema boundaries (named arguments,
