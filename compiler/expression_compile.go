@@ -23,6 +23,13 @@ func CompileExpression(source string, options ...expr.Option) (*vm.Program, erro
 	if err := validateExpressionNumericSeparators(source); err != nil {
 		return nil, err
 	}
+	rewritten, err := RewriteInterpolatedStrings(source)
+	if err != nil {
+		return nil, err
+	}
+	if rewritten != source {
+		source = PreprocessDots(rewritten)
+	}
 	var config *conf.Config
 	opts := append([]expr.Option{expr.Function("merge", mergeExpressionObjects,
 		new(func(any, any, ...any) (map[string]any, error)))}, slices.Clone(options)...)

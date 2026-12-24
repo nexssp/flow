@@ -61,7 +61,11 @@ func buildProgramSourceWithScopes(raw string, visibleNames, spreadableNames map[
 	if err != nil {
 		return "", err
 	}
-	programSource := wrapCollectionClosureMapLiterals(letPrefix + object)
+	combined, err := compiler.RewriteInterpolatedStrings(letPrefix + object)
+	if err != nil {
+		return "", err
+	}
+	programSource := wrapCollectionClosureMapLiterals(combined)
 	extraRoots := make(map[string]struct{}, len(typedNames)+len(spreadableNames))
 	for name := range typedNames {
 		extraRoots[name] = struct{}{}

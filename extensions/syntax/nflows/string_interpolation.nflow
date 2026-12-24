@@ -1,0 +1,16 @@
+@description "f-strings evaluate expressions with normal Flow scope"
+@func fmt.welcome(name string, item_count int) string = f"Hello ${name} (${item_count + 1})"
+@pipeline interpolate
+  { name: "Flow", items: [1, 2, 3] } as ctx
+  -> with(
+    message: f"${ctx.name}: ${len(ctx.items)}",
+    escaped: f"cost \$5 (${len(ctx.items)})",
+    helper: fmt.welcome(.name, len(ctx.items))
+  )
+@end
+pipeline.interpolate
+@assert {
+  message == "Flow: 3"
+  escaped == "cost $5 (3)"
+  helper == "Hello Flow (4)"
+}

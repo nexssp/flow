@@ -37,6 +37,8 @@ For ordinary action calls, Flow starts the explicit argument payload with the cu
 
 Double-quoted strings in Flow runtime values use expr-lang's string grammar consistently in direct literals, projections, nested action-argument data, runtime modifier values, `@symbols` string values, and `@enum` wire values. For example, `"line\nbreak"` decodes to a line break in projection or action-argument data. Use a backtick-delimited raw string (for example, `` `line\nbreak` ``) when literal backslashes are needed. Malformed or unsupported escapes are rejected. Single-quoted forms retain their existing literal behavior. Separate compile-time, configuration, path, metadata, and schema-tag syntaxes keep their own parsing rules. See [`string_escape_data.nflow`](../extensions/syntax/nflows/string_escape_data.nflow) and the [`q`](../extensions/syntax/nflows/invalid_expr_escape_q.nflow), [`hex`](../extensions/syntax/nflows/invalid_expr_escape_hex.nflow), and [`Unicode`](../extensions/syntax/nflows/invalid_expr_escape_unicode.nflow) expected-error fixtures.
 
+Flow expressions support interpolation with a lowercase `f` prefix on single- or double-quoted strings: `f"hello ${name}"`. Interpolated expressions evaluate with the normal Flow expression scope and are formatted as strings. Use `\$` for a literal dollar sign; `$` not followed by `{` remains literal. The rewrite is expression-level only, so comments and ordinary quoted strings are unchanged.
+
 The old `action @{ ... }` spelling is a compile error with a direct replacement
 hint; use `action(key: value)`. The distinct `action(key=value, ...)` spelling
 remains accepted for existing flows. Runtime `const` is no longer a keyword or

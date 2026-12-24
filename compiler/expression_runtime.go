@@ -110,7 +110,11 @@ func CompileRuntimeExpressionWithRoots(
 	expressionCompiler ExpressionCompiler,
 	pipelineInputRoots map[string]struct{},
 ) (ExpressionProgram, error) {
-	clean := PreprocessDotsWithRoots(source, pipelineInputRoots)
+	rewritten, err := RewriteInterpolatedStrings(source)
+	if err != nil {
+		return nil, SourceError(position, "%v", err)
+	}
+	clean := PreprocessDotsWithRoots(rewritten, pipelineInputRoots)
 	if expressionCompiler != nil {
 		program, err := expressionCompiler.Compile(clean, position)
 		if err != nil {
