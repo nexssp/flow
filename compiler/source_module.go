@@ -239,7 +239,21 @@ func importSourceAt(ctx context.Context, dt *DirectiveTable, loader SourceLoader
 		return SourceError(pos, "@include cycle detected: %s", stack.chain(resolvedPath))
 	}
 	defer stack.pop()
-	childClean, childOut, childErr := preprocess(ctx, dt, string(data), resolvedPath, stack, nil, partial)
+	var childClean string
+	var childOut map[string]any
+	var childErr error
+	_, hasObserver := preprocessObserverKey.From(ctx)
+	if cached, ok := stack.cache[resolvedPath]; ok && !hasObserver {
+		childClean, childOut, childErr = cached.clean, cached.meta, cached.err
+	} else {
+		childClean, childOut, childErr = preprocess(ctx, dt, string(data), resolvedPath, stack, nil, partial)
+		// Observers rely on seeing each evaluation; cache only the normal
+		// compile path. The result is read-only metadata reused by each import
+		// scope, which keeps diamond dependencies linear.
+		if !hasObserver && stack.cache != nil {
+			stack.cache[resolvedPath] = includedSource{clean: childClean, meta: childOut, err: childErr}
+		}
+	}
 	if childOut != nil {
 		scope := req.sourceScope()
 		scope.imports = append(scope.imports, SourceImport{

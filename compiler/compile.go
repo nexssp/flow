@@ -54,6 +54,17 @@ func (p *PreparedSource) Metadata() map[string]any {
 	return cloneMetadataSnapshot(p.meta)
 }
 
+// MetadataReadOnly returns the prepared metadata without the defensive deep
+// copy performed by Metadata. Compiler-owned extension hot paths that only
+// read metadata may use this to avoid cloning every included scope. Callers
+// MUST treat the returned map and all nested values as immutable.
+func (p *PreparedSource) MetadataReadOnly() map[string]any {
+	if p == nil {
+		return nil
+	}
+	return p.meta
+}
+
 // SourceName returns the original source name without exposing source text.
 func (p *PreparedSource) SourceName() string {
 	if p == nil {

@@ -243,7 +243,10 @@ func preprocessWithMetaMode(ctx context.Context, dt *DirectiveTable, source, fil
 		}
 		return "", nil, err
 	}
-	stack := &includeStack{seen: make(map[string]bool, 8)}
+	stack := &includeStack{
+		seen:  make(map[string]bool, 8),
+		cache: make(map[string]includedSource, 16),
+	}
 	if file != "" {
 		stack.push(file)
 	}
@@ -251,8 +254,18 @@ func preprocessWithMetaMode(ctx context.Context, dt *DirectiveTable, source, fil
 }
 
 type includeStack struct {
-	seen map[string]bool
-	path []string
+	seen  map[string]bool
+	path  []string
+	cache map[string]includedSource
+}
+
+// includedSource is the immutable result of preprocessing one included file.
+// Include namespaces are applied by the importing scope, so a child result can
+// be reused across diamond edges in the same preprocess run.
+type includedSource struct {
+	clean string
+	meta  map[string]any
+	err   error
 }
 
 // push returns false when file is already on the current path.

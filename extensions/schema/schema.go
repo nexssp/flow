@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -74,12 +73,21 @@ func SchemasFromMap(meta map[string]any) []Schema {
 // schemas into the local declaration set; callers must use the qualified name
 // (for example, memory.ChatTurn) to select an imported schema.
 func VisibleSchemasFromMeta(meta map[string]any) []Schema {
+	return visibleSchemas(meta, make(map[*compiler.PreparedSource][]Schema))
+}
+
+func visibleSchemas(meta map[string]any, cache map[*compiler.PreparedSource][]Schema) []Schema {
 	visible := append([]Schema(nil), SchemasFromMap(meta)...)
 	for _, imported := range compiler.SourceImports(meta) {
 		if imported.Source == nil {
 			continue
 		}
-		for _, target := range VisibleSchemasFromMeta(imported.Source.Metadata()) {
+		child, ok := cache[imported.Source]
+		if !ok {
+			child = visibleSchemas(imported.Source.MetadataReadOnly(), cache)
+			cache[imported.Source] = child
+		}
+		for _, target := range child {
 			target.Name = imported.Namespace + "." + target.Name
 			visible = append(visible, target)
 		}
@@ -118,13 +126,11 @@ func inheritVisibleSchemas(parentMeta, childMeta map[string]any) error {
 			continue
 		}
 		seen[schema.Name] = struct{}{}
-		inheritedSchema := schema
-		inheritedSchema.Fields = slices.Clone(schema.Fields)
-		for index := range inheritedSchema.Fields {
-			inheritedSchema.Fields[index].Tags = maps.Clone(inheritedSchema.Fields[index].Tags)
-			inheritedSchema.Fields[index].EnumValues = slices.Clone(inheritedSchema.Fields[index].EnumValues)
-		}
-		inherited = append(inherited, inheritedSchema)
+		// Schema declarations are immutable after preprocessing. Keep the
+		// shared field slice instead of copying every field/tag/enum for every
+		// nested pipeline scope; large include graphs otherwise retain GBs of
+		// duplicate schema metadata.
+		inherited = append(inherited, schema)
 	}
 	if len(inherited) > 0 {
 		childMeta[inheritedSchemasMetaKey] = inherited

@@ -263,6 +263,30 @@ func compilePrepared(ctx context.Context, cfg Config, prepared *compiler.Prepare
 }
 
 func compileSource(ctx context.Context, cfg Config, prepared *compiler.PreparedSource, runtimeEntryInput bool) (Compilation, error) {
+	return compileSourceWithCache(ctx, cfg, prepared, runtimeEntryInput, make(map[string]Compilation))
+}
+
+func compileImportedSource(ctx context.Context, cfg Config, imported compiler.SourceImport, importedCache map[string]Compilation) (Compilation, error) {
+	cacheKey := ""
+	if name, hash := imported.Source.SourceIdentity(); name != "" && hash != "" {
+		cacheKey = name + "\x00" + hash
+	}
+	if cacheKey != "" {
+		if child, cached := importedCache[cacheKey]; cached {
+			return child, nil
+		}
+	}
+	child, err := compileSourceWithCache(ctx, cfg, imported.Source, false, importedCache)
+	if err != nil {
+		return Compilation{}, compiler.SourceError(imported.Position, "@include %s: %w", imported.Namespace, err)
+	}
+	if cacheKey != "" {
+		importedCache[cacheKey] = child
+	}
+	return child, nil
+}
+
+func compileSourceWithCache(ctx context.Context, cfg Config, prepared *compiler.PreparedSource, runtimeEntryInput bool, importedCache map[string]Compilation) (Compilation, error) {
 	meta := prepared.Metadata()
 	ctx = compiler.WithLocalSymbols(ctx, compiler.SymbolsFromMeta(meta))
 	resolver, err := newExecutionResolverWithScrubber(cfg.Resolver, cfg.Hooks, cfg.secretScrubber)
@@ -271,9 +295,9 @@ func compileSource(ctx context.Context, cfg Config, prepared *compiler.PreparedS
 	}
 
 	for _, imported := range compiler.SourceImports(meta) {
-		child, childErr := compileSource(ctx, cfg, imported.Source, false)
+		child, childErr := compileImportedSource(ctx, cfg, imported, importedCache)
 		if childErr != nil {
-			return Compilation{}, compiler.SourceError(imported.Position, "@include %s: %w", imported.Namespace, childErr)
+			return Compilation{}, childErr
 		}
 		if exportErr := mountSourceModule(cfg, resolver, imported, child); exportErr != nil {
 			return Compilation{}, exportErr
