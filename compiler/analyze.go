@@ -472,30 +472,36 @@ func UnifyBranchTypes(descriptors ...TypeDescriptor) (TypeDescriptor, bool) {
 // strict-mode diagnostic when the branches have incompatible types.
 func UnifyBranchTypesInContext(ctx TypeAnalysisContext, pos Position, construct string, descriptors ...TypeDescriptor) (TypeDescriptor, error) {
 	var chosen TypeDescriptor
+	chosenIndex := 0
 	hasChosen := false
 	hasUnknown := false
 	containsSecret := false
+	for _, descriptor := range descriptors {
+		if !descriptor.Diverges {
+			containsSecret = containsSecret || descriptor.ContainsSecret
+		}
+	}
 	for index, descriptor := range descriptors {
 		if descriptor.Diverges {
 			continue
 		}
-		containsSecret = containsSecret || descriptor.ContainsSecret
 		if isUnknownTypeDescriptor(descriptor) {
 			hasUnknown = true
 			continue
 		}
 		if !hasChosen {
 			chosen = descriptor
+			chosenIndex = index + 1
 			hasChosen = true
 			continue
 		}
 		if !SameTypeDescriptor(chosen, descriptor) {
 			if !ctx.StrictTypes {
-				return TypeDescriptor{}, nil
+				return TypeDescriptor{ContainsSecret: containsSecret}, nil
 			}
 			return TypeDescriptor{}, SourceError(pos,
-				"strict type mode: %s have incompatible types (branch 1 is %s, branch %d is %s)",
-				construct, describeTypeDescriptor(chosen), index+1, describeTypeDescriptor(descriptor))
+				"strict type mode: %s have incompatible types (branch %d is %s, branch %d is %s)",
+				construct, chosenIndex, describeTypeDescriptor(chosen), index+1, describeTypeDescriptor(descriptor))
 		}
 	}
 	if hasUnknown {
@@ -509,7 +515,7 @@ func UnifyBranchTypesInContext(ctx TypeAnalysisContext, pos Position, construct 
 }
 
 func isUnknownTypeDescriptor(descriptor TypeDescriptor) bool {
-	return descriptor.Type == nil &&
+	return (descriptor.Type == nil || descriptor.Type.Kind() == reflect.Interface && descriptor.Type.NumMethod() == 0) &&
 		descriptor.Object == nil &&
 		!descriptor.Stream &&
 		!descriptor.RuntimeInput &&

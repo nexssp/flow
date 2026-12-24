@@ -1,6 +1,7 @@
 package projection
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nexssp/kernel/xtest/ktest"
@@ -58,8 +59,11 @@ func TestBuildProgramSourceSpreadDiagnostics(t *testing.T) {
 		raw  string
 		want string
 	}{
-		{name: "spaced original-input spread after a field", raw: `status: "ready", ... input.state`, want: `original-input spreads must use "...input.path"`},
-		{name: "spaced original-input spread in a nested object", raw: `nested: { ... input.state }`, want: `original-input spreads must use "...input.path"`},
+		{name: "spaced original-input spread after a field", raw: `status: "ready", ... input.state`, want: `original-input spreads must use "...input" or "...input.path" with no whitespace`},
+		{name: "spaced original-input spread in a nested object", raw: `nested: { ... input.state }`, want: `original-input spreads must use "...input" or "...input.path" with no whitespace`},
+		{name: "spaced whole original-input spread", raw: `status: "ready", ... input`, want: `original-input spreads must use "...input" or "...input.path" with no whitespace`},
+		{name: "unknown identifier spread", raw: `...missing`, want: `cannot spread unknown identifier "missing" (use "... .missing" for a current input field)`},
+		{name: "spaced unknown identifier spread", raw: `... missing`, want: `cannot spread unknown identifier "missing"`},
 		{name: "duplicate explicit fields around a spread", raw: `status: "first", ... .state, status: "last"`, want: `duplicate key "status"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,6 +72,16 @@ func TestBuildProgramSourceSpreadDiagnostics(t *testing.T) {
 			ktest.RequireCondition(t, err != nil, "expected projection error for %q", tc.raw)
 			ktest.RequireStringContains(t, err.Error(), tc.want)
 		})
+	}
+}
+
+func TestBuildProgramSourceBindingSpreadDiagnostics(t *testing.T) {
+	t.Parallel()
+	scope := map[string]struct{}{"ctx": {}}
+	for _, raw := range []string{`... ctx`, `... ctx.nested`} {
+		if _, err := buildProgramSourceWithScopes(raw, scope, scope); err == nil || !strings.Contains(err.Error(), `binding spread must use "...ctx`) {
+			t.Errorf("buildProgramSourceWithScopes(%q) error = %v, want binding spread whitespace error", raw, err)
+		}
 	}
 }
 
@@ -183,33 +197,5 @@ func TestProjectionLetReferenceValidationIgnoresKeysAndStrings(t *testing.T) {
 		if _, err := buildProgramSource(raw); err != nil {
 			t.Fatalf("buildProgramSource(%q) returned %v", raw, err)
 		}
-	}
-}
-
-func TestSplitSpread(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name      string
-		raw       string
-		wantState string
-		wantRest  string
-		wantHas   bool
-	}{
-		{"no spread", `name: .name`, "", `name: .name`, false},
-		{"bare spread", `...`, "__root__", "", true},
-		{"spread with fields", `..., a: 1`, "__root__", "a: 1", true},
-		{"spread no comma", `... a: 1`, "__root__", "a: 1", true},
-		{"spread with braced fields", `... { a: 1 }`, "__root__", `a: 1`, true},
-		{"spread with adjacent braced fields", `...{ a: 1 }`, "__root__", `a: 1`, true},
-		{"looks like spread but identifier", `...name`, "", `...name`, false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			state, rest, has := splitSpread(c.raw)
-			ktest.RequireEqual(t, state, c.wantState)
-			ktest.RequireEqual(t, rest, c.wantRest)
-			ktest.RequireEqual(t, has, c.wantHas)
-		})
 	}
 }

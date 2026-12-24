@@ -1,40 +1,162 @@
 package compiler
 
 import (
-	"regexp"
 	"strings"
+
+	"github.com/nexssp/flow/internal/lexical"
 )
 
-var cliBindingPattern = regexp.MustCompile(`:cli\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-
 // SourceDeclaresCLICommand reports whether any source in the snapshot declares
-// a TCLI route for command. A :cli annotation uses the same commandSpec as
-// TCLI: route names and aliases separated by '|', optionally followed by ':'
-// and a description.
+// a TCLI route for command. Only @pipeline declaration headers are considered;
+// comments, strings, and @config blocks are ignored. The :cli modifier syntax
+// is parsed with Flow's own declaration-header rules.
 func SourceDeclaresCLICommand(sources SourceMap, command string) bool {
 	command = strings.TrimSpace(command)
 	if command == "" {
 		return false
 	}
 	for _, source := range sources {
-		for line := range strings.SplitSeq(source, "\n") {
-			trimmed := strings.TrimSpace(line)
-			if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") {
-				continue
-			}
-			for _, match := range cliBindingPattern.FindAllStringSubmatch(line, -1) {
-				spec := match[1]
-				if spec == "" {
-					spec = match[2]
-				}
-				names, _, _ := strings.Cut(spec, ":")
-				for name := range strings.SplitSeq(names, "|") {
-					if strings.TrimSpace(name) == command {
-						return true
-					}
-				}
-			}
+		if _, ok := sourceCLICommands(source)[command]; ok {
+			return true
 		}
 	}
 	return false
+}
+
+func sourceCLICommands(source string) map[string]struct{} {
+	commands := make(map[string]struct{})
+	lines := strings.Split(source, "\n")
+	for index := range lines {
+		lines[index] = strings.TrimSuffix(lines[index], "\r")
+	}
+	for index := range pipelineDeclarationLines(source) {
+		if index < 0 || index >= len(lines) {
+			continue
+		}
+		addCLICommandNames(commands, pipelineDeclarationModifiers(lines, index))
+	}
+	return commands
+}
+
+func pipelineDeclarationLines(source string) map[int]struct{} {
+	lines := make(map[int]struct{})
+	lexer := NewLexer(source)
+	for token := lexer.Next(); token.Type != TokEOF; token = lexer.Next() {
+		if token.Type == TokAtPrompt && strings.HasPrefix(token.Lit, "pipeline") &&
+			(len(token.Lit) == len("pipeline") || token.Lit[len("pipeline")] == ' ' || token.Lit[len("pipeline")] == '\t') {
+			lines[token.Line-1] = struct{}{}
+		}
+	}
+	return lines
+}
+
+func pipelineDeclarationModifiers(lines []string, index int) []string {
+	line := lines[index]
+	keywordStart := strings.Index(line, "@pipeline")
+	if keywordStart < 0 {
+		return nil
+	}
+	pos := skipSpaces(line, keywordStart+len("@pipeline"))
+	for pos < len(line) && !strings.ContainsRune("( :\t#", rune(line[pos])) {
+		pos++
+	}
+	if pos < len(line) && line[pos] == '(' {
+		pos = skipSpaces(line, skipPipelineSignature(line, pos))
+		if pos < len(line) && line[pos] == ':' {
+			pos = skipPipelineReturnType(line, pos)
+		}
+	}
+
+	var mods []string
+	if text := strings.TrimSpace(line[pos:]); text != "" && !lexical.IsHeaderComment(text) {
+		parsed, _, err := parseDeclarationModifiersDetailed(text, Position{Line: index + 1})
+		if err != nil {
+			return nil
+		}
+		mods = append(mods, parsed...)
+	}
+	indent := headerIndent(line)
+	for next := index + 1; next < len(lines); next++ {
+		text := strings.TrimSpace(lines[next])
+		if text == "" || lexical.IsHeaderComment(text) {
+			continue
+		}
+		if !strings.HasPrefix(text, ":") || headerIndent(lines[next]) <= indent {
+			break
+		}
+		parsed, _, err := parseDeclarationModifiersDetailed(text, Position{Line: next + 1})
+		if err != nil {
+			break
+		}
+		mods = append(mods, parsed...)
+	}
+	return mods
+}
+
+func skipPipelineReturnType(line string, pos int) int {
+	typeStart := pos + 1
+	hasWhitespaceAfterColon := typeStart < len(line) && (line[typeStart] == ' ' || line[typeStart] == '\t')
+	typeStart = skipSpaces(line, typeStart)
+	isPrefixedType := typeStart < len(line) && (line[typeStart] == '!' || strings.HasPrefix(line[typeStart:], "[]"))
+	if !hasWhitespaceAfterColon && !isPrefixedType {
+		return pos
+	}
+	for typeStart < len(line) && !strings.ContainsRune(" \t:#", rune(line[typeStart])) {
+		typeStart++
+	}
+	return typeStart
+}
+
+func skipSpaces(line string, pos int) int {
+	for pos < len(line) && (line[pos] == ' ' || line[pos] == '\t') {
+		pos++
+	}
+	return pos
+}
+
+func addCLICommandNames(commands map[string]struct{}, mods []string) {
+	for _, mod := range mods {
+		value, ok := strings.CutPrefix(mod, "cli=")
+		if !ok {
+			continue
+		}
+		names, _, _ := strings.Cut(value, ":")
+		for name := range strings.SplitSeq(names, "|") {
+			if name = strings.TrimSpace(name); name != "" {
+				commands[name] = struct{}{}
+			}
+		}
+	}
+}
+
+func skipPipelineSignature(line string, pos int) int {
+	depth := 0
+	var quote byte
+	for pos < len(line) {
+		char := line[pos]
+		if quote != 0 {
+			if char == '\\' && quote != '`' && pos+1 < len(line) {
+				pos += 2
+				continue
+			}
+			if char == quote {
+				quote = 0
+			}
+			pos++
+			continue
+		}
+		switch char {
+		case '"', '\'', '`':
+			quote = char
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return pos + 1
+			}
+		}
+		pos++
+	}
+	return pos
 }

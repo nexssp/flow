@@ -23,6 +23,10 @@ func buildProgramSource(raw string) (string, error) {
 }
 
 func buildProgramSourceWithVisibleNames(raw string, visibleNames map[string]struct{}, typedInputNames ...map[string]struct{}) (string, error) {
+	return buildProgramSourceWithScopes(raw, visibleNames, visibleNames, typedInputNames...)
+}
+
+func buildProgramSourceWithScopes(raw string, visibleNames, spreadableNames map[string]struct{}, typedInputNames ...map[string]struct{}) (string, error) {
 	var typedNames map[string]struct{}
 	if len(typedInputNames) > 0 {
 		typedNames = typedInputNames[0]
@@ -34,9 +38,6 @@ func buildProgramSourceWithVisibleNames(raw string, visibleNames map[string]stru
 	if referenceErr := validateProjectionLetReferences(bindings); referenceErr != nil {
 		return "", referenceErr
 	}
-	if spacingErr := validateProjectionInputSpreadSpacing(body); spacingErr != nil {
-		return "", spacingErr
-	}
 	localNames := make(map[string]struct{}, len(bindings))
 	for _, binding := range bindings {
 		if _, shadowsTypedInput := typedNames[binding.name]; shadowsTypedInput {
@@ -44,13 +45,34 @@ func buildProgramSourceWithVisibleNames(raw string, visibleNames map[string]stru
 		}
 		localNames[binding.name] = struct{}{}
 	}
+	if spacingErr := validateProjectionInputSpreadSpacing(body, localNames, spreadableNames); spacingErr != nil {
+		return "", spacingErr
+	}
 
-	object, _, _, err := buildProjectionObjectBody(body, localNames, visibleNames, typedNames)
+	if letPrefix != "" {
+		rewrittenPrefix, _, rewriteErr := rewriteNestedProjectionSpreads(letPrefix, localNames, visibleNames, spreadableNames, typedNames)
+		if rewriteErr != nil {
+			return "", rewriteErr
+		}
+		letPrefix = rewrittenPrefix
+	}
+
+	object, _, _, err := buildProjectionObjectBody(body, localNames, visibleNames, spreadableNames, typedNames)
 	if err != nil {
 		return "", err
 	}
 	programSource := wrapCollectionClosureMapLiterals(letPrefix + object)
-	return compiler.PreprocessDotsWithRoots(programSource, typedNames), nil
+	extraRoots := make(map[string]struct{}, len(typedNames)+len(localNames)+len(spreadableNames))
+	for name := range typedNames {
+		extraRoots[name] = struct{}{}
+	}
+	for name := range localNames {
+		extraRoots[name] = struct{}{}
+	}
+	for name := range spreadableNames {
+		extraRoots[name] = struct{}{}
+	}
+	return compiler.PreprocessDotsWithRoots(programSource, extraRoots), nil
 }
 
 type projectionEntrySpan struct {
@@ -71,7 +93,7 @@ func rewriteProjectionDataValues(raw string, localNames, visibleNames map[string
 	return out.String()
 }
 
-func validateProjectionBareValuesInScope(raw string, visibleNames map[string]struct{}) error {
+func validateProjectionBareValuesInScope(raw string, visibleNames, spreadableNames map[string]struct{}) error {
 	_, body, bindings, err := splitLeadingProjectionLets(raw)
 	if err != nil {
 		return err
@@ -80,7 +102,7 @@ func validateProjectionBareValuesInScope(raw string, visibleNames map[string]str
 	for _, binding := range bindings {
 		localNames[binding.name] = struct{}{}
 	}
-	entries, err := projectionNonSpreadEntries(body, localNames, visibleNames)
+	entries, err := projectionNonSpreadEntries(body, localNames, spreadableNames)
 	if err != nil {
 		return err
 	}
@@ -113,11 +135,32 @@ func rejectUnavailableProjectionBindings(raw string, unavailableNames []string, 
 			return unavailableErr
 		}
 	}
-	entries, err := projectionNonSpreadEntries(body, localNames)
-	if err != nil {
-		return err
+	for _, span := range splitProjectionEntrySpans(body) {
+		entry := body[span.start:span.end]
+		if projectionEntryIsTrivia(entry) {
+			continue
+		}
+		source, fields, spread, parseErr := parseProjectionSpreadEntry(entry, localNames, unavailable)
+		if parseErr != nil {
+			return parseErr
+		}
+		if spread {
+			root, _, _ := strings.Cut(source, ".")
+			if _, missing := unavailable[root]; missing {
+				return fmt.Errorf("pipeline binding %q is unavailable because its action failed", root)
+			}
+			if !projectionEntryIsTrivia(fields) {
+				if unavailableErr := rejectUnavailableProjectionValues(fields, localNames, unavailable); unavailableErr != nil {
+					return unavailableErr
+				}
+			}
+			continue
+		}
+		if unavailableErr := rejectUnavailableProjectionValues(entry, localNames, unavailable); unavailableErr != nil {
+			return unavailableErr
+		}
 	}
-	return rejectUnavailableProjectionValues(strings.Join(entries, ", "), localNames, unavailable)
+	return nil
 }
 
 func rejectUnavailableProjectionValues(raw string, localNames, unavailable map[string]struct{}) error {
@@ -226,7 +269,7 @@ type projectionSourceEntry struct {
 // buildProjectionObjectBody lowers each spread and explicit field in source
 // order. A later map overrides keys already accumulated, matching ordinary
 // object-spread behavior; repeated explicit keys remain compile-time errors.
-func buildProjectionObjectBody(raw string, localNames, visibleNames, typedNames map[string]struct{}) (generatedSource string, spreadFound bool, explicitEntries []string, resultErr error) {
+func buildProjectionObjectBody(raw string, localNames, visibleNames, spreadableNames, typedNames map[string]struct{}) (generatedSource string, spreadFound bool, explicitEntries []string, resultErr error) {
 	spans := splitProjectionEntrySpans(raw)
 	entries := make([]projectionSourceEntry, 0, len(spans))
 	topLevelSpread := false
@@ -235,7 +278,7 @@ func buildProjectionObjectBody(raw string, localNames, visibleNames, typedNames 
 		if projectionEntryIsTrivia(entry) {
 			continue
 		}
-		source, fields, spread, err := parseProjectionSpreadEntry(entry, localNames, visibleNames)
+		source, fields, spread, err := parseProjectionSpreadEntry(entry, localNames, spreadableNames)
 		if err != nil {
 			return "", false, nil, err
 		}
@@ -244,7 +287,7 @@ func buildProjectionObjectBody(raw string, localNames, visibleNames, typedNames 
 	}
 
 	if !topLevelSpread {
-		nested, hasSpread, err := rewriteNestedProjectionSpreads(raw, localNames, visibleNames, typedNames)
+		nested, hasSpread, err := rewriteNestedProjectionSpreads(raw, localNames, visibleNames, spreadableNames, typedNames)
 		if err != nil {
 			return "", false, nil, err
 		}
@@ -269,7 +312,7 @@ func buildProjectionObjectBody(raw string, localNames, visibleNames, typedNames 
 
 	for _, entry := range entries {
 		if !entry.spread {
-			nested, _, err := rewriteNestedProjectionSpreads(entry.raw, localNames, visibleNames, typedNames)
+			nested, _, err := rewriteNestedProjectionSpreads(entry.raw, localNames, visibleNames, spreadableNames, typedNames)
 			if err != nil {
 				return "", false, nil, err
 			}
@@ -284,7 +327,7 @@ func buildProjectionObjectBody(raw string, localNames, visibleNames, typedNames 
 		if projectionEntryIsTrivia(entry.fields) {
 			continue
 		}
-		fieldObject, _, fields, err := buildProjectionObjectBody(entry.fields, localNames, visibleNames, typedNames)
+		fieldObject, _, fields, err := buildProjectionObjectBody(entry.fields, localNames, visibleNames, spreadableNames, typedNames)
 		if err != nil {
 			return "", false, nil, err
 		}
@@ -350,7 +393,7 @@ func projectionNonSpreadEntries(raw string, scopes ...map[string]struct{}) ([]st
 
 // rewriteNestedProjectionSpreads replaces only nested object literals that
 // actually contain a spread, leaving ordinary object source untouched.
-func rewriteNestedProjectionSpreads(raw string, localNames, visibleNames, typedNames map[string]struct{}) (rewrittenSource string, containsSpread bool, resultErr error) {
+func rewriteNestedProjectionSpreads(raw string, localNames, visibleNames, spreadableNames, typedNames map[string]struct{}) (rewrittenSource string, containsSpread bool, resultErr error) {
 	var out strings.Builder
 	out.Grow(len(raw))
 	var quote byte
@@ -392,7 +435,7 @@ func rewriteNestedProjectionSpreads(raw string, localNames, visibleNames, typedN
 				return "", false, err
 			}
 			if projectionFlowBlockBefore(raw, index) {
-				body, hasSpread, err := rewriteNestedProjectionSpreads(raw[index+1:closeIndex], localNames, visibleNames, typedNames)
+				body, hasSpread, err := rewriteNestedProjectionSpreads(raw[index+1:closeIndex], localNames, visibleNames, spreadableNames, typedNames)
 				if err != nil {
 					return "", false, err
 				}
@@ -405,7 +448,7 @@ func rewriteNestedProjectionSpreads(raw string, localNames, visibleNames, typedN
 					out.WriteString(raw[index : closeIndex+1])
 				}
 			} else {
-				object, hasSpread, _, err := buildProjectionObjectBody(raw[index+1:closeIndex], localNames, visibleNames, typedNames)
+				object, hasSpread, _, err := buildProjectionObjectBody(raw[index+1:closeIndex], localNames, visibleNames, spreadableNames, typedNames)
 				if err != nil {
 					return "", false, err
 				}
@@ -1243,13 +1286,13 @@ func projectionSpreadRefEndsAt(raw string, end int) bool {
 	return end == len(raw) || isProjectionWhitespace(raw[end]) || raw[end] == ','
 }
 
-func validateProjectionInputSpreadSpacing(raw string) error {
+func validateProjectionInputSpreadSpacing(raw string, scopes ...map[string]struct{}) error {
 	for _, span := range splitProjectionEntrySpans(raw) {
 		entry := raw[span.start:span.end]
 		if projectionEntryIsTrivia(entry) {
 			continue
 		}
-		if _, _, _, err := parseProjectionSpreadEntry(entry); err != nil {
+		if _, _, _, err := parseProjectionSpreadEntry(entry, scopes...); err != nil {
 			return err
 		}
 	}
@@ -1273,24 +1316,53 @@ func projectionBindingSpreadNameEnd(after string, scopes []map[string]struct{}) 
 	return 0
 }
 
-func parseProjectionSpreadSource(after string, scopes []map[string]struct{}) (source, rest string, matched bool) {
+func projectionBindingSpreadEnd(after string, scopes []map[string]struct{}) (int, bool) {
+	end := projectionBindingSpreadNameEnd(after, scopes)
+	if end == 0 {
+		return 0, false
+	}
+	pathEnd := end
+	if end < len(after) && after[end] == '.' {
+		next, _, ok := projectionPathAt(after, end)
+		if !ok {
+			return 0, false
+		}
+		pathEnd = next
+	}
+	if !projectionSpreadRefEndsAt(after, pathEnd) {
+		return 0, false
+	}
+	return pathEnd, true
+}
+
+func parseProjectionSpreadSource(after string, scopes []map[string]struct{}) (source, rest string, matched bool, err error) {
 	if strings.HasPrefix(after, expressionInputName) && projectionSpreadRefEndsAt(after, len(expressionInputName)) {
-		return expressionInputName, after[len(expressionInputName):], true
+		return expressionInputName, after[len(expressionInputName):], true, nil
 	}
 	if end, ok := projectionInputPathAt(after); ok && projectionSpreadRefEndsAt(after, end) {
-		return after[:end], after[end:], true
+		return after[:end], after[end:], true, nil
 	}
-	if end := projectionBindingSpreadNameEnd(after, scopes); end > 0 && projectionSpreadRefEndsAt(after, end) {
-		return after[:end], after[end:], true
+	if end, ok := projectionBindingSpreadEnd(after, scopes); ok {
+		return after[:end], after[end:], true, nil
 	}
 	if after != "" && !isProjectionWhitespace(after[0]) && after[0] != '{' {
-		return "", "", false
+		if isProjectionIdentifierStart(after[0]) {
+			end := 1
+			for end < len(after) && isProjectionIdentifierContinue(after[end]) {
+				end++
+			}
+			if projectionSpreadRefEndsAt(after, end) || after[end] == '.' {
+				name := after[:end]
+				return "", "", false, fmt.Errorf(`projection: cannot spread unknown identifier %q (use "... .%s" for a current input field)`, name, name)
+			}
+		}
+		return "", "", false, nil
 	}
 	after = strings.TrimLeft(after, " \t\n\r")
 	if end, _, ok := projectionPathAt(after, 0); ok && projectionSpreadRefEndsAt(after, end) {
-		return after[:end], after[end:], true
+		return after[:end], after[end:], true, nil
 	}
-	return expressionRootName, after, true
+	return expressionRootName, after, true, nil
 }
 
 func parseProjectionSpreadEntry(entry string, scopes ...map[string]struct{}) (source, fields string, spread bool, err error) {
@@ -1301,12 +1373,31 @@ func parseProjectionSpreadEntry(entry string, scopes ...map[string]struct{}) (so
 
 	after := trimmed[3:]
 	if after != "" && isProjectionWhitespace(after[0]) {
-		path := strings.TrimLeft(after, " \t\n\r")
-		if end, ok := projectionInputPathAt(path); ok && projectionSpreadRefEndsAt(path, end) {
-			return "", "", true, errors.New(`projection: original-input spreads must use "...input.path" with no whitespace after "..."`)
+		candidate := strings.TrimLeft(after, " \t\n\r")
+		if candidate == expressionInputName {
+			return "", "", true, errors.New(`projection: original-input spreads must use "...input" or "...input.path" with no whitespace after "..."`)
+		}
+		if end, ok := projectionInputPathAt(candidate); ok && projectionSpreadRefEndsAt(candidate, end) {
+			return "", "", true, errors.New(`projection: original-input spreads must use "...input" or "...input.path" with no whitespace after "..."`)
+		}
+		if end, ok := projectionBindingSpreadEnd(candidate, scopes); ok {
+			return "", "", true, fmt.Errorf(`projection: binding spread must use "...%s" with no whitespace after "..."`, candidate[:end])
+		}
+		if candidate != "" && isProjectionIdentifierStart(candidate[0]) {
+			end := 1
+			for end < len(candidate) && isProjectionIdentifierContinue(candidate[end]) {
+				end++
+			}
+			if projectionSpreadRefEndsAt(candidate, end) {
+				name := candidate[:end]
+				return "", "", true, fmt.Errorf(`projection: cannot spread unknown identifier %q (use "...%s" without whitespace or "... .%s" for a current input field)`, name, name, name)
+			}
 		}
 	}
-	source, after, matched := parseProjectionSpreadSource(after, scopes)
+	source, after, matched, sourceErr := parseProjectionSpreadSource(after, scopes)
+	if sourceErr != nil {
+		return "", "", true, sourceErr
+	}
 	if !matched {
 		return "", "", false, nil
 	}
@@ -1465,40 +1556,4 @@ func isProjectionIdentifierStart(c byte) bool {
 
 func isProjectionIdentifierContinue(c byte) bool {
 	return isProjectionIdentifierStart(c) || c >= '0' && c <= '9'
-}
-
-// splitSpread splits `..., body` into a state reference and the rest.
-// Returns hasSpread=false for any content that does not start with a
-// standalone spread marker.
-func splitSpread(raw string) (stateRef, rest string, hasSpread bool) {
-	trimmed := strings.TrimSpace(raw)
-	if !strings.HasPrefix(trimmed, "...") {
-		return "", raw, false
-	}
-	after := trimmed[3:]
-	if end, path := projectionInputPathAt(after); path && projectionSpreadRefEndsAt(after, end) {
-		stateRef = after[:end]
-		after = after[end:]
-	} else {
-		if after != "" && after[0] != ',' && after[0] != ' ' && after[0] != '\t' && after[0] != '{' {
-			return "", raw, false
-		}
-		after = strings.TrimLeft(after, " \t\n")
-		end, _, path := projectionPathAt(after, 0)
-		if path && projectionSpreadRefEndsAt(after, end) {
-			stateRef = after[:end]
-			after = after[end:]
-		} else {
-			stateRef = expressionRootName
-		}
-	}
-	after = strings.TrimLeft(after, " \t\n")
-	after = strings.TrimPrefix(after, ",")
-	after = strings.TrimLeft(after, " \t\n")
-	if after != "" && after[0] == '{' {
-		if end, err := scanBalancedBraces(after, 0); err == nil && projectionTailIsTrivia(after, end+1) {
-			after = strings.TrimSpace(after[1:end])
-		}
-	}
-	return stateRef, after, true
 }

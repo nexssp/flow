@@ -32,10 +32,22 @@ func (cache *programCache) rootViewSelection(
 	root map[string]any,
 	programKey string,
 ) (*expressionRootViewSelection, bool) {
+	return cache.rootViewSelectionWithBindings(raw, visibleNames, pipelineInputNames, pipelineInputNames, rootBindings, root, programKey)
+}
+
+func (cache *programCache) rootViewSelectionWithBindings(
+	raw string,
+	visibleNames map[string]struct{},
+	pipelineInputNames map[string]struct{},
+	bindingNames map[string]struct{},
+	rootBindings map[string]struct{},
+	root map[string]any,
+	programKey string,
+) (*expressionRootViewSelection, bool) {
 	cacheKey := projectionRootPathPlanCacheKey(programKey, rootBindings)
 	planValue, exists := cache.rootPathPlans.Load(cacheKey)
 	if !exists {
-		source, err := buildProgramSourceWithVisibleNames(raw, visibleNames, pipelineInputNames)
+		source, err := buildProgramSourceWithScopes(raw, visibleNames, bindingNames, pipelineInputNames)
 		plan := projectionRootPathPlan{}
 		if err == nil {
 			plan.paths, plan.safe = analyzeProjectionCurrentRootPaths(source, rootBindings)

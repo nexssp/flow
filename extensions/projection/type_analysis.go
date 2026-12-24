@@ -54,11 +54,12 @@ func analyzeProjectionTypes(
 	warnOnProjectionLetShadowing(raw, pos, ctx)
 	visibleNames := projectionTypeVisibleNames(ctx, flowBindings, ctxName)
 	typedInputNames := projectionTypedPipelineInputNames(ctx)
-	source, sourceErr := buildProgramSourceWithVisibleNames(raw, visibleNames, typedInputNames)
+	spreadableNames := projectionTypeBindingNames(ctx)
+	source, sourceErr := buildProgramSourceWithScopes(raw, visibleNames, spreadableNames, typedInputNames)
 	if sourceErr != nil {
 		return compiler.TypeDescriptor{}, compiler.SourceError(pos, "projection: %v", sourceErr)
 	}
-	if err := validateProjectionBareValuesInScope(raw, visibleNames); err != nil {
+	if err := validateProjectionBareValuesInScope(raw, visibleNames, spreadableNames); err != nil {
 		return compiler.TypeDescriptor{}, compiler.SourceError(pos, "projection: %v", err)
 	}
 	if err := validateStaticProjectionBindingConflict(raw, pos, ctx); err != nil {
@@ -167,6 +168,17 @@ func projectionTypedPipelineInputNames(ctx compiler.TypeAnalysisContext) map[str
 		if _, shadowedByAs := ctx.PipelineBindings[name]; shadowedByAs {
 			continue
 		}
+		names[name] = struct{}{}
+	}
+	return names
+}
+
+func projectionTypeBindingNames(ctx compiler.TypeAnalysisContext) map[string]struct{} {
+	names := make(map[string]struct{}, len(ctx.Bindings)+len(ctx.PipelineBindings))
+	for name := range ctx.Bindings {
+		names[name] = struct{}{}
+	}
+	for name := range ctx.PipelineBindings {
 		names[name] = struct{}{}
 	}
 	return names
@@ -383,13 +395,8 @@ func typedProjectionEnvironment(ctx compiler.TypeAnalysisContext, proxyDepth int
 			staticTypes[name] = bindingType
 			continue
 		}
-		// Runtime projection normalization flattens payload fields after merging
-		// pipeline scope, so a same-named payload alias takes precedence.
-		// The guard reads staticTypes (written in lockstep with env) so it still
-		// sees interface-typed entries whose nil proxy is skipped in env.
-		if _, payloadFieldExists := staticTypes[name]; payloadFieldExists {
-			continue
-		}
+		// Lexical bindings take precedence over same-named payload aliases;
+		// explicit `.name` reads the payload field.
 		setStaticEnvValue(env, name, bindingValue)
 		staticTypes[name] = bindingType
 	}

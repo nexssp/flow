@@ -1,16 +1,42 @@
 @description "Projection: spread visible pipeline bindings and the whole original input"
 @pipeline binding_spread
-  { a: 1, b: 2, nested: { x: 10 }, items: ["p", "q"] } as ctx
-  -> { marker: "current" }
+  { a: 1, b: 2, nested: { x: 10 } } as ctx
+  -> { items: ["p", "q"] } as rows_source
+  -> { marker: "current", ctx: { a: 999, collision: true } }
   -> {
-    ...ctx,
-    ...input,
+    let merged = { ...ctx, local_flag: true };
+    binding: { ...ctx },
+    nested_binding: { ...ctx.nested },
+    local_binding: merged,
+    original: { ...input },
+    current_ctx_a: .ctx.a,
     marker: .marker,
     c: 3,
-    rows: map(ctx.items, {
-      ...ctx,
+    rows: map(rows_source.items, {
+      ...rows_source,
       item: #
     })
   }
 @end
-pipeline.binding_spread
+
+{ marker: "original", original_only: true, a: 999 }
+-> pipeline.binding_spread
+
+@assert {
+  binding.a == 1
+  binding.b == 2
+  binding.nested.x == 10
+  nested_binding.x == 10
+  local_binding.a == 1
+  local_binding.local_flag == true
+  original.marker == "original"
+  original.original_only == true
+  original.a == 999
+  current_ctx_a == 999
+  marker == "current"
+  c == 3
+  len(rows) == 2
+  rows[0].items[0] == "p"
+  rows[0].item == "p"
+  rows[1].item == "q"
+}

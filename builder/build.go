@@ -708,10 +708,15 @@ var (
 )
 
 func main() {
+	var sourceFiles compiler.SourceMap
+	if err := json.Unmarshal(sourceManifest, &sourceFiles); err != nil {
+		fmt.Fprintf(os.Stderr, "source manifest: %v\n", err)
+		os.Exit(2)
+	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "version", "--version":
-			if !embeddedDeclaresCLICommand(os.Args[1]) {
+			if !embeddedDeclaresCLICommand(sourceFiles, os.Args[1]) {
 				fmt.Printf("flow binary (version: %s, commit: %s, built at: %s)\n", Version, Commit, BuiltAt)
 				os.Exit(0)
 			}
@@ -755,10 +760,10 @@ func main() {
 				opts.Info = true
 				showBanner = false
 				flags = append(flags, arg)
-			case arg == "info" && i == 0:
-				if embeddedDeclaresCLICommand(arg) {
-					flags = append(flags, arg)
-				} else {
+		case arg == "info" && i == 0:
+			if embeddedDeclaresCLICommand(sourceFiles, arg) {
+				flags = append(flags, arg)
+			} else {
 					opts.Info = true
 					showBanner = false
 				}
@@ -853,14 +858,6 @@ func main() {
 		opts.JournalDir = durability.JournalDir
 		opts.ExecutionID = durability.ExecutionID
 		cfg.CompileOpts = append(cfg.CompileOpts, compiler.WithCLIArgs(flags))
-		var sourceFiles compiler.SourceMap
-	 if err := json.Unmarshal(sourceManifest, &sourceFiles); err != nil {
-	  fmt.Fprintf(os.Stderr, "source manifest: %v\n",err)
-	  if shutdownErr := closeHost(); shutdownErr != nil {
-	   fmt.Fprintf(os.Stderr, "host shutdown: %v\n", shutdownErr)
-	  }
-	  os.Exit(2)
-	 }
 		 ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		 ctx = compiler.WithSourceLoader(ctx,sourceFiles)
 		 exitCode := runner.RunSource(ctx, cfg, embedded, sourceName, payload, opts)
@@ -889,11 +886,7 @@ func countVerbosity(flags []string) int {
 	return n
 }
 
-func embeddedDeclaresCLICommand(command string) bool {
-	var sources compiler.SourceMap
-	if err := json.Unmarshal(sourceManifest, &sources); err != nil {
-		return false
-	}
+func embeddedDeclaresCLICommand(sources compiler.SourceMap, command string) bool {
 	return compiler.SourceDeclaresCLICommand(sources, command)
 }
 

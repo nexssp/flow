@@ -10,26 +10,56 @@ func TestSourceDeclaresCLICommand(t *testing.T) {
 	t.Parallel()
 	sources := compiler.SourceMap{
 		"root.nflow": `
-@pipeline version
-  :cli="version|--version:Show the application version"
-  { value: "app-version" }
+@config {
+  info: "v1" :cli="info"
+}
+
+/*
+@pipeline commented_block
+  :cli="blockcomment"
 @end
-# :cli="commented:Comment example"
-// :cli="also-commented:Line comment example"
+*/
+
+@description "string with @pipeline fake and :cli=\"stringfake\""
+
+@pipeline version(request: !Request) : Response
+  :cli="version|--version:Show the versioning: details"
+  noop
+@end
+
+@pipeline flagged
+  :cli='flag-alias:Single quoted'
+  noop
+@end
+
+@pipeline backtick
+  :cli=` + "`backtick:Backtick quoted`" + `
+  noop
+@end
+
+@pipeline bare
+  :cli=unquoted
+  noop
+@end
+
+@pipeline escaped
+  :cli="escaped:\"quoted\":description"
+  noop
+@end
 `,
-		"included.nflow": `
-@pipeline info
-  :cli='info:Show application info'
-  { value: "app-info" }
-@end
+		"commented.nflow": `
+# @pipeline hidden
+#   :cli="hidden"
+/* @pipeline hiddenblock :cli="hiddenblock" */
+noop # :cli="trailing"
 `,
 	}
-	for _, command := range []string{"version", "--version", "info"} {
+	for _, command := range []string{"version", "--version", "flag-alias", "backtick", "unquoted", "escaped"} {
 		if !compiler.SourceDeclaresCLICommand(sources, command) {
 			t.Fatalf("SourceDeclaresCLICommand(%q) = false, want true", command)
 		}
 	}
-	for _, command := range []string{"", "help", "commented", "also-commented", "version-extra"} {
+	for _, command := range []string{"", "help", "info", "blockcomment", "stringfake", "hidden", "hiddenblock", "trailing", "version-extra"} {
 		if compiler.SourceDeclaresCLICommand(sources, command) {
 			t.Fatalf("SourceDeclaresCLICommand(%q) = true, want false", command)
 		}

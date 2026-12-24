@@ -148,7 +148,8 @@ func (p *composedProjection) Build(ctx context.Context, bCtx *compiler.BuildCont
 			return nil, contextErr
 		}
 		pipelineInputNames := compiler.ExpressionPipelineInputBindingNames(callCtx)
-		env := normalizeExpressionEnvironmentForProjection(callCtx, compiler.MergeSymbolNamespaces(callCtx, buildEnv(input)), viewCache, p.raw, pipelineInputNames)
+		bindingNames := projectionLexicalBindingNameSet(callCtx)
+		env := normalizeExpressionEnvironmentForProjection(callCtx, compiler.MergeSymbolNamespaces(callCtx, buildEnv(input)), viewCache, p.raw, bindingNames)
 		if conflictErr := rejectRuntimeProjectionBindingConflict(callCtx, p.raw, env[expressionRootName]); conflictErr != nil {
 			return nil, conflictErr
 		}
@@ -166,6 +167,7 @@ func (p *composedProjection) Build(ctx context.Context, bCtx *compiler.BuildCont
 			p.raw,
 			visibleNames,
 			pipelineInputNames,
+			bindingNames,
 			rewriteFunctions,
 			options...,
 		)

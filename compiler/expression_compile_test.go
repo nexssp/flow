@@ -112,3 +112,12 @@ func TestCompileExpression_MergeReturnsStringKeyedMap(t *testing.T) {
 		t.Fatalf("merge result = %#v", result)
 	}
 }
+
+func TestCompileExpression_MergeRequiresAtLeastTwoArguments(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{`merge()`, `merge({a: 1})`} {
+		if _, err := compiler.CompileExpression(source); err == nil {
+			t.Fatalf("CompileExpression(%q) succeeded, want compile-time arity error", source)
+		}
+	}
+}

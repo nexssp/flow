@@ -25,7 +25,7 @@ func CompileExpression(source string, options ...expr.Option) (*vm.Program, erro
 	}
 	var config *conf.Config
 	opts := append([]expr.Option{expr.Function("merge", mergeExpressionObjects,
-		new(func(...any) (map[string]any, error)))}, slices.Clone(options)...)
+		new(func(any, any, ...any) (map[string]any, error)))}, slices.Clone(options)...)
 	opts = append(opts, func(c *conf.Config) { config = c })
 	program, err := expr.Compile(source, opts...)
 	if err == nil {
@@ -76,7 +76,13 @@ func mergeExpressionObjects(params ...any) (any, error) {
 	if len(params) < 2 {
 		return nil, fmt.Errorf("invalid number of arguments (expected at least 2, got %d)", len(params))
 	}
-	out := make(map[string]any)
+	capacity := 0
+	for _, param := range params {
+		if value := reflect.ValueOf(param); value.IsValid() && value.Kind() == reflect.Map {
+			capacity += value.Len()
+		}
+	}
+	out := make(map[string]any, capacity)
 	for _, param := range params {
 		value := reflect.ValueOf(param)
 		if !value.IsValid() || value.Kind() != reflect.Map {

@@ -51,13 +51,14 @@ func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 		}
 
 		pipelineInputNames := compiler.ExpressionPipelineInputBindingNames(ctx)
+		bindingNames := projectionLexicalBindingNameSet(ctx)
 		environment := compiler.MergeSymbolNamespaces(ctx, buildEnv(req.Input))
 		var rootSelection *expressionRootViewSelection
 		var selectionVisibleNames map[string]struct{}
 		var selectionProgramKey string
 		if root, ok := environment[expressionRootName].(expressionEnvironmentRoot); ok {
 			if rootMap, ok := root.value.(map[string]any); ok {
-				rootBindings := expressionRootMapVisibleBindings(rootMap, pipelineInputNames)
+				rootBindings := expressionRootMapVisibleBindings(rootMap, bindingNames)
 				selectionVisibleNames = projectionRuntimeVisibleNames(ctx)
 				for name := range environment {
 					selectionVisibleNames[name] = struct{}{}
@@ -66,22 +67,22 @@ func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 					selectionVisibleNames[name] = struct{}{}
 				}
 				selectionProgramKey = projectionProgramCacheKey(body, selectionVisibleNames, pipelineInputNames)
-				rootSelection, _ = cache.rootViewSelection(body, selectionVisibleNames, pipelineInputNames, rootBindings, rootMap, selectionProgramKey)
+				rootSelection, _ = cache.rootViewSelectionWithBindings(body, selectionVisibleNames, pipelineInputNames, bindingNames, rootBindings, rootMap, selectionProgramKey)
 			}
 		}
 
 		var env map[string]any
 		if rootSelection != nil {
-			env = normalizeExpressionEnvironmentForProjectionWithRootSelection(ctx, environment, viewCache, body, rootSelection, pipelineInputNames)
+			env = normalizeExpressionEnvironmentForProjectionWithRootSelection(ctx, environment, viewCache, body, rootSelection, bindingNames)
 		} else {
-			env = normalizeExpressionEnvironmentForProjection(ctx, environment, viewCache, body, pipelineInputNames)
+			env = normalizeExpressionEnvironmentForProjection(ctx, environment, viewCache, body, bindingNames)
 		}
 		visibleNames := projectionRuntimeVisibleNames(ctx)
 		for name := range env {
 			visibleNames[name] = struct{}{}
 		}
 		if rootSelection != nil && !sameProjectionVisibleNames(selectionVisibleNames, visibleNames) {
-			env = normalizeExpressionEnvironmentForProjection(ctx, environment, viewCache, body, pipelineInputNames)
+			env = normalizeExpressionEnvironmentForProjection(ctx, environment, viewCache, body, bindingNames)
 			visibleNames = projectionRuntimeVisibleNames(ctx)
 			for name := range env {
 				visibleNames[name] = struct{}{}
@@ -93,9 +94,9 @@ func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 		var program *vm.Program
 		var err error
 		if selectionProgramKey != "" && sameProjectionVisibleNames(selectionVisibleNames, visibleNames) {
-			program, err = cache.compileScopedWithKey(body, visibleNames, pipelineInputNames, selectionProgramKey)
+			program, err = cache.compileScopedWithKeyAndBindings(body, visibleNames, pipelineInputNames, bindingNames, selectionProgramKey)
 		} else {
-			program, err = cache.compileScoped(body, visibleNames, pipelineInputNames)
+			program, err = cache.compileScopedWithBindings(body, visibleNames, pipelineInputNames, bindingNames)
 		}
 		if err != nil {
 			return nil, err
@@ -172,23 +173,32 @@ func (c *programCache) compile(raw string) (*vm.Program, error) {
 }
 
 func (c *programCache) compileScoped(raw string, visibleNames, pipelineInputNames map[string]struct{}) (*vm.Program, error) {
-	return c.compileWithOptions(raw, visibleNames, pipelineInputNames, nil, expr.AllowUndefinedVariables(), spreadMergeOption)
+	return c.compileScopedWithBindings(raw, visibleNames, pipelineInputNames, pipelineInputNames)
+}
+
+func (c *programCache) compileScopedWithBindings(raw string, visibleNames, pipelineInputNames, bindingNames map[string]struct{}) (*vm.Program, error) {
+	return c.compileWithOptions(raw, visibleNames, pipelineInputNames, bindingNames, nil, expr.AllowUndefinedVariables(), spreadMergeOption)
 }
 
 // compileScopedWithKey reuses a key built from the same visible-name sets.
 func (c *programCache) compileScopedWithKey(raw string, visibleNames, pipelineInputNames map[string]struct{}, key string) (*vm.Program, error) {
-	return c.compileWithKey(raw, key, visibleNames, pipelineInputNames, nil, expr.AllowUndefinedVariables(), spreadMergeOption)
+	return c.compileScopedWithKeyAndBindings(raw, visibleNames, pipelineInputNames, pipelineInputNames, key)
+}
+
+func (c *programCache) compileScopedWithKeyAndBindings(raw string, visibleNames, pipelineInputNames, bindingNames map[string]struct{}, key string) (*vm.Program, error) {
+	return c.compileWithKey(raw, key, visibleNames, pipelineInputNames, bindingNames, nil, expr.AllowUndefinedVariables(), spreadMergeOption)
 }
 
 func (c *programCache) compileWithOptions(
 	raw string,
 	visibleNames map[string]struct{},
 	pipelineInputNames map[string]struct{},
+	bindingNames map[string]struct{},
 	sourceRewrite func(string) string,
 	options ...expr.Option,
 ) (*vm.Program, error) {
-	key := projectionProgramCacheKey(raw, visibleNames, pipelineInputNames)
-	return c.compileWithKey(raw, key, visibleNames, pipelineInputNames, sourceRewrite, options...)
+	key := projectionProgramCacheKey(raw, visibleNames, pipelineInputNames, bindingNames)
+	return c.compileWithKey(raw, key, visibleNames, pipelineInputNames, bindingNames, sourceRewrite, options...)
 }
 
 func (c *programCache) compileWithKey(
@@ -196,6 +206,7 @@ func (c *programCache) compileWithKey(
 	key string,
 	visibleNames map[string]struct{},
 	pipelineInputNames map[string]struct{},
+	bindingNames map[string]struct{},
 	sourceRewrite func(string) string,
 	options ...expr.Option,
 ) (*vm.Program, error) {
@@ -209,7 +220,7 @@ func (c *programCache) compileWithKey(
 		}
 	}
 
-	source, err := buildProgramSourceWithVisibleNames(raw, visibleNames, pipelineInputNames)
+	source, err := buildProgramSourceWithScopes(raw, visibleNames, bindingNames, pipelineInputNames)
 	if err != nil {
 		return nil, xerr.Validation(fmt.Sprintf("projection %q: %v", strings.TrimSpace(raw), err))
 	}
@@ -225,9 +236,11 @@ func (c *programCache) compileWithKey(
 	return program, nil
 }
 
-func projectionProgramCacheKey(raw string, visibleNames, pipelineInputNames map[string]struct{}) string {
+func projectionProgramCacheKey(raw string, visibleNames, pipelineInputNames map[string]struct{}, bindingNames ...map[string]struct{}) string {
 	if len(visibleNames) == 0 && len(pipelineInputNames) == 0 {
-		return raw
+		if len(bindingNames) == 0 || len(bindingNames[0]) == 0 {
+			return raw
+		}
 	}
 	names := make([]string, 0, len(visibleNames))
 	for name := range visibleNames {
@@ -239,7 +252,23 @@ func projectionProgramCacheKey(raw string, visibleNames, pipelineInputNames map[
 		pipelineNames = append(pipelineNames, name)
 	}
 	sort.Strings(pipelineNames)
-	return raw + "\x00visible\x00" + strings.Join(names, "\x00") + "\x00typed-inputs\x00" + strings.Join(pipelineNames, "\x00")
+	bindings := make([]string, 0)
+	if len(bindingNames) > 0 {
+		for name := range bindingNames[0] {
+			bindings = append(bindings, name)
+		}
+		sort.Strings(bindings)
+	}
+	return raw + "\x00visible\x00" + strings.Join(names, "\x00") + "\x00typed-inputs\x00" + strings.Join(pipelineNames, "\x00") + "\x00bindings\x00" + strings.Join(bindings, "\x00")
+}
+
+func projectionLexicalBindingNameSet(ctx context.Context) map[string]struct{} {
+	names := compiler.ExpressionBindingNames(ctx)
+	set := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		set[name] = struct{}{}
+	}
+	return set
 }
 
 // buildEnv marks the input root for one-pass view normalization.
