@@ -100,6 +100,11 @@ func compileArgumentValue(value *Value, position Position, bCtx *BuildContext) e
 		}
 		value.Program = program
 	case ValueMap:
+		for _, spread := range value.Spreads {
+			if err := compileArgumentValue(spread, position, bCtx); err != nil {
+				return err
+			}
+		}
 		for _, entry := range value.Map {
 			if err := compileArgumentValue(entry.Value, position, bCtx); err != nil {
 				return err
@@ -452,9 +457,10 @@ func valueHasRuntimeExpression(value *Value) bool {
 	case ValueExpression, ValueRef:
 		return true
 	case ValueMap:
-		return slices.ContainsFunc(value.Map, func(entry MapEntry) bool {
-			return valueHasRuntimeExpression(entry.Value)
-		})
+		return slices.ContainsFunc(value.Spreads, valueHasRuntimeExpression) ||
+			slices.ContainsFunc(value.Map, func(entry MapEntry) bool {
+				return valueHasRuntimeExpression(entry.Value)
+			})
 	case ValueSlice:
 		return slices.ContainsFunc(value.Slice, valueHasRuntimeExpression)
 	case ValueString, ValueBare, ValueNumber, ValueBool, ValueNull, ValueTyped:
@@ -1299,6 +1305,9 @@ func resolveConfigRefsInValue(cfg map[string]string, cliArgs []string, value *Va
 			value.Ref = ""
 		}
 	case ValueMap:
+		for _, spread := range value.Spreads {
+			resolveConfigRefsInValue(cfg, cliArgs, spread)
+		}
 		for i := range value.Map {
 			resolveConfigRefsInValue(cfg, cliArgs, value.Map[i].Value)
 		}
@@ -1389,38 +1398,33 @@ func resolveArgumentSpreads(ctx context.Context, state map[string]any, a *Atom) 
 		return nil, nil //nolint:nilnil // Empty spreads are represented by a nil map for maps.Copy callers.
 	}
 	spreadValues := make(map[string]any)
-	seen := make(map[string]struct{})
 	for _, spread := range a.ArgSpreads {
 		resolved, err := resolveValue(ctx, spread, state)
 		if err != nil {
 			return nil, err
 		}
-		var object map[string]any
-		switch value := resolved.(type) {
-		case map[string]any:
-			object = value
-		case map[string]string:
-			object = make(map[string]any, len(value))
-			for key, item := range value {
-				object[key] = item
-			}
-		default:
+		object, ok := objectMapValue(resolved)
+		if !ok {
 			return nil, xerr.Validation("argument-map spread must resolve to an object")
 		}
-		for key, value := range object {
-			if _, exists := seen[key]; exists {
-				return nil, xerr.Validation(fmt.Sprintf("argument-map spread collision for key %q", key))
-			}
-			seen[key] = struct{}{}
-			spreadValues[key] = value
-		}
-	}
-	for key := range a.Args {
-		if _, exists := seen[key]; exists {
-			return nil, xerr.Validation(fmt.Sprintf("argument-map spread collision for key %q", key))
-		}
+		maps.Copy(spreadValues, object)
 	}
 	return spreadValues, nil
+}
+
+func objectMapValue(value any) (map[string]any, bool) {
+	switch current := value.(type) {
+	case map[string]any:
+		return current, true
+	case map[string]string:
+		out := make(map[string]any, len(current))
+		for key, item := range current {
+			out[key] = item
+		}
+		return out, true
+	default:
+		return nil, false
+	}
 }
 
 // Path references remain map-scoped; whole-value references and expressions receive the exact input.
@@ -1460,7 +1464,18 @@ func resolveValue(ctx context.Context, v *Value, state any) (any, error) {
 		}
 		return v.Program.Evaluate(ctx, state)
 	case ValueMap:
-		out := make(map[string]any, len(v.Map))
+		out := make(map[string]any, len(v.Map)+len(v.Spreads))
+		for _, spread := range v.Spreads {
+			resolved, err := resolveValue(ctx, spread, state)
+			if err != nil {
+				return nil, err
+			}
+			object, ok := objectMapValue(resolved)
+			if !ok {
+				return nil, xerr.Validation("object spread must resolve to an object")
+			}
+			maps.Copy(out, object)
+		}
 		for _, e := range v.Map {
 			resolved, err := resolveValue(ctx, e.Value, state)
 			if err != nil {
@@ -1614,6 +1629,9 @@ func resolveSymbolsInValue(ctx context.Context, value *Value) {
 			}
 		}
 	case ValueMap:
+		for i := range value.Spreads {
+			resolveSymbolsInValue(ctx, value.Spreads[i])
+		}
 		for i := range value.Map {
 			resolveSymbolsInValue(ctx, value.Map[i].Value)
 		}

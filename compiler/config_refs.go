@@ -106,6 +106,11 @@ func resolveConfigExpressionValue(value *Value, pos Position, rewrite func(strin
 			value.Program = nil
 		}
 	case ValueMap:
+		for _, spread := range value.Spreads {
+			if err := resolveConfigExpressionValue(spread, pos, rewrite); err != nil {
+				return err
+			}
+		}
 		for _, entry := range value.Map {
 			if err := resolveConfigExpressionValue(entry.Value, pos, rewrite); err != nil {
 				return err
@@ -533,6 +538,11 @@ func walkValueStrings(v *Value, where string, visit func(raw, where string) erro
 			return visit("@"+v.Ref, where)
 		}
 	case ValueMap:
+		for index, spread := range v.Spreads {
+			if err := walkValueStrings(spread, where+".<spread"+strconv.Itoa(index)+">", visit); err != nil {
+				return err
+			}
+		}
 		for _, entry := range v.Map {
 			if err := walkValueStrings(entry.Value, where+"."+entry.Key, visit); err != nil {
 				return err

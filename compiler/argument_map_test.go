@@ -45,13 +45,15 @@ func TestBuildExplicitArgumentsPayloadUsesInputOnlyForArgumentResolution(t *test
 	}
 }
 
-func TestBuildPayloadRejectsArgumentMapSpreadCollisions(t *testing.T) {
+func TestBuildPayloadArgumentMapSpreadLaterWins(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name    string
-		spreads []*Value
-		args    map[string]*Value
-		state   map[string]any
+		name      string
+		spreads   []*Value
+		args      map[string]*Value
+		state     map[string]any
+		wantKey   string
+		wantValue any
 	}{
 		{
 			name:    "spread with explicit key",
@@ -61,6 +63,8 @@ func TestBuildPayloadRejectsArgumentMapSpreadCollisions(t *testing.T) {
 				"defaults": map[string]any{"url": "/defaults"},
 				"url":      "/explicit",
 			},
+			wantKey:   "url",
+			wantValue: "/explicit",
 		},
 		{
 			name: "two spreads",
@@ -72,19 +76,52 @@ func TestBuildPayloadRejectsArgumentMapSpreadCollisions(t *testing.T) {
 				"defaults":  map[string]any{"timeout": 5},
 				"overrides": map[string]any{"timeout": 10},
 			},
+			wantKey:   "timeout",
+			wantValue: 10,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := buildPayload(context.Background(), tc.state, &Atom{
+			payload, err := buildPayload(context.Background(), tc.state, &Atom{
 				Name:       "test.action",
 				ArgSpreads: tc.spreads,
 				Args:       tc.args,
 			})
-			if err == nil || !strings.Contains(err.Error(), "collision") {
-				t.Fatalf("buildPayload error = %v, want collision", err)
+			if err != nil {
+				t.Fatalf("buildPayload error = %v", err)
+			}
+			if payload[tc.wantKey] != tc.wantValue {
+				t.Fatalf("payload[%q] = %#v, want %#v", tc.wantKey, payload[tc.wantKey], tc.wantValue)
 			}
 		})
+	}
+}
+
+func TestResolveValueMergesNestedObjectSpreads(t *testing.T) {
+	t.Parallel()
+	value := &Value{
+		Kind:    ValueMap,
+		Spreads: []*Value{{Kind: ValueRef, Ref: "labels"}},
+		Map: []MapEntry{
+			{Key: "owner", Value: &Value{Kind: ValueString, Str: "srcpack"}},
+			{Key: "team", Value: &Value{Kind: ValueString, Str: "override"}},
+		},
+	}
+	resolved, err := resolveValue(context.Background(), value, map[string]any{
+		"labels": map[string]any{"team": "flow", "tier": "core"},
+	})
+	if err != nil {
+		t.Fatalf("resolveValue error = %v", err)
+	}
+	want := map[string]any{"team": "override", "tier": "core", "owner": "srcpack"}
+	got, ok := resolved.(map[string]any)
+	if !ok || len(got) != len(want) {
+		t.Fatalf("resolveValue = %#v, want %#v", resolved, want)
+	}
+	for key, expected := range want {
+		if got[key] != expected {
+			t.Fatalf("resolved[%q] = %#v, want %#v", key, got[key], expected)
+		}
 	}
 }
 

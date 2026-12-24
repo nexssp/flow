@@ -239,6 +239,7 @@ type Value struct {
 	Bool           bool
 	Ref            string
 	Map            []MapEntry
+	Spreads        []*Value
 	Slice          []*Value
 	Typed          any
 	Expression     string

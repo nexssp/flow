@@ -798,6 +798,9 @@ func validateLiteralObjectContract(value *Value, object *ObjectContract, path st
 		}
 		return nil
 	case ValueMap:
+		if len(value.Spreads) > 0 {
+			return nil
+		}
 	default:
 		return nil
 	}
@@ -1108,6 +1111,13 @@ func analyzeTypedValueUncached(ctx TypeAnalysisContext, pos Position, value *Val
 	case ValueMap:
 		fields := make([]reflect.StructField, 0, len(value.Map))
 		containsSecret := false
+		for _, spread := range value.Spreads {
+			child, err := analyzeTypedValue(ctx, pos, spread)
+			if err != nil {
+				return TypeDescriptor{}, err
+			}
+			containsSecret = containsSecret || descriptorContainsSecret(child)
+		}
 		for index, entry := range value.Map {
 			child, err := analyzeTypedValue(ctx, pos, entry.Value)
 			if err != nil {
@@ -1123,7 +1133,11 @@ func analyzeTypedValueUncached(ctx TypeAnalysisContext, pos Position, value *Val
 			})
 			containsSecret = containsSecret || descriptorContainsSecret(child)
 		}
-		descriptor = TypeDescriptor{Type: reflect.StructOf(fields), ContainsSecret: containsSecret}
+		if len(value.Spreads) > 0 {
+			descriptor = TypeDescriptor{Type: reflect.TypeFor[map[string]any](), ContainsSecret: containsSecret}
+		} else {
+			descriptor = TypeDescriptor{Type: reflect.StructOf(fields), ContainsSecret: containsSecret}
+		}
 	case ValueSlice:
 		elementType := reflect.TypeFor[any]()
 		containsSecret := false

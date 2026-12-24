@@ -498,7 +498,10 @@ func valueToAny(v *compiler.Value) any {
 		}
 		return "." + v.Ref
 	case compiler.ValueMap:
-		m := make(map[string]any, len(v.Map))
+		m := make(map[string]any, len(v.Map)+len(v.Spreads))
+		for index, spread := range v.Spreads {
+			m[fmt.Sprintf("...%d", index+1)] = valueToAny(spread)
+		}
 		for _, e := range v.Map {
 			m[e.Key] = valueToAny(e.Value)
 		}

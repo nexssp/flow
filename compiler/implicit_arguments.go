@@ -53,6 +53,9 @@ func normalizeImplicitValue(value *Value) {
 		value.Expression = value.Str
 		value.Str = ""
 	case ValueMap:
+		for _, spread := range value.Spreads {
+			normalizeImplicitValue(spread)
+		}
 		for _, entry := range value.Map {
 			normalizeImplicitValue(entry.Value)
 		}

@@ -113,7 +113,7 @@ func (b *braceScanner) parseEntries(dst map[string]*Value, spreads *[]*Value) er
 		}
 		if strings.HasPrefix(b.src[b.pos:], "...") {
 			b.pos += 3
-			value, err := b.readValue()
+			value, err := b.readSpreadValue()
 			if err != nil {
 				return err
 			}
@@ -161,6 +161,14 @@ func (b *braceScanner) parseEntries(dst map[string]*Value, spreads *[]*Value) er
 			return err
 		}
 	}
+}
+
+func (b *braceScanner) readSpreadValue() (*Value, error) {
+	b.skipWS()
+	if b.eof() || b.peek() == ',' || b.peek() == '}' || b.peek() == ')' || b.peek() == ']' {
+		return &Value{Kind: ValueRef, Ref: ""}, nil
+	}
+	return b.readValue()
 }
 
 // argumentPathShorthand recognizes a standalone input path such as
@@ -703,6 +711,25 @@ func (b *braceScanner) readObject() (*Value, error) {
 		if b.peek() == '}' {
 			b.advance()
 			return v, nil
+		}
+		if strings.HasPrefix(b.src[b.pos:], "...") {
+			b.pos += 3
+			spread, err := b.readSpreadValue()
+			if err != nil {
+				return nil, err
+			}
+			v.Spreads = append(v.Spreads, spread)
+			b.skipWS()
+			switch b.peek() {
+			case ',':
+				b.advance()
+				continue
+			case '}':
+				b.advance()
+				return v, nil
+			default:
+				return nil, b.errf("expected ',' or '}' after spread in object")
+			}
 		}
 		key, err := b.readKey()
 		if err != nil {

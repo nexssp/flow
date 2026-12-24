@@ -1,12 +1,22 @@
-@description "Action named arguments can spread an object path"
-{ defaults: { name: "Julia", attempts: 2 }, enabled: true }
--> noop(
+@description "Action named arguments spread objects at top level and inside nested objects"
+{ defaults: { name: "Julia", attempts: 2 }, enabled: true, labels: { team: "flow" } }
+-> with(
+  ...,
   ... .defaults,
-  ready: .enabled
+  attempts: 3,
+  ready: .enabled,
+  nested: {
+    ... .labels,
+    owner: "srcpack"
+  }
 )
 
 @assert {
   name == "Julia"
-  attempts == 2
+  attempts == 3
   ready == true
+  enabled == true
+  defaults.attempts == 2
+  nested.team == "flow"
+  nested.owner == "srcpack"
 }

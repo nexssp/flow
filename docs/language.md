@@ -298,10 +298,11 @@ special data-position meanings. Schemas reject incompatible literal types at
 compile time; dynamic references and expressions are checked by the receiving
 action at runtime where required.
 
-Argument spreads are useful for shared defaults. If two spreads, or a spread
-and an explicit field, provide the same key, execution fails with a collision
-error rather than silently choosing one value. A spread must resolve to an
-object. Inside action arguments, `#` and `//` start line comments; quoted
+Argument spreads are useful for shared defaults. Spreads merge in source order:
+a later spread overrides an earlier spread with the same key, and an explicit
+field takes precedence over spread values. Repeating an explicit argument name
+remains an error. A spread must resolve to an object. Nested objects accept the
+same spread syntax. Inside action arguments, `#` and `//` start line comments; quoted
 strings keep those characters as data. Expression scanning respects quoted
 delimiters and nested calls or collections.
 
