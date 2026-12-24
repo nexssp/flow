@@ -886,6 +886,7 @@ func (p *ProjectionExpr) Build(ctx context.Context, bCtx *BuildContext) (action.
 		Params:               map[string]string{"raw": p.Raw},
 		Pos:                  p.Pos,
 		preserveInputSecrets: p.TypeCheck != nil,
+		ProjectionValidated:  p.Validated,
 	}).Build(ctx, bCtx)
 }
 

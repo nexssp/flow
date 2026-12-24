@@ -386,7 +386,11 @@ func analyzeTypedProjection(ctx TypeAnalysisContext, projection *ProjectionExpr)
 	if projection.TypeCheck == nil {
 		return TypeDescriptor{}, nil
 	}
-	return projection.TypeCheck(ctx)
+	descriptor, err := projection.TypeCheck(ctx)
+	if err == nil {
+		projection.Validated = true
+	}
+	return descriptor, err
 }
 
 func analyzeTypedParallel(ctx TypeAnalysisContext, parallel *ParallelExpr) (TypeDescriptor, error) {

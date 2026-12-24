@@ -32,8 +32,9 @@ type TypedSymbolValue struct {
 }
 
 var (
-	symbolRegistryMu sync.RWMutex
-	symbolRegistry   = make(map[string]SymbolNamespace)
+	symbolRegistryMu     sync.RWMutex
+	symbolRegistry       = make(map[string]SymbolNamespace)
+	symbolNamespaceNames []string
 )
 
 // RegisterNamespace adds a symbolic namespace. Registering an existing name
@@ -57,6 +58,7 @@ func ReplaceNamespace(ns SymbolNamespace) {
 	cp := cloneSymbolNamespace(ns)
 	symbolRegistryMu.Lock()
 	symbolRegistry[ns.Name] = cp
+	rebuildNamespaceNamesLocked()
 	symbolRegistryMu.Unlock()
 }
 
@@ -99,7 +101,17 @@ func registerNamespacesChecked(registrations []symbolNamespaceRegistration) erro
 		ns := registration.namespace
 		symbolRegistry[ns.Name] = ns
 	}
+	rebuildNamespaceNamesLocked()
 	return nil
+}
+
+func rebuildNamespaceNamesLocked() {
+	names := make([]string, 0, len(symbolRegistry))
+	for name := range symbolRegistry {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	symbolNamespaceNames = names
 }
 
 func cloneSymbolNamespace(ns SymbolNamespace) SymbolNamespace {
@@ -142,12 +154,8 @@ func Namespaces() []SymbolNamespace {
 // Unlike Namespaces, it does not copy each namespace's symbol map.
 func NamespaceNames() []string {
 	symbolRegistryMu.RLock()
-	names := make([]string, 0, len(symbolRegistry))
-	for name := range symbolRegistry {
-		names = append(names, name)
-	}
+	names := slices.Clone(symbolNamespaceNames)
 	symbolRegistryMu.RUnlock()
-	slices.Sort(names)
 	return names
 }
 
@@ -196,9 +204,8 @@ func bundleSymbolsFromContext(ctx context.Context) map[string]SymbolNamespace {
 	return syms
 }
 
-func symbolNamespacesForCompile(ctx context.Context, meta map[string]any) map[string]SymbolNamespace {
+func compileSymbolNamespaces(ctx context.Context, localSymbols map[string]SymbolNamespace) map[string]SymbolNamespace {
 	bundleSymbols := bundleSymbolsFromContext(ctx)
-	localSymbols := SymbolsFromMeta(meta)
 	if len(bundleSymbols) == 0 {
 		return localSymbols
 	}

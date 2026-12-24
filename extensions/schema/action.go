@@ -21,6 +21,13 @@ func WithContextSchemas(ctx context.Context, schemas []Schema) context.Context {
 	return schemasContextKey.With(ctx, m)
 }
 
+func WithContextSchemaMap(ctx context.Context, schemas map[string]Schema) context.Context {
+	if len(schemas) == 0 {
+		return ctx
+	}
+	return schemasContextKey.With(ctx, schemas)
+}
+
 type ValidateRequest struct {
 	Name    string `json:"name"              validate:"required"`
 	Payload any    `json:"payload,omitempty"`

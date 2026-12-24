@@ -34,11 +34,24 @@ type CompileReq struct {
 // CompileAction without separating the source from its metadata.
 type PreparedSource struct {
 	source              string
+	sourceHash          string
 	name                string
 	clean               string
 	meta                map[string]any
 	contributions       PreprocessContributions
 	actionIntrospection bool
+}
+
+func newPreparedSource(source, name, clean string, meta map[string]any, actionIntrospection bool) *PreparedSource {
+	sum := sha256.Sum256([]byte(source))
+	return &PreparedSource{
+		source:              source,
+		sourceHash:          hex.EncodeToString(sum[:]),
+		name:                name,
+		clean:               clean,
+		meta:                meta,
+		actionIntrospection: actionIntrospection,
+	}
 }
 
 // Metadata returns a defensive snapshot of the directive metadata associated with this source.
@@ -79,6 +92,9 @@ func (p *PreparedSource) SourceName() string {
 func (p *PreparedSource) SourceIdentity() (name, sha256Hex string) {
 	if p == nil {
 		return "", ""
+	}
+	if p.sourceHash != "" {
+		return p.name, p.sourceHash
 	}
 	sum := sha256.Sum256([]byte(p.source))
 	return p.name, hex.EncodeToString(sum[:])
@@ -152,7 +168,7 @@ func PrepareSource(ctx context.Context, dt *DirectiveTable, source, name string,
 // preprocessing the source again.
 func PreparedSourceFromPreprocessed(source, name, clean string, meta map[string]any, opts ...CompileOption) *PreparedSource {
 	cfg := applyCompileOptions(opts)
-	prepared := &PreparedSource{source: source, name: name, clean: clean, meta: meta, actionIntrospection: cfg.actionIntrospection}
+	prepared := newPreparedSource(source, name, clean, meta, cfg.actionIntrospection)
 	prepareContributions(prepared, cfg)
 	return prepared
 }
@@ -182,10 +198,7 @@ func prepareSource(ctx context.Context, dt *DirectiveTable, source, name string,
 	if err != nil {
 		return nil, err
 	}
-	prepared := &PreparedSource{
-		source: source, name: name, clean: clean, meta: meta,
-		actionIntrospection: cfg.actionIntrospection,
-	}
+	prepared := newPreparedSource(source, name, clean, meta, cfg.actionIntrospection)
 	prepareContributions(prepared, cfg)
 	return prepared, nil
 }
@@ -281,7 +294,10 @@ func runCompile(
 	if isStrictConfig(prepared.meta) {
 		ctx = WithStrict(ctx)
 	}
-	ctx = applySymbolsToCtx(ctx, prepared.meta)
+	localSymbols := SymbolsFromMeta(prepared.meta)
+	if len(localSymbols) > 0 {
+		ctx = WithLocalSymbols(ctx, localSymbols)
+	}
 
 	effectiveCfg, ctx, ptEffective := applyPreprocessContributions(ctx, cfg, opts, pt, prepared.contributions, req)
 
@@ -307,7 +323,7 @@ func runCompile(
 		req.TypeAnalysisBindings,
 		req.TypeAnalysisPipelineInputBindings,
 		req.TypeAnalysisOutput,
-		symbolNamespacesForCompile(ctx, prepared.meta),
+		compileSymbolNamespaces(ctx, localSymbols),
 	); analyzeErr != nil {
 		return CompileRes{}, analyzeErr
 	}
@@ -352,14 +368,6 @@ func validateCompileAST(ctx context.Context, ast Expr, cfg *compileConfig, meta 
 		}
 	}
 	return validateConfigRefs(ast, cfg.config, cfg.cliArgs)
-}
-
-func applySymbolsToCtx(ctx context.Context, meta map[string]any) context.Context {
-	syms := SymbolsFromMeta(meta)
-	if len(syms) == 0 {
-		return ctx
-	}
-	return WithLocalSymbols(ctx, syms)
 }
 
 // hasPipelineBody reports whether src contains at least one non-EOF

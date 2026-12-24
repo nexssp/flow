@@ -59,6 +59,12 @@ type pipelineDefinition struct {
 }
 
 func materializePipelines(req compiler.MaterializeReq, definitions []pipelineDefinition) error {
+	visibleSchemas := schemaext.VisibleSchemasFromMeta(req.Meta)
+	schemaMap := make(map[string]schemaext.Schema, len(visibleSchemas))
+	for _, schema := range visibleSchemas {
+		schemaMap[schema.Name] = schema
+	}
+	contractCache := make(map[pipelineContractKey]compiler.TypeDescriptor)
 	pending := make(map[string]struct{}, len(definitions))
 	for i := range definitions {
 		pending[pipelineActionName(definitions[i].name)] = struct{}{}
@@ -76,7 +82,7 @@ func materializePipelines(req compiler.MaterializeReq, definitions []pipelineDef
 
 		for _, definitionIndex := range remaining {
 			definition := &definitions[definitionIndex]
-			retry, err := materializePipeline(req, definition, pending)
+			retry, err := materializePipelineWithSchemas(req, definition, pending, schemaMap, contractCache)
 			if err != nil {
 				if retry {
 					deferred = append(deferred, definitionIndex)
@@ -108,14 +114,14 @@ func materializePipelines(req compiler.MaterializeReq, definitions []pipelineDef
 }
 
 //nolint:gocyclo // Resolves request/response contracts, mounts the action, and registers Secret boundaries.
-func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefinition, pending map[string]struct{}) (retry bool, err error) {
+func materializePipelineWithSchemas(req compiler.MaterializeReq, definition *pipelineDefinition, pending map[string]struct{}, schemaMap map[string]schemaext.Schema, contractCache map[pipelineContractKey]compiler.TypeDescriptor) (retry bool, err error) {
 	canonicalName := pipelineActionName(definition.name)
 	modifiers := resolvePipelineModifierValues(req.Meta, definition.modifiers, definition.quoted)
 	modifierRaws := make([]string, len(modifiers))
 	for i, modifier := range modifiers {
 		modifierRaws[i] = modifier.Raw
 	}
-	resolvedSchemas, err := resolvePipelineSchemas(req.Meta, definition.name, modifierRaws, definition.signature)
+	resolvedSchemas, err := resolvePipelineSchemasWithMap(schemaMap, definition.name, modifierRaws, definition.signature)
 	if err != nil {
 		if definition.pos.Line > 0 {
 			return false, compiler.SourceError(definition.pos, "%w", err)
@@ -143,7 +149,7 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 			compileValues = append(compileValues, modifier)
 		}
 	}
-	analysisInput := pipelineContractDescriptor(requestSchema, requestSelection.strict, true)
+	analysisInput := cachedPipelineContractDescriptor(contractCache, requestSchema, requestSelection, true)
 	var analysisBindings map[string]compiler.TypeDescriptor
 	if definition.signature.inputName != "" {
 		analysisBindings = map[string]compiler.TypeDescriptor{
@@ -152,7 +158,7 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 	}
 	var expectedOutput *compiler.TypeDescriptor
 	if responseSchema != nil {
-		outputDescriptor := pipelineContractDescriptor(responseSchema, responseSelection.strict, false)
+		outputDescriptor := cachedPipelineContractDescriptor(contractCache, responseSchema, responseSelection, false)
 		expectedOutput = &outputDescriptor
 	}
 	program, err := compilePipelineProgram(req, definition, canonicalName, compileValues, compileMods, analysisInput, analysisBindings, expectedOutput)
@@ -178,7 +184,7 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 		act = withPipelineInputBinding(act, definition.signature.inputName)
 	}
 	if requestSelection.name != "" || responseSelection.name != "" {
-		act = wrapWithSchemaBoundary(act, requestSelection, requestSchema, responseSelection, responseSchema, schemaext.VisibleSchemasFromMeta(req.Meta))
+		act = wrapWithSchemaBoundary(act, requestSelection, requestSchema, responseSelection, responseSchema, schemaMap)
 	}
 	act = compiler.WithExpressionScopeAction(act)
 	act = action.Dynamic(act).Tag(namedPipelineDeclarationTag).Build()
@@ -207,7 +213,7 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 	contract.UntypedInput = requestSchema == nil && !definition.signature.explicit
 	contract.UntypedOutput = responseSchema == nil
 	if requestSchema != nil {
-		contract.Input = pipelineContractDescriptor(requestSchema, requestSelection.strict, true)
+		contract.Input = analysisInput
 	}
 	if expectedOutput != nil {
 		contract.Output = *expectedOutput
@@ -225,6 +231,34 @@ func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefini
 	return false, nil
 }
 
+func materializePipeline(req compiler.MaterializeReq, definition *pipelineDefinition, pending map[string]struct{}) (retry bool, err error) {
+	visible := schemaext.VisibleSchemasFromMeta(req.Meta)
+	schemaMap := make(map[string]schemaext.Schema, len(visible))
+	for _, schema := range visible {
+		schemaMap[schema.Name] = schema
+	}
+	return materializePipelineWithSchemas(req, definition, pending, schemaMap, make(map[pipelineContractKey]compiler.TypeDescriptor))
+}
+
+type pipelineContractKey struct {
+	selector  string
+	strict    bool
+	isRequest bool
+}
+
+func cachedPipelineContractDescriptor(cache map[pipelineContractKey]compiler.TypeDescriptor, boundary *schemaBoundaryContract, selection schemaSelection, isRequest bool) compiler.TypeDescriptor {
+	if boundary == nil {
+		return compiler.TypeDescriptor{}
+	}
+	key := pipelineContractKey{selector: selection.selector(), strict: selection.strict, isRequest: isRequest}
+	if cached, ok := cache[key]; ok {
+		return cached
+	}
+	descriptor := pipelineContractDescriptor(boundary, selection.strict, isRequest)
+	cache[key] = descriptor
+	return descriptor
+}
+
 type pipelineSchemaSelections struct {
 	requestSelection  schemaSelection
 	responseSelection schemaSelection
@@ -238,7 +272,14 @@ type schemaBoundaryContract struct {
 	itemType string
 }
 
-func resolvePipelineSchemas(meta map[string]any, pipelineName string, modifierRaws []string, signature pipelineSignature) (pipelineSchemaSelections, error) {
+func resolvePipelineSchemasWithMap(schemaMap map[string]schemaext.Schema, pipelineName string, modifierRaws []string, signature pipelineSignature) (pipelineSchemaSelections, error) {
+	return resolvePipelineSchemasLookup(func(name string) (schemaext.Schema, bool) {
+		schema, ok := schemaMap[name]
+		return schema, ok
+	}, pipelineName, modifierRaws, signature)
+}
+
+func resolvePipelineSchemasLookup(lookup func(string) (schemaext.Schema, bool), pipelineName string, modifierRaws []string, signature pipelineSignature) (pipelineSchemaSelections, error) {
 	requestSelection, responseSelection, compileMods, err := splitSchemaModifiers(pipelineName, modifierRaws)
 	if err != nil {
 		return pipelineSchemaSelections{}, err
@@ -255,11 +296,11 @@ func resolvePipelineSchemas(meta map[string]any, pipelineName string, modifierRa
 			return pipelineSchemaSelections{}, err
 		}
 	}
-	requestSchema, hasRequest, err := selectedBoundarySchema(meta, pipelineName, requestSelection, requestSelection.modifierName, false)
+	requestSchema, hasRequest, err := selectedBoundarySchemaLookup(lookup, pipelineName, requestSelection, requestSelection.modifierName, false)
 	if err != nil {
 		return pipelineSchemaSelections{}, err
 	}
-	responseSchema, hasResponse, err := selectedBoundarySchema(meta, pipelineName, responseSelection, responseSelection.modifierName, true)
+	responseSchema, hasResponse, err := selectedBoundarySchemaLookup(lookup, pipelineName, responseSelection, responseSelection.modifierName, true)
 	if err != nil {
 		return pipelineSchemaSelections{}, err
 	}
@@ -357,11 +398,11 @@ func isSchemaSelectionModifier(name string) bool {
 		name == schemaext.OutSchemaModifierName
 }
 
-func selectedBoundarySchema(meta map[string]any, pipelineName string, selection schemaSelection, modifierName string, rejectDefaults bool) (schemaBoundaryContract, bool, error) {
+func selectedBoundarySchemaLookup(lookup func(string) (schemaext.Schema, bool), pipelineName string, selection schemaSelection, modifierName string, rejectDefaults bool) (schemaBoundaryContract, bool, error) {
 	if selection.name == "" {
 		return schemaBoundaryContract{}, false, nil
 	}
-	targetSchema, ok := schemaext.ByName(meta, selection.name)
+	targetSchema, ok := lookup(selection.name)
 	if !ok {
 		if selection.array && schemaext.IsScalarTypeName(selection.name) {
 			return schemaBoundaryContract{array: true, itemType: selection.name}, true, nil
@@ -534,11 +575,11 @@ func wrapWithSchemaBoundary(
 	requestSchema *schemaBoundaryContract,
 	responseSelection schemaSelection,
 	responseSchema *schemaBoundaryContract,
-	declaredSchemas []schemaext.Schema,
+	declaredSchemaMap map[string]schemaext.Schema,
 ) action.AnyAction {
 	builder := action.Dynamic(inner).UseFirst(func(next action.Fn[any, any]) action.Fn[any, any] {
 		return func(ctx context.Context, payload any) (any, error) {
-			ctx = schemaext.WithContextSchemas(ctx, declaredSchemas)
+			ctx = schemaext.WithContextSchemaMap(ctx, declaredSchemaMap)
 			effective := payload
 			if requestSchema != nil {
 				var err error

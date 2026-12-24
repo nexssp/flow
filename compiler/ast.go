@@ -67,6 +67,7 @@ type Atom struct {
 	NamedPipelineArgs bool
 	// preserveInputSecrets is set only for statically checked projection expressions.
 	preserveInputSecrets bool
+	ProjectionValidated  bool
 	Prompt               string
 	Targets              []string
 	Excludes             []string
@@ -153,6 +154,7 @@ func (c *ConditionalExpr) Children() []Expr {
 type ProjectionExpr struct {
 	Raw       string
 	Pos       Position
+	Validated bool
 	TypeCheck TypedExpressionCheck
 	// StaticValues contains projection fields whose values are statically known
 	// literals. StaticValueExtractor can derive them from the current Raw source.

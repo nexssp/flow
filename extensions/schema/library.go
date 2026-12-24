@@ -74,8 +74,12 @@ func Bundle(_ map[string]string) compiler.Bundle {
 		Materialize: materialize,
 		WrapPipeline: func(meta map[string]any, inner action.AnyAction) (action.AnyAction, error) {
 			schemas := VisibleSchemasFromMeta(meta)
+			schemaMap := make(map[string]Schema, len(schemas))
+			for _, schema := range schemas {
+				schemaMap[schema.Name] = schema
+			}
 			return action.New("schema.wrap", func(ctx context.Context, req any) (any, error) {
-				execCtx := WithContextSchemas(ctx, schemas)
+				execCtx := WithContextSchemaMap(ctx, schemaMap)
 				execCtx = rootInputKey.With(execCtx, req)
 				return action.InvokeAny(execCtx, inner, req)
 			}).Build(), nil

@@ -249,7 +249,7 @@ func importSourceAt(ctx context.Context, dt *DirectiveTable, loader SourceLoader
 	} else {
 		childClean, childOut, childErr = preprocess(ctx, dt, string(data), resolvedPath, stack, nil, partial)
 		if childOut != nil {
-			prepared = &PreparedSource{source: string(data), name: resolvedPath, clean: childClean, meta: childOut}
+			prepared = newPreparedSource(string(data), resolvedPath, childClean, childOut, false)
 		}
 		// Observers rely on seeing each evaluation; cache only the normal
 		// compile path. The result is read-only metadata reused by each import

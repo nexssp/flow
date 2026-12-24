@@ -35,7 +35,10 @@ func DefaultEvaluator(_ context.Context, req Request) (any, error) {
 // programs. The transformation rules are documented in buildProgramSource
 // and preprocessDots.
 func NewExprEvaluator() Evaluator {
-	cache := newProgramCache()
+	return newExprEvaluatorWithCache(newProgramCache())
+}
+
+func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 	viewCache := newExpressionViewTypeCache()
 	return func(ctx context.Context, req Request) (any, error) {
 		if err := ctx.Err(); err != nil {

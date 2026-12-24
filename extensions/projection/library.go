@@ -28,9 +28,10 @@ func init() {
 }
 
 func Bundle(_ map[string]string) compiler.Bundle {
+	sharedCache := newProgramCache()
 	return compiler.Bundle{
 		ID:        ID,
-		Libraries: []action.Library{Library(NewExprEvaluator())},
+		Libraries: []action.Library{Library(newExprEvaluatorWithCache(sharedCache))},
 		Primaries: []compiler.PrimaryExtension{Primary()},
 		Fixtures:  fixturesFS,
 		OnPreprocess: func(map[string]any) compiler.PreprocessContributions {
@@ -41,7 +42,7 @@ func Bundle(_ map[string]string) compiler.Bundle {
 			}
 		},
 		AtomAdvise: func(atom *compiler.Atom, _ *action.Builder[any, any]) error {
-			if atom.Name != "projection.project" {
+			if atom.Name != "projection.project" || atom.ProjectionValidated {
 				return nil
 			}
 			raw, known := atom.Params["raw"]
@@ -51,7 +52,7 @@ func Bundle(_ map[string]string) compiler.Bundle {
 			if projectionHasPotentialTypedInputPath(raw) {
 				return nil // The enclosing typed pipeline analysis knows which roots are declared inputs.
 			}
-			if _, err := newProgramCache().compile(raw); err != nil {
+			if _, err := sharedCache.compile(raw); err != nil {
 				return compiler.SourceError(atom.Pos, "%w", err)
 			}
 			return nil
