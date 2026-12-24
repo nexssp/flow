@@ -263,9 +263,10 @@ type includeStack struct {
 // Include namespaces are applied by the importing scope, so a child result can
 // be reused across diamond edges in the same preprocess run.
 type includedSource struct {
-	clean string
-	meta  map[string]any
-	err   error
+	clean    string
+	meta     map[string]any
+	prepared *PreparedSource
+	err      error
 }
 
 // push returns false when file is already on the current path.

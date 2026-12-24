@@ -433,7 +433,7 @@ func buildArgs(binName string, opts buildOptions, ldflags string) []string {
 	// The generated module intentionally has no precomputed go.sum. Resolve
 	// modules as part of the final build so Go follows only the generated
 	// program's import graph instead of tidying the driver's full graph.
-	args := []string{"build", "-mod=mod"}
+	args := []string{"build", "-p=" + strconv.Itoa(goBuildParallelism()), "-mod=mod"}
 
 	if !opts.noTrimpath {
 		args = append(args, "-trimpath")

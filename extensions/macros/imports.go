@@ -28,7 +28,7 @@ func collectImportedMacros(meta map[string]any, namespace string) (macros map[st
 			continue
 		}
 		nestedNamespace := namespace + "." + imported.Namespace
-		nestedMacros, nestedBindings := collectImportedMacros(imported.Source.Metadata(), nestedNamespace)
+		nestedMacros, nestedBindings := collectImportedMacros(imported.Source.MetadataReadOnly(), nestedNamespace)
 		// Include aliases are unique within a source, so these qualified paths cannot overlap.
 		maps.Copy(macros, nestedMacros)
 		for name, qualified := range nestedBindings {

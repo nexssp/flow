@@ -193,12 +193,21 @@ func EnumsFromMap(meta map[string]any) []Enum {
 // VisibleEnumsFromMeta returns local enums and explicitly imported enums,
 // qualified by each module's @include alias.
 func VisibleEnumsFromMeta(meta map[string]any) []Enum {
+	return visibleEnums(meta, make(map[*compiler.PreparedSource][]Enum))
+}
+
+func visibleEnums(meta map[string]any, cache map[*compiler.PreparedSource][]Enum) []Enum {
 	visible := append([]Enum(nil), EnumsFromMap(meta)...)
 	for _, imported := range compiler.SourceImports(meta) {
 		if imported.Source == nil {
 			continue
 		}
-		for _, target := range VisibleEnumsFromMeta(imported.Source.Metadata()) {
+		child, ok := cache[imported.Source]
+		if !ok {
+			child = visibleEnums(imported.Source.MetadataReadOnly(), cache)
+			cache[imported.Source] = child
+		}
+		for _, target := range child {
 			target.Name = imported.Namespace + "." + target.Name
 			visible = append(visible, target)
 		}

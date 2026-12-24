@@ -192,7 +192,7 @@ func ensureHarnessContextWithGraph(ctx context.Context, mode harnessMode, reqs [
 		buildStep.Complete("failed")
 		return "", err
 	}
-	buildErr := runGoContext(ctx, buildDir, "build", "-mod=mod", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", tmp, ".")
+	buildErr := runGoContext(ctx, buildDir, "build", "-p="+strconv.Itoa(goBuildParallelism()), "-mod=mod", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", tmp, ".")
 	if buildErr != nil {
 		buildStep.Complete("failed")
 		return "", explainBuildError(buildErr, external)
@@ -1236,6 +1236,12 @@ func walkModuleFiles(root, cacheRoot string) (moduleScan, error) {
 			if d.Name() == ".git" {
 				return skipModuleDirectory(root, filePath, scan.skippedDirectories)
 			}
+			switch d.Name() {
+			case "vendor", "node_modules", "dist", "bin", "testdata", ".flow-state":
+				if filePath != root {
+					return skipModuleDirectory(root, filePath, scan.skippedDirectories)
+				}
+			}
 			if filePath != root {
 				rel, err := filepath.Rel(root, filePath)
 				if err != nil {
@@ -1773,6 +1779,15 @@ func goCommandTimeout() time.Duration {
 		slog.Warn("harness: ignoring invalid NFLOW_GO_TIMEOUT", "value", raw)
 	}
 	return defaultGoCommandTimeout
+}
+
+func goBuildParallelism() int {
+	if raw := strings.TrimSpace(os.Getenv("NFLOW_GO_PARALLEL")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	return min(max(runtime.NumCPU(), 1), 4)
 }
 
 type tailBuffer struct {

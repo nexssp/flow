@@ -46,6 +46,9 @@ func Bundle(_ map[string]string) compiler.Bundle {
 			}
 		},
 		Materialize: func(req compiler.MaterializeReq) error {
+			if set, ok := compiler.ExpressionCompilerFromMeta(req.Meta).(*projection.FunctionSet); ok && set != nil {
+				return set.Validate()
+			}
 			return functionSetFromMeta(req.Meta).Validate()
 		},
 		Fixtures: fixturesFS,

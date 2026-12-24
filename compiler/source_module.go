@@ -242,23 +242,27 @@ func importSourceAt(ctx context.Context, dt *DirectiveTable, loader SourceLoader
 	var childClean string
 	var childOut map[string]any
 	var childErr error
+	var prepared *PreparedSource
 	_, hasObserver := preprocessObserverKey.From(ctx)
 	if cached, ok := stack.cache[resolvedPath]; ok && !hasObserver {
-		childClean, childOut, childErr = cached.clean, cached.meta, cached.err
+		childClean, childOut, childErr, prepared = cached.clean, cached.meta, cached.err, cached.prepared
 	} else {
 		childClean, childOut, childErr = preprocess(ctx, dt, string(data), resolvedPath, stack, nil, partial)
+		if childOut != nil {
+			prepared = &PreparedSource{source: string(data), name: resolvedPath, clean: childClean, meta: childOut}
+		}
 		// Observers rely on seeing each evaluation; cache only the normal
 		// compile path. The result is read-only metadata reused by each import
 		// scope, which keeps diamond dependencies linear.
 		if !hasObserver && stack.cache != nil {
-			stack.cache[resolvedPath] = includedSource{clean: childClean, meta: childOut, err: childErr}
+			stack.cache[resolvedPath] = includedSource{clean: childClean, meta: childOut, prepared: prepared, err: childErr}
 		}
 	}
 	if childOut != nil {
 		scope := req.sourceScope()
 		scope.imports = append(scope.imports, SourceImport{
 			Namespace: namespace, Position: pos, Span: span, TargetSpan: targetSpan, NamespaceSpan: namespaceSpan,
-			Source: &PreparedSource{source: string(data), name: resolvedPath, clean: childClean, meta: childOut},
+			Source: prepared,
 		})
 	}
 	if childErr != nil {

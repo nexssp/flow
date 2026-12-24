@@ -191,9 +191,22 @@ func prepareSource(ctx context.Context, dt *DirectiveTable, source, name string,
 }
 
 func prepareContributions(prepared *PreparedSource, cfg *compileConfig) {
+	prepareContributionsVisited(prepared, cfg, make(map[*PreparedSource]struct{}))
+}
+
+func prepareContributionsVisited(prepared *PreparedSource, cfg *compileConfig, visited map[*PreparedSource]struct{}) {
+	if prepared == nil {
+		return
+	}
+	if _, seen := visited[prepared]; seen {
+		return
+	}
+	visited[prepared] = struct{}{}
 	for _, imported := range SourceImports(prepared.meta) {
-		imported.Source.actionIntrospection = cfg.actionIntrospection
-		prepareContributions(imported.Source, cfg)
+		if imported.Source != nil {
+			imported.Source.actionIntrospection = cfg.actionIntrospection
+			prepareContributionsVisited(imported.Source, cfg, visited)
+		}
 	}
 	for _, fn := range cfg.onPreprocess {
 		c := fn(prepared.meta)

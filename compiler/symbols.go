@@ -224,6 +224,10 @@ func LocalSymbolsFrom(ctx context.Context) map[string]SymbolNamespace {
 // SymbolsFromMeta returns the file-local symbol namespaces carried by compile
 // metadata. A missing or malformed value is treated as no local symbols.
 func SymbolsFromMeta(meta map[string]any) map[string]SymbolNamespace {
+	return symbolsFromMeta(meta, make(map[*PreparedSource]map[string]SymbolNamespace))
+}
+
+func symbolsFromMeta(meta map[string]any, cache map[*PreparedSource]map[string]SymbolNamespace) map[string]SymbolNamespace {
 	local, _ := meta["symbols"].(map[string]SymbolNamespace)
 	imported := SourceImports(meta)
 	if len(imported) == 0 {
@@ -232,8 +236,16 @@ func SymbolsFromMeta(meta map[string]any) map[string]SymbolNamespace {
 	symbols := make(map[string]SymbolNamespace, len(local)+len(imported))
 	maps.Copy(symbols, local)
 	for _, module := range imported {
+		if module.Source == nil {
+			continue
+		}
+		child, ok := cache[module.Source]
+		if !ok {
+			child = symbolsFromMeta(module.Source.MetadataReadOnly(), cache)
+			cache[module.Source] = child
+		}
 		members := make(map[string]any)
-		for name, ns := range SymbolsFromMeta(module.Source.Metadata()) {
+		for name, ns := range child {
 			members[name] = ns.Symbols
 		}
 		symbols[module.Namespace] = SymbolNamespace{Name: module.Namespace, Symbols: members}

@@ -78,7 +78,7 @@ func Bundle(_ map[string]string) compiler.Bundle {
 					continue
 				}
 				// Imported keys are alias-qualified; local macro names are validated as unqualified identifiers.
-				maps.Copy(byName, importedMacroDeclarations(imported.Source.Metadata(), imported.Namespace))
+				maps.Copy(byName, importedMacroDeclarations(imported.Source.MetadataReadOnly(), imported.Namespace))
 			}
 			return compiler.PreprocessContributions{
 				Primaries: []compiler.PrimaryExtension{&macroPrimary{byName: byName}},

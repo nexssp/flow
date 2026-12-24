@@ -339,7 +339,7 @@ func collectVisibleDefinitions(meta map[string]any, prefix string) (definitions 
 		if imported.Source == nil {
 			continue
 		}
-		childDefinitions, childVisibleNames := collectVisibleDefinitions(imported.Source.Metadata(), prefix+imported.Namespace+".")
+		childDefinitions, childVisibleNames := collectVisibleDefinitions(imported.Source.MetadataReadOnly(), prefix+imported.Namespace+".")
 		for childName, mountedName := range childVisibleNames {
 			visibleNames[imported.Namespace+"."+childName] = mountedName
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"runtime"
 	"slices"
@@ -205,7 +206,7 @@ func ExecutePrepared(
 		preparedName,
 		entry.Name,
 		entry.Payload,
-		prepared.Metadata(),
+		prepared.MetadataReadOnly(),
 		func() (any, error) {
 			return invokeWithServiceProviders(ctx, cfg.serviceProviders, func(runCtx context.Context) (any, error) {
 				return runProgram(runCtx, entry.Payload)
@@ -287,7 +288,7 @@ func compileImportedSource(ctx context.Context, cfg Config, imported compiler.So
 }
 
 func compileSourceWithCache(ctx context.Context, cfg Config, prepared *compiler.PreparedSource, runtimeEntryInput bool, importedCache map[string]Compilation) (Compilation, error) {
-	meta := prepared.Metadata()
+	meta := maps.Clone(prepared.MetadataReadOnly())
 	ctx = compiler.WithLocalSymbols(ctx, compiler.SymbolsFromMeta(meta))
 	resolver, err := newExecutionResolverWithScrubber(cfg.Resolver, cfg.Hooks, cfg.secretScrubber)
 	if err != nil {
