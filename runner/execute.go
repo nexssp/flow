@@ -260,17 +260,7 @@ func compilePrepared(ctx context.Context, cfg Config, prepared *compiler.Prepare
 	if cfg.EventSink != nil {
 		cfg.Hooks = append(append([]action.AnyHook(nil), cfg.Hooks...), observe.Hook(cfg.EventSink))
 	}
-	compiled, err := compileSource(ctx, cfg, prepared, true)
-	if err == nil && compiled.Meta != nil {
-		if _, hasSupervisor := compiled.Resolver.Action("supervisor.run"); !hasSupervisor {
-			if syms := compiler.SymbolsFromMeta(compiled.Meta); len(syms) > 0 {
-				compiled.Meta["symbols"] = syms
-			}
-			delete(compiled.Meta, "compiler.source.scope")
-		}
-		delete(compiled.Meta, "compiler.source.lines")
-	}
-	return compiled, err
+	return compileSource(ctx, cfg, prepared, true)
 }
 
 func compileSource(ctx context.Context, cfg Config, prepared *compiler.PreparedSource, runtimeEntryInput bool) (Compilation, error) {

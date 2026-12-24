@@ -1236,12 +1236,6 @@ func walkModuleFiles(root, cacheRoot string) (moduleScan, error) {
 			if d.Name() == ".git" {
 				return skipModuleDirectory(root, filePath, scan.skippedDirectories)
 			}
-			switch d.Name() {
-			case "vendor", "node_modules", "dist", "bin", "testdata", ".flow-state":
-				if filePath != root {
-					return skipModuleDirectory(root, filePath, scan.skippedDirectories)
-				}
-			}
 			if filePath != root {
 				rel, err := filepath.Rel(root, filePath)
 				if err != nil {
