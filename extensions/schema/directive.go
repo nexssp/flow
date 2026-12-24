@@ -228,7 +228,11 @@ func parseSchemaEntries(entries []compiler.BlockEntry, body []string, req compil
 		}
 		fields = append(fields, *field)
 		if field.Embed != "" && i < len(entries) && entries[i].Span.End > entries[i].Span.Start {
-			span := compiler.SourceSpan{Start: entries[i].Span.Start, End: entries[i].Span.Start + len(field.Embed)}
+			embedOffset := 0
+			if strings.HasPrefix(entries[i].Text, "...") {
+				embedOffset = len("...")
+			}
+			span := compiler.SourceSpan{Start: entries[i].Span.Start + embedOffset, End: entries[i].Span.Start + embedOffset + len(field.Embed)}
 			references = append(references, compiler.SourceReference{Kind: "schema-embed", Name: field.Embed, Span: span, NameSpan: span, HasName: true, Valid: true})
 		}
 	}
@@ -319,13 +323,14 @@ func parseSchemaField(line string) (*Field, error) {
 	parts := strings.Fields(line)
 	switch len(parts) {
 	case 1:
+		embedName := strings.TrimPrefix(parts[0], "...")
 		if tags != nil {
-			return nil, fmt.Errorf("embedded schema %q must not carry tags", parts[0])
+			return nil, fmt.Errorf("embedded schema %q must not carry tags", embedName)
 		}
-		if !identifier.IsValid(parts[0]) {
+		if !identifier.IsValid(embedName) {
 			return nil, fmt.Errorf("invalid embed name %q", parts[0])
 		}
-		return &Field{Embed: parts[0]}, nil
+		return &Field{Embed: embedName}, nil
 	case 2:
 		name, typeText := parts[0], parts[1]
 		required := strings.HasSuffix(name, "!")

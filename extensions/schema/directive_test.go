@@ -406,6 +406,62 @@ func TestDirective_Composition(t *testing.T) {
 			ktest.RequireEqual(t, f.Embed, "")
 		}
 	})
+
+	t.Run("dot spread embed flattens fields", func(t *testing.T) {
+		t.Parallel()
+		schemas, err := runSchemaSequence(t,
+			`@schema Common {`,
+			"  ID string `json:\"id\"`",
+			`}`,
+			`@schema Pack {`,
+			`  ...Common`,
+			"  Target string `json:\"target\"`",
+			`}`,
+		)
+		ktest.RequireNoError(t, err)
+		names := make([]string, len(schemas[1].Fields))
+		for i, f := range schemas[1].Fields {
+			names[i] = f.Name
+		}
+		ktest.RequireEqual(t, names, []string{"ID", "Target"})
+	})
+
+	t.Run("inline dot spread embed", func(t *testing.T) {
+		t.Parallel()
+		schemas, err := runSchemaSequence(t,
+			`@schema Common { ID string }`,
+			`@schema Pack { ...Common, Target string }`,
+		)
+		ktest.RequireNoError(t, err)
+		names := make([]string, len(schemas[1].Fields))
+		for i, f := range schemas[1].Fields {
+			names[i] = f.Name
+		}
+		ktest.RequireEqual(t, names, []string{"ID", "Target"})
+	})
+
+	t.Run("tags on dot spread embed rejected", func(t *testing.T) {
+		t.Parallel()
+		_, err := runSchemaSequence(t,
+			`@schema Common {`,
+			"  JSON bool `json:\"json\"`",
+			`}`,
+			`@schema Pack {`,
+			"  ...Common `json:\"c\"`",
+			`}`,
+		)
+		ktest.RequireErrorContains(t, err, `embedded schema "Common" must not carry tags`)
+	})
+
+	t.Run("self dot spread embed rejected", func(t *testing.T) {
+		t.Parallel()
+		_, err := runSchemaSequence(t,
+			`@schema A {`,
+			`  ...A`,
+			`}`,
+		)
+		ktest.RequireErrorContains(t, err, "cannot embed itself")
+	})
 }
 
 func TestDirective_JSONNameCollision(t *testing.T) {
