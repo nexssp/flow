@@ -22,10 +22,6 @@ const ID = "approval"
 //go:embed nflows
 var fixturesFS embed.FS
 
-func init() {
-	compiler.Register(ID, Bundle)
-}
-
 // Bundle installs approval declarations and their materialized gate actions.
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{
@@ -35,6 +31,10 @@ func Bundle(_ map[string]string) compiler.Bundle {
 		Materialize: materialize,
 		Fixtures:    fixturesFS,
 	}
+}
+
+func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	return compiler.RuntimeBundle{ID: ID}
 }
 
 func materialize(req compiler.MaterializeReq) error {

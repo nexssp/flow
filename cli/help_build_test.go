@@ -26,7 +26,7 @@ func TestBuildHelpMatchesSupportedOptions(t *testing.T) {
 		t.Fatal("build help is not registered")
 	}
 	text := output.String()
-	for _, want := range []string{"[-o <output>]", "--debug", "--no-trimpath", "--all-bundles", "default: source filename"} {
+	for _, want := range []string{"[-o <output>]", "--debug", "--no-trimpath", "--all-bundles", "--precompiled", "default: source filename"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("build help is missing %q:\n%s", want, text)
 		}

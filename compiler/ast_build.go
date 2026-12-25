@@ -1216,15 +1216,14 @@ func wrapWithPayloadBuilder(
 }
 
 func wrapWithSourcePosition(inner action.AnyAction, a *Atom) action.AnyAction {
-	pos := a.Pos
-	if pos.File == "" {
+	if a.Pos.File == "" {
 		return inner
 	}
 	return action.New(a.Name, func(ctx context.Context, in any) (any, error) {
 		res, err := action.InvokeAny(ctx, inner, in)
 		if err != nil {
 			if _, ok := PositionOf(err); !ok {
-				return nil, SourceError(pos, "%w", err)
+				return nil, SourceError(a.Pos, "%w", err)
 			}
 			return nil, err
 		}
@@ -1322,18 +1321,7 @@ func resolveConfigRefsInValue(cfg map[string]string, cliArgs []string, value *Va
 func buildPayload(ctx context.Context, in any, a *Atom) (map[string]any, error) {
 	m, _ := in.(map[string]any)
 	merged := make(map[string]any, len(m)+len(a.Params)+len(a.Args)+4)
-	if a.preserveInputSecrets {
-		maps.Copy(merged, m)
-	} else {
-		for key, value := range m {
-			if !secret.Contains(value) {
-				merged[key] = value
-			}
-		}
-	}
-	if m == nil && in != nil && (a.preserveInputSecrets || !secret.Contains(in)) {
-		merged["__root__"] = in
-	}
+	mergeActionInput(merged, in, false, a.preserveInputSecrets)
 	for k, v := range a.Params {
 		merged[k] = v
 	}

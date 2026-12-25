@@ -41,12 +41,12 @@ func WithStderrWriter(ctx context.Context, writer io.Writer) context.Context {
 	return writerKey.With(ctx, &synchronizedWriter{w: writer})
 }
 
-func init() {
-	compiler.Register(ID, Bundle)
-}
-
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{ID: ID, Libraries: []action.Library{Library()}, Fixtures: fixtures}
+}
+
+func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	return compiler.RuntimeBundle{ID: ID, Libraries: []action.Library{Library()}}
 }
 
 func Library() action.Library {

@@ -1,0 +1,1272 @@
+package builder
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	exprast "github.com/expr-lang/expr/ast"
+	exprparser "github.com/expr-lang/expr/parser"
+	"github.com/nexssp/kernel/xerr"
+
+	"github.com/nexssp/flow/compiler"
+	flowapproval "github.com/nexssp/flow/extensions/approval"
+	flowmatch "github.com/nexssp/flow/extensions/match"
+	flowonerror "github.com/nexssp/flow/extensions/on_error"
+	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
+	flowrequire "github.com/nexssp/flow/extensions/require"
+	flowschema "github.com/nexssp/flow/extensions/schema"
+	schemaruntime "github.com/nexssp/flow/extensions/schema/runtime"
+	"github.com/nexssp/flow/runner"
+)
+
+type generatedKernelProgram struct {
+	graphSource         string
+	atomNames           []string
+	description         string
+	sourceName          string
+	sourceHash          string
+	needsSchemaRuntime  bool
+	needsOnErrorRuntime bool
+	needsMath           bool
+	needsTime           bool
+}
+
+type generatedKernelStep struct {
+	name       string
+	actionExpr string
+}
+
+type generatedCompileMetadata struct {
+	description     string
+	hasDescription  bool
+	version         string
+	hasVersion      bool
+	nflowVersion    string
+	hasNFlowVersion bool
+	requirements    []flowrequire.Requirement
+	hasRequirements bool
+	sourceLines     []compiler.SourceLine
+	hasSourceLines  bool
+	onErrorRouting  onerruntime.GeneratedRouting
+	hasOnError      bool
+	symbolsExpr     string
+	hasSymbols      bool
+}
+
+func generateKernelProgram(source string, compiled runner.Compilation, sourceName string) (generatedKernelProgram, error) {
+	if !compiled.PrecompiledKernelEligible() {
+		return generatedKernelProgram{}, errors.New("precompiled build requires runner.CompilePreparedForPrecompiledBuild; compatibility validation has not run")
+	}
+	symbolMetadata, err := validateGeneratedBuildFeatures(source, sourceName, compiled.Meta)
+	if err != nil {
+		return generatedKernelProgram{}, err
+	}
+	if compiled.AST == nil {
+		return generatedKernelProgram{}, errors.New("precompiled build: compiler returned no Flow AST")
+	}
+	schemas, err := generatedSchemaDescriptors(compiled.Meta)
+	if err != nil {
+		return generatedKernelProgram{}, err
+	}
+
+	name, sourceHash := compiled.SourceIdentity()
+	if name == "" || sourceHash == "" {
+		return generatedKernelProgram{}, errors.New("precompiled build: compiler did not provide a source identity")
+	}
+	if sourceName == "" {
+		sourceName = name
+	}
+	sourceHash, err = generatedSourceBuildHash(sourceHash, compiled.Meta)
+	if err != nil {
+		return generatedKernelProgram{}, err
+	}
+	steps, needsSchemaRuntime, needsMath, needsTime, err := generatedPipelineSteps(compiled.AST, sourceName, schemas)
+	if err != nil {
+		return generatedKernelProgram{}, err
+	}
+	compileMeta, err := generatedCompileMetadataFrom(compiled.Meta, sourceName)
+	if err != nil {
+		return generatedKernelProgram{}, err
+	}
+	compileMeta.symbolsExpr = symbolMetadata.expression
+	compileMeta.hasSymbols = len(symbolMetadata.namespaces) != 0
+	atomNames := make([]string, len(steps))
+	for i := range steps {
+		atomNames[i] = steps[i].name
+	}
+	return generatedKernelProgram{
+		graphSource:         emitGeneratedKernelProgram(steps, compileMeta),
+		atomNames:           atomNames,
+		description:         compileMeta.description,
+		sourceName:          sourceName,
+		sourceHash:          sourceHash,
+		needsSchemaRuntime:  needsSchemaRuntime,
+		needsOnErrorRuntime: compileMeta.hasOnError,
+		needsMath:           needsMath || symbolMetadata.needsMath,
+		needsTime:           needsTime || symbolMetadata.needsTime,
+	}, nil
+}
+
+type generatedSymbolMetadata struct {
+	namespaces map[string]compiler.SymbolNamespace
+	expression string
+	needsMath  bool
+	needsTime  bool
+}
+
+func validateGeneratedBuildFeatures(source, sourceName string, meta map[string]any) (generatedSymbolMetadata, error) {
+	if err := validateGeneratedDirectives(source, sourceName); err != nil {
+		return generatedSymbolMetadata{}, err
+	}
+	if err := validateGeneratedOnError(source, sourceName, meta); err != nil {
+		return generatedSymbolMetadata{}, err
+	}
+	imports := compiler.SourceImports(meta)
+	if count := generatedDirectiveCount(source, "include"); count != len(imports) {
+		position := generatedDirectivePosition(source, sourceName, "include")
+		if count == 0 && len(imports) != 0 {
+			position = imports[0].Position
+		}
+		return generatedSymbolMetadata{}, compiler.SourceError(position, "precompiled build @include directives do not match prepared source modules (found %d directives and %d prepared modules); use nflow build without --precompiled", count, len(imports))
+	}
+	if err := validateGeneratedSourceImports(imports); err != nil {
+		return generatedSymbolMetadata{}, err
+	}
+	if len(flowapproval.DeclarationsFromMeta(meta)) != 0 {
+		return generatedSymbolMetadata{}, errors.New("precompiled build does not yet support @approval declarations; use nflow build without --precompiled")
+	}
+	if assertions, ok := meta["asserts"].([]string); ok && len(assertions) != 0 {
+		return generatedSymbolMetadata{}, errors.New("precompiled build does not yet support @assert directives; use nflow build without --precompiled")
+	}
+	if _, err := generatedLocalSymbols(meta); err != nil {
+		return generatedSymbolMetadata{}, compiler.SourceError(generatedDirectivePosition(source, sourceName, "symbols"), "precompiled build cannot preserve @symbols metadata: %v; use nflow build without --precompiled", err)
+	}
+	namespaces := compiler.SymbolsFromMeta(meta)
+	expression, needsMath, needsTime, err := generatedSymbolNamespacesExpression(namespaces)
+	if err != nil {
+		return generatedSymbolMetadata{}, compiler.SourceError(generatedDirectivePosition(source, sourceName, "symbols"), "precompiled build cannot lower @symbols: %v; use nflow build without --precompiled", err)
+	}
+	if err := validateGeneratedRequirements(meta); err != nil {
+		return generatedSymbolMetadata{}, err
+	}
+	if err := validateGeneratedSchemaBoundaryModifiers(meta); err != nil {
+		return generatedSymbolMetadata{}, err
+	}
+	return generatedSymbolMetadata{namespaces: namespaces, expression: expression, needsMath: needsMath, needsTime: needsTime}, nil
+}
+
+func validateGeneratedSourceImports(imports []compiler.SourceImport) error {
+	for _, imported := range imports {
+		position := imported.Position
+		if imported.Source == nil {
+			return compiler.SourceError(position, "precompiled build cannot preserve @include metadata without its prepared child source; use nflow build without --precompiled")
+		}
+		child := imported.Source
+		if strings.HasPrefix(child.SourceName(), "bundle://") {
+			return compiler.SourceError(position, "precompiled build supports only local filesystem @include child modules; bundle-qualified source modules are not supported; use nflow build without --precompiled")
+		}
+		childText := child.SourceText()
+		if err := validateGeneratedIncludedDirectives(childText, child.SourceName()); err != nil {
+			return err
+		}
+		if _, err := generatedLocalSymbols(child.MetadataReadOnly()); err != nil {
+			childPosition := generatedDirectivePosition(childText, child.SourceName(), "symbols")
+			return compiler.SourceError(childPosition, "precompiled build cannot preserve included @symbols metadata: %v; use nflow build without --precompiled", err)
+		}
+		clean := child.CleanSource()
+		token := compiler.NewLexer(clean).Next()
+		if token.Type != compiler.TokEOF {
+			childPosition := generatedTokenPosition(clean, child.SourceName(), token)
+			return compiler.SourceError(childPosition, "precompiled build only supports declaration-only local @include child modules containing @symbols; executable child Flow bodies are unsupported; use nflow build without --precompiled")
+		}
+	}
+	return nil
+}
+
+func validateGeneratedIncludedDirectives(source, sourceName string) error {
+	lexer := compiler.NewLexer(source)
+	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
+		if !generatedDirectiveToken(source, token) {
+			continue
+		}
+		fields := strings.Fields(token.Lit)
+		if len(fields) == 0 || fields[0] == "symbols" {
+			continue
+		}
+		position := generatedTokenPosition(source, sourceName, token)
+		if fields[0] == "include" {
+			return compiler.SourceError(position, "precompiled build does not yet support nested @include directives in child modules; included modules may contain only @symbols declarations; use nflow build without --precompiled")
+		}
+		return compiler.SourceError(position, "precompiled build only supports @symbols declarations in local @include child modules; @%s is unsupported there; use nflow build without --precompiled", fields[0])
+	}
+	return nil
+}
+
+func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, error) {
+	imports := compiler.SourceImports(meta)
+	if len(imports) == 0 {
+		return rootHash, nil
+	}
+	var identity strings.Builder
+	identity.WriteString("flow-precompiled-source-identity-v1\x00")
+	writeField := func(value string) {
+		identity.WriteString(strconv.Itoa(len(value)))
+		identity.WriteByte(':')
+		identity.WriteString(value)
+	}
+	writeField(rootHash)
+	var appendImports func([]compiler.SourceImport) error
+	appendImports = func(imports []compiler.SourceImport) error {
+		writeField(strconv.Itoa(len(imports)))
+		for _, imported := range imports {
+			if imported.Source == nil {
+				return compiler.SourceError(imported.Position, "precompiled build cannot hash @include metadata without its prepared child source")
+			}
+			_, childHash := imported.Source.SourceIdentity()
+			if childHash == "" {
+				return compiler.SourceError(imported.Position, "precompiled build cannot identify included child source")
+			}
+			writeField(imported.Namespace)
+			writeField(childHash)
+			if err := appendImports(compiler.SourceImports(imported.Source.MetadataReadOnly())); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := appendImports(imports); err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256([]byte(identity.String()))
+	return hex.EncodeToString(digest[:]), nil
+}
+
+func validateGeneratedDirectives(source, sourceName string) error {
+	allowed := map[string]struct{}{"require": {}, "version": {}, "description": {}, "nflow_version": {}, "schema": {}, "on_error": {}, "symbols": {}, "include": {}}
+	lexer := compiler.NewLexer(source)
+	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
+		if !generatedDirectiveToken(source, token) {
+			continue
+		}
+		fields := strings.Fields(token.Lit)
+		if len(fields) == 0 {
+			continue
+		}
+		directive := fields[0]
+		if _, ok := allowed[directive]; !ok {
+			return compiler.SourceError(generatedDirectivePosition(source, sourceName, directive), "precompiled build does not yet support @%s directives; use nflow build without --precompiled", directive)
+		}
+	}
+	return nil
+}
+
+func generatedOnErrorRouting(meta map[string]any) (onerruntime.GeneratedRouting, bool, compiler.Position, error) {
+	value, exists := meta["on_error"]
+	if !exists {
+		return onerruntime.GeneratedRouting{}, false, compiler.Position{}, nil
+	}
+	config, ok := value.(flowonerror.Config)
+	if !ok {
+		return onerruntime.GeneratedRouting{}, true, compiler.Position{}, fmt.Errorf("precompiled build cannot preserve @on_error metadata of type %T", value)
+	}
+	routing := onerruntime.GeneratedRouting{ElseTarget: config.ElseTarget}
+	for _, rule := range config.Rules {
+		kind, err := lowerGeneratedOnErrorCondition(rule.Condition)
+		if err != nil {
+			return onerruntime.GeneratedRouting{}, true, rule.Position, fmt.Errorf("precompiled build does not support @on_error condition %q: %w", rule.Condition, err)
+		}
+		if !validGeneratedOnErrorTarget(rule.Target) {
+			return onerruntime.GeneratedRouting{}, true, rule.Position, errors.New("precompiled build requires each @on_error when rule to name one non-empty static target")
+		}
+		routing.Rules = append(routing.Rules, onerruntime.KindRule{Kind: kind, Target: rule.Target})
+	}
+	if len(routing.Rules) == 0 && routing.ElseTarget == "" {
+		return onerruntime.GeneratedRouting{}, true, compiler.Position{}, errors.New("precompiled build requires @on_error to contain a kind rule or a non-empty else target")
+	}
+	if routing.ElseTarget != "" && !validGeneratedOnErrorTarget(routing.ElseTarget) {
+		return onerruntime.GeneratedRouting{}, true, compiler.Position{}, errors.New("precompiled build requires @on_error else to name one static target")
+	}
+	return routing, true, compiler.Position{}, nil
+}
+
+func lowerGeneratedOnErrorCondition(condition string) (xerr.Kind, error) {
+	tree, err := exprparser.Parse(condition)
+	if err != nil {
+		return "", fmt.Errorf("parse condition: %w", err)
+	}
+	binary, ok := tree.Node.(*exprast.BinaryNode)
+	if !ok || binary.Operator != "==" {
+		return "", errors.New("expected exact equality: error.kind == <string literal or known xerr.Kind symbol>")
+	}
+	if !generatedErrorKindExpression(binary.Left) {
+		return "", errors.New("left side must be error.kind")
+	}
+	if stringLiteral, isStringLiteral := binary.Right.(*exprast.StringNode); isStringLiteral {
+		return xerr.Kind(stringLiteral.Value), nil
+	}
+	symbol, isKindSymbol := generatedXErrKindSymbol(binary.Right)
+	if !isKindSymbol {
+		return "", errors.New("right side must be a string literal or known xerr.Kind symbol")
+	}
+	kind, isKnownKind := flowmatch.ResolveKindSymbol(symbol)
+	if !isKnownKind {
+		return "", fmt.Errorf("unknown Kernel error-kind symbol %q", symbol)
+	}
+	return kind, nil
+}
+
+func generatedErrorKindExpression(node exprast.Node) bool {
+	member, ok := node.(*exprast.MemberNode)
+	if !ok || member.Method || member.Optional {
+		return false
+	}
+	name, nameOK := member.Node.(*exprast.IdentifierNode)
+	property, propertyOK := member.Property.(*exprast.StringNode)
+	return nameOK && propertyOK && name.Value == "error" && property.Value == "kind"
+}
+
+func generatedXErrKindSymbol(node exprast.Node) (string, bool) {
+	member, ok := node.(*exprast.MemberNode)
+	if !ok || member.Method || member.Optional {
+		return "", false
+	}
+	name, nameOK := member.Node.(*exprast.IdentifierNode)
+	property, propertyOK := member.Property.(*exprast.StringNode)
+	if !nameOK || !propertyOK || name.Value != "xerr" {
+		return "", false
+	}
+	return name.Value + "." + property.Value, true
+}
+
+func validGeneratedOnErrorTarget(target string) bool {
+	return strings.TrimSpace(target) != "" && strings.TrimSpace(target) == target && !strings.ContainsAny(target, "\r\n")
+}
+
+func validateGeneratedOnError(source, sourceName string, meta map[string]any) error {
+	_, _, position, err := generatedOnErrorRouting(meta)
+	if err == nil {
+		return nil
+	}
+	if position.File == "" || position.Line <= 0 {
+		position = generatedDirectivePosition(source, sourceName, "on_error")
+	}
+	return compiler.SourceError(position, "%v; use nflow build without --precompiled", err)
+}
+
+func generatedDirectiveToken(source string, token compiler.Token) bool {
+	if token.Type != compiler.TokAtPrompt || token.Offset < 0 || token.Offset > len(source) {
+		return false
+	}
+	lineStart := strings.LastIndex(source[:token.Offset], "\n") + 1
+	return strings.TrimSpace(source[lineStart:token.Offset]) == ""
+}
+
+func generatedDirectivePosition(source, sourceName, name string) compiler.Position {
+	lexer := compiler.NewLexer(source)
+	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
+		if !generatedDirectiveToken(source, token) {
+			continue
+		}
+		fields := strings.Fields(token.Lit)
+		if len(fields) == 0 || fields[0] != name {
+			continue
+		}
+		lineStart := strings.LastIndex(source[:token.Offset], "\n") + 1
+		return compiler.Position{File: sourceName, Line: token.Line, Col: token.Offset - lineStart + 1}
+	}
+	return compiler.Position{File: sourceName}
+}
+
+func generatedDirectiveCount(source, name string) int {
+	count := 0
+	lexer := compiler.NewLexer(source)
+	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
+		if !generatedDirectiveToken(source, token) {
+			continue
+		}
+		fields := strings.Fields(token.Lit)
+		if len(fields) != 0 && fields[0] == name {
+			count++
+		}
+	}
+	return count
+}
+
+func generatedTokenPosition(source, sourceName string, token compiler.Token) compiler.Position {
+	offset := min(max(token.Offset, 0), len(source))
+	lineStart := strings.LastIndex(source[:offset], "\n") + 1
+	return compiler.Position{File: sourceName, Line: token.Line, Col: offset - lineStart + 1}
+}
+
+func generatedLocalSymbols(meta map[string]any) (map[string]compiler.SymbolNamespace, error) {
+	value, exists := meta["symbols"]
+	if !exists {
+		return map[string]compiler.SymbolNamespace{}, nil
+	}
+	namespaces, ok := value.(map[string]compiler.SymbolNamespace)
+	if !ok {
+		return nil, fmt.Errorf("metadata has type %T, want map[string]compiler.SymbolNamespace", value)
+	}
+	return namespaces, nil
+}
+
+func generatedSymbolNamespacesExpression(namespaces map[string]compiler.SymbolNamespace) (sourceExpr string, importsMath, importsTime bool, generationErr error) {
+	if len(namespaces) == 0 {
+		return "", false, false, nil
+	}
+	namespaceNames := make([]string, 0, len(namespaces))
+	for name := range namespaces {
+		namespaceNames = append(namespaceNames, name)
+	}
+	sort.Strings(namespaceNames)
+	var source strings.Builder
+	source.WriteString("map[string]compiler.SymbolNamespace{")
+	needsMath := false
+	needsTime := false
+	for _, namespaceName := range namespaceNames {
+		namespace := namespaces[namespaceName]
+		fmt.Fprintf(&source, "%s:compiler.SymbolNamespace{Name:%s,Symbols:map[string]any{", strconv.Quote(namespaceName), strconv.Quote(namespace.Name))
+		symbolNames := make([]string, 0, len(namespace.Symbols))
+		for name := range namespace.Symbols {
+			symbolNames = append(symbolNames, name)
+		}
+		sort.Strings(symbolNames)
+		for _, name := range symbolNames {
+			expression, usesMath, usesTime, err := generatedSymbolValueExpression(namespace.Symbols[name])
+			if err != nil {
+				return "", false, false, fmt.Errorf("namespace %q symbol %q: %w", namespaceName, name, err)
+			}
+			fmt.Fprintf(&source, "%s:%s,", strconv.Quote(name), expression)
+			needsMath = needsMath || usesMath
+			needsTime = needsTime || usesTime
+		}
+		source.WriteString("}},")
+	}
+	source.WriteByte('}')
+	return source.String(), needsMath, needsTime, nil
+}
+
+func generatedSymbolValueExpression(value any) (sourceExpr string, importsMath, importsTime bool, generationErr error) {
+	if values, ok := value.(map[string]any); ok {
+		keys := make([]string, 0, len(values))
+		for key := range values {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		var source strings.Builder
+		source.WriteString("map[string]any{")
+		needsMath := false
+		needsTime := false
+		for _, key := range keys {
+			expression, usesMath, usesTime, err := generatedSymbolValueExpression(values[key])
+			if err != nil {
+				return "", false, false, fmt.Errorf("member %q: %w", key, err)
+			}
+			fmt.Fprintf(&source, "%s:%s,", strconv.Quote(key), expression)
+			needsMath = needsMath || usesMath
+			needsTime = needsTime || usesTime
+		}
+		source.WriteByte('}')
+		return source.String(), needsMath, needsTime, nil
+	}
+	return generatedSymbolDeclarationExpression(value)
+}
+
+func generatedSymbolDeclarationExpression(value any) (sourceExpr string, importsMath, importsTime bool, generationErr error) {
+	if text, ok := value.(string); ok {
+		return strconv.Quote(text), false, false, nil
+	}
+	typed, ok := value.(compiler.TypedSymbolValue)
+	if !ok {
+		return "", false, false, fmt.Errorf("value type %T is outside the supported string and typed-scalar subset", value)
+	}
+	switch typed.Type {
+	case "string":
+		if _, ok := typed.Value.(string); !ok {
+			return "", false, false, fmt.Errorf("declared string has native value type %T", typed.Value)
+		}
+	case "int":
+		if _, ok := typed.Value.(int); !ok {
+			return "", false, false, fmt.Errorf("declared int has native value type %T", typed.Value)
+		}
+	case "float64":
+		if _, ok := typed.Value.(float64); !ok {
+			return "", false, false, fmt.Errorf("declared float64 has native value type %T", typed.Value)
+		}
+	case "bool":
+		if _, ok := typed.Value.(bool); !ok {
+			return "", false, false, fmt.Errorf("declared bool has native value type %T", typed.Value)
+		}
+	case "duration":
+		if _, ok := typed.Value.(time.Duration); !ok {
+			return "", false, false, fmt.Errorf("declared duration has native value type %T", typed.Value)
+		}
+	default:
+		return "", false, false, fmt.Errorf("declared type %q is outside the supported typed-scalar subset", typed.Type)
+	}
+	valueExpression, needsMath, needsTime, err := generatedNativeValueExpression(typed.Value)
+	if err != nil {
+		return "", false, false, err
+	}
+	return fmt.Sprintf("compiler.TypedSymbolValue{Type:%s,Value:%s}", strconv.Quote(typed.Type), valueExpression), needsMath, needsTime, nil
+}
+
+func generatedSchemaDescriptors(meta map[string]any) (map[string]schemaruntime.Schema, error) {
+	schemas := flowschema.SchemasFromMap(meta)
+	descriptors := make(map[string]schemaruntime.Schema, len(schemas))
+	for _, schema := range schemas {
+		descriptor, err := flowschema.RuntimeSchemaForGenerated(schema)
+		if err != nil {
+			return nil, err
+		}
+		descriptors[schema.Name] = descriptor
+	}
+	return descriptors, nil
+}
+
+func validateGeneratedSchemaBoundaryModifiers(meta map[string]any) error {
+	pipelineModifiers, _ := meta["pipeline_modifiers"].(map[string][]string)
+	pipelineNames := make([]string, 0, len(pipelineModifiers))
+	for name := range pipelineModifiers {
+		pipelineNames = append(pipelineNames, name)
+	}
+	sort.Strings(pipelineNames)
+	for _, pipelineName := range pipelineNames {
+		for _, raw := range pipelineModifiers[pipelineName] {
+			name := compiler.ModifierName(raw)
+			switch name {
+			case "schema", "request-schema", "response-schema", "in-schema", "out-schema":
+				position, _ := compiler.DeclarationPosition(meta, "pipeline", pipelineName)
+				return compiler.SourceError(position, "precompiled build does not yet support @schema pipeline boundary modifier :%s; use nflow build without --precompiled", name)
+			}
+		}
+	}
+	return nil
+}
+
+func validateGeneratedRequirements(meta map[string]any) error {
+	requirements, ok := meta["require"].([]flowrequire.Requirement)
+	if !ok {
+		return nil
+	}
+	for i := range requirements {
+		requirement := &requirements[i]
+		for _, target := range []string{requirement.Import, requirement.PackagePath} {
+			if target == "projection" || strings.HasSuffix(target, "/extensions/projection") {
+				return fmt.Errorf("precompiled build does not yet support explicit @require %q because the projection runtime has no parser-free constructor; use nflow build without --precompiled", target)
+			}
+		}
+	}
+	return nil
+}
+
+func generatedPipelineSteps(expr compiler.Expr, sourceName string, schemas map[string]schemaruntime.Schema) (generated []generatedKernelStep, includesSchemaRuntime, importsMath, importsTime bool, generationErr error) {
+	nodes := flattenGeneratedPipe(expr)
+	if len(nodes) == 0 {
+		return nil, false, false, false, errors.New("precompiled build requires a top-level action pipeline")
+	}
+	steps := make([]generatedKernelStep, len(nodes))
+	actionCount := 0
+	needsSchemaRuntime := false
+	needsMath := false
+	needsTime := false
+	for i, node := range nodes {
+		switch expr := node.(type) {
+		case *compiler.Atom:
+			if err := validateGeneratedAtom(expr); err != nil {
+				return nil, false, false, false, compiler.SourceError(expr.Pos, "%v", err)
+			}
+			actionExpr, isSchemaAction, usesMath, err := generatedSchemaActionExpression(expr, sourceName, schemas)
+			if err != nil {
+				return nil, false, false, false, err
+			}
+			actionNeedsMath := false
+			actionNeedsTime := false
+			if !isSchemaAction {
+				actionExpr, actionNeedsMath, actionNeedsTime, err = generatedActionExpression(expr, sourceName)
+			}
+			if err != nil {
+				return nil, false, false, false, compiler.SourceError(expr.Pos, "%v", err)
+			}
+			steps[i] = generatedKernelStep{name: expr.Name, actionExpr: actionExpr}
+			needsSchemaRuntime = needsSchemaRuntime || isSchemaAction
+			needsMath = needsMath || usesMath || actionNeedsMath
+			needsTime = needsTime || actionNeedsTime
+			actionCount++
+		case *compiler.LiteralExpr:
+			value, err := generatedLiteralExpression(expr.Val)
+			if err != nil {
+				return nil, false, false, false, fmt.Errorf("precompiled build cannot lower pipeline literal %d: %w; use nflow build without --precompiled", i+1, err)
+			}
+			position := generatedPosition(expr.Pos, sourceName)
+			steps[i] = generatedKernelStep{
+				name:       "literal",
+				actionExpr: fmt.Sprintf("runner.NewGeneratedLiteral(%s, func() any { return %s })", position, value),
+			}
+		case *compiler.ValueExpr:
+			value, usesMath, usesTime, err := generatedValueExpression(expr.Value)
+			if err != nil {
+				return nil, false, false, false, compiler.SourceError(expr.Pos, "precompiled build cannot lower pipeline value %d: %v; use nflow build without --precompiled", i+1, err)
+			}
+			needsMath = needsMath || usesMath
+			needsTime = needsTime || usesTime
+			position := generatedPosition(expr.Pos, sourceName)
+			steps[i] = generatedKernelStep{
+				name:       "literal",
+				actionExpr: fmt.Sprintf("runner.NewGeneratedLiteral(%s, func() any { return %s })", position, value),
+			}
+		default:
+			return nil, false, false, false, fmt.Errorf("precompiled build supports literal pipeline values and actions joined by ->; expression %d is %T; use nflow build without --precompiled", i+1, node)
+		}
+	}
+	if actionCount == 0 {
+		return nil, false, false, false, errors.New("precompiled build requires at least one action; literal pipeline values must feed an action; use nflow build without --precompiled")
+	}
+	return steps, needsSchemaRuntime, needsMath, needsTime, nil
+}
+
+func flattenGeneratedPipe(expr compiler.Expr) []compiler.Expr {
+	if pipe, ok := expr.(*compiler.PipeExpr); ok {
+		return append(flattenGeneratedPipe(pipe.L), flattenGeneratedPipe(pipe.R)...)
+	}
+	return []compiler.Expr{expr}
+}
+
+func generatedStaticValueAllowed(value *compiler.Value) bool {
+	if value == nil {
+		return true
+	}
+	switch value.Kind {
+	case compiler.ValueString, compiler.ValueNumber, compiler.ValueBool, compiler.ValueNull:
+		return true
+	case compiler.ValueTyped:
+		_, _, _, err := generatedNativeValueExpression(value.Typed)
+		return err == nil
+	case compiler.ValueMap:
+		return generatedStaticMapAllowed(value)
+	case compiler.ValueSlice:
+		return generatedStaticSliceAllowed(value)
+	case compiler.ValueBare, compiler.ValueRef, compiler.ValueExpression:
+		return false
+	default:
+		return false
+	}
+}
+
+func generatedStaticMapAllowed(value *compiler.Value) bool {
+	if len(value.Spreads) != 0 {
+		return false
+	}
+	for _, entry := range value.Map {
+		if !generatedStaticValueAllowed(entry.Value) {
+			return false
+		}
+	}
+	return true
+}
+
+func generatedStaticSliceAllowed(value *compiler.Value) bool {
+	for _, item := range value.Slice {
+		if !generatedStaticValueAllowed(item) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateGeneratedAtom(atom *compiler.Atom) error {
+	if atom == nil || strings.TrimSpace(atom.Name) == "" {
+		return errors.New("precompiled build encountered an action with an empty name")
+	}
+	if strings.HasPrefix(atom.Name, "pipeline.") {
+		return fmt.Errorf("precompiled build does not yet support Flow pipeline declarations such as %q; use nflow build without --precompiled", atom.Name)
+	}
+	if strings.HasPrefix(atom.Name, "projection.") {
+		return fmt.Errorf("precompiled build does not yet support projection runtime actions such as %q; use nflow build without --precompiled", atom.Name)
+	}
+	unsupported := generatedAtomUnsupportedFeatures(atom)
+	if len(unsupported) != 0 {
+		return fmt.Errorf("precompiled build cannot generate action %q with %s; use nflow build without --precompiled", atom.Name, strings.Join(unsupported, ", "))
+	}
+	return nil
+}
+
+func generatedAtomUnsupportedFeatures(atom *compiler.Atom) []string {
+	unsupported := generatedAtomValueIssues(atom)
+	if len(atom.ArgSpreads) != 0 {
+		unsupported = append(unsupported, "argument spreads")
+	}
+	if atom.NamedPipelineArgs {
+		unsupported = append(unsupported, "named pipeline argument objects")
+	}
+	if atom.ConfigInject {
+		unsupported = append(unsupported, "configuration injection")
+	}
+	if len(atom.Modifiers) != 0 || len(atom.ModifierValues) != 0 || len(atom.ModifierSources) != 0 {
+		unsupported = append(unsupported, "modifiers")
+	}
+	if atom.Prompt != "" || len(atom.Targets) != 0 || len(atom.Excludes) != 0 {
+		unsupported = append(unsupported, "prompt or target metadata")
+	}
+	if atom.SecretBoundary || atom.SecretArgBoundary || atom.SecretRequestType != nil || atom.SecretResponseType != nil || atom.SecretInputNormalizer {
+		unsupported = append(unsupported, "secret-boundary handling")
+	}
+	if atom.ProjectionValidated {
+		unsupported = append(unsupported, "projection validation metadata")
+	}
+	return unsupported
+}
+
+func generatedAtomValueIssues(atom *compiler.Atom) []string {
+	unsupported := make([]string, 0, 2)
+	hasNamedArguments := len(atom.Args) != 0 || len(atom.Params) != 0 || len(atom.ParamValues) != 0 || atom.HasArgumentObject
+	if atom.DirectInput != nil {
+		if !generatedStaticValueAllowed(atom.DirectInput) {
+			unsupported = append(unsupported, "non-literal or reference-based direct input")
+		}
+		if hasNamedArguments {
+			unsupported = append(unsupported, "direct input combined with named arguments")
+		}
+	}
+	for _, value := range atom.Args {
+		if !generatedStaticValueAllowed(value) {
+			unsupported = append(unsupported, "non-literal or reference-based arguments")
+			break
+		}
+	}
+	return unsupported
+}
+
+func generatedPosition(position compiler.Position, sourceName string) string {
+	if sourceName != "" {
+		position.File = sourceName
+	}
+	return fmt.Sprintf("runner.GeneratedPosition{File: %s, Line: %d, Col: %d}",
+		strconv.Quote(position.File), position.Line, position.Col)
+}
+
+func generatedActionExpression(atom *compiler.Atom, sourceName string) (expression string, importsMath, importsTime bool, generationErr error) {
+	position := generatedPosition(atom.Pos, sourceName)
+	name := strconv.Quote(atom.Name)
+	needsMath := false
+	needsTime := false
+	if atom.DirectInput != nil {
+		value, usesMath, usesTime, err := generatedValueExpression(atom.DirectInput)
+		if err != nil {
+			return "", false, false, fmt.Errorf("precompiled build cannot lower direct input for action %q: %w; use nflow build without --precompiled", atom.Name, err)
+		}
+		return fmt.Sprintf("runner.NewGeneratedActionWithInput(%s, %s, func() any { return %s })", name, position, value), usesMath, usesTime, nil
+	}
+	if len(atom.Args) == 0 && len(atom.Params) == 0 && len(atom.ParamValues) == 0 {
+		return fmt.Sprintf("runner.NewGeneratedAction(%s, %s)", name, position), false, false, nil
+	}
+
+	keys := make([]string, 0, len(atom.Params))
+	for key := range atom.Params {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	argumentCount := len(atom.Params) + len(atom.ParamValues) + len(atom.Args)
+	var factory strings.Builder
+	factory.WriteString("func() map[string]any {\nrequest := make(map[string]any, ")
+	factory.WriteString(strconv.Itoa(argumentCount))
+	factory.WriteString(")\n")
+	for _, key := range keys {
+		fmt.Fprintf(&factory, "request[%s] = %s\n", strconv.Quote(key), strconv.Quote(atom.Params[key]))
+	}
+	keys = keys[:0]
+	for key := range atom.ParamValues {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		value, usesMath, usesTime, err := generatedNativeValueExpression(atom.ParamValues[key])
+		if err != nil {
+			return "", false, false, fmt.Errorf("precompiled build cannot lower native symbol parameter %q for action %q: %w; use nflow build without --precompiled", key, atom.Name, err)
+		}
+		fmt.Fprintf(&factory, "request[%s] = %s\n", strconv.Quote(key), value)
+		needsMath = needsMath || usesMath
+		needsTime = needsTime || usesTime
+	}
+	keys = keys[:0]
+	for key := range atom.Args {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		value, usesMath, usesTime, err := generatedValueExpression(atom.Args[key])
+		if err != nil {
+			return "", false, false, fmt.Errorf("precompiled build cannot lower argument %q for action %q: %w; use nflow build without --precompiled", key, atom.Name, err)
+		}
+		fmt.Fprintf(&factory, "request[%s] = %s\n", strconv.Quote(key), value)
+		needsMath = needsMath || usesMath
+		needsTime = needsTime || usesTime
+	}
+	factory.WriteString("return request\n}")
+	return fmt.Sprintf("runner.NewGeneratedActionWithArguments(%s, %s, %s)", name, position, factory.String()), needsMath, needsTime, nil
+}
+
+func generatedSchemaActionExpression(atom *compiler.Atom, sourceName string, schemas map[string]schemaruntime.Schema) (expression string, includesSchemaRuntime, importsMath bool, generationErr error) {
+	schemaName, isValidateAction := strings.CutSuffix(atom.Name, ".validate")
+	if !isValidateAction {
+		return "", false, false, nil
+	}
+	schema, exists := schemas[schemaName]
+	if !exists {
+		return "", false, false, nil
+	}
+	if atom.DirectInput != nil || len(atom.Args) != 0 || len(atom.Params) != 0 || len(atom.ParamValues) != 0 {
+		return "", true, false, compiler.SourceError(atom.Pos, "precompiled build does not support direct input or arguments on schema validation action %q; use nflow build without --precompiled", atom.Name)
+	}
+	descriptor, usesMath, err := generatedSchemaDescriptorExpression(schema)
+	if err != nil {
+		return "", true, false, compiler.SourceError(atom.Pos, "precompiled build cannot emit schema validation action %q: %v", atom.Name, err)
+	}
+	return fmt.Sprintf("runner.NewGeneratedBoundAction(%s, %s, schemaruntime.NewValidateAction(%s))",
+		strconv.Quote(atom.Name), generatedPosition(atom.Pos, sourceName), descriptor), true, usesMath, nil
+}
+
+func generatedSchemaDescriptorExpression(schema schemaruntime.Schema) (expression string, importsMath bool, generationErr error) {
+	var source strings.Builder
+	fmt.Fprintf(&source, "schemaruntime.Schema{Name:%s,Fields:[]schemaruntime.Field{", strconv.Quote(schema.Name))
+	needsMath := false
+	for _, field := range schema.Fields {
+		kind, err := generatedSchemaKindExpression(field.Kind)
+		if err != nil {
+			return "", false, err
+		}
+		defaultExpression := "nil"
+		if field.HasDefault {
+			var usesMath bool
+			defaultExpression, usesMath, err = generatedSchemaDefaultExpression(field.Default)
+			if err != nil {
+				return "", false, fmt.Errorf("field %q: %w", field.Name, err)
+			}
+			needsMath = needsMath || usesMath
+		}
+		fmt.Fprintf(&source, "{Name:%s,JSONName:%s,Kind:%s,Required:%t,Validate:%s,HasDefault:%t,Default:%s},",
+			strconv.Quote(field.Name), strconv.Quote(field.JSONName), kind, field.Required,
+			strconv.Quote(field.Validate), field.HasDefault, defaultExpression)
+	}
+	source.WriteString("}}")
+	return source.String(), needsMath, nil
+}
+
+func generatedSchemaKindExpression(kind schemaruntime.Kind) (string, error) {
+	switch kind {
+	case schemaruntime.KindString:
+		return "schemaruntime.KindString", nil
+	case schemaruntime.KindNumber:
+		return "schemaruntime.KindNumber", nil
+	case schemaruntime.KindBool:
+		return "schemaruntime.KindBool", nil
+	case schemaruntime.KindAny:
+		return "schemaruntime.KindAny", nil
+	default:
+		return "", fmt.Errorf("unknown generated schema kind %d", kind)
+	}
+}
+
+func generatedSchemaDefaultExpression(value any) (expression string, importsMath bool, generationErr error) {
+	switch value := value.(type) {
+	case nil:
+		return "nil", false, nil
+	case string:
+		return strconv.Quote(value), false, nil
+	case bool:
+		return strconv.FormatBool(value), false, nil
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return generatedSchemaIntegerDefaultExpression(value)
+	case float32:
+		return generatedTypedFloat32Expression(value)
+	case float64:
+		return generatedTypedFloat64Expression(value)
+	case map[string]any:
+		return generatedSchemaMapDefaultExpression(value)
+	case []any:
+		return generatedSchemaSliceDefaultExpression(value)
+	default:
+		return "", false, fmt.Errorf("default value type %T is outside the supported generated subset", value)
+	}
+}
+
+func generatedSchemaIntegerDefaultExpression(value any) (expression string, importsMath bool, generationErr error) {
+	switch value := value.(type) {
+	case int:
+		return fmt.Sprintf("int(%d)", value), false, nil
+	case int8:
+		return fmt.Sprintf("int8(%d)", value), false, nil
+	case int16:
+		return fmt.Sprintf("int16(%d)", value), false, nil
+	case int32:
+		return fmt.Sprintf("int32(%d)", value), false, nil
+	case int64:
+		return fmt.Sprintf("int64(%d)", value), false, nil
+	case uint:
+		return fmt.Sprintf("uint(%d)", value), false, nil
+	case uint8:
+		return fmt.Sprintf("uint8(%d)", value), false, nil
+	case uint16:
+		return fmt.Sprintf("uint16(%d)", value), false, nil
+	case uint32:
+		return fmt.Sprintf("uint32(%d)", value), false, nil
+	case uint64:
+		return fmt.Sprintf("uint64(%d)", value), false, nil
+	default:
+		return "", false, fmt.Errorf("default integer type %T is outside the generated subset", value)
+	}
+}
+
+func generatedSchemaMapDefaultExpression(values map[string]any) (expression string, importsMath bool, generationErr error) {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var source strings.Builder
+	source.WriteString("map[string]any{")
+	needsMath := false
+	for _, key := range keys {
+		expression, usesMath, err := generatedSchemaDefaultExpression(values[key])
+		if err != nil {
+			return "", false, err
+		}
+		fmt.Fprintf(&source, "%s:%s,", strconv.Quote(key), expression)
+		needsMath = needsMath || usesMath
+	}
+	source.WriteByte('}')
+	return source.String(), needsMath, nil
+}
+
+func generatedSchemaSliceDefaultExpression(values []any) (expression string, importsMath bool, generationErr error) {
+	var source strings.Builder
+	source.WriteString("[]any{")
+	needsMath := false
+	for _, item := range values {
+		expression, usesMath, err := generatedSchemaDefaultExpression(item)
+		if err != nil {
+			return "", false, err
+		}
+		source.WriteString(expression)
+		source.WriteByte(',')
+		needsMath = needsMath || usesMath
+	}
+	source.WriteByte('}')
+	return source.String(), needsMath, nil
+}
+
+func generatedTypedFloat32Expression(value float32) (expression string, importsMath bool, generationErr error) {
+	switch {
+	case math.IsNaN(float64(value)):
+		return "float32(math.NaN())", true, nil
+	case math.IsInf(float64(value), 1):
+		return "float32(math.Inf(1))", true, nil
+	case math.IsInf(float64(value), -1):
+		return "float32(math.Inf(-1))", true, nil
+	case value == 0 && math.Signbit(float64(value)):
+		return "float32(math.Copysign(0, -1))", true, nil
+	default:
+		return "float32(" + strconv.FormatFloat(float64(value), 'g', -1, 32) + ")", false, nil
+	}
+}
+
+func generatedTypedFloat64Expression(value float64) (expression string, importsMath bool, generationErr error) {
+	switch {
+	case math.IsNaN(value):
+		return "math.NaN()", true, nil
+	case math.IsInf(value, 1):
+		return "math.Inf(1)", true, nil
+	case math.IsInf(value, -1):
+		return "math.Inf(-1)", true, nil
+	case value == 0 && math.Signbit(value):
+		return "math.Copysign(0, -1)", true, nil
+	default:
+		return "float64(" + strconv.FormatFloat(value, 'g', -1, 64) + ")", false, nil
+	}
+}
+
+func generatedLiteralExpression(value any) (string, error) {
+	switch value := value.(type) {
+	case nil:
+		return "nil", nil
+	case string:
+		return strconv.Quote(value), nil
+	case bool:
+		return strconv.FormatBool(value), nil
+	case int64:
+		return fmt.Sprintf("int64(%d)", value), nil
+	case float64:
+		return generatedFloatExpression(value)
+	default:
+		return "", fmt.Errorf("literal type %T is outside the supported scalar set", value)
+	}
+}
+
+func generatedFloatExpression(value float64) (string, error) {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return "", errors.New("non-finite numbers are not supported")
+	}
+	return "float64(" + strconv.FormatFloat(value, 'g', -1, 64) + ")", nil
+}
+
+func generatedNativeValueExpression(value any) (sourceExpr string, importsMath, importsTime bool, generationErr error) {
+	switch value := value.(type) {
+	case string:
+		return strconv.Quote(value), false, false, nil
+	case int:
+		return fmt.Sprintf("int(%d)", value), false, false, nil
+	case float64:
+		expression, needsMath, err := generatedTypedFloat64Expression(value)
+		return expression, needsMath, false, err
+	case bool:
+		return strconv.FormatBool(value), false, false, nil
+	case time.Duration:
+		return fmt.Sprintf("time.Duration(%d)", int64(value)), false, true, nil
+	default:
+		return "", false, false, fmt.Errorf("native value type %T is outside the supported string, int, float64, bool, and duration subset", value)
+	}
+}
+
+func generatedValueExpression(value *compiler.Value) (sourceExpr string, importsMath, importsTime bool, generationErr error) {
+	if value == nil {
+		return "nil", false, false, nil
+	}
+	if !generatedStaticValueAllowed(value) {
+		return "", false, false, errors.New("value is a reference, expression, spread, or other non-literal")
+	}
+	switch value.Kind {
+	case compiler.ValueString:
+		return strconv.Quote(value.Str), false, false, nil
+	case compiler.ValueBare, compiler.ValueRef, compiler.ValueExpression:
+		return "", false, false, fmt.Errorf("value kind %d is a bare symbol, reference, or expression outside the supported literal set", value.Kind)
+	case compiler.ValueNumber:
+		expression, err := generatedFloatExpression(value.Num)
+		return expression, false, false, err
+	case compiler.ValueBool:
+		return strconv.FormatBool(value.Bool), false, false, nil
+	case compiler.ValueNull:
+		return "nil", false, false, nil
+	case compiler.ValueTyped:
+		return generatedNativeValueExpression(value.Typed)
+	case compiler.ValueMap:
+		if len(value.Spreads) != 0 {
+			return "", false, false, errors.New("object spreads are outside the supported generated subset")
+		}
+		var source strings.Builder
+		fmt.Fprintf(&source, "func() map[string]any { value := make(map[string]any, %d)\n", len(value.Map))
+		needsMath := false
+		needsTime := false
+		for _, entry := range value.Map {
+			expression, usesMath, usesTime, err := generatedValueExpression(entry.Value)
+			if err != nil {
+				return "", false, false, err
+			}
+			fmt.Fprintf(&source, "value[%s] = %s\n", strconv.Quote(entry.Key), expression)
+			needsMath = needsMath || usesMath
+			needsTime = needsTime || usesTime
+		}
+		source.WriteString("return value}()")
+		return source.String(), needsMath, needsTime, nil
+	case compiler.ValueSlice:
+		var source strings.Builder
+		fmt.Fprintf(&source, "func() []any { value := make([]any, %d)\n", len(value.Slice))
+		needsMath := false
+		needsTime := false
+		for index, item := range value.Slice {
+			expression, usesMath, usesTime, err := generatedValueExpression(item)
+			if err != nil {
+				return "", false, false, err
+			}
+			fmt.Fprintf(&source, "value[%d] = %s\n", index, expression)
+			needsMath = needsMath || usesMath
+			needsTime = needsTime || usesTime
+		}
+		source.WriteString("return value}()")
+		return source.String(), needsMath, needsTime, nil
+	default:
+		return "", false, false, fmt.Errorf("value kind %d is outside the supported literal set", value.Kind)
+	}
+}
+
+func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompileMetadata) string {
+	var source strings.Builder
+	source.WriteString("func generatedRuntimeMetadata() map[string]any {\n")
+	source.WriteString("\tcompileMeta := map[string]any{}\n")
+	if meta.hasDescription {
+		fmt.Fprintf(&source, "\tcompileMeta[\"description\"] = %s\n", strconv.Quote(meta.description))
+	}
+	if meta.hasVersion {
+		fmt.Fprintf(&source, "\tcompileMeta[\"version\"] = %s\n", strconv.Quote(meta.version))
+	}
+	if meta.hasNFlowVersion {
+		fmt.Fprintf(&source, "\tcompileMeta[\"nflow_version\"] = %s\n", strconv.Quote(meta.nflowVersion))
+	}
+	if meta.hasOnError {
+		fmt.Fprintf(&source, "\tcompileMeta[%s] = onerruntime.GeneratedRouting{ElseTarget: %s, Rules: []onerruntime.KindRule{\n",
+			strconv.Quote(onerruntime.GeneratedRoutingMetadataKey), strconv.Quote(meta.onErrorRouting.ElseTarget))
+		for _, rule := range meta.onErrorRouting.Rules {
+			fmt.Fprintf(&source, "\t\t{Kind: %s, Target: %s},\n", strconv.Quote(string(rule.Kind)), strconv.Quote(rule.Target))
+		}
+		source.WriteString("\t}}\n")
+	}
+	if meta.hasSymbols {
+		fmt.Fprintf(&source, "\tcompileMeta[\"symbols\"] = %s\n", meta.symbolsExpr)
+	}
+	if meta.hasRequirements {
+		source.WriteString("\tcompileMeta[\"require\"] = []map[string]any{\n")
+		for i := range meta.requirements {
+			requirement := &meta.requirements[i]
+			fmt.Fprintf(&source, "\t\t{\"Import\": %s, \"PackagePath\": %s, \"Alias\": %s, \"Version\": %s, \"ResolvedVersion\": %s, \"LocalPath\": %s, \"ModuleRoot\": %s, \"SourceModuleRoot\": %s, \"ModulePath\": %s, \"IsLoose\": %t, \"LooseID\": %s, \"Options\": %s},\n",
+				strconv.Quote(requirement.Import), strconv.Quote(requirement.PackagePath), strconv.Quote(requirement.Alias),
+				strconv.Quote(requirement.Version), strconv.Quote(requirement.ResolvedVersion), strconv.Quote(requirement.LocalPath),
+				strconv.Quote(requirement.ModuleRoot), strconv.Quote(requirement.SourceModuleRoot), strconv.Quote(requirement.ModulePath),
+				requirement.IsLoose, strconv.Quote(requirement.LooseID), generatedStringMapLiteral(requirement.Options))
+		}
+		source.WriteString("\t}\n")
+	}
+	if meta.hasSourceLines {
+		source.WriteString("\tcompiler.SetSourceLines(compileMeta, []compiler.SourceLine{\n")
+		for _, line := range meta.sourceLines {
+			source.WriteString("\t\t{Origins: []compiler.Position{")
+			for _, origin := range line.Origins {
+				fmt.Fprintf(&source, "{File: %s, Line: %d, Col: %d},", strconv.Quote(origin.File), origin.Line, origin.Col)
+			}
+			source.WriteString("}},\n")
+		}
+		source.WriteString("\t})\n")
+	}
+	source.WriteString("\treturn compileMeta\n}\n\nfunc generatedKernelProgram() action.AnyAction {\n")
+	for i, step := range steps {
+		if i == 0 {
+			fmt.Fprintf(&source, "\tvar program action.AnyAction = %s\n", step.actionExpr)
+			continue
+		}
+		fmt.Fprintf(&source, "\tprogram = action.PipeAny(%s, program, %s).Build()\n", strconv.Quote("flow.generated.pipe"), step.actionExpr)
+	}
+	if len(steps) == 0 {
+		source.WriteString("\treturn nil\n}\n")
+	} else {
+		source.WriteString("\treturn program\n}\n")
+	}
+	return source.String()
+}
+
+func generatedCompileMetadataFrom(meta map[string]any, sourceName string) (generatedCompileMetadata, error) {
+	var out generatedCompileMetadata
+	routing, hasOnError, _, onErrorErr := generatedOnErrorRouting(meta)
+	if onErrorErr != nil {
+		return generatedCompileMetadata{}, onErrorErr
+	}
+	out.onErrorRouting = routing
+	out.hasOnError = hasOnError
+	for _, field := range []struct {
+		key   string
+		dst   *string
+		found *bool
+	}{
+		{key: "description", dst: &out.description, found: &out.hasDescription},
+		{key: "version", dst: &out.version, found: &out.hasVersion},
+		{key: "nflow_version", dst: &out.nflowVersion, found: &out.hasNFlowVersion},
+	} {
+		value, exists := meta[field.key]
+		if !exists {
+			continue
+		}
+		text, ok := value.(string)
+		if !ok {
+			return generatedCompileMetadata{}, fmt.Errorf("precompiled build cannot preserve %q metadata of type %T; use nflow build without --precompiled", field.key, value)
+		}
+		*field.dst = text
+		*field.found = true
+	}
+	if value, exists := meta["require"]; exists {
+		requirements, ok := value.([]flowrequire.Requirement)
+		if !ok {
+			return generatedCompileMetadata{}, fmt.Errorf("precompiled build cannot preserve @require metadata of type %T; use nflow build without --precompiled", value)
+		}
+		out.hasRequirements = true
+		out.requirements = make([]flowrequire.Requirement, len(requirements))
+		for i := range requirements {
+			out.requirements[i] = requirements[i]
+			if requirements[i].Options != nil {
+				out.requirements[i].Options = make(map[string]string, len(requirements[i].Options))
+				maps.Copy(out.requirements[i].Options, requirements[i].Options)
+			}
+		}
+	}
+	if sourceLines := compiler.SourceLinesFromMeta(meta); sourceLines != nil {
+		out.hasSourceLines = true
+		out.sourceLines = make([]compiler.SourceLine, len(sourceLines))
+		for i := range sourceLines {
+			out.sourceLines[i].Origins = append([]compiler.Position(nil), sourceLines[i].Origins...)
+			for j := range out.sourceLines[i].Origins {
+				if sourceName != "" {
+					out.sourceLines[i].Origins[j].File = sourceName
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+func generatedStringMapLiteral(values map[string]string) string {
+	if values == nil {
+		return "nil"
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var source strings.Builder
+	source.WriteString("map[string]string{")
+	for _, key := range keys {
+		fmt.Fprintf(&source, "%s:%s,", strconv.Quote(key), strconv.Quote(values[key]))
+	}
+	source.WriteByte('}')
+	return source.String()
+}
+
+func generatedProgramSource(program generatedKernelProgram, artifactHash string) string {
+	var source strings.Builder
+	source.WriteString(`package main
+
+import (
+	"github.com/nexssp/kernel/action"
+	"github.com/nexssp/flow/compiler"
+	`)
+	if program.needsMath {
+		source.WriteString("\t\"math\"\n")
+	}
+	if program.needsTime {
+		source.WriteString("\t\"time\"\n")
+	}
+	if program.needsSchemaRuntime {
+		source.WriteString("\tschemaruntime \"github.com/nexssp/flow/extensions/schema/runtime\"\n")
+	}
+	if program.needsOnErrorRuntime {
+		source.WriteString("\tonerruntime \"github.com/nexssp/flow/extensions/on_error/runtime\"\n")
+	}
+	source.WriteString(`	"github.com/nexssp/flow/runner"
+)
+
+`)
+	source.WriteString(program.graphSource)
+	source.WriteString("\nfunc buildGeneratedProgram(cfg runner.GeneratedConfig) (runner.GeneratedProgram, error) {\n\tmeta := generatedRuntimeMetadata()\n\tmeta[\"generated.atom_names\"] = []string{")
+	for _, name := range program.atomNames {
+		source.WriteString(strconv.Quote(name))
+		source.WriteByte(',')
+	}
+	source.WriteString("}\n")
+	fmt.Fprintf(&source, "\treturn runner.NewGeneratedProgram(%s, %s, meta, generatedKernelProgram(), cfg.PipelineWrappers...)\n}\n",
+		strconv.Quote(program.sourceName), strconv.Quote(artifactHash))
+	return source.String()
+}

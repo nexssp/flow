@@ -1,0 +1,32 @@
+package builder
+
+import (
+	"errors"
+	"fmt"
+)
+
+// precompiledRuntimeBundles keeps generated executables on bundle packages that
+// expose a parser-free runtime constructor. Syntax, projection (used here only
+// to parse literal object values), schema, and source-metadata bundles are
+// build-time-only; summary parses Flow at runtime. Other bundles remain
+// unsupported until they provide the same runtime-only boundary.
+func precompiledRuntimeBundles(bundles []nativeBundleInfo, allBundles bool) ([]nativeBundleInfo, error) {
+	if allBundles {
+		return nil, errors.New("precompiled build does not support --all-bundles because it can link runtime Flow parsers; omit --all-bundles")
+	}
+
+	runtimeBundles := make([]nativeBundleInfo, 0, len(bundles))
+	for _, bundle := range bundles {
+		switch bundle.id {
+		case "syntax", "projection", "schema", "require", "description", "flow_version", "include":
+			continue
+		case "summary":
+			return nil, fmt.Errorf("precompiled build does not support bundle %q because it parses Flow source at runtime; remove @require summary or use nflow build without --precompiled", bundle.id)
+		case "runtime", "progress", "console", "fs", "external", "io", "stream_ops", "on_error", "symbols":
+			runtimeBundles = append(runtimeBundles, bundle)
+		default:
+			return nil, fmt.Errorf("precompiled build does not yet support bundle %q because it has no parser-free runtime constructor; use nflow build without --precompiled", bundle.id)
+		}
+	}
+	return runtimeBundles, nil
+}

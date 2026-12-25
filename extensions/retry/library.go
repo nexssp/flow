@@ -63,11 +63,12 @@ func BundleWithConfig(cfg Config) compiler.Bundle {
 	cfg = cfg.normalized()
 	configErr := cfg.validate()
 	return compiler.Bundle{
-		ID:              ID,
-		Libraries:       []action.Library{{Name: ID}},
-		Build:           compiler.BuildExtension{Modifiers: []string{"retry"}},
-		Fixtures:        fixturesFS,
-		AcceptedOptions: append([]string(nil), acceptedOptions...),
+		ID:                        ID,
+		PrecompiledBareActionSafe: true,
+		Libraries:                 []action.Library{{Name: ID}},
+		Build:                     compiler.BuildExtension{Modifiers: []string{"retry"}},
+		Fixtures:                  fixturesFS,
+		AcceptedOptions:           append([]string(nil), acceptedOptions...),
 		ValidateOptions: func() error {
 			if configErr != nil {
 				return fmt.Errorf("retry configuration: %w", configErr)

@@ -81,7 +81,8 @@ func Bundle(_ map[string]string) compiler.Bundle {
 				maps.Copy(byName, importedMacroDeclarations(imported.Source.MetadataReadOnly(), imported.Namespace))
 			}
 			return compiler.PreprocessContributions{
-				Primaries: []compiler.PrimaryExtension{&macroPrimary{byName: byName}},
+				Primaries:                 []compiler.PrimaryExtension{&macroPrimary{byName: byName}},
+				PrecompiledBareActionSafe: len(byName) == 0,
 			}
 		},
 		Fixtures: fixturesFS,

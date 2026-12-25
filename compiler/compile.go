@@ -121,8 +121,9 @@ func (p *PreparedSource) Contributions() PreprocessContributions {
 		return PreprocessContributions{}
 	}
 	return PreprocessContributions{
-		Primaries:   append([]PrimaryExtension(nil), p.contributions.Primaries...),
-		CompileOpts: append([]CompileOption(nil), p.contributions.CompileOpts...),
+		Primaries:                 append([]PrimaryExtension(nil), p.contributions.Primaries...),
+		CompileOpts:               append([]CompileOption(nil), p.contributions.CompileOpts...),
+		PrecompiledBareActionSafe: p.contributions.PrecompiledBareActionSafe,
 	}
 }
 
@@ -148,11 +149,21 @@ func PreprocessContributionsFromMeta(meta map[string]any, opts ...CompileOption)
 	cfg := applyCompileOptions(opts)
 	var out PreprocessContributions
 	for _, fn := range cfg.onPreprocess {
-		c := fn(meta)
-		out.Primaries = append(out.Primaries, c.Primaries...)
-		out.CompileOpts = append(out.CompileOpts, c.CompileOpts...)
+		mergePreprocessContributions(&out, fn(meta))
 	}
 	return out
+}
+
+func mergePreprocessContributions(dst *PreprocessContributions, contribution PreprocessContributions) {
+	if len(contribution.Primaries) != 0 {
+		if len(dst.Primaries) == 0 {
+			dst.PrecompiledBareActionSafe = contribution.PrecompiledBareActionSafe
+		} else {
+			dst.PrecompiledBareActionSafe = dst.PrecompiledBareActionSafe && contribution.PrecompiledBareActionSafe
+		}
+	}
+	dst.Primaries = append(dst.Primaries, contribution.Primaries...)
+	dst.CompileOpts = append(dst.CompileOpts, contribution.CompileOpts...)
 }
 
 // PrepareSource preprocesses source and computes its extension contributions
@@ -222,9 +233,7 @@ func prepareContributionsVisited(prepared *PreparedSource, cfg *compileConfig, v
 		}
 	}
 	for _, fn := range cfg.onPreprocess {
-		c := fn(prepared.meta)
-		prepared.contributions.Primaries = append(prepared.contributions.Primaries, c.Primaries...)
-		prepared.contributions.CompileOpts = append(prepared.contributions.CompileOpts, c.CompileOpts...)
+		mergePreprocessContributions(&prepared.contributions, fn(prepared.meta))
 	}
 }
 

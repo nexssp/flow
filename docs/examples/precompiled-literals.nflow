@@ -1,0 +1,4 @@
+@require runtime
+@description "Static pipeline values and literal action arguments"
+
+["seed", 2.5] -> runtime.noop(value: {nested: [true, null], count: 3.5}) -> runtime.noop

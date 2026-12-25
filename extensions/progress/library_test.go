@@ -3,6 +3,7 @@ package progress
 import (
 	"testing"
 
+	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/kernel/xtest/ktest"
 )
 
@@ -23,6 +24,29 @@ func TestBundle_WiresLibraryAndFixtures(t *testing.T) {
 	ktest.RequireLen(t, sections[0].Features, 1)
 	ktest.RequireEqual(t, sections[0].Features[0].Name, "Progress step and wrap")
 	ktest.RequireCondition(t, sections[0].Features[0].DSL != "", "progress fixture has no DSL")
+}
+
+func TestRuntimeBundleWiresRuntimeCapabilities(t *testing.T) {
+	b := RuntimeBundle(nil)
+	ktest.RequireEqual(t, b.ID, ID)
+	ktest.RequireLen(t, b.Libraries, 1)
+	ktest.RequireLen(t, b.Libraries[0].Actions, 2)
+	ktest.RequireLen(t, b.PipelineWrappers, 1)
+	ktest.RequireLen(t, b.ArgSchemas["progress.wrap"], 1)
+}
+
+func TestRegisteredFactoryPreservesFullSourceBundle(t *testing.T) {
+	factory, ok := compiler.Lookup(ID)
+	if !ok {
+		t.Fatal("compiler.Lookup(progress) did not find the source bundle factory")
+	}
+	bundle := factory(nil)
+	ktest.RequireLen(t, bundle.Libraries, 1)
+	ktest.RequireNotNil(t, bundle.WrapPipeline)
+	ktest.RequireNotNil(t, bundle.Fixtures)
+	if !bundle.Build.Always {
+		t.Fatal("registered progress bundle lost its always-link build metadata")
+	}
 }
 
 func TestReadMessageOption(t *testing.T) {

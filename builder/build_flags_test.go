@@ -43,6 +43,13 @@ func TestRunBuildHelpExitsSuccessfully(t *testing.T) {
 	}
 }
 
+func TestParseBuildArgsPrecompiledFlag(t *testing.T) {
+	opts, code := parseBuildArgs([]string{"workflow.nflow", "--precompiled"})
+	if code != 0 || !opts.precompiled || len(opts.positional) != 1 || opts.positional[0] != "workflow.nflow" {
+		t.Fatalf("parseBuildArgs did not preserve --precompiled: opts=%#v, code=%d", opts, code)
+	}
+}
+
 func TestBuildArgsPreserveMetadataForDebugAndRelease(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -76,6 +83,7 @@ func TestBuildHelpDescribesStandaloneContentsAndVariableSize(t *testing.T) {
 		"compiles the embedded workflow",
 		"Binary size varies with the workflow, bundles, target platform, and",
 		"Link all native bundles, not only those selected for",
+		"source-free executable for supported bare",
 	} {
 		if !strings.Contains(buildHelpText, want) {
 			t.Errorf("build help is missing %q", want)

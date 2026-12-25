@@ -14,6 +14,7 @@ import (
 
 	compiler "github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/compiler/secret"
+	schemaruntime "github.com/nexssp/flow/extensions/schema/runtime"
 )
 
 const (
@@ -206,6 +207,9 @@ func ValidateWithoutDefaults(ctx context.Context, schema Schema, payload any) er
 // missing defaults and validating the declared fields. Explicit input values,
 // including typed slice values, are preserved.
 func ApplyDefaultsAndValidate(ctx context.Context, schema Schema, payload any) (map[string]any, error) {
+	if runtimeSchema, supported := runtimeSchemaForSource(schema); supported {
+		return schemaruntime.ApplyDefaultsAndValidate(ctx, runtimeSchema, payload)
+	}
 	m, err := ApplyDefaults(schema, payload)
 	if err != nil {
 		return nil, err
@@ -220,6 +224,85 @@ func ApplyDefaultsAndValidate(ctx context.Context, schema Schema, payload any) (
 		return nil, err
 	}
 	return m, nil
+}
+
+// RuntimeSchemaForGenerated lowers only the scalar schema subset that can be
+// represented exactly without parser or reflection metadata in a generated
+// program. Unsupported features return an error at the field declaration.
+func RuntimeSchemaForGenerated(schema Schema) (schemaruntime.Schema, error) {
+	runtimeSchema, unsupportedIndex, reason, err := schemaRuntimeDescriptor(schema)
+	if err != nil {
+		field := schema.Fields[unsupportedIndex]
+		return schemaruntime.Schema{}, compiler.SourceError(field.Position, "precompiled build cannot lower @schema default for field %q: %v", field.Name, err)
+	}
+	if unsupportedIndex >= 0 {
+		field := schema.Fields[unsupportedIndex]
+		return schemaruntime.Schema{}, compiler.SourceError(field.Position, "precompiled build does not support @schema field %q of type %q: %s", field.Name, field.Type, reason)
+	}
+	for _, field := range schema.Fields {
+		if field.HasTypedDefault {
+			return schemaruntime.Schema{}, compiler.SourceError(field.Position, "precompiled build does not support typed @schema defaults for field %q", field.Name)
+		}
+		tags := make([]string, 0, len(field.Tags))
+		for tag := range field.Tags {
+			tags = append(tags, tag)
+		}
+		slices.Sort(tags)
+		for _, tag := range tags {
+			if tag != "json" && tag != "default" && tag != "validate" {
+				return schemaruntime.Schema{}, compiler.SourceError(field.Position, "precompiled build does not support @schema tag %q on field %q", tag, field.Name)
+			}
+		}
+	}
+	return runtimeSchema, nil
+}
+
+func runtimeSchemaForSource(schema Schema) (schemaruntime.Schema, bool) {
+	runtimeSchema, unsupportedIndex, _, err := schemaRuntimeDescriptor(schema)
+	return runtimeSchema, unsupportedIndex < 0 && err == nil
+}
+
+func schemaRuntimeDescriptor(schema Schema) (schemaruntime.Schema, int, string, error) {
+	runtimeSchema := schemaruntime.Schema{Name: schema.Name, Fields: make([]schemaruntime.Field, 0, len(schema.Fields))}
+	for index, field := range schema.Fields {
+		kind, reason, supported := schemaRuntimeKind(field)
+		if !supported {
+			return schemaruntime.Schema{}, index, reason, nil
+		}
+		defaultValue, hasDefault, err := fieldDefaultValue(field)
+		if err != nil {
+			return schemaruntime.Schema{}, index, "", err
+		}
+		runtimeSchema.Fields = append(runtimeSchema.Fields, schemaruntime.Field{
+			Name:       field.Name,
+			JSONName:   field.JSONName,
+			Kind:       kind,
+			Required:   field.Required,
+			Validate:   field.Tags["validate"],
+			HasDefault: hasDefault,
+			Default:    defaultValue,
+		})
+	}
+	return runtimeSchema, -1, "", nil
+}
+
+func schemaRuntimeKind(field Field) (schemaruntime.Kind, string, bool) {
+	if field.Pointer || field.Slice || field.Map || field.Embed != "" || field.EnumType != "" || len(field.EnumValues) > 0 || field.NestedSchema != nil {
+		return 0, "pointers, collections, embedded fields, enums, and nested schemas are not in the generated subset", false
+	}
+	switch field.Kind {
+	case KindString:
+		return schemaruntime.KindString, "", true
+	case KindInt, KindFloat:
+		return schemaruntime.KindNumber, "", true
+	case KindBool:
+		return schemaruntime.KindBool, "", true
+	case KindAny:
+		if field.Type == "any" || field.Type == "interface{}" {
+			return schemaruntime.KindAny, "", true
+		}
+	}
+	return 0, "only built-in string, integer, float, bool, any, and interface{} fields are supported", false
 }
 
 // validateNestedFields recursively checks fields whose type names an earlier

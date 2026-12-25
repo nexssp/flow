@@ -366,7 +366,7 @@ func formatDiagnosticHeadline(diagnostic Diagnostic) string {
 	}
 	code := diagnostic.Code
 	if code == "" {
-		code = "FLOW_ERROR"
+		code = diagnosticFallbackCode
 	}
 	headline := code + ": " + message
 	if diagnostic.Stage != "" {

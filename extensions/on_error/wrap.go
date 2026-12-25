@@ -2,14 +2,12 @@ package on_error
 
 import (
 	"context"
-	"errors"
 
 	"github.com/nexssp/kernel/action"
-	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
-	"github.com/nexssp/flow/compiler/contracts"
 	"github.com/nexssp/flow/extensions/match"
+	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
 )
 
 func wrapFromMeta(meta map[string]any, inner action.AnyAction) (action.AnyAction, error) {
@@ -22,9 +20,10 @@ func wrapFromMeta(meta map[string]any, inner action.AnyAction) (action.AnyAction
 
 func wrapWithExpressionCompiler(name string, protected action.AnyAction, cfg Config, expressionCompiler compiler.ExpressionCompiler) action.AnyAction {
 	conditions := compileRulesWithExpressionCompiler(cfg, expressionCompiler)
-	return action.CatchAny(name, protected, func(ctx context.Context, req any, err error) (any, error) {
-		return recoverFn(ctx, req, err, cfg, conditions)
-	}).Build()
+	return onerruntime.Wrap(name, protected, func(ctx context.Context, req any, err error) string {
+		env := pipelineErrorEnvironment(ctx, req, err)
+		return resolveTargetWithConditionsContext(ctx, cfg, env, conditions)
+	})
 }
 
 func recoverFn(
@@ -34,36 +33,12 @@ func recoverFn(
 	cfg Config,
 	conditions []match.ConditionCase,
 ) (any, error) {
-	if terminalErr := terminalRecoveryError(ctx, err); terminalErr != nil {
+	if terminalErr := onerruntime.TerminalRecoveryError(ctx, err); terminalErr != nil {
 		return nil, terminalErr
 	}
-	errKind := string(xerr.From(err).Kind)
 	env := pipelineErrorEnvironment(ctx, req, err)
-
 	target := resolveTargetWithConditionsContext(ctx, cfg, env, conditions)
-	if target == "" {
-		return nil, err
-	}
-
-	resolver := contracts.ActionResolverFromContext(ctx)
-	if resolver == nil {
-		return nil, xerr.Internal("on_error: no action resolver in context, cannot resolve " + target)
-	}
-	targetAction, ok := resolver.Action(target)
-	if !ok {
-		return nil, xerr.NotFound("on_error: target action " + target + " not found in registry")
-	}
-
-	recErr := &contracts.RecoveredError{Err: err, Kind: errKind}
-	recoveryCtx := contracts.WithRecoveredError(ctx, recErr)
-	recovered, recoveryErr := action.InvokeAny(recoveryCtx, targetAction, req)
-	if recoveryErr != nil {
-		if target == "error.reraise" {
-			return nil, err
-		}
-		return nil, errors.Join(err, recoveryErr)
-	}
-	return recovered, nil
+	return onerruntime.Recover(ctx, req, err, target)
 }
 
 func compileRulesWithExpressionCompiler(cfg Config, expressionCompiler compiler.ExpressionCompiler) []match.ConditionCase {

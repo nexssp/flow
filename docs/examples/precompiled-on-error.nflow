@@ -1,0 +1,3 @@
+@description "Static catch-all error recovery in a precompiled pipeline"
+@on_error error.passthrough
+runtime.fail(kind: "Validation", message: "example failure")

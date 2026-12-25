@@ -70,6 +70,6 @@ func wireSchemaAdvisor(meta map[string]any) compiler.PreprocessContributions {
 		return compiler.PreprocessContributions{}
 	}
 	return compiler.PreprocessContributions{
-		CompileOpts: []compiler.CompileOption{compiler.WithAtomAdvisors(advisor)},
+		CompileOpts: []compiler.CompileOption{compiler.WithPrecompiledSafeAtomAdvisors(advisor)},
 	}
 }

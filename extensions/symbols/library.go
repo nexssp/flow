@@ -16,27 +16,35 @@ var fixturesFS embed.FS
 
 const ID = "symbols"
 
-func init() {
-	compiler.Register(ID, Bundle)
-}
-
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{
-		ID:           ID,
-		Libraries:    []action.Library{{Name: ID}},
-		Directives:   []compiler.Directive{Directive},
-		InheritScope: inheritSymbolScope,
-		Fixtures:     fixturesFS,
-		WrapPipeline: func(meta map[string]any, inner action.AnyAction) (action.AnyAction, error) {
-			syms := compiler.SymbolsFromMeta(meta)
-			if len(syms) == 0 {
-				return inner, nil
-			}
-			return action.New("symbols.wrap", func(ctx context.Context, req any) (any, error) {
-				return action.InvokeAny(compiler.WithLocalSymbols(ctx, syms), inner, req)
-			}).Build(), nil
-		},
+		ID:                        ID,
+		PrecompiledBareActionSafe: true,
+		Libraries:                 []action.Library{{Name: ID}},
+		Directives:                []compiler.Directive{Directive},
+		InheritScope:              inheritSymbolScope,
+		Fixtures:                  fixturesFS,
+		WrapPipeline:              wrapSymbolsFromMeta,
 	}
+}
+
+// RuntimeBundle installs only the file-local symbol scope wrapper. The generated
+// program supplies already-parsed namespaces in runtime metadata.
+func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	return compiler.RuntimeBundle{
+		ID:               ID,
+		PipelineWrappers: []compiler.PipelineWrapFunc{wrapSymbolsFromMeta},
+	}
+}
+
+func wrapSymbolsFromMeta(meta map[string]any, inner action.AnyAction) (action.AnyAction, error) {
+	syms := compiler.SymbolsFromMeta(meta)
+	if len(syms) == 0 {
+		return inner, nil
+	}
+	return action.New("symbols.wrap", func(ctx context.Context, req any) (any, error) {
+		return action.InvokeAny(compiler.WithLocalSymbols(ctx, syms), inner, req)
+	}).Build(), nil
 }
 
 func inheritSymbolScope(parentMeta, childMeta map[string]any) error {

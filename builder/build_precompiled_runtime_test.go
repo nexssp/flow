@@ -1,0 +1,134 @@
+package builder
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
+	bundles := []nativeBundleInfo{
+		{id: "syntax", pkg: "github.com/nexssp/flow/extensions/syntax"},
+		{id: "projection", pkg: "github.com/nexssp/flow/extensions/projection"},
+		{id: "schema", pkg: "github.com/nexssp/flow/extensions/schema"},
+		{id: "require", pkg: "github.com/nexssp/flow/extensions/require"},
+		{id: "description", pkg: "github.com/nexssp/flow/extensions/description"},
+		{id: "flow_version", pkg: "github.com/nexssp/flow/extensions/flow_version"},
+		{id: "include", pkg: "github.com/nexssp/flow/extensions/include"},
+		{id: "runtime", pkg: "github.com/nexssp/flow/extensions/runtime"},
+		{id: "progress", pkg: "github.com/nexssp/flow/extensions/progress"},
+		{id: "console", pkg: "github.com/nexssp/flow/extensions/console"},
+		{id: "fs", pkg: "github.com/nexssp/flow/extensions/fs"},
+		{id: "external", pkg: "github.com/nexssp/flow/extensions/external"},
+		{id: "io", pkg: "github.com/nexssp/flow/extensions/io"},
+		{id: "stream_ops", pkg: "github.com/nexssp/flow/extensions/stream_ops"},
+		{id: "on_error", pkg: "github.com/nexssp/flow/extensions/on_error"},
+		{id: "symbols", pkg: "github.com/nexssp/flow/extensions/symbols"},
+	}
+
+	runtimeBundles, err := precompiledRuntimeBundles(bundles, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runtimeBundles) != 9 || runtimeBundles[0].id != "runtime" || runtimeBundles[1].id != "progress" || runtimeBundles[2].id != "console" || runtimeBundles[3].id != "fs" || runtimeBundles[4].id != "external" || runtimeBundles[5].id != "io" || runtimeBundles[6].id != "stream_ops" || runtimeBundles[7].id != "on_error" || runtimeBundles[8].id != "symbols" {
+		t.Fatalf("runtime bundles = %#v, want runtime, progress, console, fs, external, io, stream_ops, on_error, and symbols runtime bundles", runtimeBundles)
+	}
+
+	mainSource, err := buildGeneratedMain(runtimeBundles, nil, "sample.nflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(mainSource, "github.com/nexssp/flow/extensions/syntax") {
+		t.Fatal("generated main imports compile-time syntax bundle")
+	}
+	if strings.Contains(mainSource, "github.com/nexssp/flow/extensions/include") {
+		t.Fatal("generated main imports compile-time include directive bundle")
+	}
+	if strings.Contains(mainSource, "github.com/nexssp/flow/extensions/require") {
+		t.Fatal("generated main imports compile-time require directive bundle")
+	}
+	if strings.Contains(mainSource, "github.com/nexssp/flow/extensions/projection") {
+		t.Fatal("generated main imports the build-time projection parser bundle")
+	}
+	if strings.Contains(mainSource, "github.com/nexssp/flow/extensions/schema") {
+		t.Fatal("generated main imports the compile-time schema bundle instead of static validation actions")
+	}
+	if !strings.Contains(mainSource, "github.com/nexssp/flow/extensions/progress") {
+		t.Fatal("generated main omits the always-linked progress runtime bundle")
+	}
+	if !strings.Contains(mainSource, "github.com/nexssp/flow/extensions/console") {
+		t.Fatal("generated main omits the selected console runtime bundle")
+	}
+	if strings.Contains(mainSource, "compiler.Bundle") || !strings.Contains(mainSource, "compiler.RuntimeBundle") {
+		t.Fatal("generated main must use parser-free compiler.RuntimeBundle values")
+	}
+	if !strings.Contains(mainSource, "native0.RuntimeBundle(nil)") {
+		t.Fatal("generated main does not construct the runtime-only runtime bundle")
+	}
+	if !strings.Contains(mainSource, "native1.RuntimeBundle(nil)") {
+		t.Fatal("generated main does not construct the runtime-only progress bundle")
+	}
+	if !strings.Contains(mainSource, "native2.RuntimeBundle(nil)") {
+		t.Fatal("generated main does not construct the selected console runtime bundle")
+	}
+	for _, test := range []struct {
+		index int
+		pkg   string
+	}{
+		{index: 3, pkg: "github.com/nexssp/flow/extensions/fs"},
+		{index: 4, pkg: "github.com/nexssp/flow/extensions/external"},
+		{index: 5, pkg: "github.com/nexssp/flow/extensions/io"},
+		{index: 6, pkg: "github.com/nexssp/flow/extensions/stream_ops"},
+		{index: 7, pkg: "github.com/nexssp/flow/extensions/on_error"},
+		{index: 8, pkg: "github.com/nexssp/flow/extensions/symbols"},
+	} {
+		if !strings.Contains(mainSource, test.pkg) || !strings.Contains(mainSource, fmt.Sprintf("native%d.RuntimeBundle(nil)", test.index)) {
+			t.Errorf("generated main omits runtime constructor/import for %q", test.pkg)
+		}
+	}
+}
+
+func TestPrecompiledRuntimeBundlesRejectRuntimeFlowParser(t *testing.T) {
+	_, err := precompiledRuntimeBundles([]nativeBundleInfo{{id: "summary"}}, false)
+	if err == nil || !strings.Contains(err.Error(), "parses Flow source at runtime") {
+		t.Fatalf("precompiledRuntimeBundles(summary) error = %v, want explicit runtime-parser rejection", err)
+	}
+}
+
+func TestPrecompiledRuntimeBundlesRejectAllBundles(t *testing.T) {
+	_, err := precompiledRuntimeBundles(nil, true)
+	if err == nil || !strings.Contains(err.Error(), "--all-bundles") {
+		t.Fatalf("precompiledRuntimeBundles(all) error = %v, want explicit --all-bundles rejection", err)
+	}
+}
+
+func TestPrecompiledRuntimeBundlesRejectsMissingRuntimeConstructor(t *testing.T) {
+	for _, id := range []string{"events", "pipeline", "match", "loop", "assert", "scope", "retry", "resilience", "pool"} {
+		t.Run(id, func(t *testing.T) {
+			_, err := precompiledRuntimeBundles([]nativeBundleInfo{{id: id}}, false)
+			if err == nil || !strings.Contains(err.Error(), "no parser-free runtime constructor") {
+				t.Fatalf("precompiledRuntimeBundles(%s) error = %v, want explicit runtime-constructor rejection", id, err)
+			}
+		})
+	}
+}
+
+func TestBuildArgsSelectRuntimeRegistrationsOnlyForPrecompiledBuilds(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		precompiled bool
+		wantTag     bool
+	}{
+		{name: "source", precompiled: false, wantTag: false},
+		{name: "precompiled", precompiled: true, wantTag: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			args := buildArgs("flow", buildOptions{precompiled: test.precompiled}, "")
+			hasTag := slices.Contains(args, "-tags=flow_precompiled")
+			if hasTag != test.wantTag {
+				t.Fatalf("build args = %#v, flow_precompiled tag present = %t, want %t", args, hasTag, test.wantTag)
+			}
+		})
+	}
+}

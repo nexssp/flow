@@ -78,6 +78,24 @@ func (h *Host) Own(bundle compiler.Bundle) error {
 // order. Shutdown invokes all callbacks in reverse order, including callbacks
 // on bundles sharing the same ID.
 func (h *Host) OwnAll(bundles []compiler.Bundle) error {
+	var callbacks []compiler.ShutdownFunc
+	for i := range bundles {
+		callbacks = append(callbacks, bundles[i].Shutdowns...)
+	}
+	return h.ownCallbacks(callbacks)
+}
+
+// OwnAllRuntime transfers parser-free runtime bundle cleanup callbacks to this
+// host in slice order. Shutdown invokes them in reverse order.
+func (h *Host) OwnAllRuntime(bundles []compiler.RuntimeBundle) error {
+	var callbacks []compiler.ShutdownFunc
+	for i := range bundles {
+		callbacks = append(callbacks, bundles[i].Shutdowns...)
+	}
+	return h.ownCallbacks(callbacks)
+}
+
+func (h *Host) ownCallbacks(callbacks []compiler.ShutdownFunc) error {
 	if h == nil {
 		return errors.New("runner: cannot adopt bundles into a nil host")
 	}
@@ -86,11 +104,9 @@ func (h *Host) OwnAll(bundles []compiler.Bundle) error {
 	if h.shuttingDown {
 		return ErrHostShutdownStarted
 	}
-	for i := range bundles {
-		for _, shutdown := range bundles[i].Shutdowns {
-			if shutdown != nil {
-				h.callbacks = append(h.callbacks, shutdown)
-			}
+	for _, shutdown := range callbacks {
+		if shutdown != nil {
+			h.callbacks = append(h.callbacks, shutdown)
 		}
 	}
 	return nil

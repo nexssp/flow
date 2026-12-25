@@ -1,0 +1,177 @@
+package builder
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nexssp/flow/extensions/require"
+	"github.com/nexssp/flow/native"
+	"github.com/nexssp/flow/runner"
+)
+
+func TestRunBuildPrecompiledStandalone(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping precompiled standalone build integration test in short mode")
+	}
+	const source = "@require runtime\n@require console\n@require fs\n@require external\n@require io\n@require stream_ops\n@require schema\n@description \"precompiled test\"\n" +
+		"@schema Generated {\n  Name string `json:\"name\" default:\"guest\" validate:\"min=2\"`\n  Value any `json:\"value\" validate:\"required\"`\n}\n" +
+		"[\"seed\", 2.5] -> runtime.noop(value: {nested: [true, null], count: 3.5}) -> runtime.noop -> Generated.validate"
+	workDir := t.TempDir()
+	flowPath := filepath.Join(workDir, "generated.nflow")
+	if err := os.WriteFile(flowPath, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	binaryPath := ensureExeSuffix(filepath.Join(workDir, "generated-flow"))
+	compile := func(ctx context.Context, source, name string) (runner.Compilation, error) {
+		cfg, err := runner.BuildConfig(native.Bundles())
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		prepared, err := runner.Preflight(ctx, cfg, source, name)
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		return runner.CompilePreparedForPrecompiledBuild(ctx, cfg, prepared)
+	}
+
+	if code := RunBuildWithCompiler(t.Context(), []string{flowPath, "--precompiled", "--debug", "-o", binaryPath}, SourceRequires, compile); code != 0 {
+		t.Fatalf("precompiled nflow build returned %d", code)
+	}
+	binary, err := os.ReadFile(binaryPath)
+	if err != nil {
+		t.Fatalf("read generated executable: %v", err)
+	}
+	if bytes.Contains(binary, []byte(source)) {
+		t.Fatal("generated executable contains the original .nflow source")
+	}
+	symbols, err := exec.CommandContext(t.Context(), "go", "tool", "nm", binaryPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("inspect generated executable symbols: %v\n%s", err, symbols)
+	}
+	for _, symbol := range []string{
+		"github.com/nexssp/flow/extensions/events.Bundle",
+		"github.com/nexssp/flow/extensions/approval.Bundle",
+		"github.com/nexssp/flow/extensions/console.Bundle",
+		"github.com/nexssp/flow/extensions/progress.Bundle",
+		"github.com/nexssp/flow/extensions/fs.Bundle",
+		"github.com/nexssp/flow/extensions/external.Bundle",
+		"github.com/nexssp/flow/extensions/io.Bundle",
+		"github.com/nexssp/flow/extensions/stream_ops.Bundle",
+		"github.com/nexssp/flow/extensions/schema.Bundle",
+		"github.com/nexssp/flow/extensions/on_error.Bundle",
+		"github.com/nexssp/flow/extensions/symbols.Bundle",
+		"github.com/nexssp/flow/extensions/runtime.Bundle",
+		"github.com/nexssp/flow/extensions/events.fixtures",
+		"github.com/nexssp/flow/extensions/approval.fixturesFS",
+		"github.com/nexssp/flow/extensions/console.fixtures",
+		"github.com/nexssp/flow/extensions/progress.fixturesFS",
+		"github.com/nexssp/flow/extensions/fs.fixturesFS",
+		"github.com/nexssp/flow/extensions/external.fixturesFS",
+		"github.com/nexssp/flow/extensions/io.fixturesFS",
+		"github.com/nexssp/flow/extensions/stream_ops.fixturesFS",
+		"github.com/nexssp/flow/extensions/on_error.fixturesFS",
+		"github.com/nexssp/flow/extensions/symbols.fixturesFS",
+		"github.com/nexssp/flow/extensions/runtime.fixturesFS",
+	} {
+		if bytes.Contains(symbols, []byte(symbol)) {
+			t.Errorf("generated executable retains compile-time bundle symbol %q", symbol)
+		}
+	}
+
+	run := func(args ...string) (string, string, error) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), binaryPath, args...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		return stdout.String(), stderr.String(), err
+	}
+	stdout, stderr, err := run("--verbose")
+	if err != nil {
+		t.Fatalf("generated executable failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	verboseOutput := stdout + stderr
+	if strings.Count(verboseOutput, "runtime.noop") != 2 || !strings.Contains(verboseOutput, "compile: < 1µs") || !strings.Contains(verboseOutput, "program: < 1µs") {
+		t.Fatalf("generated executable did not run its static Kernel pipeline without runtime compilation:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+	}
+	if !strings.Contains(verboseOutput, "Generated.validate") {
+		t.Fatalf("generated execution trace omitted the statically bound schema validation action:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+	}
+	programTiming := strings.Index(verboseOutput, "program:")
+	traceTable := strings.Index(verboseOutput, "EXECUTION TRACE")
+	if programTiming < 0 || traceTable < 0 || programTiming > traceTable {
+		t.Fatalf("program timing must appear before the trace table:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+	}
+	stdout, stderr, err = run("--json")
+	if err != nil {
+		t.Fatalf("generated executable literal run failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	var output map[string]any
+	if err := json.Unmarshal([]byte(stdout), &output); err != nil {
+		t.Fatalf("decode generated executable output: %v\nstdout:\n%s", err, stdout)
+	}
+	root, ok := output["__root__"].([]any)
+	if !ok || len(root) != 2 || root[0] != "seed" || root[1] != float64(2.5) {
+		t.Fatalf("generated direct pipeline input = %#v, want [seed, 2.5] under __root__", output["__root__"])
+	}
+	value, ok := output["value"].(map[string]any)
+	if !ok || value["count"] != float64(3.5) {
+		t.Fatalf("generated literal argument value = %#v, want count 3.5", output["value"])
+	}
+	nested, ok := value["nested"].([]any)
+	if !ok || len(nested) != 2 || nested[0] != true || nested[1] != nil {
+		t.Fatalf("generated nested literal argument = %#v, want [true, null]", value["nested"])
+	}
+	if output["name"] != "guest" {
+		t.Fatalf("generated schema default = %#v, want guest", output["name"])
+	}
+	stdout, stderr, err = run("--info")
+	if err != nil || !strings.Contains(stdout, "literal") || !strings.Contains(stdout, "runtime.noop") || !strings.Contains(stdout, "precompiled test") {
+		t.Fatalf("generated executable info failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	stdout, stderr, err = run("--dynamic=value")
+	if err == nil || !strings.Contains(stderr, "Flow @flag declarations are not included") {
+		t.Fatalf("generated executable did not clearly reject unsupported runtime flags: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	stdout, stderr, err = run("--assert=true")
+	if err == nil || !strings.Contains(stderr, "do not include Flow assertion evaluators") {
+		t.Fatalf("generated executable did not clearly reject runtime assertions: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	stdout, stderr, err = run("--help")
+	if err != nil || !strings.Contains(stdout, "Workflow-specific flags, positional values, and stdin transport are not included") {
+		t.Fatalf("generated executable help did not describe the supported boundary: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	stdout, stderr, err = run("workflow-value")
+	if err == nil || !strings.Contains(stderr, `positional argument "workflow-value" is unsupported`) {
+		t.Fatalf("generated executable did not clearly reject unsupported positional arguments: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+}
+
+func TestRunBuildPrecompiledRejectsExternalRequirementBeforeCompile(t *testing.T) {
+	flowPath := filepath.Join(t.TempDir(), "external-require.nflow")
+	if err := os.WriteFile(flowPath, []byte("runtime.noop"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	compileCalls := 0
+	sourceRequires := func(context.Context, string) ([]require.Requirement, error) {
+		return []require.Requirement{{Import: "github.com/example/flow-precompiled-external-test", Version: "v1.0.0"}}, nil
+	}
+	compile := func(context.Context, string, string) (runner.Compilation, error) {
+		compileCalls++
+		return runner.Compilation{}, nil
+	}
+	code := RunBuildWithCompiler(t.Context(), []string{flowPath, "--precompiled", "-o", filepath.Join(t.TempDir(), "external-require")}, sourceRequires, compile)
+	if code == 0 {
+		t.Fatal("precompiled build with an external @require succeeded; want an early unsupported-requirement error")
+	}
+	if compileCalls != 0 {
+		t.Fatalf("compiler callback calls = %d, want 0 before external-require rejection", compileCalls)
+	}
+}

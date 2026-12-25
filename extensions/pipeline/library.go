@@ -35,11 +35,12 @@ func init() {
 
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{
-		ID:          ID,
-		Libraries:   []action.Library{{Name: ID}},
-		Directives:  []compiler.Directive{Directive, EndDirective},
-		AtomAdvise:  adviseNamedPipelineArgs,
-		Materialize: materialize,
+		ID:                        ID,
+		PrecompiledBareActionSafe: true,
+		Libraries:                 []action.Library{{Name: ID}},
+		Directives:                []compiler.Directive{Directive, EndDirective},
+		AtomAdvise:                adviseNamedPipelineArgs,
+		Materialize:               materialize,
 		SelfTest: func() []compiler.SelfTestSection {
 			return []compiler.SelfTestSection{{
 				Name: ID,

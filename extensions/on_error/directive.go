@@ -11,6 +11,7 @@ import (
 type Rule struct {
 	Condition string
 	Target    string
+	Position  compiler.Position
 }
 
 type Config struct {
@@ -59,24 +60,25 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 		return compiler.DirectiveRes{Next: req.I + 1}, nil
 	}
 
-	// Long form: unchanged.
-	lines, next, err := compiler.ReadBlock(req.Lines, req.I)
+	// Long form: retain parser-provided spans so generated-build diagnostics can
+	// identify an unsupported rule, including comma-separated inline entries.
+	block, err := req.ReadBlockWithSpans(req.I)
 	if err != nil {
 		return compiler.DirectiveRes{}, compiler.SourceError(pos, "@on_error: %v", err)
 	}
 
 	cfg := Config{}
-	lineSearchStart, entrySearchStart := req.I+1, 0
-	for _, raw := range lines {
-		line := strings.TrimSpace(raw)
+	for _, entry := range block.Entries {
+		line := entry.Text
 		if line == "" {
 			continue
 		}
+		entryPos := req.PositionAt(entry.Span.Start)
 
 		if line == "else" || strings.HasPrefix(line, "else ") || strings.HasPrefix(line, "else\t") || strings.HasPrefix(line, "else->") {
 			_, target, ok := strings.Cut(line, "->")
 			if !ok {
-				return compiler.DirectiveRes{}, compiler.SourceError(pos, "invalid else clause: %q", line)
+				return compiler.DirectiveRes{}, compiler.SourceError(entryPos, "invalid else clause: %q", line)
 			}
 			cfg.ElseTarget = strings.TrimSpace(compiler.StripExprComments(target))
 			continue
@@ -86,52 +88,21 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 			rest := strings.TrimSpace(after)
 			condition, target, ok := strings.Cut(rest, "->")
 			if !ok {
-				return compiler.DirectiveRes{}, compiler.SourceError(pos, "invalid when clause: %q", line)
+				return compiler.DirectiveRes{}, compiler.SourceError(entryPos, "invalid when clause: %q", line)
 			}
 			condition = strings.TrimSpace(compiler.StripExprComments(condition))
 			target = strings.TrimSpace(compiler.StripExprComments(target))
-			lineNumber, nextLineSearchStart, nextEntrySearchStart := directiveBodyLine(req.Lines, req.I, next, lineSearchStart, entrySearchStart, raw)
-			if lineNumber > 0 {
-				lineSearchStart, entrySearchStart = nextLineSearchStart, nextEntrySearchStart
+			if _, err := compiler.CompileRuntimeExpression(condition, entryPos, funcs.ExpressionCompilerFromMeta(req.Out)); err != nil {
+				return compiler.DirectiveRes{}, compiler.SourceError(entryPos, "@on_error: invalid when condition: %v", err)
 			}
-			conditionPos := compiler.Position{File: req.File, Line: lineNumber}
-			if _, err := compiler.CompileRuntimeExpression(condition, conditionPos, funcs.ExpressionCompilerFromMeta(req.Out)); err != nil {
-				return compiler.DirectiveRes{}, compiler.SourceError(conditionPos, "@on_error: invalid when condition: %v", err)
-			}
-			cfg.Rules = append(cfg.Rules, Rule{Condition: condition, Target: target})
+			cfg.Rules = append(cfg.Rules, Rule{Condition: condition, Target: target, Position: entryPos})
 			continue
 		}
 
-		return compiler.DirectiveRes{}, compiler.SourceError(pos,
+		return compiler.DirectiveRes{}, compiler.SourceError(entryPos,
 			"expected 'when <cond> -> <target>' or 'else -> <target>', got %q", line)
 	}
 
 	req.Out["on_error"] = cfg
-	return compiler.DirectiveRes{Next: next}, nil
-}
-
-func directiveBodyLine(source []string, directiveStart, end, searchLine, searchEntry int, body string) (lineNumber, nextSearchLine, nextSearchEntry int) {
-	// Inline blocks have no separate body line; their entries share the header line.
-	if end == directiveStart+1 {
-		return directiveStart + 1, end, 0
-	}
-	body = strings.TrimSpace(body)
-	for line := max(searchLine, directiveStart+1); line < end && line < len(source); line++ {
-		lineText := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(source[line]), "}"))
-		entries := compiler.SplitTopLevel(lineText, ',')
-		firstEntry := 0
-		if line == searchLine {
-			firstEntry = searchEntry
-		}
-		for entry := firstEntry; entry < len(entries); entry++ {
-			if strings.TrimSpace(entries[entry]) == body {
-				if entry+1 < len(entries) {
-					return line + 1, line, entry + 1
-				}
-				return line + 1, line + 1, 0
-			}
-		}
-	}
-	// Zero lets callers distinguish a lookup miss from a valid body/header line.
-	return 0, searchLine, searchEntry
+	return compiler.DirectiveRes{Next: block.Next}, nil
 }

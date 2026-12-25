@@ -24,18 +24,25 @@ var fixturesFS embed.FS
 
 const ID = "runtime"
 
-func init() {
-	compiler.Register(ID, Bundle)
+func Bundle(_ map[string]string) compiler.Bundle {
+	runtimeBundle := RuntimeBundle(nil)
+	return compiler.Bundle{
+		ID:         runtimeBundle.ID,
+		Libraries:  runtimeBundle.Libraries,
+		ArgSchemas: runtimeBundle.ArgSchemas,
+		Fixtures:   fixturesFS,
+	}
 }
 
-func Bundle(_ map[string]string) compiler.Bundle {
-	return compiler.Bundle{
+// RuntimeBundle returns only runtime capabilities and metadata for generated
+// executables. Compile-time bundle fields are intentionally absent.
+func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	return compiler.RuntimeBundle{
 		ID:        ID,
 		Libraries: []action.Library{library()},
 		ArgSchemas: map[string][]compiler.ArgFieldSpec{
 			"runtime.call": {{Name: "name", Kind: compiler.ArgCapabilityRef, Optional: true}},
 		},
-		Fixtures: fixturesFS,
 	}
 }
 

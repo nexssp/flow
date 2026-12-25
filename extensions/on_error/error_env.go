@@ -8,16 +8,11 @@ import (
 
 	compiler "github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/match"
+	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
 )
 
 func terminalRecoveryError(ctx context.Context, err error) error {
-	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if errors.Is(err, context.Canceled) {
-		return err
-	}
-	return nil
+	return onerruntime.TerminalRecoveryError(ctx, err)
 }
 
 func recoveryEnvironment(ctx context.Context, input any, err error) map[string]any {

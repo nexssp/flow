@@ -22,28 +22,51 @@ import (
 )
 
 type Execution struct {
-	ExecutionID     string
-	Output          any
-	SuppressOutput  bool
-	Suspension      *ApprovalSuspension
-	Meta            map[string]any
-	Resolver        compiler.CapabilityResolver
-	CompileDuration time.Duration
-	RunDuration     time.Duration
+	ExecutionID          string
+	Output               any
+	SuppressOutput       bool
+	Suspension           *ApprovalSuspension
+	Meta                 map[string]any
+	Resolver             compiler.CapabilityResolver
+	CompileDuration      time.Duration
+	ProgramBuildDuration time.Duration
+	RunDuration          time.Duration
 
-	CompileAllocs     uint64
-	CompileAllocBytes uint64
-	RunAllocs         uint64
-	RunAllocBytes     uint64
+	CompileAllocs          uint64
+	CompileAllocBytes      uint64
+	ProgramBuildAllocs     uint64
+	ProgramBuildAllocBytes uint64
+	RunAllocs              uint64
+	RunAllocBytes          uint64
 }
 
 type Compilation struct {
-	Program    action.AnyAction
-	Meta       map[string]any
-	Resolver   compiler.CapabilityResolver
+	Program             action.AnyAction
+	AST                 compiler.Expr
+	Meta                map[string]any
+	Resolver            compiler.CapabilityResolver
+	sourceName          string
+	sourceHash          string
+	precompiledEligible bool
+}
+
+type executionProgram struct {
+	action     action.AnyAction
+	meta       map[string]any
+	resolver   compiler.CapabilityResolver
 	sourceName string
 	sourceHash string
 }
+
+// SourceIdentity returns the source name and SHA-256 digest used to create the
+// compilation, without exposing retained source text.
+func (c Compilation) SourceIdentity() (name, sha256Hex string) {
+	return c.sourceName, c.sourceHash
+}
+
+// PrecompiledKernelEligible reports whether the source passed the runner's
+// fail-closed option and preprocessing checks for the static bare-action slice.
+func (c Compilation) PrecompiledKernelEligible() bool { return c.precompiledEligible }
 
 func topLevelDurableStep(journal action.Journal, meta map[string]any, sourceName, entryName string) (string, bool) {
 	if journal == nil || len(flowapproval.DeclarationsFromMeta(meta)) != 0 {
@@ -77,16 +100,51 @@ func readMemStats(dst *runtime.MemStats) {
 
 var defaultRunAction = compiler.RunAction()
 
+type executionContextSetup func(context.Context, GeneratedConfig, compiler.CapabilityResolver, map[string]any) context.Context
+
+type executionErrorHandler func(context.Context, error, string) func(error) error
+
 func withExecutionContext(ctx context.Context, cfg Config, resolver compiler.CapabilityResolver, meta map[string]any) context.Context {
+	return withExecutionContextUsingCompiler(ctx, cfg, resolver, meta, func(ctx context.Context, cfg Config, meta map[string]any) context.Context {
+		return contracts.WithCompiler(ctx, compilerAdapter{cfg: cfg, inheritedMeta: meta, compileContext: ctx})
+	})
+}
+
+func withExecutionContextUsingCompiler(
+	ctx context.Context,
+	cfg Config,
+	resolver compiler.CapabilityResolver,
+	meta map[string]any,
+	installCompiler func(context.Context, Config, map[string]any) context.Context,
+) context.Context {
 	cfg.Resolver = resolver
 	ctx = compiler.WithExpressionMemoryBudget(ctx, cfg.ExpressionMemoryBudget)
 	ctx = flowevents.InstallPublisher(ctx, meta)
 	if cfg.secretScrubber != nil {
 		ctx = secret.WithScrubber(ctx, cfg.secretScrubber)
 	}
-	ctx = contracts.WithCompiler(ctx, compilerAdapter{cfg: cfg, inheritedMeta: meta, compileContext: ctx})
+	if installCompiler != nil {
+		ctx = installCompiler(ctx, cfg, meta)
+	}
 	ctx = contracts.WithActionResolver(ctx, resolver)
 	return contracts.WithFileResolver(ctx, cfg.FileResolver)
+}
+
+func runtimeConfigFrom(cfg Config) GeneratedConfig {
+	return GeneratedConfig{
+		Resolver:               cfg.Resolver,
+		FileResolver:           cfg.FileResolver,
+		ExpressionMemoryBudget: cfg.ExpressionMemoryBudget,
+		Journal:                cfg.Journal,
+		IdempotencyStore:       cfg.IdempotencyStore,
+		Hooks:                  cfg.Hooks,
+		secretScrubber:         cfg.secretScrubber,
+		EventSink:              cfg.EventSink,
+		MeasureAllocs:          cfg.MeasureAllocs,
+		ArgSchemas:             cfg.ArgSchemas,
+		EventSpecs:             cfg.EventSpecs,
+		serviceProviders:       cfg.serviceProviders,
+	}
 }
 
 func Compile(ctx context.Context, cfg Config, src, name string) (Compilation, error) {
@@ -123,6 +181,26 @@ func CompilePrepared(ctx context.Context, cfg Config, prepared *compiler.Prepare
 	if err != nil {
 		return compiled, newCompileDiagnosticError(ctx, err)
 	}
+	return compiled, nil
+}
+
+// CompilePreparedForPrecompiledBuild compiles a prepared source only when its
+// bundle and preprocessing contributions are compatible with the generated
+// bare-action Kernel program. The resulting Compilation remains a build-time
+// value and must not be used as a per-execution generated program.
+func CompilePreparedForPrecompiledBuild(ctx context.Context, cfg Config, prepared *compiler.PreparedSource) (Compilation, error) {
+	if prepared == nil {
+		return Compilation{}, newCompileDiagnosticError(ctx, errPreparedSourceRequired)
+	}
+	ctx = contextWithDiagnosticScrubber(ctx, cfg)
+	if err := compiler.ValidateGeneratedBareActionOptions(cfg.CompileOpts, prepared.Contributions()); err != nil {
+		return Compilation{}, newCompileDiagnosticError(ctx, err)
+	}
+	compiled, err := compilePrepared(ctx, cfg, prepared)
+	if err != nil {
+		return compiled, newCompileDiagnosticError(ctx, err)
+	}
+	compiled.precompiledEligible = true
 	return compiled, nil
 }
 
@@ -428,6 +506,7 @@ func compileSourceWithCache(ctx context.Context, cfg Config, prepared *compiler.
 	sourceName, sourceHash := prepared.SourceIdentity()
 	return Compilation{
 		Program:    compiledRes.Program,
+		AST:        compiledRes.AST,
 		Meta:       meta,
 		Resolver:   resolver,
 		sourceName: sourceName,
@@ -554,46 +633,75 @@ func executeCompiled(
 	compileDuration time.Duration,
 	compileStartStats, compileEndStats, runStartStats *runtime.MemStats,
 ) (Execution, error) {
-	if compiled.Program == nil {
-		result := Execution{ExecutionID: executionID, Meta: compiled.Meta, Resolver: compiled.Resolver, CompileDuration: compileDuration}
+	runtimeCfg := runtimeConfigFrom(cfg)
+	program := executionProgram{
+		action:     compiled.Program,
+		meta:       compiled.Meta,
+		resolver:   compiled.Resolver,
+		sourceName: compiled.sourceName,
+		sourceHash: compiled.sourceHash,
+	}
+	setupExecutionContext := func(ctx context.Context, _ GeneratedConfig, resolver compiler.CapabilityResolver, meta map[string]any) context.Context {
+		ctx = compiler.WithBundleSymbolsFromOptions(ctx, cfg.CompileOpts)
+		return withExecutionContext(ctx, cfg, resolver, meta)
+	}
+	return executeProgramWithSourceHash(
+		ctx, runtimeCfg, program, src, sourceDigest(src), name, payload, executionID,
+		compileDuration, compileStartStats, compileEndStats, runStartStats, setupExecutionContext, sourceExecutionErrorHandler,
+	)
+}
+
+func executeProgramWithSourceHash(
+	ctx context.Context,
+	cfg GeneratedConfig,
+	program executionProgram,
+	_, sourceHash, name string,
+	payload map[string]any,
+	executionID string,
+	compileDuration time.Duration,
+	compileStartStats, compileEndStats, runStartStats *runtime.MemStats,
+	setupExecutionContext executionContextSetup,
+	handleExecutionError executionErrorHandler,
+) (Execution, error) {
+	if program.action == nil {
+		result := Execution{ExecutionID: executionID, Meta: program.meta, Resolver: program.resolver, CompileDuration: compileDuration}
 		if compileStartStats != nil && compileEndStats != nil {
 			fillCompileAllocs(&result, cfg.MeasureAllocs, compileStartStats, compileEndStats)
 		}
 		return result, xerr.BadRequest("compile: no runnable Flow expression remained after preprocessing. Here, source means the .nflow program text, not a JSON payload field or symbol. A declaration such as @pipeline NAME defines a reusable action but does not execute it; add a top-level call such as `{} -> pipeline.NAME`. If the file already has a top-level call, inspect what Flow parsed with `nflow info <file>` and confirm the command is running the saved file you inspected.")
 	}
-	if compiled.sourceName == "" || compiled.sourceHash == "" || compiled.sourceName != name || compiled.sourceHash != sourceDigest(src) {
-		return Execution{ExecutionID: executionID, Meta: compiled.Meta, Resolver: compiled.Resolver, CompileDuration: compileDuration},
+	if program.sourceName == "" || program.sourceHash == "" || program.sourceName != name || program.sourceHash != sourceHash {
+		return Execution{ExecutionID: executionID, Meta: program.meta, Resolver: program.resolver, CompileDuration: compileDuration},
 			xerr.Conflict("compiled source identity does not match the supplied source; recompile before execution")
 	}
 	var runStats runtime.MemStats
 
-	ctx = compiler.WithBundleSymbolsFromOptions(ctx, cfg.CompileOpts)
-	if syms := compiler.SymbolsFromMeta(compiled.Meta); len(syms) > 0 {
+	if syms := compiler.SymbolsFromMeta(program.meta); len(syms) > 0 {
 		ctx = compiler.WithLocalSymbols(ctx, syms)
 	}
 
-	ctx = withExecutionContext(ctx, cfg, compiled.Resolver, compiled.Meta)
+	ctx = setupExecutionContext(ctx, cfg, program.resolver, program.meta)
 	ctx = compiler.WithExpressionScope(ctx, payload)
 	runProgram := func(runCtx context.Context, input any) (any, error) {
 		runRes, runErr := defaultRunAction.Do(runCtx, compiler.RunReq{
-			Program: compiled.Program,
+			Program: program.action,
 			Payload: input,
 		})
 		return runRes.Output, runErr
 	}
-	if stepName, ok := topLevelDurableStep(cfg.Journal, compiled.Meta, name, "main"); ok {
+	if stepName, ok := topLevelDurableStep(cfg.Journal, program.meta, name, "main"); ok {
 		runProgram = action.Durable[any, any](cfg.Journal, stepName)(runProgram)
 	}
 	runStart := time.Now()
-	output, suspension, err := runApprovalAware(
+	output, suspension, err := runApprovalAwareWithSourceHash(
 		ctx,
 		cfg.Journal,
 		executionID,
-		src,
+		sourceHash,
 		name,
 		"",
 		payload,
-		compiled.Meta,
+		program.meta,
 		func() (any, error) {
 			return invokeWithServiceProviders(ctx, cfg.serviceProviders, func(runCtx context.Context) (any, error) {
 				return runProgram(runCtx, payload)
@@ -602,9 +710,9 @@ func executeCompiled(
 	)
 	output, suppressOutput := unwrapOutput(output)
 	output = cfg.secretScrubber.Sanitize(output)
-	var runDiagnostic *DiagnosticError
-	if err != nil {
-		runDiagnostic = newSanitizedDiagnosticError(ctx, err, "run")
+	var finalizeRunError func(error) error
+	if err != nil && handleExecutionError != nil {
+		finalizeRunError = handleExecutionError(ctx, err, "run")
 	}
 	err = cfg.secretScrubber.SanitizeError(err)
 	runDuration := time.Since(runStart)
@@ -618,8 +726,8 @@ func executeCompiled(
 		Output:          output,
 		SuppressOutput:  suppressOutput,
 		Suspension:      suspension,
-		Meta:            compiled.Meta,
-		Resolver:        compiled.Resolver,
+		Meta:            program.meta,
+		Resolver:        program.resolver,
 		CompileDuration: compileDuration,
 		RunDuration:     runDuration,
 	}
@@ -630,8 +738,8 @@ func executeCompiled(
 		fillRunAllocs(&result, true, runStartStats, &runStats)
 	}
 	if err != nil {
-		if runDiagnostic != nil && runDiagnostic.hasSanitized {
-			return result, newSanitizedDiagnosticErrorWithSnapshot(err, "run", runDiagnostic)
+		if finalizeRunError != nil {
+			return result, finalizeRunError(err)
 		}
 		return result, err
 	}

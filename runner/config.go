@@ -2,6 +2,7 @@ package runner
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -61,6 +62,151 @@ func BuildConfig(bundles []compiler.Bundle) (Config, error) {
 		Hooks:            contributions.hooks,
 		serviceProviders: serviceProviders,
 	}, nil
+}
+
+// BuildGeneratedConfig constructs runtime-only config for a source-free
+// generated Kernel program. It mounts capability libraries and preserves
+// hooks, providers, file resolvers, event metadata, and pipeline wrappers; it
+// does not assemble Flow parser tables, source compiler options, or materializers.
+func BuildGeneratedConfig(bundles []compiler.RuntimeBundle) (GeneratedConfig, error) {
+	resolver, err := compiler.NewDynamicResolver()
+	if err != nil {
+		return GeneratedConfig{}, err
+	}
+	serviceProviders, err := buildGeneratedServiceProviderPlan(bundles)
+	if err != nil {
+		return GeneratedConfig{}, err
+	}
+
+	seenBundles := make(map[string]struct{}, len(bundles))
+	seenAliases := make(map[string]string)
+	seenLibraries := make(map[string]string)
+	seenEvents := make(map[string]string)
+	seenSubjects := make(map[string]string)
+	fileResolvers := make(map[xfile.Provider][]xfile.Resolver)
+	argSchemas := make(map[string][]compiler.ArgFieldSpec)
+	var eventSpecs []compiler.MountedEventSpec
+	var hooks []action.AnyHook
+	var wrappers []compiler.PipelineWrapFunc
+	for i := range bundles {
+		bundle := &bundles[i]
+		if strings.TrimSpace(bundle.ID) == "" {
+			return GeneratedConfig{}, errors.New("generated bundle: ID is required")
+		}
+		if _, duplicate := seenBundles[bundle.ID]; duplicate {
+			return GeneratedConfig{}, fmt.Errorf("duplicate generated bundle %q", bundle.ID)
+		}
+		seenBundles[bundle.ID] = struct{}{}
+		if bundle.Alias != "" {
+			if !compiler.IsValidNamespaceQualifier(bundle.Alias) {
+				return GeneratedConfig{}, fmt.Errorf("bundle %q: invalid @require namespace qualifier %q", bundle.ID, bundle.Alias)
+			}
+			if previous, duplicate := seenAliases[bundle.Alias]; duplicate {
+				return GeneratedConfig{}, fmt.Errorf("duplicate @require namespace qualifier %q in bundles %q and %q", bundle.Alias, previous, bundle.ID)
+			}
+			seenAliases[bundle.Alias] = bundle.ID
+		}
+		hooks = append(hooks, bundle.Hooks...)
+		wrappers = append(wrappers, bundle.PipelineWrappers...)
+		for j := range bundle.Libraries {
+			library := bundle.Libraries[j]
+			if previous, duplicate := seenLibraries[library.Name]; duplicate {
+				return GeneratedConfig{}, fmt.Errorf("duplicate library %q in bundles %q and %q", library.Name, previous, bundle.ID)
+			}
+			seenLibraries[library.Name] = bundle.ID
+			var mountErr error
+			if bundle.Alias != "" {
+				mountErr = resolver.MountWithAlias(library, bundle.Alias)
+			} else {
+				mountErr = resolver.Mount(library)
+			}
+			if mountErr != nil {
+				return GeneratedConfig{}, fmt.Errorf("bundle %q library %q: mount: %w", bundle.ID, library.Name, mountErr)
+			}
+		}
+		for _, binding := range bundle.FileResolvers {
+			if strings.TrimSpace(string(binding.Provider)) == "" || binding.Resolver == nil {
+				return GeneratedConfig{}, fmt.Errorf("bundle %q: invalid file resolver binding", bundle.ID)
+			}
+			fileResolvers[binding.Provider] = append(fileResolvers[binding.Provider], binding.Resolver)
+		}
+		for name, fields := range bundle.ArgSchemas {
+			if _, duplicate := argSchemas[name]; duplicate {
+				return GeneratedConfig{}, fmt.Errorf("duplicate generated argument schema %q in bundle %q", name, bundle.ID)
+			}
+			argSchemas[name] = slices.Clone(fields)
+		}
+		for _, event := range bundle.EventSpecs {
+			if previous, duplicate := seenEvents[event.Name]; duplicate {
+				return GeneratedConfig{}, fmt.Errorf("duplicate generated event %q in bundles %q and %q", event.Name, previous, bundle.ID)
+			}
+			if previous, duplicate := seenSubjects[event.Subject]; duplicate {
+				return GeneratedConfig{}, fmt.Errorf("duplicate generated event subject %q in bundles %q and %q", event.Subject, previous, bundle.ID)
+			}
+			seenEvents[event.Name] = bundle.ID
+			seenSubjects[event.Subject] = bundle.ID
+			eventSpecs = append(eventSpecs, event)
+		}
+	}
+	return GeneratedConfig{
+		Resolver:         resolver,
+		FileResolver:     newFileResolver(fileResolvers),
+		PipelineWrappers: wrappers,
+		ArgSchemas:       argSchemas,
+		EventSpecs:       eventSpecs,
+		Hooks:            hooks,
+		serviceProviders: serviceProviders,
+	}, nil
+}
+
+func buildGeneratedServiceProviderPlan(bundles []compiler.RuntimeBundle) ([]contracts.ServiceProvider, error) {
+	var entries []bundledServiceProvider
+	var required []string
+	var typed []typedServiceRequirement
+	for i := range bundles {
+		bundle := &bundles[i]
+		bundleRequired := make(map[string]struct{}, len(bundle.RequiredServices))
+		for j := range bundle.ServiceProviders {
+			provider := bundle.ServiceProviders[j]
+			provider.Provides = slices.Clone(provider.Provides)
+			provider.Requires = slices.Clone(provider.Requires)
+			provider.SlotTypes = maps.Clone(provider.SlotTypes)
+			entries = append(entries, bundledServiceProvider{provider: provider, bundleID: bundle.ID})
+		}
+		for _, slot := range bundle.RequiredServices {
+			if _, duplicate := bundleRequired[slot]; duplicate {
+				return nil, fmt.Errorf("bundle %q declares duplicate required service slot %q", bundle.ID, slot)
+			}
+			bundleRequired[slot] = struct{}{}
+			required = append(required, slot)
+		}
+		for _, slot := range slices.Sorted(maps.Keys(bundle.RequiredServiceTypes)) {
+			required = append(required, slot)
+			typed = append(typed, typedServiceRequirement{bundleID: bundle.ID, slot: slot, want: bundle.RequiredServiceTypes[slot]})
+		}
+	}
+	slices.SortFunc(entries, func(a, b bundledServiceProvider) int {
+		if order := cmp.Compare(a.provider.ID, b.provider.ID); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.bundleID, b.bundleID)
+	})
+	if err := validateServiceProviderEntries(entries); err != nil {
+		return nil, err
+	}
+	providersBySlot, err := serviceProvidersBySlot(entries)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(required)
+	required = slices.Compact(required)
+	if err := validateRequiredServices(required, providersBySlot); err != nil {
+		return nil, err
+	}
+	if err := validateTypedServiceRequirements(typed, entries); err != nil {
+		return nil, err
+	}
+	return orderServiceProviders(entries, providersBySlot)
 }
 
 type bundledServiceProvider struct {

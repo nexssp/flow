@@ -22,15 +22,22 @@ const ID = "external"
 //go:embed nflows
 var fixturesFS embed.FS
 
-func init() {
-	compiler.Register(ID, Bundle)
+func Bundle(_ map[string]string) compiler.Bundle {
+	runtimeBundle := RuntimeBundle(nil)
+	return compiler.Bundle{
+		ID:         runtimeBundle.ID,
+		Libraries:  runtimeBundle.Libraries,
+		Fixtures:   fixturesFS,
+		ArgSchemas: runtimeBundle.ArgSchemas,
+	}
 }
 
-func Bundle(_ map[string]string) compiler.Bundle {
-	return compiler.Bundle{
+// RuntimeBundle keeps both external actions and their secret argument schemas
+// available without embedding Flow fixtures or compile-time registrations.
+func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	return compiler.RuntimeBundle{
 		ID:        ID,
 		Libraries: []action.Library{Library()},
-		Fixtures:  fixturesFS,
 		ArgSchemas: map[string][]compiler.ArgFieldSpec{
 			"http.request": {
 				{Name: "bearer", Kind: compiler.ArgSecret},

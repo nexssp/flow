@@ -48,6 +48,15 @@ you want a pipeline as the recovery target, wrap it in parentheses:
 runtime.fail ? on_error (recover.a -> recover.b)
 ```
 
+For `nflow build --precompiled`, the supported directive subset is narrower.
+Along with the short catch-all form, a block may contain ordered `when` rules
+whose conditions are exactly `error.kind == "<string>"` or
+`error.kind == xerr.KindKnown`, plus an optional `else -> target`. The first
+matching rule wins; without an `else`, an unmatched error propagates unchanged.
+Other condition shapes fail at the offending rule's source position. The
+ordinary source runner keeps the full expression-based conditional routing
+behavior documented below.
+
 ## Standard recovery actions
 
 The `on_error` extension ships four actions designed for these blocks:

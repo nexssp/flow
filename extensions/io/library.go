@@ -18,15 +18,21 @@ const ID = "io"
 //go:embed nflows
 var fixturesFS embed.FS
 
-func init() {
-	compiler.Register(ID, Bundle)
+func Bundle(_ map[string]string) compiler.Bundle {
+	runtimeBundle := RuntimeBundle(nil)
+	return compiler.Bundle{
+		ID:        runtimeBundle.ID,
+		Libraries: runtimeBundle.Libraries,
+		Fixtures:  fixturesFS,
+	}
 }
 
-func Bundle(_ map[string]string) compiler.Bundle {
-	return compiler.Bundle{
+// RuntimeBundle exposes the complete IO action/source/operator library without
+// Flow fixtures or compile-time registration metadata.
+func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	return compiler.RuntimeBundle{
 		ID:        ID,
 		Libraries: []action.Library{Library()},
-		Fixtures:  fixturesFS,
 	}
 }
 

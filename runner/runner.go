@@ -79,6 +79,25 @@ type Config struct {
 	serviceProviders []contracts.ServiceProvider
 }
 
+// GeneratedConfig contains only runtime data for an already-generated Kernel
+// program. It deliberately excludes Flow parser tables, compiler options, and
+// source materializers.
+type GeneratedConfig struct {
+	Resolver               compiler.CapabilityResolver
+	FileResolver           xfile.Resolver
+	ExpressionMemoryBudget uint
+	Journal                action.Journal
+	IdempotencyStore       action.IdempotencyStore
+	Hooks                  []action.AnyHook
+	secretScrubber         *secret.Scrubber
+	EventSink              observe.Sink
+	MeasureAllocs          bool
+	ArgSchemas             map[string][]compiler.ArgFieldSpec
+	EventSpecs             []compiler.MountedEventSpec
+	PipelineWrappers       []compiler.PipelineWrapFunc
+	serviceProviders       []contracts.ServiceProvider
+}
+
 // Opts controls execution options for a single runner invocation.
 type Opts struct {
 	Verbosity int
@@ -266,11 +285,19 @@ func reportRunSourceError(ex Execution, err error, src, name string, stderr io.W
 }
 
 func configureRunSourceJournal(cfg *Config, journalDir string, stderr io.Writer) (journal *FileJournal, exitCode int) {
+	return configureRunJournal(&cfg.Journal, &cfg.IdempotencyStore, journalDir, stderr, "runner.Config")
+}
+
+func configureGeneratedRunJournal(cfg *GeneratedConfig, journalDir string, stderr io.Writer) (journal *FileJournal, exitCode int) {
+	return configureRunJournal(&cfg.Journal, &cfg.IdempotencyStore, journalDir, stderr, "runner.GeneratedConfig")
+}
+
+func configureRunJournal(journalSlot *action.Journal, idempotencySlot *action.IdempotencyStore, journalDir string, stderr io.Writer, configName string) (journal *FileJournal, exitCode int) {
 	if journalDir == "" {
 		return nil, 0
 	}
-	if cfg.Journal != nil {
-		fmt.Fprintln(stderr, "❌ run: --journal-dir cannot be combined with a journal already set in runner.Config")
+	if *journalSlot != nil {
+		fmt.Fprintf(stderr, "❌ run: --journal-dir cannot be combined with a journal already set in %s.Journal\n", configName)
 		return nil, 2
 	}
 	journal, err := NewFileJournal(journalDir)
@@ -278,9 +305,9 @@ func configureRunSourceJournal(cfg *Config, journalDir string, stderr io.Writer)
 		fmt.Fprintf(stderr, "❌ journal: %v\n", err)
 		return nil, 2
 	}
-	cfg.Journal = journal
-	if cfg.IdempotencyStore == nil {
-		cfg.IdempotencyStore = journal
+	*journalSlot = journal
+	if *idempotencySlot == nil {
+		*idempotencySlot = journal
 	}
 	return journal, 0
 }

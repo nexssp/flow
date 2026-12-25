@@ -2,9 +2,12 @@ package builder
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/format"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,15 +18,17 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/require"
+	"github.com/nexssp/flow/runner"
 )
 
 type buildOptions struct {
-	output     string
-	debug      bool
-	noTrimpath bool
-	allBundles bool
-	help       bool
-	positional []string
+	output      string
+	debug       bool
+	noTrimpath  bool
+	allBundles  bool
+	precompiled bool
+	help        bool
+	positional  []string
 }
 
 type nativeBundleInfo struct {
@@ -37,9 +42,23 @@ func runBuild(args []string) int {
 	return RunBuild(context.Background(), args, SourceRequires)
 }
 
+type BuildCompiler func(context.Context, string, string) (runner.Compilation, error)
+
 // RunBuild builds the workflow binary using the supplied requirement resolver.
 // The resolver is injected by the CLI so its active native bundle set is honored.
 func RunBuild(ctx context.Context, args []string, sourceRequires func(context.Context, string) ([]require.Requirement, error)) int {
+	return RunBuildWithCompiler(ctx, args, sourceRequires, nil)
+}
+
+// RunBuildWithCompiler adds the build-time Flow compiler needed by the
+// opt-in --precompiled backend. The normal source-embedded build remains the
+// default and does not invoke this callback.
+func RunBuildWithCompiler(
+	ctx context.Context,
+	args []string,
+	sourceRequires func(context.Context, string) ([]require.Requirement, error),
+	compile BuildCompiler,
+) int {
 	if sourceRequires == nil {
 		sourceRequires = SourceRequires
 	}
@@ -69,13 +88,36 @@ func RunBuild(ctx context.Context, args []string, sourceRequires func(context.Co
 		return buildFail("requires", err)
 	}
 	printRequires(reqs)
+	var generated *generatedKernelProgram
+	if opts.precompiled {
+		if validationErr := validatePrecompiledRequirements(reqs); validationErr != nil {
+			return buildFail("precompiled requirements", validationErr)
+		}
+		if compile == nil {
+			return buildFail("compile", errors.New("--precompiled requires the Flow CLI compiler; use the nflow build command"))
+		}
+		fmt.Fprintf(os.Stderr, "🧠 nflow: compiling Flow for Go generation\n")
+		compiled, compileErr := compile(ctx, string(src), nflowPath)
+		if compileErr != nil {
+			return buildFail("compile", compileErr)
+		}
+		sourceName, nameErr := relativeBuildSourceName(filepath.Dir(nflowPath), nflowPath)
+		if nameErr != nil {
+			return buildFail("source name", nameErr)
+		}
+		generatedProgram, generateErr := generateKernelProgram(string(src), compiled, sourceName)
+		if generateErr != nil {
+			return buildFail("Go generation", generateErr)
+		}
+		generated = &generatedProgram
+	}
 	binName, err := resolveBuildOutputPath(nflowPath, opts.output)
 	if err != nil {
 		return fatalf("%v", err)
 	}
 	fmt.Fprintf(os.Stderr, "📂 nflow: output %s\n", binName)
 	fmt.Fprintf(os.Stderr, "🧱 nflow: staging build directory\n")
-	buildDir, err := stageBuildDir(ctx, nflowPath, src, reqs, opts)
+	buildDir, err := stageBuildDirWithProgram(ctx, nflowPath, src, reqs, opts, generated)
 	if err != nil {
 		return buildFail("stage", err)
 	}
@@ -120,6 +162,17 @@ func printRequires(reqs []require.Requirement) {
 			fmt.Fprintf(os.Stderr, "   • remote module: %s@%s\n", r.Import, r.Version)
 		}
 	}
+}
+
+func validatePrecompiledRequirements(reqs []require.Requirement) error {
+	for i := range reqs {
+		requirement := &reqs[i]
+		if require.IsRegisteredInProcessRequirement(*requirement) {
+			continue
+		}
+		return fmt.Errorf("precompiled build does not yet support external @require %q because external bundles have no parser-free runtime constructor; use nflow build without --precompiled", requirement.Import)
+	}
+	return nil
 }
 
 func resolveBuildOutputPath(nflowPath, out string) (string, error) {
@@ -180,6 +233,17 @@ func stageBuildDir(
 	src []byte,
 	reqs []require.Requirement,
 	opts buildOptions,
+) (buildDirResult string, stageErr error) {
+	return stageBuildDirWithProgram(ctx, nflowPath, src, reqs, opts, nil)
+}
+
+func stageBuildDirWithProgram(
+	ctx context.Context,
+	nflowPath string,
+	src []byte,
+	reqs []require.Requirement,
+	opts buildOptions,
+	generated *generatedKernelProgram,
 ) (buildDirResult string, stageErr error) {
 	driverRoot, driverVersion := resolveDriverInfoForSource(filepath.Dir(nflowPath))
 	if err := validateDriverInfo(driverRoot, driverVersion); err != nil {
@@ -243,30 +307,47 @@ func stageBuildDir(
 		return "", fmt.Errorf("bundle plan: %w", err)
 	}
 
-	sourceManifest, err := json.Marshal(sourceFiles)
-	if err != nil {
-		return "", fmt.Errorf("source manifest: %w", err)
-	}
-	if writeErr := writeBuildFile(buildRoot, "sources.json", sourceManifest); writeErr != nil {
-		return "", fmt.Errorf("source manifest: %w", writeErr)
+	if generated == nil {
+		sourceManifest, marshalErr := json.Marshal(compiler.SourceMap(sourceFiles))
+		if marshalErr != nil {
+			return "", fmt.Errorf("source manifest: %w", marshalErr)
+		}
+		if writeErr := writeBuildFile(buildRoot, "sources.json", sourceManifest); writeErr != nil {
+			return "", fmt.Errorf("source manifest: %w", writeErr)
+		}
 	}
 	sourceName, err := relativeBuildSourceName(filepath.Dir(nflowPath), nflowPath)
 	if err != nil {
 		return "", fmt.Errorf("source name: %w", err)
 	}
-	rootSource, ok := sourceFiles[sourceName]
-	if !ok {
-		return "", fmt.Errorf("source graph: root source %q is missing from snapshot", sourceName)
+	mod := harnessGoMod(driverRoot, driverVersion, goworkPath, external, flowDir)
+	mainSource := buildMain(usedNative, imports, sourceName)
+	if generated == nil {
+		rootSource, ok := sourceFiles[sourceName]
+		if !ok {
+			return "", fmt.Errorf("source graph: root source %q is missing from snapshot", sourceName)
+		}
+		if writeErr := writeBuildFile(buildRoot, "workflow.nflow", []byte(rootSource)); writeErr != nil {
+			return "", fmt.Errorf("embed: %w", writeErr)
+		}
+	} else {
+		generated.sourceName = sourceName
+		generatedBundles, bundleErr := precompiledRuntimeBundles(usedNative, opts.allBundles)
+		if bundleErr != nil {
+			return "", bundleErr
+		}
+		mainSource, err = buildGeneratedMain(generatedBundles, imports, sourceName)
+		if err != nil {
+			return "", fmt.Errorf("main.go: %w", err)
+		}
+		artifactHash := generatedArtifactHash(*generated, mainSource, mod)
+		if writeErr := writeBuildFile(buildRoot, "program_generated.go", []byte(generatedProgramSource(*generated, artifactHash))); writeErr != nil {
+			return "", fmt.Errorf("generated program: %w", writeErr)
+		}
 	}
-	embeddedSource = rootSource
-	if writeErr := writeBuildFile(buildRoot, "workflow.nflow", []byte(embeddedSource)); writeErr != nil {
-		return "", fmt.Errorf("embed: %w", writeErr)
-	}
-	if err := writeBuildFile(buildRoot, "main.go", []byte(buildMain(usedNative, imports, sourceName))); err != nil {
+	if err := writeBuildFile(buildRoot, "main.go", []byte(mainSource)); err != nil {
 		return "", fmt.Errorf("main.go: %w", err)
 	}
-
-	mod := harnessGoMod(driverRoot, driverVersion, goworkPath, external, flowDir)
 	if err := writeBuildFile(buildRoot, "go.mod", []byte(mod)); err != nil {
 		return "", fmt.Errorf("go.mod: %w", err)
 	}
@@ -434,6 +515,9 @@ func buildArgs(binName string, opts buildOptions, ldflags string) []string {
 	// modules as part of the final build so Go follows only the generated
 	// program's import graph instead of tidying the driver's full graph.
 	args := []string{"build", "-p=" + strconv.Itoa(goBuildParallelism()), "-mod=mod"}
+	if opts.precompiled {
+		args = append(args, "-tags=flow_precompiled")
+	}
 
 	if !opts.noTrimpath {
 		args = append(args, "-trimpath")
@@ -583,6 +667,8 @@ func parseBuildArgs(args []string) (opts buildOptions, rc int) {
 			opts.noTrimpath = true
 		case a == "--all-bundles":
 			opts.allBundles = true
+		case a == "--precompiled":
+			opts.precompiled = true
 
 		case a == flagHelp || a == flagHelpShort:
 			opts.help = true
@@ -599,13 +685,17 @@ func parseBuildArgs(args []string) (opts buildOptions, rc int) {
 	return opts, 0
 }
 
-const buildHelpText = `Usage: nflow build <file.nflow> [-o <output>] [--debug] [--no-trimpath] [--all-bundles]
+const buildHelpText = `Usage: nflow build <file.nflow> [-o <output>] [--debug] [--no-trimpath] [--all-bundles] [--precompiled]
 
 Build a standalone executable with the workflow source embedded. The generated
 program includes Flow's compiler and runner and compiles the embedded workflow
 at startup. By default, the builder links only native bundles used by the
 workflow. Binary size varies with the workflow, bundles, target platform, and
 Go toolchain.
+
+The opt-in --precompiled mode generates Go for a deliberately limited subset
+of Flow pipelines. It excludes the .nflow source and skips Flow parsing and
+compilation at startup. Unsupported syntax fails the build with a diagnostic.
 
 Flags:
   -o, --output <path>   Output binary path. Defaults to the source
@@ -621,6 +711,9 @@ Flags:
 
   --all-bundles         Link all native bundles, not only those selected for
                         the workflow.
+
+  --precompiled         Generate a source-free executable for supported bare
+                        action pipelines. Experimental; default build is unchanged.
 
 Release builds strip symbols (-s -w), use trimpath, and disable buildvcs
 metadata. Go's linker removes unreachable code.
@@ -642,6 +735,19 @@ func writeStandaloneNativeBundle(builder *strings.Builder, bundle nativeBundleIn
 	}
 
 	fmt.Fprintf(builder, "\t\tfunc() compiler.Bundle {\n\t\t\tbundle := native%d.Bundle(%s)\n", index, goStringMapLiteral(bundle.options))
+	if bundle.alias != "" {
+		fmt.Fprintf(builder, "\t\t\tbundle.Alias = %s\n", strconv.Quote(bundle.alias))
+	}
+	builder.WriteString("\t\t\treturn bundle\n\t\t}(),\n")
+}
+
+func writeStandaloneRuntimeBundle(builder *strings.Builder, bundle nativeBundleInfo, index int) {
+	if len(bundle.options) == 0 && bundle.alias == "" {
+		fmt.Fprintf(builder, "\t\tnative%d.RuntimeBundle(nil),\n", index)
+		return
+	}
+
+	fmt.Fprintf(builder, "\t\tfunc() compiler.RuntimeBundle {\n\t\t\tbundle := native%d.RuntimeBundle(%s)\n", index, goStringMapLiteral(bundle.options))
 	if bundle.alias != "" {
 		fmt.Fprintf(builder, "\t\t\tbundle.Alias = %s\n", strconv.Quote(bundle.alias))
 	}
@@ -940,4 +1046,205 @@ func isNegativeNumber(arg string) bool {
 }
 		`)
 	return b.String()
+}
+
+func buildGeneratedMain(usedBundles []nativeBundleInfo, imports []bundleImport, sourceName string) (string, error) {
+	if len(imports) != 0 {
+		return "", errors.New("precompiled build does not yet support external bundles because they do not expose parser-free runtime constructors; use nflow build without --precompiled")
+	}
+	var source strings.Builder
+	source.WriteString(`package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/runner"
+`)
+	for i, bundle := range usedBundles {
+		fmt.Fprintf(&source, "\tnative%d %q\n", i, bundle.pkg)
+	}
+	source.WriteString(`)
+
+`)
+	fmt.Fprintf(&source, "const generatedSourceName = %q\n\n", sourceName)
+	source.WriteString(`var (
+	Version = "dev"
+	Commit  = "unknown"
+	BuiltAt = "unknown"
+)
+
+func main() {
+	os.Exit(run())
+}
+
+func run() (exitCode int) {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "version", "--version":
+			fmt.Printf("flow binary (version: %s, commit: %s, built at: %s)\n", Version, Commit, BuiltAt)
+			return 0
+		case "help", "--help", "-h", "--flow-help":
+			printGeneratedHelp()
+			return 0
+		}
+	}
+
+	durability, runArgs, err := runner.ParseDurabilityOptions(os.Args[1:])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "run options: %v\n", err)
+		return 2
+	}
+	approvalToken, runArgs, err := runner.ParseApprovalOption(runArgs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "run options: %v\n", err)
+		return 2
+	}
+
+	payload := map[string]any{}
+	opts := runner.Opts{ApprovalToken: approvalToken}
+	showBanner := true
+	for i := 0; i < len(runArgs); i++ {
+		arg := runArgs[i]
+		switch {
+		case arg == "--assert":
+			if i+1 >= len(runArgs) || strings.HasPrefix(runArgs[i+1], "--") {
+				fmt.Fprintln(os.Stderr, "run options: --assert requires an expression")
+				return 2
+			}
+			i++
+			opts.Asserts = append(opts.Asserts, runArgs[i])
+		case strings.HasPrefix(arg, "--assert="):
+			expression := strings.TrimPrefix(arg, "--assert=")
+			if strings.TrimSpace(expression) == "" {
+				fmt.Fprintln(os.Stderr, "run options: --assert requires an expression")
+				return 2
+			}
+			opts.Asserts = append(opts.Asserts, expression)
+		case arg == "--info" || arg == "-info" || (arg == "info" && i == 0):
+			opts.Info = true
+			showBanner = false
+		case arg == "--help" || arg == "-h" || arg == "--flow-help":
+			printGeneratedHelp()
+			return 0
+		case arg == "--json":
+			showBanner = false
+		case arg == "--flow-banner":
+			showBanner = true
+		case arg == "--suppress-output":
+			opts.Stdout = io.Discard
+			showBanner = false
+		case arg == "--verbose":
+			opts.Verbosity++
+		case generatedVerbosityFlag(arg) > 0:
+			opts.Verbosity += generatedVerbosityFlag(arg)
+		case arg == "--preserve-stdin":
+			fmt.Fprintln(os.Stderr, "run options: --preserve-stdin is unavailable in precompiled executables; pass workflow input as a JSON object")
+			return 2
+		case strings.HasPrefix(arg, "{"):
+			if err := json.Unmarshal([]byte(arg), &payload); err != nil {
+				fmt.Fprintf(os.Stderr, "invalid JSON payload: %v\n", err)
+				return 2
+			}
+		case strings.HasPrefix(arg, "-") && !generatedNegativeNumber(arg):
+			fmt.Fprintf(os.Stderr, "run options: flag %q is unsupported by the precompiled runtime; Flow @flag declarations are not included; pass input as a JSON object or rebuild without --precompiled\n", arg)
+			return 2
+		default:
+			fmt.Fprintf(os.Stderr, "run options: positional argument %q is unsupported by the precompiled runtime; pass input as a JSON object or rebuild without --precompiled\n", arg)
+			return 2
+		}
+	}
+	if showBanner {
+		fmt.Fprintf(os.Stderr, "nexssflow %s (built %s)\n", Version, BuiltAt)
+	}
+
+	bundles := []compiler.RuntimeBundle{
+`)
+	for i := range usedBundles {
+		writeStandaloneRuntimeBundle(&source, usedBundles[i], i)
+	}
+	source.WriteString(`	}
+
+	host := runner.NewHost()
+	defer func() {
+		if shutdownErr := host.Shutdown(context.Background()); shutdownErr != nil {
+			fmt.Fprintf(os.Stderr, "host shutdown: %v\n", shutdownErr)
+			if exitCode == 0 {
+				exitCode = 1
+			}
+		}
+	}()
+	if err := host.OwnAllRuntime(bundles); err != nil {
+		fmt.Fprintf(os.Stderr, "host error: %v\n", err)
+		return 2
+	}
+
+	cfg, err := runner.BuildGeneratedConfig(bundles)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "config error: %v\n", err)
+		return 2
+	}
+	opts.JournalDir = durability.JournalDir
+	opts.ExecutionID = durability.ExecutionID
+	opts.VerboseToStderr = true
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	generatedProgram, programErr := buildGeneratedProgram(cfg)
+	if programErr != nil {
+		fmt.Fprintf(os.Stderr, "generated program: %v\n", programErr)
+		return 2
+	}
+	return runner.RunGeneratedProgram(ctx, cfg, generatedProgram, payload, opts)
+}
+
+func printGeneratedHelp() {
+	fmt.Fprintf(os.Stdout, "Precompiled Flow program: %s\n", generatedSourceName)
+	fmt.Fprintln(os.Stdout, "Usage: [options] [JSON-object]")
+	fmt.Fprintln(os.Stdout, "Options: --info, --json, --suppress-output, --journal-dir, --execution-id, -v/-vv/-vvv, --help, --version")
+	fmt.Fprintln(os.Stdout, "Workflow-specific flags, positional values, and stdin transport are not included in this build.")
+}
+
+func generatedVerbosityFlag(arg string) int {
+	if len(arg) < 2 || arg[0] != '-' || arg[1] != 'v' {
+		return 0
+	}
+	for _, char := range arg[1:] {
+		if char != 'v' {
+			return 0
+		}
+	}
+	return len(arg) - 1
+}
+
+func generatedNegativeNumber(arg string) bool {
+	if len(arg) < 2 || arg[0] != '-' {
+		return false
+	}
+	return arg[1] == '.' || (arg[1] >= '0' && arg[1] <= '9')
+}
+`)
+	formatted, err := format.Source([]byte(source.String()))
+	if err != nil {
+		return "", fmt.Errorf("format generated main: %w", err)
+	}
+	return string(formatted), nil
+}
+
+func generatedArtifactHash(program generatedKernelProgram, mainSource, moduleSource string) string {
+	const placeholder = "0000000000000000000000000000000000000000000000000000000000000000"
+	artifact := strings.Join([]string{
+		program.sourceHash,
+		mainSource,
+		moduleSource,
+		generatedProgramSource(program, placeholder),
+	}, "\x00")
+	digest := sha256.Sum256([]byte(artifact))
+	return hex.EncodeToString(digest[:])
 }

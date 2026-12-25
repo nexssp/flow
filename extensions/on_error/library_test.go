@@ -23,6 +23,20 @@ func TestBundle_WiresDirectiveWrapFixtures(t *testing.T) {
 	ktest.RequireCondition(t, b.Fixtures != nil, "Fixtures is nil")
 }
 
+func TestRuntimeBundleContainsOnlyRecoveryRuntime(t *testing.T) {
+	t.Parallel()
+	b := RuntimeBundle(nil)
+	ktest.RequireEqual(t, b.ID, ID)
+	ktest.RequireLen(t, b.Libraries, 1)
+	ktest.RequireLen(t, b.PipelineWrappers, 1)
+	ktest.RequireLen(t, b.Libraries[0].Actions, 3)
+	for _, capability := range b.Libraries[0].Actions {
+		if strings.HasPrefix(capability.Describe().Name, "directive.") {
+			t.Errorf("runtime bundle contains compile-time directive action %q", capability.Describe().Name)
+		}
+	}
+}
+
 func TestWrapFromMeta_NoRules(t *testing.T) {
 	t.Parallel()
 	var inner action.AnyAction = ErrorInfoAction

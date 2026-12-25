@@ -42,6 +42,14 @@ func (c *durableStepCounters) next(stepName string) uint64 {
 // repeated static callsite (for example, inside LoopAny) produce distinct but
 // repeatable durable step names on a retry.
 func ensureExecutionIdentity(ctx context.Context, cfg Config) (context.Context, string, error) {
+	return ensureExecutionIdentityWithDurability(ctx, cfg.Journal != nil || cfg.IdempotencyStore != nil)
+}
+
+func ensureGeneratedExecutionIdentity(ctx context.Context, cfg GeneratedConfig) (context.Context, string, error) {
+	return ensureExecutionIdentityWithDurability(ctx, cfg.Journal != nil || cfg.IdempotencyStore != nil)
+}
+
+func ensureExecutionIdentityWithDurability(ctx context.Context, durable bool) (context.Context, string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -62,7 +70,7 @@ func ensureExecutionIdentity(ctx context.Context, cfg Config) (context.Context, 
 			ctx = xctx.WithIdempotencyKey(ctx, requestID)
 		}
 	}
-	if cfg.Journal != nil || cfg.IdempotencyStore != nil {
+	if durable {
 		ctx = durableCountersContextKey.With(ctx, &durableStepCounters{})
 	}
 	return ctx, id, nil

@@ -23,6 +23,10 @@ import (
 type PreprocessContributions struct {
 	Primaries   []PrimaryExtension
 	CompileOpts []CompileOption
+	// PrecompiledBareActionSafe marks contributed parser primaries as inert for
+	// the generated bare-action subset. It must remain false when the primary
+	// can alter or add syntax that generated code does not represent.
+	PrecompiledBareActionSafe bool
 }
 
 type SelfTestFeature struct {
@@ -107,11 +111,16 @@ type Bundle struct {
 	// on parent declarations; propagation is opt-in per bundle, and this callback
 	// must merge into child metadata rather than replacing other extensions' data.
 	// Treat parentMeta as read-only and copy values retained by the child.
-	InheritScope  ScopeInheritFunc
-	AtomAdvise    func(atom *Atom, builder *action.Builder[any, any]) error
-	WrapPipeline  func(meta map[string]any, inner action.AnyAction) (action.AnyAction, error)
-	Hooks         []action.AnyHook
-	FileResolvers []FileResolverBinding
+	InheritScope ScopeInheritFunc
+	AtomAdvise   func(atom *Atom, builder *action.Builder[any, any]) error
+	WrapPipeline func(meta map[string]any, inner action.AnyAction) (action.AnyAction, error)
+	// PrecompiledBareActionSafe asserts that this bundle's compile-time action
+	// transformations are either inert for the bare-action subset or preserved
+	// by the generated runner. Custom bundles must leave this false unless they
+	// have verified that contract; generated builds reject unclassified hooks.
+	PrecompiledBareActionSafe bool
+	Hooks                     []action.AnyHook
+	FileResolvers             []FileResolverBinding
 
 	ArgSchemas map[string][]ArgFieldSpec
 	// DeclarationResolvers resolve declaration names owned by this bundle.
@@ -150,6 +159,26 @@ type Bundle struct {
 
 	// Build contributes optional source-level build planning metadata.
 	Build BuildExtension
+}
+
+// RuntimeBundle is the source-free subset of a Bundle used by generated
+// executables. It deliberately has no directives, parser extensions, operators,
+// materializers, or source metadata, so its type graph cannot retain Flow's
+// parser merely because runtime configuration carries a bundle value.
+// EventSpecs and ArgSchemas use mounted names when Alias is non-empty.
+type RuntimeBundle struct {
+	ID                   string
+	Alias                string
+	Libraries            []action.Library
+	Hooks                []action.AnyHook
+	FileResolvers        []FileResolverBinding
+	ArgSchemas           map[string][]ArgFieldSpec
+	EventSpecs           []MountedEventSpec
+	PipelineWrappers     []PipelineWrapFunc
+	Shutdowns            []ShutdownFunc
+	ServiceProviders     []contracts.ServiceProvider
+	RequiredServices     []string
+	RequiredServiceTypes map[string]reflect.Type
 }
 
 // BundleWithFileResolver returns a copy of bundle with one additional typed
@@ -285,9 +314,14 @@ func validateBundleEvents(bundleID string, events []EventSpec) error {
 
 type BundleFactory func(opts map[string]string) Bundle
 
+// RuntimeBundleFactory constructs the source-free runtime capabilities for a
+// bundle. Registering it does not retain compiler tables through package init.
+type RuntimeBundleFactory func(opts map[string]string) RuntimeBundle
+
 var (
-	bundleMu        sync.RWMutex
-	bundleFactories = map[string]BundleFactory{}
+	bundleMu             sync.RWMutex
+	bundleFactories      = map[string]BundleFactory{}
+	runtimeBundleFactory = map[string]RuntimeBundleFactory{}
 )
 
 // Register registers a bundle factory under the given ID.
@@ -302,6 +336,28 @@ func Register(id string, factory BundleFactory) {
 // Conflicting factories panic instead of silently shadowing one another.
 func RegisterBundleOrVerify(id string, factory BundleFactory) {
 	registerBundle(id, factory, true)
+}
+
+// RegisterRuntime registers a parser-free runtime bundle constructor. Lookup
+// adapts it to a Bundle only when source-side code requests the registered
+// factory; generated executables can use the RuntimeBundle directly.
+func RegisterRuntime(id string, factory RuntimeBundleFactory) {
+	if factory == nil {
+		panic("core: RegisterRuntime called with nil factory")
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		panic("core: RegisterRuntime called with empty ID")
+	}
+	bundleMu.Lock()
+	defer bundleMu.Unlock()
+	if _, exists := bundleFactories[id]; exists {
+		panic(fmt.Sprintf("core: duplicate bundle ID %q", id))
+	}
+	if _, exists := runtimeBundleFactory[id]; exists {
+		panic(fmt.Sprintf("core: duplicate bundle ID %q", id))
+	}
+	runtimeBundleFactory[id] = factory
 }
 
 func registerBundle(id string, factory BundleFactory, allowSameFactory bool) {
@@ -320,6 +376,9 @@ func registerBundle(id string, factory BundleFactory, allowSameFactory bool) {
 		}
 		panic(fmt.Sprintf("core: duplicate bundle ID %q", id))
 	}
+	if _, exists := runtimeBundleFactory[id]; exists {
+		panic(fmt.Sprintf("core: duplicate bundle ID %q", id))
+	}
 	bundleFactories[id] = factory
 }
 
@@ -331,9 +390,18 @@ func RegisterBundle(id string, factory BundleFactory) {
 // Lookup returns the factory registered for the exact ID.
 func Lookup(id string) (BundleFactory, bool) {
 	bundleMu.RLock()
-	defer bundleMu.RUnlock()
 	f, ok := bundleFactories[id]
-	return f, ok
+	runtimeFactory, runtimeOK := runtimeBundleFactory[id]
+	bundleMu.RUnlock()
+	if ok {
+		return f, true
+	}
+	if runtimeOK {
+		return func(opts map[string]string) Bundle {
+			return bundleFromRuntime(runtimeFactory(opts))
+		}, true
+	}
+	return nil, false
 }
 
 // RegisteredBundles returns bundles registered by the packages linked into the
@@ -341,22 +409,71 @@ func Lookup(id string) (BundleFactory, bool) {
 // before invoking them so registry access is not held during construction.
 func RegisteredBundles() []Bundle {
 	bundleMu.RLock()
-	ids := make([]string, 0, len(bundleFactories))
+	ids := make([]string, 0, len(bundleFactories)+len(runtimeBundleFactory))
 	for id := range bundleFactories {
 		ids = append(ids, id)
 	}
+	for id := range runtimeBundleFactory {
+		if _, exists := bundleFactories[id]; !exists {
+			ids = append(ids, id)
+		}
+	}
 	slices.Sort(ids)
-	factories := make([]BundleFactory, len(ids))
+	type factoryEntry struct {
+		bundle  BundleFactory
+		runtime RuntimeBundleFactory
+	}
+	factories := make([]factoryEntry, len(ids))
 	for i, id := range ids {
-		factories[i] = bundleFactories[id]
+		factories[i] = factoryEntry{bundle: bundleFactories[id], runtime: runtimeBundleFactory[id]}
 	}
 	bundleMu.RUnlock()
 
 	out := make([]Bundle, 0, len(factories))
 	for _, factory := range factories {
-		out = append(out, factory(nil))
+		if factory.bundle != nil {
+			out = append(out, factory.bundle(nil))
+			continue
+		}
+		out = append(out, bundleFromRuntime(factory.runtime(nil)))
 	}
 	return out
+}
+
+func bundleFromRuntime(runtime RuntimeBundle) Bundle {
+	var wrapPipeline func(map[string]any, action.AnyAction) (action.AnyAction, error)
+	if len(runtime.PipelineWrappers) > 0 {
+		wrappers := slices.Clone(runtime.PipelineWrappers)
+		wrapPipeline = func(meta map[string]any, inner action.AnyAction) (action.AnyAction, error) {
+			for _, wrap := range wrappers {
+				if wrap == nil {
+					continue
+				}
+				wrapped, err := wrap(meta, inner)
+				if err != nil {
+					return nil, err
+				}
+				if wrapped != nil {
+					inner = wrapped
+				}
+			}
+			return inner, nil
+		}
+	}
+	events := make([]EventSpec, len(runtime.EventSpecs))
+	for i, event := range runtime.EventSpecs {
+		events[i] = EventSpec{
+			Name: event.Name, Subject: event.Subject,
+			Description: event.Description, PayloadType: event.PayloadType,
+		}
+	}
+	return Bundle{
+		ID: runtime.ID, Alias: runtime.Alias, Libraries: runtime.Libraries,
+		Hooks: runtime.Hooks, FileResolvers: runtime.FileResolvers,
+		ArgSchemas: runtime.ArgSchemas, Events: events, WrapPipeline: wrapPipeline,
+		Shutdowns: runtime.Shutdowns, ServiceProviders: runtime.ServiceProviders,
+		RequiredServices: runtime.RequiredServices, RequiredServiceTypes: runtime.RequiredServiceTypes,
+	}
 }
 
 // LookupBundleForModule provides backward compatibility for unit tests.

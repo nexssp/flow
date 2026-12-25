@@ -12,10 +12,6 @@ const ID = "events"
 //go:embed nflows
 var fixtures embed.FS
 
-func init() {
-	compiler.Register(ID, Bundle)
-}
-
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{
 		ID:               ID,
@@ -24,4 +20,8 @@ func Bundle(_ map[string]string) compiler.Bundle {
 		Materialize:      MaterializeRoutes,
 		MaterializePhase: compiler.MaterializeCompositions,
 	}
+}
+
+func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	return compiler.RuntimeBundle{ID: ID}
 }

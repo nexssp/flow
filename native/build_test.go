@@ -42,6 +42,10 @@ func TestPlanBuildSelectsProgressAndActualDirectiveAndSourceTokens(t *testing.T)
 	got, err = native.PlanBuild([]compiler.BuildSource{{Directives: []string{"func"}}}, nil, false)
 	ktest.RequireNoError(t, err)
 	ktest.RequireCondition(t, slices.Contains(idsOf(got), "func"), "@func directive should select its compile-time bundle")
+
+	got, err = native.PlanBuild([]compiler.BuildSource{{Raw: "@symbols status { ready }", Directives: []string{"symbols"}}}, nil, false)
+	ktest.RequireNoError(t, err)
+	ktest.RequireCondition(t, slices.Contains(idsOf(got), "symbols"), "@symbols directive should select its runtime wrapper package")
 }
 
 func TestPlanBuildOptionalExtensionsRequireExplicitRequirement(t *testing.T) {

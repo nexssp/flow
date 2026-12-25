@@ -18,6 +18,7 @@ import (
 	"github.com/nexssp/kernel/action"
 
 	compiler "github.com/nexssp/flow/compiler"
+	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
 )
 
 const ID = "on_error"
@@ -25,18 +26,25 @@ const ID = "on_error"
 //go:embed nflows
 var fixturesFS embed.FS
 
-func init() {
-	compiler.Register(ID, Bundle)
-}
-
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{
-		ID:           ID,
-		Libraries:    []action.Library{Library()},
-		Directives:   []compiler.Directive{Directive},
-		Primaries:    []compiler.PrimaryExtension{errorGuardPrimary{}},
-		WrapPipeline: wrapFromMeta,
-		Fixtures:     fixturesFS,
+		ID:                        ID,
+		PrecompiledBareActionSafe: true,
+		Libraries:                 []action.Library{Library()},
+		Directives:                []compiler.Directive{Directive},
+		Primaries:                 []compiler.PrimaryExtension{errorGuardPrimary{}},
+		WrapPipeline:              wrapFromMeta,
+		Fixtures:                  fixturesFS,
+	}
+}
+
+// RuntimeBundle exposes only recovery actions and the shared static-target
+// wrapper; it contains no directive or parser contribution.
+func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	return compiler.RuntimeBundle{
+		ID:               ID,
+		Libraries:        []action.Library{onerruntime.Library()},
+		PipelineWrappers: []compiler.PipelineWrapFunc{onerruntime.GeneratedPipelineWrapper},
 	}
 }
 

@@ -59,12 +59,13 @@ var rootInputKey = xctx.NewKey[any]("flow.schema.root_input")
 
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{
-		ID:           ID,
-		Libraries:    []action.Library{Library()},
-		Directives:   []compiler.Directive{Directive, EnumDirective},
-		Modifiers:    []compiler.Modifier{SchemaModifier, RequestSchemaModifier, ResponseSchemaModifier, InSchemaModifier, OutSchemaModifier},
-		OnPreprocess: wireSchemaAdvisor,
-		InheritScope: inheritVisibleSchemas,
+		ID:                        ID,
+		PrecompiledBareActionSafe: true,
+		Libraries:                 []action.Library{Library()},
+		Directives:                []compiler.Directive{Directive, EnumDirective},
+		Modifiers:                 []compiler.Modifier{SchemaModifier, RequestSchemaModifier, ResponseSchemaModifier, InSchemaModifier, OutSchemaModifier},
+		OnPreprocess:              wireSchemaAdvisor,
+		InheritScope:              inheritVisibleSchemas,
 		DeclarationResolvers: map[string]compiler.DeclarationResolver{
 			DeclarationKind: func(meta map[string]any, name string) bool {
 				_, exists := ByName(meta, name)

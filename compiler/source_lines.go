@@ -20,6 +20,20 @@ func SourceLinesFromMeta(meta map[string]any) []SourceLine {
 	return lines
 }
 
+// SetSourceLines stores a defensive copy of source provenance in metadata.
+// Generated programs use it to preserve source positions without embedding
+// source text.
+func SetSourceLines(meta map[string]any, lines []SourceLine) {
+	if meta == nil {
+		return
+	}
+	copyOfLines := make([]SourceLine, len(lines))
+	for i := range lines {
+		copyOfLines[i].Origins = append([]Position(nil), lines[i].Origins...)
+	}
+	meta[sourceLinesKey] = copyOfLines
+}
+
 // EmbedSource inserts a preprocessed fragment at the current directive's output
 // slot and retains its provenance. This is the neutral source-composition path;
 // directive handlers still own whether, where and what they embed.

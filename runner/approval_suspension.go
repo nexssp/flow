@@ -73,6 +73,20 @@ func runApprovalAware(
 	meta map[string]any,
 	invoke func() (any, error),
 ) (any, *ApprovalSuspension, error) {
+	return runApprovalAwareWithSourceHash(
+		ctx, journal, executionID, sourceDigest(source), name, entryPointName,
+		payload, meta, invoke,
+	)
+}
+
+func runApprovalAwareWithSourceHash(
+	ctx context.Context,
+	journal any,
+	executionID, sourceHash, name, entryPointName string,
+	payload any,
+	meta map[string]any,
+	invoke func() (any, error),
+) (any, *ApprovalSuspension, error) {
 	declarations := flowapproval.DeclarationsFromMeta(meta)
 	store, canPersist := journal.(SuspensionStore)
 	var (
@@ -89,7 +103,7 @@ func runApprovalAware(
 	}
 	if found {
 		var err error
-		fingerprint, err = fingerprintApprovalRun(source, name, payload)
+		fingerprint, err = fingerprintApprovalRunHash(sourceHash, name, payload)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -99,7 +113,7 @@ func runApprovalAware(
 		for _, declaration := range declarations {
 			if !flowapproval.TokenCovers(token, declaration.Name) {
 				var err error
-				fingerprint, err = fingerprintApprovalRun(source, name, payload)
+				fingerprint, err = fingerprintApprovalRunHash(sourceHash, name, payload)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -122,7 +136,7 @@ func runApprovalAware(
 
 	output, runErr := invoke()
 	if runErr != nil {
-		return persistApprovalFailure(ctx, store, canPersist, executionID, source, name, entryPointName, payload, declarations, fingerprint, output, runErr)
+		return persistApprovalFailure(ctx, store, canPersist, executionID, sourceHash, name, entryPointName, payload, declarations, fingerprint, output, runErr)
 	}
 	if found {
 		if err := store.ClearApprovalSuspension(ctx, executionID); err != nil {
@@ -136,7 +150,7 @@ func persistApprovalFailure(
 	ctx context.Context,
 	store SuspensionStore,
 	canPersist bool,
-	executionID, source, name, entryPointName string,
+	executionID, sourceHash, name, entryPointName string,
 	payload any,
 	declarations []flowapproval.Declaration,
 	fingerprint approvalFingerprint,
@@ -164,7 +178,7 @@ func persistApprovalFailure(
 		suspension.SourceHash = fingerprint.sourceHash
 		suspension.InputHash = fingerprint.inputHash
 	} else {
-		computed, err := fingerprintApprovalRun(source, name, payload)
+		computed, err := fingerprintApprovalRunHash(sourceHash, name, payload)
 		if err != nil {
 			return output, nil, err
 		}

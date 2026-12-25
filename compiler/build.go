@@ -35,6 +35,27 @@ func Build(
 	return buildAction(ctx, resolver, modifiers, e, false, nil, nil, advisers...)
 }
 
+// BuildWithOptions lowers a previously validated AST through the configured
+// advisers and pipeline wrappers without preprocessing or parsing source. It
+// reapplies metadata-derived compile options from OnPreprocess contributions;
+// the caller is responsible for validating the AST before calling this function.
+func BuildWithOptions(
+	ctx context.Context,
+	resolver CapabilityResolver,
+	modifiers *ModifierTable,
+	e Expr,
+	meta map[string]any,
+	opts ...CompileOption,
+) (action.AnyAction, error) {
+	contributions := PreprocessContributionsFromMeta(meta, opts...)
+	if len(contributions.CompileOpts) > 0 {
+		opts = append(append([]CompileOption(nil), opts...), contributions.CompileOpts...)
+	}
+	cfg := applyCompileOptions(opts)
+	ctx = applyConfigToCtx(ctx, cfg)
+	return buildProgram(ctx, resolver, modifiers, e, cfg, meta, nil)
+}
+
 func buildAction(
 	ctx context.Context,
 	resolver CapabilityResolver,

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -31,30 +32,92 @@ type AtomValueNormalizeFunc func(atom *Atom)
 type OnPreprocessFunc func(meta map[string]any) PreprocessContributions
 
 type compileConfig struct {
-	advisors               []AtomAdviseFunc
-	wrappers               []PipelineWrapFunc
-	expressionCompiler     ExpressionCompiler
-	typedExpressionChecker TypedSourceExpressionChecker
-	validators             []ASTValidateFunc
-	contextValidators      []ASTContextValidateFunc
-	atomValueNormalizers   []AtomValueNormalizeFunc
-	onPreprocess           []OnPreprocessFunc
-	scopeInheritors        []ScopeInheritFunc
-	declarationResolvers   map[string]DeclarationResolver
-	config                 map[string]string
-	cliArgs                []string
-	argSchemas             map[string][]ArgFieldSpec
-	eventSpecs             []MountedEventSpec
-	lineMods               []LineLookup
-	bundleSources          *bundleSourceLoader
-	bundleSymbols          map[string]SymbolNamespace
-	actionGraph            bool
-	actionIntrospection    bool
-	typeMode               string
-	typeModeErr            error
+	advisors                       []AtomAdviseFunc
+	wrappers                       []PipelineWrapFunc
+	generatedSafeAdvisorCount      int
+	generatedUnsupportedTransforms []string
+	expressionCompiler             ExpressionCompiler
+	typedExpressionChecker         TypedSourceExpressionChecker
+	validators                     []ASTValidateFunc
+	contextValidators              []ASTContextValidateFunc
+	atomValueNormalizers           []AtomValueNormalizeFunc
+	onPreprocess                   []OnPreprocessFunc
+	scopeInheritors                []ScopeInheritFunc
+	declarationResolvers           map[string]DeclarationResolver
+	config                         map[string]string
+	cliArgs                        []string
+	argSchemas                     map[string][]ArgFieldSpec
+	eventSpecs                     []MountedEventSpec
+	lineMods                       []LineLookup
+	bundleSources                  *bundleSourceLoader
+	bundleSymbols                  map[string]SymbolNamespace
+	actionGraph                    bool
+	actionIntrospection            bool
+	typeMode                       string
+	typeModeErr                    error
 }
 
 type CompileOption func(*compileConfig)
+
+// ValidateGeneratedBareActionOptions rejects compile-time transformations that
+// cannot be represented by the generated bare-action Kernel graph. Advisors
+// must be explicitly classified by their bundles or by a dedicated safe option,
+// and preprocessing may not add wrappers or parser primaries without approval.
+func ValidateGeneratedBareActionOptions(opts []CompileOption, contributions PreprocessContributions) error {
+	if len(contributions.Primaries) != 0 && !contributions.PrecompiledBareActionSafe {
+		return errors.New("precompiled build does not support preprocess-contributed parser primaries")
+	}
+	base := applyCompileOptions(opts)
+	if len(base.generatedUnsupportedTransforms) != 0 {
+		return fmt.Errorf("precompiled build cannot preserve compiler transformations from bundle(s): %s", strings.Join(base.generatedUnsupportedTransforms, ", "))
+	}
+	if len(base.advisors) != base.generatedSafeAdvisorCount {
+		return errors.New("precompiled build cannot preserve unclassified atom advisers; mark a bundle safe only if its adviser is inert for bare actions")
+	}
+
+	combinedOpts := make([]CompileOption, 0, len(opts)+len(contributions.CompileOpts))
+	combinedOpts = append(combinedOpts, opts...)
+	combinedOpts = append(combinedOpts, contributions.CompileOpts...)
+	combined := applyCompileOptions(combinedOpts)
+	if len(combined.advisors) != len(base.advisors) && len(combined.advisors) != combined.generatedSafeAdvisorCount {
+		return errors.New("precompiled build cannot preserve atom advisers contributed during preprocessing")
+	}
+	if len(combined.advisors) != combined.generatedSafeAdvisorCount {
+		return errors.New("precompiled build cannot preserve unclassified atom advisers contributed during preprocessing")
+	}
+	if len(combined.wrappers) != len(base.wrappers) {
+		return errors.New("precompiled build cannot preserve pipeline wrappers contributed during preprocessing")
+	}
+	return nil
+}
+
+// WrapGeneratedProgram applies the configured Kernel pipeline wrappers once to
+// an already-generated action graph. It does not parse Flow or lower an AST.
+func WrapGeneratedProgram(program action.AnyAction, meta map[string]any, opts ...CompileOption) (action.AnyAction, error) {
+	if program == nil {
+		return nil, errors.New("compiler: generated Kernel program is nil")
+	}
+	for _, wrap := range applyCompileOptions(opts).wrappers {
+		if wrap == nil {
+			continue
+		}
+		wrapped, err := wrap(meta, program)
+		if err != nil {
+			return nil, err
+		}
+		if wrapped != nil {
+			program = wrapped
+		}
+	}
+	return program, nil
+}
+
+func withGeneratedBareActionPolicy(unsafeTransforms []string) CompileOption {
+	return func(c *compileConfig) {
+		c.generatedSafeAdvisorCount = len(c.advisors)
+		c.generatedUnsupportedTransforms = append([]string(nil), unsafeTransforms...)
+	}
+}
 
 // WithASTValidators installs compile-time validators contributed by extensions.
 func WithASTValidators(fns ...ASTValidateFunc) CompileOption {
@@ -133,6 +196,22 @@ func WithEventSpecs(specs []MountedEventSpec) CompileOption {
 func WithAtomAdvisors(fns ...AtomAdviseFunc) CompileOption {
 	return func(c *compileConfig) {
 		c.advisors = append(c.advisors, fns...)
+	}
+}
+
+// WithPrecompiledSafeAtomAdvisors installs advisers that only add compile-time
+// checks and have no effect on the generated bare-action graph. Use it only when
+// the generated builder independently rejects or preserves every relevant
+// construct that the adviser inspects.
+func WithPrecompiledSafeAtomAdvisors(fns ...AtomAdviseFunc) CompileOption {
+	return func(c *compileConfig) {
+		for _, fn := range fns {
+			if fn == nil {
+				continue
+			}
+			c.advisors = append(c.advisors, fn)
+			c.generatedSafeAdvisorCount++
+		}
 	}
 }
 
@@ -303,10 +382,11 @@ func validateBundleConfig(bundles []Bundle) (bundleConfigParts, error) {
 
 func bundleConfigCompileOptions(bundles []Bundle, parts bundleConfigParts) []CompileOption {
 	var (
-		advisors   []AtomAdviseFunc
-		wrappers   []PipelineWrapFunc
-		onPre      []OnPreprocessFunc
-		inheritors []ScopeInheritFunc
+		advisors              []AtomAdviseFunc
+		wrappers              []PipelineWrapFunc
+		onPre                 []OnPreprocessFunc
+		inheritors            []ScopeInheritFunc
+		unsupportedTransforms []string
 	)
 	for i := range bundles {
 		b := &bundles[i]
@@ -315,6 +395,9 @@ func bundleConfigCompileOptions(bundles []Bundle, parts bundleConfigParts) []Com
 		}
 		if b.WrapPipeline != nil {
 			wrappers = append(wrappers, b.WrapPipeline)
+		}
+		if (b.AtomAdvise != nil || b.WrapPipeline != nil) && !b.PrecompiledBareActionSafe {
+			unsupportedTransforms = append(unsupportedTransforms, b.ID)
 		}
 		if b.OnPreprocess != nil {
 			onPre = append(onPre, b.OnPreprocess)
@@ -352,6 +435,7 @@ func bundleConfigCompileOptions(bundles []Bundle, parts bundleConfigParts) []Com
 	if sourceLoader := newBundleSourceLoader(bundles); sourceLoader != nil {
 		opts = append(opts, withBundleSources(sourceLoader))
 	}
+	opts = append(opts, withGeneratedBareActionPolicy(unsupportedTransforms))
 	return opts
 }
 

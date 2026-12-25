@@ -379,37 +379,207 @@ embedded source at startup. By default, the builder links only native bundles
 used by the workflow; `--all-bundles` includes the full native set. Binary size
 varies with the workflow, bundles, target platform, and Go toolchain.
 
-Runtime options:
+### Experimental source-free generated builds
 
-| Flag | Effect |
+For a deliberately limited language subset, `--precompiled` emits Go that builds
+a static Kernel action graph. It does not embed the `.nflow` text or parse and
+compile Flow source when the executable starts:
+
+```sh
+nflow build docs/examples/precompiled-literals.nflow --precompiled -o ./bin/precompiled-literals
+./bin/precompiled-literals --json
+```
+
+The supported top-level form is a sequence joined by `->` containing at least one
+registered action and, optionally, constant value steps. Scalar strings,
+booleans, nulls, finite numbers, and recursively literal arrays are supported as
+pipeline values. Actions may have named arguments whose values are literal
+strings, booleans, nulls, finite numbers, or recursively literal maps and
+arrays. Each literal value and argument container is materialized freshly for
+each execution. Ordinary named arguments overlay the current map input; a scalar
+input is placed under `__root__`. Actions that declare input isolation receive
+only their explicit arguments. Kernel's `action.InvokeAny` remains responsible
+for converting those request maps to the action's typed request.
+
+### Static `@schema` subset
+
+Precompiled builds support a deliberately narrow schema path: declare a schema,
+require the built-in `schema` bundle, and call its `Name.validate` action directly
+in the top-level pipeline. The builder emits a static validator action and filters
+the compiler/materializer bundle from runtime registration:
+
+```nflow
+@require schema
+@schema Profile {
+  Name! string `json:"name" default:"guest" validate:"min=2"`
+  Age uint8 `json:"age" default:"18" validate:"gte=0"`
+  Active bool `json:"active" default:"true"`
+  Metadata any `json:"metadata"`
+}
+Profile.validate
+```
+
+Build and run it with an object payload:
+
+```sh
+nflow build docs/examples/precompiled-schema.nflow --precompiled -o ./bin/precompiled-schema
+./bin/precompiled-schema --json '{"name":"Ada"}'
+```
+
+Supported field types are built-in `string`, `int`/`uint` integer types,
+`float32`/`float64`, `bool`, `any`, and `interface{}`. The only supported field
+tags are `json`, `default`, and `validate`. Defaults apply only when a JSON key is
+absent; an explicit empty string, zero, `false`, or `null` is preserved. A `!`
+field marker requires key presence only, while `validate:"required"` also uses
+the validator's non-zero rule. Scalar type checks and validation tags use the
+same parser-free runtime implementation as ordinary source validation. `any`
+defaults retain the source behavior: parse valid JSON, otherwise keep the raw
+string.
+
+The static path accepts only plain `Name.validate` calls with the current input
+object. It rejects validation-action arguments and direct-input overrides, extra
+field tags, typed/symbol-backed defaults, pointers, slices, maps, structs,
+nested/embedded schemas, enums, secrets, durations, and schema pipeline boundary
+modifiers (`:schema`, `:request-schema`, `:response-schema`, `:in-schema`, and
+`:out-schema`). Each unsupported declaration fails the build at its field
+position; schema boundary modifiers fail at their pipeline declaration. These
+limits are intentional rather than silently ignored behavior.
+
+### Static `@on_error` subset
+
+Precompiled builds support static `@on_error` routing for the whole pipeline.
+The short form and an `else`-only block remain unconditional catch-all routes.
+Conditional blocks support ordered rules only when each condition is exactly
+`error.kind == "<string>"` or `error.kind == xerr.KindKnown`:
+
+```nflow
+@on_error {
+  when error.kind == xerr.KindTimeout  -> error.info
+  when error.kind == "NotFound"       -> error.passthrough
+  else                                 -> error.passthrough
+}
+runtime.fail(kind: "Validation", message: "example failure")
+```
+
+The runnable copy is `docs/examples/precompiled-on-error.nflow`:
+
+```sh
+nflow build docs/examples/precompiled-on-error.nflow --precompiled -o ./bin/precompiled-on-error
+./bin/precompiled-on-error --json '{"request":"demo"}'
+```
+
+The generated wrapper uses the same recovery implementation as source execution:
+it does not recover caller cancellation, invokes the target with the original
+pipeline request, exposes the recovered error to `error.info` and `error.reraise`,
+and joins a recovery failure with the primary error. Rules are checked in source
+order and the first matching kind wins. The `else` clause is optional; if no rule
+matches and no `else` target exists, the original error propagates unchanged. The
+selected targets must be available in the generated action registry. Conditions
+using another field, operator, compound expression, function, or nonliteral
+right-hand value fail at that rule's source position. The generated runtime
+contains only typed kind/target values and the recovery wrapper, not the directive
+parser or condition evaluator; ordinary source execution retains its existing
+expression-based routing.
+
+### File-local `@symbols` subset
+
+Precompiled builds preserve top-level file-local namespaces whose values are
+identity strings, explicit strings, or typed `string`, `int`, `float64`, `bool`,
+and `duration` scalars. These values may be used in supported static pipeline
+values and action arguments, including nested maps and arrays. The generator keeps
+typed values as native Go values rather than converting them to text:
+
+```nflow
+@symbols policy {
+  role: "reviewer"
+  attempts: int = 3
+  rate: float64 = 1.25
+  enabled: bool = true
+  timeout: duration = 5s
+}
+
+runtime.noop(value: {
+  role: policy.role,
+  attempts: policy.attempts,
+  rate: policy.rate,
+  enabled: policy.enabled,
+  timeout: policy.timeout,
+})
+```
+
+Generated metadata contains only the declared local namespaces, and the
+parser-free `symbols` runtime wrapper installs them through the same local-symbol
+context used by source execution. A local `@include` may reference a declaration-only
+child module containing `@symbols`; the generated build hashes the child source and
+preserves its namespace. Executable child Flow bodies, nested includes,
+`bundle://` imports, and child directives other than `@symbols` are rejected at
+their source positions rather than being flattened into a different scope.
+
+The builder rejects unresolved references and expressions, object spreads, dynamic
+direct input, modifiers, custom Flow pipeline declarations, unsupported source imports,
+assertions, approval declarations, flags, and other unsupported directives rather
+than silently omitting them. TCLI command routing is not retained. `@require` is
+supported only for requirements that resolve to an already registered in-process
+bundle. External local or remote modules are rejected before the precompiled
+compiler callback runs: they do not yet have parser-free generated runtime
+constructors. `@version`, `@description`, and the compile-time `@nflow_version`
+check are supported.
+
+The precompiled runtime bundle allowlist is currently `runtime`, `progress`,
+`console`, `fs`, built-in `external`, `io`, `stream_ops`, `on_error`, and `symbols`;
+compile-time-only requirements (including `schema`) are filtered from the
+generated runtime configuration. When a supported schema validator is used, the
+generated program links only `extensions/schema/runtime` for its static action. The
+`external` entry exposes Flow's built-in `external.exec` and `http.request`
+actions; external local or remote modules named through `@require` remain
+rejected. A generated-only `flow_precompiled` Go build tag selects `RuntimeBundle`
+registration for runner-linked `events`, `approval`, `console`, `progress`, `fs`,
+`external`, `io`, `on_error`, `symbols`, and `stream_ops` packages. Those constructors preserve the
+selected runtime libraries, including the HTTP secret schemas, nested IO stream
+source/operators, all stream operators, and the `on_error` recovery actions and
+wrapper. The generated binary integration test checks that their full `Bundle`
+factories and embedded fixture roots are
+absent from its symbol table; runner tests exercise the mounted runtime actions
+and expression-backed stream operator. The `symbols` wrapper installs generated
+file-local namespace metadata without parsing source. The `events` and `approval`
+runtime entries are empty plumbing for runner helpers; their Flow directives
+remain unsupported in generated workflows.
+
+These behaviors depend on compiler contributions and metadata that the current
+generated program does not preserve. The limited static `@schema` path above does
+not preserve the schema extension's general directives, modifiers, scope behavior,
+or pipeline wrappers.
+
+Runtime registration does not widen the generated language subset: operators,
+sources, modifiers, and other syntax not lowered by the builder still fail
+closed. Ordinary source builds use the untagged registration files, preserving
+full fixture filesystems and source-only metadata for `@require` resolution. The
+generated graph is assembled from Go and reused across executions; action
+capabilities still use the normal per-execution resolver and runner lifecycle.
+This removes runtime Flow parsing and compiler-based graph reconstruction for
+the supported subset, but does not establish that every compile-time code path is
+removed or claim zero runtime allocation, full compiler removal, broad language
+coverage, or production readiness. The default source-embedded build remains
+unchanged.
+
+Precompiled executable options and boundaries:
+
+| Option or input | Behavior |
 |---|---|
-| `--info` or `info` | Describe the embedded flow without running it. If the application declares a TCLI `info` command, bare `info` routes to the application and `--info` remains Flow inspection. |
-| `--assert=EXPR` or `--assert EXPR` | Evaluate a post-run assertion; exit nonzero on failure. |
-| `--approval TOKEN` | Approve named `@approval` gates (comma-separated names or `all`). |
-| `--journal-dir DIR` | Persist durable step results in `DIR`. |
-| `--execution-id ID` | Resume the same run; requires a durable journal. |
-| `-v`, `-vv`, `-vvv`, `--verbose` | Increase execution verbosity; diagnostics and traces go to stderr so stdout keeps the clean result. |
-| `--key VALUE` | Supply a CLI value to `@flag.key`. |
-| `--json` | Suppress the embedded version banner; run output is already JSON. |
-| `--suppress-output` | Suppress the runner's final result on stdout so a workflow transport can own the stream. Supported by `nflow run` and standalone binaries; output written directly by workflow actions remains visible. |
+| `--json` | Suppress the version banner; successful run output is JSON. |
+| `--suppress-output` | Suppress the runner's final result on stdout. Direct writes by workflow actions remain visible. |
+| `--info` or first argument `info` | Print the generated program's retained description and action names without running it. No TCLI routing occurs. |
+| `-v`, `-vv`, `-vvv`, `--verbose` | Print timings and a payload-free execution trace. |
+| `--journal-dir DIR`, `--execution-id ID` | Use the runner's durable journal and resume identity behavior. |
+| `--help`, `-h`, `help`; `--version`, `version` | Print generated-runtime help or binary metadata. These are built-in commands, not workflow routes. |
+| `--assert=EXPR` or `--assert EXPR` | Rejected: generated builds do not include Flow assertion evaluators. |
+| `--preserve-stdin` | Rejected: precompiled executables do not read stdin as workflow input. Pass a JSON-object payload instead. |
+| Workflow flags or positional values | Rejected with distinct diagnostics; `@flag` values and `@arg.N` are not compiled into this subset. |
 
-Standalone command names `version`, `--version`, and `info` belong to the application when its embedded NFlow source declares matching TCLI routes (`:cli=` annotations). Without those routes, the generated executable keeps its built-in behavior: `version` and `--version` print Flow binary metadata, and `info` or `--info` prints Flow inspection. `--info` always selects Flow inspection. When the workflow listens with TCLI, `help` follows TCLI routing: an application `help` command wins; otherwise TCLI prints usage.
-
-An action that renders its own final output can return `runner.SuppressOutput(value)`. The runner omits its additional stdout rendering while unwrapping `value` for post-run assertions and callers. Direct writes made by the action remain visible.
-
-Values supplied with CLI flags and positionals, and values loaded into
-compile-time config, are raw text. Direct references such as `@flag.key`,
-`@arg.N`, and `@config.key` remain strings even when they look numeric,
-boolean, `null`, or like JSON. Convert only at a known typed field boundary.
-The removed runtime `const` action no longer unwraps or coerces values;
-compile-time `@const` declarations remain available for named constants.
-
-The standalone executable forwards workflow arguments; it does not handle `-h`
-or `--help` automatically, and the bare word `help` is positional. Separated
-values such as `--key VALUE` are forwarded as a flag/value pair. Use the explicit
-`--key=VALUE` form when a value starts with `-` (negative numeric values are also
-accepted as separated values). For boolean workflow flags, pass `true` or
-`false` explicitly, for example `--dry-run true` or `--dry-run=false`.
+Input is supplied as a JSON object argument. Unsupported flags, positional
+arguments, stdin transport, assertion evaluation, approval declarations, and
+application-specific help/info/version routes must use the source-embedded build
+or `nflow run`. The generated help output lists this boundary directly.
 
 Build options:
 
@@ -419,15 +589,17 @@ Build options:
 | `--debug`, `-d` | Keep debug symbols. |
 | `--no-trimpath` | Keep full source paths in the built executable. |
 | `--all-bundles` | Link all native bundles, not only those selected for the workflow. |
+| `--precompiled` | Experimental source-free Go generation for the supported subset above; applies the generated-only runtime registration tag. |
 
 Build flags may precede or follow the input path. `--output FILE` and
 `--output=FILE` are also accepted; an empty or missing output value is an
 error. The output must not refer to the source workflow, including via a
 symlink or hard link.
-The build runs `go build -mod=mod` in a temporary directory containing the
-embedded source and a generated `main.go`. Go resolves modules during this
-build; dependency-resolution errors stop it. It defaults to the host platform;
-for cross-compilation, set `GOOS` and `GOARCH` when invoking `nflow build`.
+The default build runs `go build -mod=mod` in a temporary directory containing
+the embedded source and a generated `main.go`; `--precompiled` stages generated
+Go instead of the `.nflow` source. Go resolves modules during this build;
+dependency-resolution errors stop it. It defaults to the host platform; for
+cross-compilation, set `GOOS` and `GOARCH` when invoking `nflow build`.
 The temporary build directory is removed when the command returns.
 
 For reproducible release-mode binaries, set `SOURCE_DATE_EPOCH` to the same

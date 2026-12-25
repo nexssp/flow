@@ -38,20 +38,29 @@ var fixturesFS embed.FS
 // otherwise install a second reporter over the first.
 var installedKey = xctx.NewKey[bool]("flow.progress.installed")
 
-func init() {
-	compiler.Register(ID, Bundle)
+func Bundle(_ map[string]string) compiler.Bundle {
+	runtimeBundle := RuntimeBundle(nil)
+	return compiler.Bundle{
+		ID:                        runtimeBundle.ID,
+		PrecompiledBareActionSafe: true,
+		Build:                     compiler.BuildExtension{Always: true},
+		Libraries:                 runtimeBundle.Libraries,
+		ArgSchemas:                runtimeBundle.ArgSchemas,
+		WrapPipeline:              wrapPipelineWithReporter,
+		Fixtures:                  fixturesFS,
+	}
 }
 
-func Bundle(_ map[string]string) compiler.Bundle {
-	return compiler.Bundle{
+// RuntimeBundle exposes only progress capabilities needed by generated
+// executables; parser tables and fixture sources stay in the build-time bundle.
+func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	return compiler.RuntimeBundle{
 		ID:        ID,
-		Build:     compiler.BuildExtension{Always: true},
 		Libraries: []action.Library{Library()},
 		ArgSchemas: map[string][]compiler.ArgFieldSpec{
 			"progress.wrap": {{Name: "action", Kind: compiler.ArgCapabilityRef}},
 		},
-		WrapPipeline: wrapPipelineWithReporter,
-		Fixtures:     fixturesFS,
+		PipelineWrappers: []compiler.PipelineWrapFunc{wrapPipelineWithReporter},
 	}
 }
 

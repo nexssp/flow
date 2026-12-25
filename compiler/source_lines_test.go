@@ -36,3 +36,13 @@ func TestEmbedSourceStandaloneDirectiveRequest(t *testing.T) {
 	req.EmbedSource("child\nbody", nil)
 	ktest.RequireEqual(t, body[0], "child\nbody")
 }
+
+func TestSetSourceLinesCopiesGeneratedProvenance(t *testing.T) {
+	t.Parallel()
+	lines := []SourceLine{{Origins: []Position{{File: "workflow.nflow", Line: 3}}}}
+	meta := make(map[string]any)
+	SetSourceLines(meta, lines)
+	lines[0].Origins[0].Line = 99
+	got := SourceLinesFromMeta(meta)
+	ktest.RequireEqual(t, got, []SourceLine{{Origins: []Position{{File: "workflow.nflow", Line: 3}}}})
+}

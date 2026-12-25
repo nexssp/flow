@@ -10,6 +10,7 @@ import (
 
 	"github.com/nexssp/flow/builder"
 	"github.com/nexssp/flow/cli/selftest"
+	"github.com/nexssp/flow/runner"
 )
 
 func setupLogger() {
@@ -49,7 +50,14 @@ var commands = map[string]func(context.Context, *invocation, []string) int{
 	"run":  runFlowInInvocation,
 	"test": runTestInInvocation,
 	buildCommand: func(ctx context.Context, inv *invocation, args []string) int {
-		return builder.RunBuild(ctx, args, inv.requirementsForHarness)
+		return builder.RunBuildWithCompiler(ctx, args, inv.requirementsForHarness, func(ctx context.Context, source, name string) (runner.Compilation, error) {
+			inv.replaceRequiredNative = true
+			prepared, cfg, err := inv.prepareRequiredPreparedSource(ctx, source, name)
+			if err != nil {
+				return runner.Compilation{}, err
+			}
+			return runner.CompilePreparedForPrecompiledBuild(ctx, cfg, prepared)
+		})
 	},
 	"lsp":             runLSP,
 	"lint":            runLintInInvocation,

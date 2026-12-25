@@ -30,10 +30,11 @@ func init() {
 func Bundle(_ map[string]string) compiler.Bundle {
 	sharedCache := newProgramCache()
 	return compiler.Bundle{
-		ID:        ID,
-		Libraries: []action.Library{Library(newExprEvaluatorWithCache(sharedCache))},
-		Primaries: []compiler.PrimaryExtension{Primary()},
-		Fixtures:  fixturesFS,
+		ID:                        ID,
+		PrecompiledBareActionSafe: true,
+		Libraries:                 []action.Library{Library(newExprEvaluatorWithCache(sharedCache))},
+		Primaries:                 []compiler.PrimaryExtension{Primary()},
+		Fixtures:                  fixturesFS,
 		OnPreprocess: func(map[string]any) compiler.PreprocessContributions {
 			return compiler.PreprocessContributions{
 				CompileOpts: []compiler.CompileOption{

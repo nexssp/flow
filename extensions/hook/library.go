@@ -44,11 +44,12 @@ func init() {
 
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{
-		ID:           ID,
-		Libraries:    []action.Library{{Name: ID, Actions: []action.AnyAction{ProbeAction()}}},
-		Directives:   []compiler.Directive{Directive},
-		WrapPipeline: wrapFromMeta,
-		Fixtures:     fixturesFS,
+		ID:                        ID,
+		PrecompiledBareActionSafe: true,
+		Libraries:                 []action.Library{{Name: ID, Actions: []action.AnyAction{ProbeAction()}}},
+		Directives:                []compiler.Directive{Directive},
+		WrapPipeline:              wrapFromMeta,
+		Fixtures:                  fixturesFS,
 	}
 }
 

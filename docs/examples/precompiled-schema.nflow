@@ -1,0 +1,8 @@
+@require schema
+@schema Profile {
+  Name! string `json:"name" default:"guest" validate:"min=2"`
+  Age uint8 `json:"age" default:"18" validate:"gte=0"`
+  Active bool `json:"active" default:"true"`
+  Metadata any `json:"metadata"`
+}
+Profile.validate

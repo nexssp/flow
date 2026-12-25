@@ -2,6 +2,7 @@ package on_error
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/nexssp/kernel/xtest/ktest"
@@ -93,23 +94,20 @@ func TestDirective_RejectsInvalidWhenConditionAtBodyLine(t *testing.T) {
 	ktest.RequireEqual(t, position.Line, 2)
 }
 
-func TestDirectiveBodyLineTracksRepeatedEntriesAndReportsLookupMiss(t *testing.T) {
+func TestDirectivePositionsTrackRepeatedInlineEntries(t *testing.T) {
 	t.Parallel()
-	source := []string{
-		`@on_error {`,
-		`  when error.kind == -> runtime.noop,`,
-		`  when error.kind == -> runtime.noop`,
-		`}`,
+	source := `@on_error { when error.kind == "Timeout" -> runtime.noop, when error.kind == "Validation" -> runtime.noop }`
+	out, err := runDirective(t, source)
+	ktest.RequireNoError(t, err)
+	cfg, ok := out["on_error"].(Config)
+	ktest.RequireCondition(t, ok, "on_error type = %T, want Config", out["on_error"])
+	ktest.RequireLen(t, cfg.Rules, 2)
+	wantColumns := []int{strings.Index(source, "when") + 1, strings.LastIndex(source, "when") + 1}
+	for index, rule := range cfg.Rules {
+		ktest.RequireEqual(t, rule.Position.File, "<test>")
+		ktest.RequireEqual(t, rule.Position.Line, 1)
+		ktest.RequireEqual(t, rule.Position.Col, wantColumns[index])
 	}
-	body := `when error.kind == -> runtime.noop`
-
-	first, nextLine, nextEntry := directiveBodyLine(source, 0, 3, 1, 0, body)
-	ktest.RequireEqual(t, first, 2)
-	second, _, _ := directiveBodyLine(source, 0, 3, nextLine, nextEntry, body)
-	ktest.RequireEqual(t, second, 3)
-
-	missing, _, _ := directiveBodyLine(source, 0, 3, 1, 0, `when missing -> runtime.noop`)
-	ktest.RequireEqual(t, missing, 0)
 }
 
 func TestResolveTarget(t *testing.T) {

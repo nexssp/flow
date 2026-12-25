@@ -36,6 +36,44 @@ func TestRegister_Lookup(t *testing.T) {
 	ktest.RequireEqual(t, b.ID, id)
 }
 
+func TestRegisterRuntime_LookupProjectsRuntimeFields(t *testing.T) {
+	id := uniqueID(t)
+	compiler.RegisterRuntime(id, func(map[string]string) compiler.RuntimeBundle {
+		return compiler.RuntimeBundle{
+			ID:        id,
+			Libraries: []action.Library{{Name: id}},
+			ArgSchemas: map[string][]compiler.ArgFieldSpec{
+				id + ".run": {{Name: "value", Kind: compiler.ArgString}},
+			},
+			PipelineWrappers: []compiler.PipelineWrapFunc{func(_ map[string]any, inner action.AnyAction) (action.AnyAction, error) {
+				return inner, nil
+			}},
+		}
+	})
+
+	factory, ok := compiler.Lookup(id)
+	ktest.RequireTrue(t, ok)
+	bundle := factory(nil)
+	ktest.RequireEqual(t, bundle.ID, id)
+	ktest.RequireLen(t, bundle.Libraries, 1)
+	ktest.RequireLen(t, bundle.ArgSchemas[id+".run"], 1)
+	ktest.RequireNotNil(t, bundle.WrapPipeline)
+}
+
+func TestRegisterRuntime_RegisteredBundles(t *testing.T) {
+	id := uniqueID(t)
+	compiler.RegisterRuntime(id, func(map[string]string) compiler.RuntimeBundle {
+		return compiler.RuntimeBundle{ID: id}
+	})
+
+	for _, bundle := range compiler.RegisteredBundles() {
+		if bundle.ID == id {
+			return
+		}
+	}
+	t.Fatalf("RegisteredBundles() omitted runtime-only factory %q", id)
+}
+
 func TestRegister_NilFactory_Panics(t *testing.T) {
 	ktest.RequirePanics(t, func() {
 		compiler.Register(uniqueID(t), nil)
