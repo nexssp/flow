@@ -238,12 +238,22 @@ func TestModuleSourceFingerprintIgnoresGitButTracksNodeModulesCode(t *testing.T)
 	ktest.RequireCondition(t, moduleSourceFingerprint(root) != before, "Go source in node_modules must invalidate the fingerprint because it can be imported")
 }
 
-func TestModuleSourceFingerprintIncompleteScanNotReusable(t *testing.T) {
+func TestModuleSourceFingerprintMissingRootStableAndTracksCreation(t *testing.T) {
 	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "missing")
 	first := moduleSourceFingerprint(missing)
-	second := moduleSourceFingerprint(missing)
-	ktest.RequireCondition(t, first != second, "failed scan must not yield a reusable fingerprint")
+	ktest.RequireEqual(t, moduleSourceFingerprint(missing), first)
+	ktest.RequireNoError(t, os.MkdirAll(missing, 0o700))
+	ktest.RequireNoError(t, os.WriteFile(filepath.Join(missing, "source.go"), []byte("package source\nconst Value = 1\n"), 0o600))
+	ktest.RequireCondition(t, moduleSourceFingerprint(missing) != first, "a newly available module root must invalidate the absent-root fingerprint")
+}
+
+func TestModuleSourceFingerprintUnreadableRootNotReusable(t *testing.T) {
+	t.Parallel()
+	invalid := filepath.Join(t.TempDir(), "invalid\x00root")
+	first := moduleSourceFingerprint(invalid)
+	second := moduleSourceFingerprint(invalid)
+	ktest.RequireCondition(t, first != second, "non-missing scan failures must not yield a reusable fingerprint")
 }
 
 func TestHarnessKeyLocalModuleContent(t *testing.T) {

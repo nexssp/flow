@@ -172,6 +172,29 @@ func TestHarnessKeyWorkspaceModuleReplacementStable(t *testing.T) {
 	}
 }
 
+func TestHarnessKeyWorkspaceMissingRootsStableAndTrackCreation(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	work := filepath.Join(root, "go.work")
+	contents := "go 1.26.9\nuse ./missing-use\nreplace example.invalid/replacement => ./missing-replace\n"
+	ktest.RequireNoError(t, os.WriteFile(work, []byte(contents), 0o600))
+
+	key := harnessKey(nil, work)
+	for range 10 {
+		ktest.RequireEqual(t, harnessKey(nil, work), key)
+	}
+	for _, name := range []string{"missing-use", "missing-replace"} {
+		moduleRoot := filepath.Join(root, name)
+		ktest.RequireNoError(t, os.MkdirAll(moduleRoot, 0o700))
+		module := "module example.invalid/" + name + "\ngo 1.26.9\n"
+		ktest.RequireNoError(t, os.WriteFile(filepath.Join(moduleRoot, "go.mod"), []byte(module), 0o600))
+		ktest.RequireNoError(t, os.WriteFile(filepath.Join(moduleRoot, "source.go"), []byte("package source\nconst Value = 1\n"), 0o600))
+		next := harnessKey(nil, work)
+		ktest.RequireCondition(t, next != key, "creating %s must invalidate the absent-root cache key", name)
+		key = next
+	}
+}
+
 func TestHarnessKeyWorkspaceVersionedReplaceTargets(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
