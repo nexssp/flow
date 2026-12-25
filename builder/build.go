@@ -882,7 +882,7 @@ import (
 	}
 	writeBundleImports(&b, imports)
 	if hasGoActions {
-		b.WriteString("\tgoactionsgen \"nflow-harness/internal/goactions\"\n")
+		fmt.Fprintf(&b, "\tgoactionsgen %q\n", goactionscodegen.GeneratedImportPath)
 	}
 
 	b.WriteString(")\n")
@@ -1162,7 +1162,7 @@ import (
 		fmt.Fprintf(&source, "\tnative%d %q\n", i, bundle.pkg)
 	}
 	if hasGoActions {
-		source.WriteString("\tgoactionsgen \"nflow-harness/internal/goactions\"\n")
+		fmt.Fprintf(&source, "\tgoactionsgen %q\n", goactionscodegen.GeneratedImportPath)
 	}
 	source.WriteString(`)
 

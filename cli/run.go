@@ -94,7 +94,7 @@ func withHarness(ctx context.Context, inv *invocation, subcommand, flowPath stri
 	if flowPath == "" || isInlineSource(ctx, flowPath) {
 		return inProcess(ctx, inv, args)
 	}
-	reqs, err := inv.requirementsForHarness(ctx, flowPath)
+	reqs, hasGoActions, err := inv.requirementsAndGoActionsForHarness(ctx, flowPath)
 	if err != nil {
 		source, readErr := readSourceFile(flowPath)
 		if readErr != nil {
@@ -102,18 +102,20 @@ func withHarness(ctx context.Context, inv *invocation, subcommand, flowPath stri
 		}
 		return fatalSourceError("preprocess/config", err, string(source), flowPath)
 	}
-	return withHarnessRequirements(ctx, inv, subcommand, flowPath, reqs, args, inProcess)
+	return withHarnessRequirementsAndGoActions(ctx, inv, subcommand, flowPath, reqs, hasGoActions, args, inProcess)
 }
 
-func withHarnessRequirements(ctx context.Context, inv *invocation, subcommand, flowPath string, reqs []require.Requirement, args []string, inProcess func(context.Context, *invocation, []string) int) int {
+func withHarnessRequirementsAndGoActions(ctx context.Context, inv *invocation, subcommand, flowPath string, reqs []require.Requirement, hasGoActions bool, args []string, inProcess func(context.Context, *invocation, []string) int) int {
 	// The registration check — not the NFLOW_HARNESS marker — decides the
 	// dispatch: a plain `nflow` engine exec'd from inside a harness child
 	// inherits NFLOW_HARNESS=1, but it does NOT carry the flow's external
 	// modules, so it must prepare its own harness for them instead of
 	// failing in-process with "bundle ... is not registered in this binary".
 	// In a real harness child the requirements resolve as injected/registered
-	// and the run stays in-process (no recursion).
-	if len(reqs) == 0 || !requirementsNeedExternalHarness(inv, reqs) {
+	// and generated Go actions are injected, so execution stays in-process.
+	needsExternalHarness := len(reqs) > 0 && requirementsNeedExternalHarness(inv, reqs)
+	needsGoActionHarness := subcommand == "run" && hasGoActions && !inv.hasGeneratedGoActions()
+	if !needsExternalHarness && !needsGoActionHarness {
 		return inProcess(ctx, inv, args)
 	}
 

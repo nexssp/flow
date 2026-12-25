@@ -35,6 +35,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/nexssp/flow/compiler"
+	goactionscodegen "github.com/nexssp/flow/extensions/goactions/codegen"
 	"github.com/nexssp/flow/extensions/require"
 )
 
@@ -103,55 +104,86 @@ func ensureHarnessContextWithRequirements(ctx context.Context, mode harnessMode,
 	return bin, expanded, err
 }
 
+type harnessBuildPlan struct {
+	driverRoot    string
+	driverVersion string
+	goworkPath    string
+	flowDir       string
+	external      []require.Requirement
+	usedNative    []nativeBundleInfo
+	goActions     goactionscodegen.Generated
+	goBuildConfig string
+}
+
 func ensureHarnessContextWithGraph(ctx context.Context, mode harnessMode, reqs []require.Requirement, expanded *[]require.Requirement, flowPath ...string) (string, error) {
 	prepareStart := time.Now()
-	external := filterExternalRequires(reqs)
-	if len(external) == 0 {
-		return "", errors.New("harness: no external modules to link")
-	}
-
-	if len(flowPath) == 0 {
-		return "", errors.New("harness: missing flow path")
-	}
-	flowFile := flowPath[0]
-	flowDir := flowDirectory(flowFile)
-
-	driverRoot, driverVersion := resolveDriverInfoForSource(flowDir)
-	if err := validateDriverInfo(driverRoot, driverVersion); err != nil {
-		return "", err
-	}
-	goworkPath := findGoWork(flowDir)
-	sources, allRequirements, err := buildHarnessSourceGraph(ctx, flowPath, reqs, driverRoot, driverVersion, goworkPath, flowDir)
+	plan, err := prepareHarnessBuildPlan(ctx, reqs, expanded, flowPath...)
 	if err != nil {
 		return "", err
+	}
+	key := harnessKeyWithGoActions(
+		harnessKeyForDriverWithBuildConfig(plan.external, plan.goworkPath, plan.driverRoot, plan.driverVersion, plan.goBuildConfig, plan.flowDir, plan.usedNative...),
+		plan.goActions.Files,
+	) + "-" + string(mode)
+	return ensureHarnessRunner(ctx, plan, key, mode, time.Since(prepareStart))
+}
+
+func prepareHarnessBuildPlan(ctx context.Context, reqs []require.Requirement, expanded *[]require.Requirement, flowPath ...string) (harnessBuildPlan, error) {
+	external := filterExternalRequires(reqs)
+	if len(flowPath) == 0 {
+		if len(external) == 0 {
+			return harnessBuildPlan{}, errors.New("harness: no external modules to link")
+		}
+		return harnessBuildPlan{}, errors.New("harness: missing flow path")
+	}
+
+	flowFile := flowPath[0]
+	plan := harnessBuildPlan{flowDir: flowDirectory(flowFile)}
+	plan.driverRoot, plan.driverVersion = resolveDriverInfoForSource(plan.flowDir)
+	if err := validateDriverInfo(plan.driverRoot, plan.driverVersion); err != nil {
+		return harnessBuildPlan{}, err
+	}
+	plan.goworkPath = findGoWork(plan.flowDir)
+	sources, allRequirements, err := buildHarnessSourceGraph(ctx, flowPath, reqs, plan.driverRoot, plan.driverVersion, plan.goworkPath, plan.flowDir)
+	if err != nil {
+		return harnessBuildPlan{}, err
+	}
+	plan.goActions, err = goActionsForRoot(sources, flowFile)
+	if err != nil {
+		return harnessBuildPlan{}, err
 	}
 	if expanded != nil {
 		*expanded = append([]require.Requirement(nil), allRequirements...)
 	}
 
 	external = filterExternalRequires(allRequirements)
-	resolved, err := resolveRequirementPackagesWithContext(ctx, external, driverRoot, driverVersion, goworkPath, flowDir)
-	if err != nil {
-		return "", err
+	if len(external) == 0 && len(plan.goActions.Files) == 0 {
+		return harnessBuildPlan{}, errors.New("harness: no external modules to link")
 	}
-	external = resolved
+	resolved, err := resolveRequirementPackagesWithContext(ctx, external, plan.driverRoot, plan.driverVersion, plan.goworkPath, plan.flowDir)
+	if err != nil {
+		return harnessBuildPlan{}, err
+	}
+	plan.external = resolved
+	if validateErr := validateGoActionImports(plan.goActions, harnessGoMod(plan.driverRoot, plan.driverVersion, plan.goworkPath, plan.external, plan.flowDir)); validateErr != nil {
+		return harnessBuildPlan{}, validateErr
+	}
+	plan.usedNative, err = nativeBundlesForSources(sources, allRequirements, false)
+	if err != nil {
+		return harnessBuildPlan{}, fmt.Errorf("harness: bundle plan: %w", err)
+	}
+	plan.goBuildConfig, err = goBuildConfigFingerprint(ctx)
+	if err != nil {
+		return harnessBuildPlan{}, err
+	}
+	return plan, nil
+}
 
-	usedNative, err := nativeBundlesForSources(sources, allRequirements, false)
-	if err != nil {
-		return "", fmt.Errorf("harness: bundle plan: %w", err)
-	}
-	goBuildConfig, err := goBuildConfigFingerprint(ctx)
-	if err != nil {
-		return "", err
-	}
-	key := harnessKeyForDriverWithBuildConfig(external, goworkPath, driverRoot, driverVersion, goBuildConfig, flowDir, usedNative...) + "-" + string(mode)
-	prepareDuration := time.Since(prepareStart)
-
+func ensureHarnessRunner(ctx context.Context, plan harnessBuildPlan, key string, mode harnessMode, prepareDuration time.Duration) (string, error) {
 	dir, err := harnessCacheDir(key)
 	if err != nil {
 		return "", err
 	}
-
 	bin := filepath.Join(dir, harnessRunnerName())
 	if cachedHarnessRunner(bin, key, mode, prepareDuration) {
 		return bin, nil
@@ -168,13 +200,14 @@ func ensureHarnessContextWithGraph(ctx context.Context, mode harnessMode, reqs [
 	if err = os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("harness: cache dir: %w", err)
 	}
-
 	if cachedHarnessRunner(bin, key, mode, prepareDuration) {
 		return bin, nil
 	}
+	return buildAndInstallHarnessRunner(ctx, plan, dir, bin, key, mode, prepareDuration)
+}
 
-	logHarnessPreparation(external)
-
+func buildAndInstallHarnessRunner(ctx context.Context, plan harnessBuildPlan, dir, bin, key string, mode harnessMode, prepareDuration time.Duration) (string, error) {
+	logHarnessPreparation(plan.external)
 	buildDir, err := os.MkdirTemp("", "nflow-harness-")
 	if err != nil {
 		return "", fmt.Errorf("harness: temp dir: %w", err)
@@ -182,24 +215,23 @@ func ensureHarnessContextWithGraph(ctx context.Context, mode harnessMode, reqs [
 	defer func() { _ = os.RemoveAll(buildDir) }()
 
 	buildStart := time.Now()
-	if err := writeHarnessWithMode(buildDir, driverRoot, driverVersion, goworkPath, usedNative, external, mode, flowDir); err != nil {
-		return "", err
+	if writeErr := writeHarnessWithGeneratedGoActions(buildDir, plan.driverRoot, plan.driverVersion, plan.goworkPath, plan.usedNative, plan.external, mode, plan.goActions, plan.flowDir); writeErr != nil {
+		return "", writeErr
 	}
-
 	tmp := bin + ".tmp." + strconv.Itoa(os.Getpid())
 	buildStep := startProgress(fmt.Sprintf("🔨 nflow: resolving dependencies and compiling runner binary [%s]", key[:8]))
-	if err := retainDriverRequirements(ctx, buildDir, driverRoot); err != nil {
+	if err = retainDriverRequirements(ctx, buildDir, plan.driverRoot); err != nil {
 		buildStep.Complete("failed")
 		return "", err
 	}
 	buildErr := runGoContext(ctx, buildDir, "build", "-p="+strconv.Itoa(goBuildParallelism()), "-mod=mod", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", tmp, ".")
 	if buildErr != nil {
 		buildStep.Complete("failed")
-		return "", explainBuildError(buildErr, external)
+		return "", explainBuildError(buildErr, plan.external)
 	}
 	buildStep.Complete("done")
 
-	if err := os.Rename(tmp, bin); err != nil {
+	if err = os.Rename(tmp, bin); err != nil {
 		_ = os.Remove(tmp)
 		return "", fmt.Errorf("harness: install: %w", err)
 	}
@@ -826,6 +858,17 @@ func harnessKeyForDriverWithBuildConfig(reqs []require.Requirement, goworkPath, 
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
+func harnessKeyWithGoActions(base string, files []goactionscodegen.File) string {
+	if len(files) == 0 {
+		return base
+	}
+	h := sha256.New()
+	fmt.Fprintln(h, "nflow-harness-go-actions-v1")
+	fmt.Fprintln(h, base)
+	fmt.Fprintln(h, generatedActionsIdentity(files))
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
 func isModuleBuildInput(rel string) bool {
 	name := filepath.Base(rel)
 	if name == "go.mod" || name == "go.sum" || name == "go.work" || name == "go.work.sum" {
@@ -1086,6 +1129,15 @@ func modulePathHasHiddenComponent(file string) bool {
 func moduleSourceFingerprint(root string) string {
 	h := sha256.New()
 	fmt.Fprintln(h, "module-build-inputs-v4")
+	if root != "" {
+		root = normalizedModuleRoot(root)
+		if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
+			// An absent workspace path is stable until it appears; the normal
+			// content fingerprint then changes the key.
+			fmt.Fprintf(h, "missing-root=%q\n", root)
+			return hex.EncodeToString(h.Sum(nil))
+		}
+	}
 	if err := writeModuleSourceFingerprint(h, root); err != nil {
 		slog.Warn(
 			"harness: source fingerprint scan failed; cache reuse disabled",
@@ -1978,14 +2030,31 @@ func writeHarnessWithMode(
 	mode harnessMode,
 	sourceDirs ...string,
 ) error {
+	return writeHarnessWithGeneratedGoActions(directory, driverRoot, driverVersion, goworkPath, usedNative, requirements, mode, goactionscodegen.Generated{}, sourceDirs...)
+}
+
+func writeHarnessWithGeneratedGoActions(
+	directory, driverRoot, driverVersion, goworkPath string,
+	usedNative []nativeBundleInfo,
+	requirements []require.Requirement,
+	mode harnessMode,
+	generated goactionscodegen.Generated,
+	sourceDirs ...string,
+) error {
 	imports, err := prepareBundleImports(directory, requirements)
 	if err != nil {
 		return fmt.Errorf("harness: %w", err)
 	}
+	hasGeneratedGoActions := len(generated.Files) > 0
+	if hasGeneratedGoActions {
+		if writeErr := writeHarnessGeneratedGoActionFiles(directory, generated.Files); writeErr != nil {
+			return writeErr
+		}
+	}
 
 	var mainBuilder strings.Builder
 	if mode == harnessModeThin {
-		writeThinHarnessMain(&mainBuilder, usedNative, imports)
+		writeThinHarnessMain(&mainBuilder, usedNative, imports, hasGeneratedGoActions)
 	} else {
 		mainBuilder.WriteString("package main\n\n")
 		mainBuilder.WriteString("import (\n")
@@ -1994,6 +2063,9 @@ func writeHarnessWithMode(
 		mainBuilder.WriteString("\t\"os\"\n\n")
 		mainBuilder.WriteString("\t\"github.com/nexssp/flow/cli\"\n")
 		mainBuilder.WriteString("\tcompiler \"github.com/nexssp/flow/compiler\"\n")
+		if hasGeneratedGoActions {
+			fmt.Fprintf(&mainBuilder, "\tgoactionsgen %q\n", goactionscodegen.GeneratedImportPath)
+		}
 
 		for i := range usedNative {
 			fmt.Fprintf(&mainBuilder, "\tnative%d %q\n", i, usedNative[i].pkg)
@@ -2027,6 +2099,9 @@ func writeHarnessWithMode(
 		mainBuilder.WriteString("\t\tfunc(adopt func(compiler.Bundle) error) error {\n")
 
 		writeRuntimeBundleConstruction(&mainBuilder, imports)
+		if hasGeneratedGoActions {
+			mainBuilder.WriteString("\t\t\tif err := adopt(goactionsgen.Bundle()); err != nil { return err }\n")
+		}
 
 		mainBuilder.WriteString("\t\t\treturn nil\n")
 		mainBuilder.WriteString("\t\t},\n")
@@ -2052,7 +2127,23 @@ func writeHarnessWithMode(
 	return nil
 }
 
-func writeThinHarnessMain(mainBuilder *strings.Builder, usedNative []nativeBundleInfo, imports []bundleImport) {
+func writeHarnessGeneratedGoActionFiles(directory string, files []goactionscodegen.File) error {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return fmt.Errorf("harness: open generated source root: %w", err)
+	}
+	for _, file := range files {
+		if err := writeBuildFile(root, filepath.FromSlash(file.Path), []byte(file.Content)); err != nil {
+			return errors.Join(fmt.Errorf("harness: write generated Go-action file %q: %w", file.Path, err), root.Close())
+		}
+	}
+	if err := root.Close(); err != nil {
+		return fmt.Errorf("harness: close generated source root: %w", err)
+	}
+	return nil
+}
+
+func writeThinHarnessMain(mainBuilder *strings.Builder, usedNative []nativeBundleInfo, imports []bundleImport, hasGeneratedGoActions bool) {
 	mainBuilder.WriteString(`package main
 
 import (
@@ -2069,6 +2160,9 @@ import (
 `)
 	for i := range usedNative {
 		fmt.Fprintf(mainBuilder, "\tnative%d %q\n", i, usedNative[i].pkg)
+	}
+	if hasGeneratedGoActions {
+		fmt.Fprintf(mainBuilder, "\tgoactionsgen %q\n", goactionscodegen.GeneratedImportPath)
 	}
 	writeBundleImports(mainBuilder, imports)
 	mainBuilder.WriteString(")\n")
@@ -2114,8 +2208,12 @@ import (
 	code := 1
 	err = host.Run(ctx, func(ctx context.Context) error {
 `)
-	fmt.Fprintf(mainBuilder, "\t\tbundles := make([]compiler.Bundle, 0, %d)\n", len(imports)+len(usedNative))
-	if len(imports)+len(usedNative) > 0 {
+	bundleCapacity := len(imports) + len(usedNative)
+	if hasGeneratedGoActions {
+		bundleCapacity++
+	}
+	fmt.Fprintf(mainBuilder, "\t\tbundles := make([]compiler.Bundle, 0, %d)\n", bundleCapacity)
+	if bundleCapacity > 0 {
 		mainBuilder.WriteString(`		adopt := func(bundle compiler.Bundle) error {
 			if err := host.Own(bundle); err != nil {
 				return err
@@ -2135,6 +2233,9 @@ import (
 			mainBuilder.WriteString("\t\tif err := adopt(")
 			writeNativeBundleExpression(mainBuilder, usedNative[i], i)
 			mainBuilder.WriteString("); err != nil { return err }\n")
+		}
+		if hasGeneratedGoActions {
+			mainBuilder.WriteString("\t\tif err := adopt(goactionsgen.Bundle()); err != nil { return err }\n")
 		}
 	}
 	mainBuilder.WriteString(`		cfg, err := runner.BuildConfig(bundles)

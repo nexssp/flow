@@ -12,6 +12,7 @@ import (
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/extensions/goactions"
 	"github.com/nexssp/flow/extensions/require"
 	"github.com/nexssp/flow/runner"
 )
@@ -322,30 +323,40 @@ func (inv *invocation) preflightSourceBundles(requirements []require.Requirement
 // requirementsForHarness preserves metadata-only discovery for ordinary files,
 // then falls back to a bundle-aware pass for sources importing bundle modules.
 func (inv *invocation) requirementsForHarness(ctx context.Context, path string) ([]require.Requirement, error) {
-	requirements, err := inv.sourceRequiresFromFile(ctx, path)
+	requirements, _, err := inv.requirementsAndGoActionsForHarness(ctx, path)
+	return requirements, err
+}
+
+func (inv *invocation) requirementsAndGoActionsForHarness(ctx context.Context, path string) ([]require.Requirement, bool, error) {
+	meta, err := inv.sourceMetadataFromFile(ctx, path)
 	if err == nil {
-		return requirements, nil
+		requirements, requirementsErr := require.SourceRequirements(meta)
+		if requirementsErr == nil {
+			return requirements, len(goactions.ActionsFromMeta(meta)) > 0, nil
+		}
+		err = requirementsErr
 	}
 	source, readErr := readSourceFile(path)
 	if readErr != nil {
-		return nil, readErr
+		return nil, false, readErr
 	}
 	rootRequirements, discoveryErr := inv.discoverRootRequirements(ctx, string(source), path)
 	if discoveryErr != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if requirementsNeedExternalHarness(inv, rootRequirements) {
-		return rootRequirements, nil
+		return rootRequirements, false, nil
 	}
 	cfg, configErr := inv.buildConfig(rootRequirements)
 	if configErr != nil {
-		return nil, configErr
+		return nil, false, configErr
 	}
 	_, meta, preprocessErr := compiler.PreprocessWithOptions(ctx, cfg.Directives, string(source), path, cfg.CompileOpts...)
 	if preprocessErr != nil {
-		return nil, preprocessErr
+		return nil, false, preprocessErr
 	}
-	return require.SourceRequirements(meta)
+	requirements, requirementsErr := require.SourceRequirements(meta)
+	return requirements, len(goactions.ActionsFromMeta(meta)) > 0, requirementsErr
 }
 
 // prepareRequiredSource first discovers root requirements, then preprocesses
@@ -563,7 +574,19 @@ func (inv *invocation) isAlreadyInjected(r require.Requirement) bool {
 	return false
 }
 
+func (inv *invocation) hasGeneratedGoActions() bool {
+	return goactions.HasGeneratedBundle(inv.injected)
+}
+
 func (inv *invocation) sourceRequiresFromFile(ctx context.Context, path string) ([]require.Requirement, error) {
+	meta, err := inv.sourceMetadataFromFile(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	return require.SourceRequirements(meta)
+}
+
+func (inv *invocation) sourceMetadataFromFile(ctx context.Context, path string) (map[string]any, error) {
 	src, err := readSourceFile(path)
 	if err != nil {
 		return nil, err
@@ -576,7 +599,7 @@ func (inv *invocation) sourceRequiresFromFile(ctx context.Context, path string) 
 	if err != nil {
 		return nil, err
 	}
-	return require.SourceRequirements(meta)
+	return meta, nil
 }
 
 func SourceRequires(path string) ([]require.Requirement, error) {

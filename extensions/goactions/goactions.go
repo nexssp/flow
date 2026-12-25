@@ -28,11 +28,22 @@ func ActionsFromMeta(meta map[string]any) []ActionSource {
 	return model.ActionsFromMeta(meta)
 }
 
+// HasGeneratedBundle reports whether the generated inline-action bundle is present.
+func HasGeneratedBundle(bundles []compiler.Bundle) bool {
+	for index := range bundles {
+		if bundles[index].ID == codegen.GeneratedBundleID {
+			return true
+		}
+	}
+	return false
+}
+
 // MaskSource replaces @go action blocks with spaces while preserving byte offsets.
 func MaskSource(source string) string { return model.MaskSource(source) }
 
 // Directive parses a source-defined action block. Its Go source is compiled by
-// nflow build; ordinary nflow run provides a placeholder with a clear error.
+// nflow build or the cached source-mode harness; in-process runs without a
+// generated bundle use an unavailable placeholder.
 var Directive = compiler.Directive{
 	Name:               "go",
 	Example:            "@go action normalizeUser\nfunc NormalizeUser(ctx context.Context, input User) (User, error) { ... }\n@end",

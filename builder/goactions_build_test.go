@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -114,6 +115,93 @@ func TestGoActionDurationStringInput(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGoActionTypedShapesNormalBuildAndFailures(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping standalone Go-action typed-shape normal-build test in short mode")
+	}
+	source, err := os.ReadFile(filepath.Join("..", "extensions", "goactions", "nflows", "typed_shapes.nflow"))
+	if err != nil {
+		t.Fatalf("read typed-shape Go-action fixture: %v", err)
+	}
+	validPayload := `{"name":"  Ada   Lovelace ","enabled":true,"count":7,"ratio":1.75,"tags":[" Red ","BLUE "],"address":{"city":" Gdansk "},"items":[{"label":" Widget ","units":2},{"label":" Cable ","units":3}],"timeout":"3s","status":"ready","optional_count":4,"metadata":{"active":true,"rank":2}}`
+	failures := []struct {
+		name, payload, wantError string
+	}{
+		{
+			name:      "handler-error",
+			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[],"status":"ready","reject":true}`,
+			wantError: "normalizeProfile: request rejected by input flag",
+		},
+		{
+			name:      "output-validation",
+			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[],"status":"ready","invalid_output":true}`,
+			wantError: `field "display_name" is required`,
+		},
+		{
+			name:      "input-status-validation",
+			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[],"status":"unknown"}`,
+			wantError: "status",
+		},
+	}
+
+	t.Run("normal", func(t *testing.T) {
+		workDir := t.TempDir()
+		flowPath := writeGoActionTestSource(t, workDir, source)
+		binaryPath := ensureExeSuffix(filepath.Join(workDir, "go-action-typed-shapes"))
+		buildGoActionTestBinary(t, flowPath, binaryPath, false)
+
+		run := func(payload string) (map[string]any, string, error) {
+			cmd := exec.CommandContext(t.Context(), binaryPath, "--json", payload)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			runErr := cmd.Run()
+			output := stdout.String() + stderr.String()
+			if runErr != nil {
+				return nil, output, runErr
+			}
+			var result map[string]any
+			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+				return nil, output, err
+			}
+			return result, output, nil
+		}
+
+		result, output, err := run(validPayload)
+		if err != nil {
+			t.Fatalf("built typed-shape executable failed: %v\noutput:\n%s", err, output)
+		}
+		want := map[string]any{
+			"display_name":   "Ada Lovelace",
+			"enabled":        true,
+			"count":          float64(8),
+			"ratio":          float64(3.5),
+			"tags":           []any{"red", "blue"},
+			"city":           "Gdansk",
+			"item_labels":    []any{"widget", "cable"},
+			"total_units":    float64(5),
+			"timeout":        float64(3_000_000_000),
+			"status":         "ready",
+			"optional_count": float64(4),
+			"metadata":       map[string]any{"active": true, "rank": float64(2)},
+		}
+		if !reflect.DeepEqual(result, want) {
+			t.Fatalf("typed Go-action output = %#v", result)
+		}
+
+		for _, test := range failures {
+			t.Run(test.name, func(t *testing.T) {
+				_, output, err := run(test.payload)
+				if err == nil {
+					t.Fatalf("built executable accepted invalid case %q; output: %s", test.name, output)
+				}
+				if !strings.Contains(output, test.wantError) {
+					t.Fatalf("error output %q does not contain %q", output, test.wantError)
+				}
+			})
+		}
+	})
 }
 
 func writeGoActionTestSource(t *testing.T, dir string, source []byte) string {

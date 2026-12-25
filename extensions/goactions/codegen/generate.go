@@ -30,6 +30,13 @@ import (
 
 const generatedPackage = "internal/goactions"
 
+const (
+	// GeneratedImportPath is the package path used by generated harness and executable modules.
+	GeneratedImportPath = "nflow-harness/" + generatedPackage
+	// GeneratedBundleID identifies the runtime bundle containing inline @go actions.
+	GeneratedBundleID = "goactions.generated"
+)
+
 // File is one generated source file staged into the standalone build.
 type File struct {
 	Path    string
@@ -863,7 +870,7 @@ func (boundary _flowActionBoundary) CloneWithHooks(hooks ...kernelaction.AnyHook
 }
 
 	`)
-	source.WriteString("func Bundle() flowcompiler.Bundle {\n\treturn flowcompiler.Bundle{ID:\"goactions.generated\", Libraries: []kernelaction.Library{{Name:\"go\", Actions: []kernelaction.AnyAction{\n")
+	fmt.Fprintf(&source, "func Bundle() flowcompiler.Bundle {\n\treturn flowcompiler.Bundle{ID:%s, Libraries: []kernelaction.Library{{Name:\"go\", Actions: []kernelaction.AnyAction{\n", strconv.Quote(GeneratedBundleID))
 	for index := range actions {
 		declaration := &actions[index]
 		inputIndex := indexes[declaration.InputSchema.Name]
@@ -873,7 +880,7 @@ func (boundary _flowActionBoundary) CloneWithHooks(hooks ...kernelaction.AnyHook
 		fmt.Fprintf(&source, "if err := _flowValidateOutput(ctx, _flowSchema%d, response); err != nil { var zero %s; return zero, err }\nreturn response, nil\n}).Build(), input:_flowSchema%d},\n", outputIndex, declaration.OutputSchema.Name, inputIndex)
 	}
 	source.WriteString("}}}}\n}\n\n")
-	source.WriteString("func RuntimeBundle() flowcompiler.RuntimeBundle { return flowcompiler.RuntimeBundle{ID:\"goactions.generated\", Libraries: Bundle().Libraries} }\n\n")
+	fmt.Fprintf(&source, "func RuntimeBundle() flowcompiler.RuntimeBundle { return flowcompiler.RuntimeBundle{ID:%s, Libraries: Bundle().Libraries} }\n\n", strconv.Quote(GeneratedBundleID))
 	source.WriteString("func _flowValidateOutput(ctx goctx.Context, descriptor goactionsschema.Schema, value any) error {\n")
 	source.WriteString("values, err := goactionsschema.NormalizeObject(value); if err != nil { return err }; return goactionsschema.ValidateWithoutDefaults(ctx, descriptor, values)\n}\n")
 	formatted, err := format.Source([]byte(source.String()))

@@ -42,7 +42,9 @@ Map fields and slices of pointer elements are currently rejected with a source-o
 
 ## Build and runtime behavior
 
-Use `nflow build flow.nflow` to create the standalone executable. `nflow build --precompiled flow.nflow` is supported as well; both modes include the generated action library. The generated implementation runs in those built executables. Running the source with `nflow run` or an ordinary harness mounts a placeholder that reports that the action requires an executable built with `nflow build`.
+Use `nflow build flow.nflow` to create the standalone executable. `nflow build --precompiled flow.nflow` is supported as well; both modes include the generated action library. The generated implementation runs in those built executables. `nflow run flow.nflow` also supports Go actions by preparing or reusing a cached runner harness that compiles and mounts the generated handler. Direct in-process use of the generic runner without generated Go-action code still mounts an unavailable placeholder. Precompiled builds do not yet support `@enum` or `@assert` directives. Their Go-action schema generation also rejects pointers, collections, embedded fields, enums, and nested schemas; use the normal build mode when an action needs those shapes.
+
+The [typed-shape fixture](../extensions/goactions/nflows/typed_shapes.nflow) exercises distinct input and output schemas, nested and slice fields, scalar/pointer/duration/`any` values, a constrained status string, input and output validation, and handler error propagation through source-run and normal builds. The existing [basic](../extensions/goactions/nflows/basic.nflow) and [duration](../extensions/goactions/nflows/duration.nflow) fixtures cover normal and precompiled builds for the currently supported simpler fields.
 
 Go actions must be declared in the root source file; actions inside included source modules are not supported yet. The action source is compiled as part of the executable build, so Go compile and link errors are reported by the build.
 

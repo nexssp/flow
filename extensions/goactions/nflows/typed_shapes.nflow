@@ -1,0 +1,87 @@
+# @syntax-only
+# Executed by Go-action builder and source-run integration tests.
+@schema Address {
+  City! string `json:"city" validate:"required"`
+}
+
+@schema LineItem {
+  Label! string `json:"label" validate:"required"`
+  Units uint16 `json:"units"`
+}
+
+@schema TransformInput {
+  Name! string `json:"name" validate:"required"`
+  Enabled bool `json:"enabled"`
+  Count int64 `json:"count"`
+  Ratio float64 `json:"ratio"`
+  Tags []string `json:"tags"`
+  Address! Address `json:"address"`
+  Items []LineItem `json:"items"`
+  Timeout duration `json:"timeout"`
+  Status! string `json:"status" validate:"oneof=ready blocked"`
+  OptionalCount *int `json:"optional_count"`
+  Metadata any `json:"metadata"`
+  Reject bool `json:"reject"`
+  InvalidOutput bool `json:"invalid_output"`
+}
+
+@schema TransformOutput {
+  DisplayName! string `json:"display_name" validate:"required"`
+  Enabled bool `json:"enabled"`
+  Count int64 `json:"count"`
+  Ratio float64 `json:"ratio"`
+  Tags []string `json:"tags"`
+  City! string `json:"city" validate:"required"`
+  ItemLabels []string `json:"item_labels"`
+  TotalUnits uint64 `json:"total_units"`
+  Timeout duration `json:"timeout"`
+  Status! string `json:"status" validate:"oneof=ready blocked"`
+  OptionalCount *int `json:"optional_count"`
+  Metadata any `json:"metadata"`
+}
+
+@go action normalizeProfile
+import (
+  "context"
+  "errors"
+  "strings"
+)
+
+func NormalizeProfile(ctx context.Context, input TransformInput) (TransformOutput, error) {
+  if input.Reject {
+    return TransformOutput{}, errors.New("normalizeProfile: request rejected by input flag")
+  }
+  if input.InvalidOutput {
+    return TransformOutput{}, nil
+  }
+
+  tags := make([]string, len(input.Tags))
+  for i, tag := range input.Tags {
+    tags[i] = strings.ToLower(strings.TrimSpace(tag))
+  }
+
+  labels := make([]string, 0, len(input.Items))
+  var totalUnits uint64
+  for _, item := range input.Items {
+    labels = append(labels, strings.ToLower(strings.TrimSpace(item.Label)))
+    totalUnits += uint64(item.Units)
+  }
+
+  return TransformOutput{
+    DisplayName:  strings.Join(strings.Fields(input.Name), " "),
+    Enabled:      input.Enabled,
+    Count:        input.Count + 1,
+    Ratio:        input.Ratio * 2,
+    Tags:         tags,
+    City:         strings.TrimSpace(input.Address.City),
+    ItemLabels:   labels,
+    TotalUnits:   totalUnits,
+    Timeout:      input.Timeout,
+    Status:       input.Status,
+    OptionalCount: input.OptionalCount,
+    Metadata:     input.Metadata,
+  }, nil
+}
+@end
+
+go.normalizeProfile
