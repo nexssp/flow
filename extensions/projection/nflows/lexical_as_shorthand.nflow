@@ -1,0 +1,13 @@
+@description "Projection: bare object entries resolve visible lexical as bindings"
+@pipeline first
+  { value: "binding-alpha" }
+@end
+@pipeline second
+  { alpha: "payload-alpha", beta: "payload-beta", value: "binding-beta" }
+@end
+@pipeline scenario
+  pipeline.first as alpha
+  -> pipeline.second as beta
+  -> { alpha, beta, payload_alpha: .alpha, payload_beta: .beta }
+@end
+pipeline.scenario

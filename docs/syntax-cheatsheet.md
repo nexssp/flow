@@ -99,9 +99,9 @@ request -> ai.decide as decision
   -> { choice: decision.Answers[0].Choice }
 ```
 
-Bindings are pipeline-local, do not become result-map fields unless explicitly returned, and duplicate names fail compilation. `input` remains the original request; map shorthand, `__root__`, and `__state__` are unchanged. See the [complete binding guide](language-reference.md#pipeline-operators-and-control-flow) and [runnable fixture](../extensions/syntax/nflows/named_bindings.nflow).
+Bindings are pipeline-local, do not become result-map fields unless explicitly returned, and duplicate names fail compilation. `input` remains the original request. Bare projection entries that do not match a lexical name still shorthand-copy current payload fields; `__root__` and `__state__` remain current-payload roots. See the [complete binding guide](language-reference.md#pipeline-operators-and-control-flow) and [runnable fixture](../extensions/syntax/nflows/named_bindings.nflow).
 
-If a projection actually uses a bare name that is both a current-input field and an `as` binding, Flow rejects the ambiguity at compile time when the input shape is known, or reports a value-free conflict before evaluating the projection when the shape is dynamic. Unused name overlaps are allowed. Use `.tool` for the current input field or `input.tool` for the original request, or rename the binding; `{ tool }` remains explicit input-field shorthand.
+In a projection object, a bare entry that matches an `as` binding resolves to that binding, even when the current payload has a same-named field. Use `.tool` for the current payload field or `input.tool` for the original request. A colliding bare name used as an ordinary expression value still triggers a compile-time or runtime ambiguity error; unused name overlaps are allowed.
 
 Named parallel branches may use direct literal values. Use an ordinary action
 call with parenthesized fields when a branch needs an action request object or

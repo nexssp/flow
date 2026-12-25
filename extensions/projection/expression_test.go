@@ -52,6 +52,15 @@ func TestBuildProgramSource(t *testing.T) {
 	}
 }
 
+func TestExpandProjectionShorthandPrefersLexicalNames(t *testing.T) {
+	t.Parallel()
+	typedInputs := map[string]struct{}{"request": {}}
+	bindingNames := map[string]struct{}{"alpha": {}}
+	localNames := map[string]struct{}{"local": {}}
+	got := expandProjectionShorthand(`request, alpha, local, name`, typedInputs, bindingNames, localNames)
+	ktest.RequireEqual(t, got, `request: request, alpha: alpha, local: local, name: .name`)
+}
+
 func TestBuildProgramSourceSpreadDiagnostics(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

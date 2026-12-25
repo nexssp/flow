@@ -1,4 +1,4 @@
-@description "spec: explicit input paths and object shorthand remain valid around an overlapping pipeline binding"
+@description "spec: bare object entries prefer overlapping bindings; explicit paths select payload roots"
 @pipeline explicit_binding_disambiguation
   { name: "bound" } as tool
   -> { tool: { name: "current" } }
@@ -14,5 +14,5 @@
 @assert {
   name == "current"
   original == "original"
-  tool.name == "current"
+  tool.name == "bound"
 }

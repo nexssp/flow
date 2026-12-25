@@ -117,7 +117,7 @@ func TestProjectionStaticAnalysisFindsBindingAfterHashSelector(t *testing.T) {
 	}
 }
 
-func TestProjectionStaticAnalysisAllowsUnambiguousInputAndUnusedOverlap(t *testing.T) {
+func TestProjectionStaticAnalysisAcceptsBindingEntryAndUnusedOverlap(t *testing.T) {
 	type inputTool struct {
 		Name string `json:"name"`
 	}
@@ -133,7 +133,7 @@ func TestProjectionStaticAnalysisAllowsUnambiguousInputAndUnusedOverlap(t *testi
 
 	for _, raw := range []string{
 		`value: .tool.name`,               // Leading dot explicitly selects the current payload.
-		`tool`,                            // A bare object entry is the documented input shorthand.
+		`tool`,                            // A lexical binding wins over a same-named payload entry.
 		`value: "unchanged"`,              // An unused name overlap is harmless.
 		`let tool = "local"; value: tool`, // A projection local has its own scope.
 	} {
@@ -225,14 +225,14 @@ func TestProjectionRuntimeFindsBindingAfterHashSelector(t *testing.T) {
 	}
 }
 
-func TestProjectionRuntimeAllowsExplicitInputShorthandAndUnusedOverlap(t *testing.T) {
+func TestProjectionRuntimePrefersBindingForBareEntryAndKeepsExplicitInputShorthand(t *testing.T) {
 	tests := []struct {
 		name string
 		raw  string
 		want any
 	}{
 		{name: "qualified current payload", raw: "value: .tool.name", want: map[string]any{"value": "payload"}},
-		{name: "object shorthand", raw: "tool", want: map[string]any{"tool": map[string]any{"name": "payload"}}},
+		{name: "object entry prefers lexical binding", raw: "tool", want: map[string]any{"tool": map[string]any{"name": "binding"}}},
 		{name: "unused overlap", raw: `value: "ok"`, want: map[string]any{"value": "ok"}},
 	}
 	for _, tc := range tests {

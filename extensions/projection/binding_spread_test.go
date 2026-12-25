@@ -46,6 +46,50 @@ func TestProjectionBindingAndInputSpreadFixture(t *testing.T) {
 	}
 }
 
+func TestProjectionLexicalAsBindingShorthandFixtures(t *testing.T) {
+	t.Parallel()
+	cfg, err := runner.BuildConfig(native.Bundles())
+	ktest.RequireNoError(t, err)
+	fixtures := []struct {
+		name       string
+		file       string
+		assertions []string
+	}{
+		{
+			name: "two aliases and colliding payload fields",
+			file: "nflows/lexical_as_shorthand.nflow",
+			assertions: []string{
+				`result.alpha.value == "binding-alpha"`,
+				`result.beta.value == "binding-beta"`,
+				`result.payload_alpha == "payload-alpha"`,
+				`result.payload_beta == "payload-beta"`,
+			},
+		},
+		{
+			name: "explicit payload paths with an overlapping binding",
+			file: "nflows/explicit_binding_disambiguation.nflow",
+			assertions: []string{
+				`result.name == "current"`,
+				`result.original == "original"`,
+				`result.tool.name == "bound"`,
+			},
+		},
+	}
+	for _, fixture := range fixtures {
+		t.Run(fixture.name, func(t *testing.T) {
+			source, err := fs.ReadFile(projectionext.Bundle(nil).Fixtures, fixture.file)
+			ktest.RequireNoError(t, err)
+			execution, err := runner.Execute(t.Context(), cfg, string(source), fixture.file, nil)
+			ktest.RequireNoError(t, err)
+			for _, expression := range fixture.assertions {
+				if assertionErrors := runner.EvaluateAssertions(execution.Output, []string{expression}); len(assertionErrors) != 0 {
+					t.Fatalf("fixture %s assertion %q failed: %v; output: %#v", fixture.file, expression, assertionErrors, execution.Output)
+				}
+			}
+		})
+	}
+}
+
 func TestProjectionUnavailableBindingSpreadRejected(t *testing.T) {
 	t.Parallel()
 	cfg, err := runner.BuildConfig(native.Bundles())

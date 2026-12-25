@@ -293,7 +293,7 @@ func buildProjectionObjectBody(raw string, localNames, visibleNames, spreadableN
 			return "", false, nil, err
 		}
 		body := rewriteProjectionDataValues(nested, localNames, visibleNames)
-		object := "{ " + expandProjectionShorthand(body, typedNames) + " }"
+		object := "{ " + expandProjectionShorthand(body, typedNames, spreadableNames, localNames) + " }"
 		if err := validateProjectionObjectKeys(object); err != nil {
 			return "", false, nil, err
 		}
@@ -317,7 +317,7 @@ func buildProjectionObjectBody(raw string, localNames, visibleNames, spreadableN
 			if err != nil {
 				return "", false, nil, err
 			}
-			field := strings.TrimSpace(expandProjectionShorthand(rewriteProjectionDataValues(nested, localNames, visibleNames), typedNames))
+			field := strings.TrimSpace(expandProjectionShorthand(rewriteProjectionDataValues(nested, localNames, visibleNames), typedNames, spreadableNames, localNames))
 			pendingFields = append(pendingFields, field)
 			explicitFields = append(explicitFields, field)
 			continue
@@ -976,6 +976,7 @@ type projectionShorthandScanner struct {
 	lastSignificant        byte
 	bareFields             *[]projectionIdentifierSpan
 	typedInputs            map[string]struct{}
+	lexicalNames           []map[string]struct{}
 	potentialTypedRootPath *bool
 }
 
@@ -991,15 +992,15 @@ func (s *projectionShorthandScanner) writeByte(value byte) {
 	}
 }
 
-// expandProjectionShorthand rewrites a bare identifier in an object-entry
-// position to an explicit reference to the same input field. It only runs on
-// projection bodies; structured argument objects keep their literal grammar.
-func expandProjectionShorthand(raw string, typedInputNames ...map[string]struct{}) string {
+// expandProjectionShorthand resolves a bare object entry to an in-scope
+// lexical name first, otherwise to the same current-input field. The first
+// name set also identifies typed-input path roots.
+func expandProjectionShorthand(raw string, scopeNames ...map[string]struct{}) string {
 	var typedInputs map[string]struct{}
-	if len(typedInputNames) > 0 {
-		typedInputs = typedInputNames[0]
+	if len(scopeNames) > 0 {
+		typedInputs = scopeNames[0]
 	}
-	scanner := projectionShorthandScanner{raw: raw, emit: true, lastSignificant: '{', containers: []byte{'{'}, typedInputs: typedInputs}
+	scanner := projectionShorthandScanner{raw: raw, emit: true, lastSignificant: '{', containers: []byte{'{'}, typedInputs: typedInputs, lexicalNames: scopeNames}
 	scanner.rewritten.Grow(len(raw))
 	for index := 0; index < len(raw); {
 		index = scanner.rewriteAt(index)
@@ -1072,11 +1073,24 @@ func (s *projectionShorthandScanner) copyIdentifier(index int) int {
 		if s.bareFields != nil {
 			*s.bareFields = append(*s.bareFields, projectionIdentifierSpan{start: index, end: end})
 		}
-		s.writeString(": .")
+		if s.isLexicalName(field) {
+			s.writeString(": ")
+		} else {
+			s.writeString(": .")
+		}
 		s.writeString(field)
 	}
 	s.lastSignificant = s.raw[end-1]
 	return end
+}
+
+func (s *projectionShorthandScanner) isLexicalName(name string) bool {
+	for _, names := range s.lexicalNames {
+		if _, exists := names[name]; exists {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *projectionShorthandScanner) isBareField(end int) bool {
