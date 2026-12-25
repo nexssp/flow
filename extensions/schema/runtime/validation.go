@@ -10,6 +10,7 @@ import (
 	"maps"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
@@ -23,6 +24,7 @@ const (
 	KindNumber
 	KindBool
 	KindAny
+	KindDuration
 )
 
 type Field struct {
@@ -145,6 +147,12 @@ func checkFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 		if _, ok := value.(bool); !ok {
 			detail.Validation = "bool"
 			detail.Value = fmt.Sprintf("must be a boolean (got %s)", friendlyType(value))
+			return detail, true
+		}
+	case KindDuration:
+		if _, ok := value.(time.Duration); !ok {
+			detail.Validation = "duration"
+			detail.Value = fmt.Sprintf("must be a duration (got %s)", friendlyType(value))
 			return detail, true
 		}
 	case KindAny:

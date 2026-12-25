@@ -690,7 +690,7 @@ func TestGenerateKernelProgramRejectsUnsupportedIncludedChildConstructsAtChildPo
 }
 
 func TestBuildGeneratedMainIsValidAndDoesNotEmbedFlowSource(t *testing.T) {
-	mainSource, err := buildGeneratedMain(nil, nil, "codegen.nflow")
+	mainSource, err := buildGeneratedMain(nil, nil, "codegen.nflow", false)
 	if err != nil {
 		t.Fatalf("buildGeneratedMain: %v", err)
 	}

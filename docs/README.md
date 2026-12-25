@@ -19,6 +19,7 @@ This folder documents Flow as a domainless orchestration language. Flow provides
 - [Error handling](on-error.md) — fallback, typed recovery, reraising, and cancellation boundaries.
 - [Retry](retry.md) and [resilience](resilience.md) — retry and optional resilience policies.
 - [Compile-time constants](constants-compile-runtime.md) — `@const`, `@const.load`, and runtime values.
+- [Go actions](go-actions.md) — typed `@go action` handlers compiled into standalone executables.
 
 ## Runtime and operations
 

@@ -299,14 +299,16 @@ func schemaRuntimeKind(field *Field) (schemaruntime.Kind, string, bool) {
 		return schemaruntime.KindNumber, "", true
 	case KindBool:
 		return schemaruntime.KindBool, "", true
-	case KindDuration, KindStruct, KindSecret:
-		return 0, "duration, struct, and secret fields are not in the generated subset", false
+	case KindDuration:
+		return schemaruntime.KindDuration, "", true
+	case KindStruct, KindSecret:
+		return 0, "struct and secret fields are not in the generated subset", false
 	case KindAny:
 		if field.Type == "any" || field.Type == "interface{}" {
 			return schemaruntime.KindAny, "", true
 		}
 	}
-	return 0, "only built-in string, integer, float, bool, any, and interface{} fields are supported", false
+	return 0, "only built-in string, integer, float, bool, duration, any, and interface{} fields are supported", false
 }
 
 // validateNestedFields recursively checks fields whose type names an earlier

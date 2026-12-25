@@ -75,6 +75,7 @@ func TestSecretSchemaRejectsStringOutsideInputBoundary(t *testing.T) {
 func TestSecretSchemaForbidsDefaultsAndUnsafeValidation(t *testing.T) {
 	for _, line := range []string{
 		`APIKey secret ` + "`default:\"value\"`",
+		`APIKey secret ` + "`default:\"\"`",
 		`APIKey secret ` + "`validate:\"min=3\"`",
 		`APIKey *secret`,
 		`APIKey []secret`,

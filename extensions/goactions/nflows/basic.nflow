@@ -1,0 +1,21 @@
+# @syntax-only
+@schema User {
+    Name string `json:"name" validate:"required"`
+    Email string `json:"email"`
+    Age int `json:"age" default:"21"`
+}
+
+@go action normalizeUser
+import (
+    "context"
+    "strings"
+)
+
+func NormalizeUser(ctx context.Context, input User) (User, error) {
+	input.Name = strings.Join(strings.Fields(input.Name), " ")
+    input.Email = strings.ToLower(strings.TrimSpace(input.Email))
+    return input, nil
+}
+@end
+
+go.normalizeUser

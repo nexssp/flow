@@ -1,0 +1,11 @@
+# @syntax-only
+@schema Timer {
+    Timeout duration `json:"timeout"`
+}
+
+@go action echoTimeout
+import "context"
+func EchoTimeout(ctx context.Context, input Timer) (Timer, error) { return input, nil }
+@end
+
+go.echoTimeout

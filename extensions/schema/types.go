@@ -2,6 +2,16 @@ package schema
 
 import "strings"
 
+const (
+	goTypeInt16   = "int16"
+	goTypeInt32   = "int32"
+	goTypeInt64   = "int64"
+	goTypeUint8   = "uint8"
+	goTypeUint16  = "uint16"
+	goTypeUint32  = "uint32"
+	goTypeFloat64 = "float64"
+)
+
 // classifyFieldType fills Pointer, Slice, Map, ElemType, and Kind from
 // the raw Type string.
 func classifyFieldType(field *Field) {
@@ -37,10 +47,10 @@ func classifyScalar(t string) Kind {
 	switch t {
 	case typeString:
 		return KindString
-	case "int", "int8", "int16", "int32", "int64",
-		"uint", "uint8", "uint16", "uint32", "uint64":
+	case "int", "int8", goTypeInt16, goTypeInt32, goTypeInt64,
+		"uint", goTypeUint8, goTypeUint16, goTypeUint32, "uint64":
 		return KindInt
-	case "float32", "float64":
+	case "float32", goTypeFloat64:
 		return KindFloat
 	case "bool":
 		return KindBool

@@ -15,10 +15,11 @@ import (
 
 // Formatter formats source using the parser extensions supplied by the caller.
 type Formatter struct {
-	operators      *compiler.OperatorTable
-	primaries      *compiler.PrimaryExtensionTable
-	requireEnabled bool
-	opaqueBlocks   map[string]struct{}
+	operators        *compiler.OperatorTable
+	primaries        *compiler.PrimaryExtensionTable
+	requireEnabled   bool
+	opaqueBlocks     map[string]struct{}
+	opaqueEndFinders map[string]func(lines []string, start int) (end int, found bool)
 }
 
 // New builds a formatter from the active Flow bundles. The same bundles should
@@ -64,16 +65,21 @@ func NewWithParserTables(
 		primaries = compiler.DefaultPrimaryExtensions()
 	}
 	opaqueBlocks := make(map[string]struct{})
+	opaqueEndFinders := make(map[string]func(lines []string, start int) (end int, found bool))
 	for _, directive := range directives {
 		if directive.OpaqueBlock {
 			opaqueBlocks[directive.Name] = struct{}{}
 		}
+		if directive.FindOpaqueBlockEnd != nil {
+			opaqueEndFinders[directive.Name] = directive.FindOpaqueBlockEnd
+		}
 	}
 	return &Formatter{
-		operators:      operators,
-		primaries:      primaries,
-		requireEnabled: requireEnabled,
-		opaqueBlocks:   opaqueBlocks,
+		operators:        operators,
+		primaries:        primaries,
+		requireEnabled:   requireEnabled,
+		opaqueBlocks:     opaqueBlocks,
+		opaqueEndFinders: opaqueEndFinders,
 	}
 }
 
@@ -91,21 +97,64 @@ func (f *Formatter) Format(ctx context.Context, source, file string) (string, er
 	if lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
-	if err := f.validate(ctx, lines, file); err != nil {
-		return "", err
-	}
-	lines = formatAtBraceBlocks(source, lines)
-	lines = formatParenthesizedArgumentLists(source, lines, multilineStringLines(source, lines))
-	protectedLines := opaqueSourceLines(source, lines)
-	for index := range f.opaqueDirectiveLines(lines) {
-		protectedLines[index] = true
-	}
-	lines = formatProjectionBlocks(source, lines, protectedLines)
-	out, err := f.formatLines(lines, file, opaqueSourceLines(source, lines))
+	originalLines := append([]string(nil), lines...)
+	endDelimitedLines, err := f.endDelimitedOpaqueLines(lines, file)
 	if err != nil {
 		return "", err
 	}
-	return canonicalSource(out), nil
+	protectedLines := f.opaqueDirectiveLines(lines)
+	for index := range endDelimitedLines {
+		protectedLines[index] = true
+	}
+	if validationErr := f.validate(ctx, lines, file, endDelimitedLines); validationErr != nil {
+		return "", validationErr
+	}
+	formatSource, formatLines := maskProtectedLines(lines, protectedLines)
+	lines = formatAtBraceBlocks(formatSource, formatLines)
+	lines = formatParenthesizedArgumentLists(formatSource, lines, multilineStringLines(formatSource, lines))
+	for index := range opaqueSourceLines(formatSource, lines) {
+		protectedLines[index] = true
+	}
+	lines = formatProjectionBlocks(formatSource, lines, protectedLines)
+	for index := range protectedLines {
+		if index < len(lines) {
+			lines[index] = originalLines[index]
+		}
+	}
+	out, outputProtection, err := f.formatLines(lines, file, protectedLines)
+	if err != nil {
+		return "", err
+	}
+	return canonicalSourceWithProtection(out, outputProtection), nil
+}
+
+func maskProtectedLines(lines []string, protected map[int]bool) (maskedSource string, maskedLines []string) {
+	maskedLines = append([]string(nil), lines...)
+	for index := range protected {
+		if index >= 0 && index < len(maskedLines) {
+			maskedLines[index] = strings.Repeat(" ", len(maskedLines[index]))
+		}
+	}
+	return strings.Join(maskedLines, "\n"), maskedLines
+}
+
+func (f *Formatter) endDelimitedOpaqueLines(lines []string, file string) (map[int]bool, error) {
+	protected := make(map[int]bool)
+	for index, line := range lines {
+		name := directiveName(strings.TrimSpace(line))
+		findEnd, ok := f.opaqueEndFinders[name]
+		if !ok {
+			continue
+		}
+		end, found := findEnd(lines, index)
+		if !found {
+			return nil, compiler.SourceError(compiler.Position{File: file, Line: index + 1}, "@%s block is missing @end", name)
+		}
+		for lineIndex := index; lineIndex <= end; lineIndex++ {
+			protected[lineIndex] = true
+		}
+	}
+	return protected, nil
 }
 
 func (f *Formatter) opaqueDirectiveLines(lines []string) map[int]bool {
@@ -139,18 +188,25 @@ type formatState struct {
 	scanState braceScanState
 }
 
-func (f *Formatter) formatLines(lines []string, file string, opaqueLines map[int]bool) ([]string, error) {
+func (f *Formatter) formatLines(lines []string, file string, opaqueLines map[int]bool) (formattedLines []string, protectedLines map[int]bool, err error) {
 	state := formatState{}
 	out := make([]string, 0, len(lines)+8)
+	outputProtection := make(map[int]bool)
 	for i := 0; i < len(lines); {
 		formatted, next, err := f.formatLine(lines, i, file, opaqueLines, &state)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		start := len(out)
 		out = append(out, formatted...)
+		if opaqueLines[i] {
+			for line := start; line < len(out); line++ {
+				outputProtection[line] = true
+			}
+		}
 		i = next
 	}
-	return out, nil
+	return out, outputProtection, nil
 }
 
 func (f *Formatter) formatLine(lines []string, index int, file string, opaqueLines map[int]bool, state *formatState) (formatted []string, next int, err error) {
@@ -229,19 +285,24 @@ func (f *Formatter) formatDirectiveLine(lines []string, index int, file, trimmed
 	return []string{line}, index + 1, nil
 }
 
-func canonicalSource(lines []string) string {
+func canonicalSourceWithProtection(lines []string, protected map[int]bool) string {
 	canonical := make([]string, 0, len(lines))
-	for _, line := range lines {
-		if line == "" && (len(canonical) == 0 || canonical[len(canonical)-1] == "") {
+	canonicalProtection := make([]bool, 0, len(lines))
+	for index, line := range lines {
+		lineProtected := protected[index]
+		if line == "" && !lineProtected && len(canonical) > 0 && canonical[len(canonical)-1] == "" && !canonicalProtection[len(canonicalProtection)-1] {
 			continue
 		}
 		canonical = append(canonical, line)
+		canonicalProtection = append(canonicalProtection, lineProtected)
 	}
-	for len(canonical) > 0 && canonical[0] == "" {
+	for len(canonical) > 0 && canonical[0] == "" && !canonicalProtection[0] {
 		canonical = canonical[1:]
+		canonicalProtection = canonicalProtection[1:]
 	}
-	for len(canonical) > 0 && canonical[len(canonical)-1] == "" {
+	for len(canonical) > 0 && canonical[len(canonical)-1] == "" && !canonicalProtection[len(canonicalProtection)-1] {
 		canonical = canonical[:len(canonical)-1]
+		canonicalProtection = canonicalProtection[:len(canonicalProtection)-1]
 	}
 	if len(canonical) == 0 {
 		return ""
@@ -267,16 +328,6 @@ func opaqueSourceLines(source string, lines []string) map[int]bool {
 		first := token.Line - 1
 		last := min(len(lines)-1, first+span)
 		for line := first; line <= last; line++ {
-			if line >= 0 {
-				opaque[line] = true
-			}
-		}
-	}
-	tokens, spans := parenthesizedArgumentSpans(source)
-	for _, span := range spans {
-		first := tokens[span.openIndex].Line
-		last := tokens[span.closeIndex].Line - 1
-		for line := first; line <= last && line < len(lines); line++ {
 			if line >= 0 {
 				opaque[line] = true
 			}
@@ -310,9 +361,16 @@ func multilineStringLines(source string, lines []string) map[int]bool {
 	}
 }
 
-func (f *Formatter) validate(ctx context.Context, lines []string, file string) error {
+func (f *Formatter) validate(ctx context.Context, lines []string, file string, endDelimitedLines map[int]bool) error {
 	state := validationState{}
 	for index := 0; index < len(lines); {
+		if endDelimitedLines[index] {
+			if err := state.flush(ctx, f.operators, f.primaries, file); err != nil {
+				return err
+			}
+			index++
+			continue
+		}
 		next, err := f.validateLine(ctx, lines, index, file, &state)
 		if err != nil {
 			return err

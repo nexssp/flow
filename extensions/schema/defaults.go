@@ -49,12 +49,16 @@ func ApplyDefaults(schema Schema, payload any) (map[string]any, error) {
 // fieldDefaultValue parses a field's default tag into the generic runtime
 // representation used by schema validation and payload maps.
 func fieldDefaultValue(field Field) (value any, hasDefault bool, err error) {
+	_, hasDefaultTag := field.Tags["default"]
+	if field.Kind == KindSecret && (field.HasTypedDefault || hasDefaultTag) {
+		return nil, true, errors.New("secret fields cannot declare a default")
+	}
+	if field.HasTypedDefault {
+		return field.TypedDefault, true, nil
+	}
 	raw, ok := field.Tags["default"]
 	if !ok {
 		return nil, false, nil
-	}
-	if field.Kind == KindSecret {
-		return nil, true, errors.New("secret fields cannot declare a default")
 	}
 	value, err = parseDefaultValue(field, raw)
 	if err != nil {
@@ -66,7 +70,8 @@ func fieldDefaultValue(field Field) (value any, hasDefault bool, err error) {
 func validateSchemaDefaults(fields []Field) error {
 	for i := range fields {
 		field := fields[i]
-		if field.Kind == KindSecret && (field.HasTypedDefault || field.Tags["default"] != "") {
+		_, hasDefaultTag := field.Tags["default"]
+		if field.Kind == KindSecret && (field.HasTypedDefault || hasDefaultTag) {
 			return fmt.Errorf("field %q: secret fields cannot declare a default", field.Name)
 		}
 		raw, ok := field.Tags["default"]
@@ -152,14 +157,14 @@ func parseIntegerDefault(typeName, raw string) (any, error) {
 		switch typeName {
 		case "uint":
 			return uint(value), nil
-		case "uint8":
+		case goTypeUint8:
 			// ParseUint enforces the destination width before this conversion.
 			//nolint:gosec // G115: conversion is range-checked by ParseUint.
 			return uint8(value), nil
-		case "uint16":
+		case goTypeUint16:
 			//nolint:gosec // G115: conversion is range-checked by ParseUint.
 			return uint16(value), nil
-		case "uint32":
+		case goTypeUint32:
 			//nolint:gosec // G115: conversion is range-checked by ParseUint.
 			return uint32(value), nil
 		default:
@@ -177,13 +182,13 @@ func parseIntegerDefault(typeName, raw string) (any, error) {
 		// ParseInt enforces the destination width before this conversion.
 		//nolint:gosec // G115: conversion is range-checked by ParseInt.
 		return int8(value), nil
-	case "int16":
+	case goTypeInt16:
 		//nolint:gosec // G115: conversion is range-checked by ParseInt.
 		return int16(value), nil
-	case "int32":
+	case goTypeInt32:
 		//nolint:gosec // G115: conversion is range-checked by ParseInt.
 		return int32(value), nil
-	case "int64":
+	case goTypeInt64:
 		return value, nil
 	default:
 		return int(value), nil
@@ -192,13 +197,13 @@ func parseIntegerDefault(typeName, raw string) (any, error) {
 
 func integerBitSize(typeName string) int {
 	switch typeName {
-	case "int8", "uint8":
+	case "int8", goTypeUint8:
 		return 8
-	case "int16", "uint16":
+	case goTypeInt16, goTypeUint16:
 		return 16
-	case "int32", "uint32":
+	case goTypeInt32, goTypeUint32:
 		return 32
-	case "int64", "uint64":
+	case goTypeInt64, "uint64":
 		return 64
 	default:
 		return strconv.IntSize

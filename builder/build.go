@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nexssp/flow/compiler"
+	goactionscodegen "github.com/nexssp/flow/extensions/goactions/codegen"
 	"github.com/nexssp/flow/extensions/require"
 	"github.com/nexssp/flow/runner"
 )
@@ -338,6 +339,24 @@ func stageBuildArtifacts(
 	if err != nil {
 		return fmt.Errorf("bundle plan: %w", err)
 	}
+	var goActions goactionscodegen.Generated
+	if generated != nil {
+		goActions = generated.goActions
+	} else {
+		goActions, err = goActionsForRoot(sources, nflowPath)
+		if err != nil {
+			return err
+		}
+	}
+	mod := harnessGoMod(driverRoot, driverVersion, goworkPath, external, flowDir)
+	if importErr := validateGoActionImports(goActions, mod); importErr != nil {
+		return importErr
+	}
+	for _, generatedFile := range goActions.Files {
+		if writeErr := writeBuildFile(buildRoot, generatedFile.Path, []byte(generatedFile.Content)); writeErr != nil {
+			return fmt.Errorf("generated Go actions %s: %w", generatedFile.Path, writeErr)
+		}
+	}
 	if manifestErr := writeBuildManifest(buildRoot, sourceFiles, generated); manifestErr != nil {
 		return manifestErr
 	}
@@ -345,8 +364,7 @@ func stageBuildArtifacts(
 	if err != nil {
 		return fmt.Errorf("source name: %w", err)
 	}
-	mod := harnessGoMod(driverRoot, driverVersion, goworkPath, external, flowDir)
-	mainSource, err := buildStageMain(buildRoot, sourceFiles, generated, usedNative, imports, sourceName, opts, mod)
+	mainSource, err := buildStageMain(buildRoot, sourceFiles, generated, usedNative, imports, sourceName, opts, mod, len(goActions.Files) != 0)
 	if err != nil {
 		return err
 	}
@@ -373,8 +391,8 @@ func writeBuildManifest(root *os.Root, sourceFiles map[string]string, generated 
 	return nil
 }
 
-func buildStageMain(root *os.Root, sourceFiles map[string]string, generated *generatedKernelProgram, usedNative []nativeBundleInfo, imports []bundleImport, sourceName string, opts buildOptions, mod string) (string, error) {
-	mainSource := buildMain(usedNative, imports, sourceName)
+func buildStageMain(root *os.Root, sourceFiles map[string]string, generated *generatedKernelProgram, usedNative []nativeBundleInfo, imports []bundleImport, sourceName string, opts buildOptions, mod string, hasGoActions bool) (string, error) {
+	mainSource := buildMain(usedNative, imports, sourceName, hasGoActions)
 	if generated == nil {
 		rootSource, ok := sourceFiles[sourceName]
 		if !ok {
@@ -390,7 +408,7 @@ func buildStageMain(root *os.Root, sourceFiles map[string]string, generated *gen
 	if err != nil {
 		return "", err
 	}
-	mainSource, err = buildGeneratedMain(generatedBundles, imports, sourceName)
+	mainSource, err = buildGeneratedMain(generatedBundles, imports, sourceName, hasGoActions)
 	if err != nil {
 		return "", fmt.Errorf("main.go: %w", err)
 	}
@@ -440,6 +458,11 @@ func rejectStandaloneBuildBundleSourceRequirements(sources []compiler.BuildSourc
 }
 
 func writeBuildFile(root *os.Root, name string, contents []byte) error {
+	if directory := filepath.Dir(name); directory != "." {
+		if err := root.MkdirAll(directory, 0o755); err != nil {
+			return err
+		}
+	}
 	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -835,7 +858,7 @@ func goStringMapLiteral(values map[string]string) string {
 	return literal.String()
 }
 
-func buildMain(usedBundles []nativeBundleInfo, imports []bundleImport, sourceName string) string {
+func buildMain(usedBundles []nativeBundleInfo, imports []bundleImport, sourceName string, hasGoActions bool) string {
 	var b strings.Builder
 	b.WriteString(`package main
 
@@ -858,6 +881,9 @@ import (
 		fmt.Fprintf(&b, "\tnative%d %q\n", i, bundle.pkg)
 	}
 	writeBundleImports(&b, imports)
+	if hasGoActions {
+		b.WriteString("\tgoactionsgen \"nflow-harness/internal/goactions\"\n")
+	}
 
 	b.WriteString(")\n")
 	fmt.Fprintf(&b, "const sourceName = %q\n", sourceName)
@@ -971,6 +997,9 @@ func main() {
 `)
 	for i := range usedBundles {
 		writeStandaloneNativeBundle(&b, usedBundles[i], i)
+	}
+	if hasGoActions {
+		b.WriteString("\tgoactionsgen.Bundle(),\n")
 	}
 	b.WriteString(`	}
 
@@ -1109,7 +1138,7 @@ func isNegativeNumber(arg string) bool {
 	return b.String()
 }
 
-func buildGeneratedMain(usedBundles []nativeBundleInfo, imports []bundleImport, sourceName string) (string, error) {
+func buildGeneratedMain(usedBundles []nativeBundleInfo, imports []bundleImport, sourceName string, hasGoActions bool) (string, error) {
 	if len(imports) != 0 {
 		return "", errors.New("precompiled build does not yet support external bundles because they do not expose parser-free runtime constructors; use nflow build without --precompiled")
 	}
@@ -1131,6 +1160,9 @@ import (
 `)
 	for i, bundle := range usedBundles {
 		fmt.Fprintf(&source, "\tnative%d %q\n", i, bundle.pkg)
+	}
+	if hasGoActions {
+		source.WriteString("\tgoactionsgen \"nflow-harness/internal/goactions\"\n")
 	}
 	source.WriteString(`)
 
@@ -1231,6 +1263,9 @@ func run() (exitCode int) {
 	for i := range usedBundles {
 		writeStandaloneRuntimeBundle(&source, usedBundles[i], i)
 	}
+	if hasGoActions {
+		source.WriteString("\tgoactionsgen.RuntimeBundle(),\n")
+	}
 	source.WriteString(`	}
 
 	host := runner.NewHost()
@@ -1302,10 +1337,21 @@ func generatedArtifactHash(program generatedKernelProgram, mainSource, moduleSou
 	const placeholder = "0000000000000000000000000000000000000000000000000000000000000000"
 	artifact := strings.Join([]string{
 		program.sourceHash,
+		generatedActionsIdentity(program.goActions.Files),
 		mainSource,
 		moduleSource,
 		generatedProgramSource(program, placeholder),
 	}, "\x00")
 	digest := sha256.Sum256([]byte(artifact))
 	return hex.EncodeToString(digest[:])
+}
+
+func generatedActionsIdentity(files []goactionscodegen.File) string {
+	ordered := append([]goactionscodegen.File(nil), files...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Path < ordered[j].Path })
+	var identity strings.Builder
+	for _, file := range ordered {
+		fmt.Fprintf(&identity, "%d:%s%d:%s", len(file.Path), file.Path, len(file.Content), file.Content)
+	}
+	return identity.String()
 }

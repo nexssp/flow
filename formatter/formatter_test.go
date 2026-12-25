@@ -546,6 +546,33 @@ func TestFormatPreservesOpaqueDirectiveBody(t *testing.T) {
 	}
 }
 
+func TestFormatPreservesEndDelimitedGoActionVerbatim(t *testing.T) {
+	input := "@go\taction greet # preserve this comment\n" +
+		"import \"context\"\n" +
+		"func Greet(ctx context.Context, input User) (User, error) {\n" +
+		"    input.Name = `hello\n" +
+		"@end\n" +
+		"world`\n" +
+		"    return input, nil\n" +
+		"}\n" +
+		"@end\n"
+	got, err := testFormatter().Format(t.Context(), input, "go-action.nflow")
+	if err != nil {
+		t.Fatalf("Format() rejected Go action block: %v", err)
+	}
+	if got != input {
+		t.Fatalf("Go action block changed:\n got %q\nwant %q", got, input)
+	}
+}
+
+func TestFormatReportsMissingGoActionEnd(t *testing.T) {
+	input := "@go action greet\nimport \"context\"\nfunc Greet() {}\n"
+	_, err := testFormatter().Format(t.Context(), input, "go-action.nflow")
+	if err == nil || !strings.Contains(err.Error(), "go-action.nflow:1") || !strings.Contains(err.Error(), "missing @end") {
+		t.Fatalf("expected source-positioned missing @end error, got %v", err)
+	}
+}
+
 func TestFormatBracedFuncIgnoresBlockCommentBraces(t *testing.T) {
 	t.Parallel()
 

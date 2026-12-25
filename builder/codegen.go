@@ -18,6 +18,7 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	flowapproval "github.com/nexssp/flow/extensions/approval"
+	goactionscodegen "github.com/nexssp/flow/extensions/goactions/codegen"
 	flowmatch "github.com/nexssp/flow/extensions/match"
 	flowonerror "github.com/nexssp/flow/extensions/on_error"
 	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
@@ -38,6 +39,7 @@ type generatedKernelProgram struct {
 	needsOnErrorRuntime bool
 	needsMath           bool
 	needsTime           bool
+	goActions           goactionscodegen.Generated
 }
 
 type generatedKernelStep struct {
@@ -99,6 +101,10 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	}
 	compileMeta.symbolsExpr = symbolMetadata.expression
 	compileMeta.hasSymbols = len(symbolMetadata.namespaces) != 0
+	goActions, err := goactionscodegen.Generate(compiled.Meta, sourceName)
+	if err != nil {
+		return generatedKernelProgram{}, err
+	}
 	atomNames := make([]string, len(steps))
 	for i := range steps {
 		atomNames[i] = steps[i].name
@@ -113,6 +119,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 		needsOnErrorRuntime: compileMeta.hasOnError,
 		needsMath:           needsMath || symbolMetadata.needsMath,
 		needsTime:           needsTime || symbolMetadata.needsTime,
+		goActions:           goActions,
 	}, nil
 }
 
@@ -251,7 +258,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 }
 
 func validateGeneratedDirectives(source, sourceName string) error {
-	allowed := map[string]struct{}{"require": {}, "version": {}, "description": {}, "nflow_version": {}, "schema": {}, "on_error": {}, "symbols": {}, "include": {}}
+	allowed := map[string]struct{}{"require": {}, "version": {}, "description": {}, "nflow_version": {}, "schema": {}, "on_error": {}, "symbols": {}, "include": {}, "go": {}, "end": {}}
 	lexer := compiler.NewLexer(source)
 	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
 		if !generatedDirectiveToken(source, token) {
@@ -629,7 +636,7 @@ func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schem
 	if err := validateGeneratedAtom(node); err != nil {
 		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "%v", err)
 	}
-	actionExpr, isSchemaAction, usesMath, err := generatedSchemaActionExpression(node, sourceName, schemas)
+	actionExpr, isSchemaAction, usesMath, usesTime, err := generatedSchemaActionExpression(node, sourceName, schemas)
 	if err != nil {
 		return "", err
 	}
@@ -642,7 +649,7 @@ func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schem
 	}
 	state.needsSchemaRuntime = state.needsSchemaRuntime || isSchemaAction
 	state.needsMath = state.needsMath || usesMath || actionNeedsMath
-	state.needsTime = state.needsTime || actionNeedsTime
+	state.needsTime = state.needsTime || actionNeedsTime || usesTime
 	state.actionCount++
 	return actionExpr, nil
 }
@@ -1209,50 +1216,52 @@ func generatedActionExpression(atom *compiler.Atom, sourceName string) (expressi
 	return fmt.Sprintf("runner.NewGeneratedActionWithArguments(%s, %s, %s)", name, position, factory.String()), needsMath, needsTime, nil
 }
 
-func generatedSchemaActionExpression(atom *compiler.Atom, sourceName string, schemas map[string]schemaruntime.Schema) (expression string, includesSchemaRuntime, importsMath bool, generationErr error) {
+func generatedSchemaActionExpression(atom *compiler.Atom, sourceName string, schemas map[string]schemaruntime.Schema) (expression string, includesSchemaRuntime, importsMath, importsTime bool, generationErr error) {
 	schemaName, isValidateAction := strings.CutSuffix(atom.Name, ".validate")
 	if !isValidateAction {
-		return "", false, false, nil
+		return "", false, false, false, nil
 	}
 	schema, exists := schemas[schemaName]
 	if !exists {
-		return "", false, false, nil
+		return "", false, false, false, nil
 	}
 	if atom.DirectInput != nil || len(atom.Args) != 0 || len(atom.Params) != 0 || len(atom.ParamValues) != 0 {
-		return "", true, false, compiler.SourceError(atom.Pos, "precompiled build does not support direct input or arguments on schema validation action %q; use nflow build without --precompiled", atom.Name)
+		return "", true, false, false, compiler.SourceError(atom.Pos, "precompiled build does not support direct input or arguments on schema validation action %q; use nflow build without --precompiled", atom.Name)
 	}
-	descriptor, usesMath, err := generatedSchemaDescriptorExpression(schema)
+	descriptor, usesMath, usesTime, err := generatedSchemaDescriptorExpression(schema)
 	if err != nil {
-		return "", true, false, compiler.SourceError(atom.Pos, "precompiled build cannot emit schema validation action %q: %v", atom.Name, err)
+		return "", true, false, false, compiler.SourceError(atom.Pos, "precompiled build cannot emit schema validation action %q: %v", atom.Name, err)
 	}
 	return fmt.Sprintf("runner.NewGeneratedBoundAction(%s, %s, schemaruntime.NewValidateAction(%s))",
-		strconv.Quote(atom.Name), generatedPosition(atom.Pos, sourceName), descriptor), true, usesMath, nil
+		strconv.Quote(atom.Name), generatedPosition(atom.Pos, sourceName), descriptor), true, usesMath, usesTime, nil
 }
 
-func generatedSchemaDescriptorExpression(schema schemaruntime.Schema) (expression string, importsMath bool, generationErr error) {
+func generatedSchemaDescriptorExpression(schema schemaruntime.Schema) (expression string, importsMath, importsTime bool, generationErr error) {
 	var source strings.Builder
 	fmt.Fprintf(&source, "schemaruntime.Schema{Name:%s,Fields:[]schemaruntime.Field{", strconv.Quote(schema.Name))
 	needsMath := false
+	needsTime := false
 	for _, field := range schema.Fields {
 		kind, err := generatedSchemaKindExpression(field.Kind)
 		if err != nil {
-			return "", false, err
+			return "", false, false, err
 		}
 		defaultExpression := "nil"
 		if field.HasDefault {
 			var usesMath bool
 			defaultExpression, usesMath, err = generatedSchemaDefaultExpression(field.Default)
 			if err != nil {
-				return "", false, fmt.Errorf("field %q: %w", field.Name, err)
+				return "", false, false, fmt.Errorf("field %q: %w", field.Name, err)
 			}
 			needsMath = needsMath || usesMath
+			needsTime = needsTime || field.Kind == schemaruntime.KindDuration
 		}
 		fmt.Fprintf(&source, "{Name:%s,JSONName:%s,Kind:%s,Required:%t,Validate:%s,HasDefault:%t,Default:%s},",
 			strconv.Quote(field.Name), strconv.Quote(field.JSONName), kind, field.Required,
 			strconv.Quote(field.Validate), field.HasDefault, defaultExpression)
 	}
 	source.WriteString("}}")
-	return source.String(), needsMath, nil
+	return source.String(), needsMath, needsTime, nil
 }
 
 func generatedSchemaKindExpression(kind schemaruntime.Kind) (string, error) {
@@ -1265,6 +1274,8 @@ func generatedSchemaKindExpression(kind schemaruntime.Kind) (string, error) {
 		return "schemaruntime.KindBool", nil
 	case schemaruntime.KindAny:
 		return "schemaruntime.KindAny", nil
+	case schemaruntime.KindDuration:
+		return "schemaruntime.KindDuration", nil
 	default:
 		return "", fmt.Errorf("unknown generated schema kind %d", kind)
 	}
@@ -1278,6 +1289,8 @@ func generatedSchemaDefaultExpression(value any) (expression string, importsMath
 		return strconv.Quote(value), false, nil
 	case bool:
 		return strconv.FormatBool(value), false, nil
+	case time.Duration:
+		return fmt.Sprintf("time.Duration(%d)", int64(value)), false, nil
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 		return generatedSchemaIntegerDefaultExpression(value)
 	case float32:

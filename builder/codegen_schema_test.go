@@ -14,6 +14,7 @@ func TestGenerateKernelProgramEmitsStaticSchemaValidator(t *testing.T) {
 	source := "@require schema\n@schema Inputs {\n" +
 		"  Name! string `json:\"name\" default:\"guest\" validate:\"min=2\"`\n" +
 		"  Count uint8 `json:\"count\" default:\"5\" validate:\"gte=0\"`\n" +
+		"  Timeout duration `json:\"timeout\" default:\"1500ms\"`\n" +
 		"  Ratio float32 `json:\"ratio\" default:\"1.5\"`\n" +
 		"  Enabled bool `json:\"enabled\" default:\"true\"`\n" +
 		"  Data any `json:\"data\" default:\"{\\\"enabled\\\":true}\"`\n" +
@@ -30,6 +31,8 @@ func TestGenerateKernelProgramEmitsStaticSchemaValidator(t *testing.T) {
 		"runner.NewGeneratedBoundAction(\"Inputs.validate\"",
 		"schemaruntime.NewValidateAction(schemaruntime.Schema{",
 		"Name:\"Name\",JSONName:\"name\",Kind:schemaruntime.KindString,Required:true",
+		"Name:\"Timeout\",JSONName:\"timeout\",Kind:schemaruntime.KindDuration",
+		"Default:time.Duration(1500000000)",
 		"Default:uint8(5)",
 		"Default:float32(1.5)",
 		"Default:true",
@@ -39,6 +42,9 @@ func TestGenerateKernelProgramEmitsStaticSchemaValidator(t *testing.T) {
 			t.Errorf("generated schema graph lacks %q:\n%s", want, program.graphSource)
 		}
 	}
+	if !program.needsTime {
+		t.Fatal("generated duration schema default does not request the time import")
+	}
 
 	generated := generatedProgramSource(program, strings.Repeat("a", 64))
 	if _, err := parser.ParseFile(token.NewFileSet(), "program_generated.go", generated, parser.AllErrors); err != nil {
@@ -46,6 +52,9 @@ func TestGenerateKernelProgramEmitsStaticSchemaValidator(t *testing.T) {
 	}
 	if !strings.Contains(generated, `schemaruntime "github.com/nexssp/flow/extensions/schema/runtime"`) {
 		t.Fatalf("generated Go omits the parser-free schema runtime import:\n%s", generated)
+	}
+	if !strings.Contains(generated, `"time"`) {
+		t.Fatalf("generated duration schema default omits its time import:\n%s", generated)
 	}
 	if strings.Contains(generated, "extensions/schema.Bundle") || strings.Contains(generated, "compiler.Bundle") {
 		t.Fatalf("generated Go retained compile-time schema bundle registration:\n%s", generated)

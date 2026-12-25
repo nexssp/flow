@@ -45,10 +45,11 @@ type DirectiveRes struct {
 }
 
 type Directive struct {
-	Name        string
-	Example     string
-	Handler     func(context.Context, DirectiveReq) (DirectiveRes, error)
-	OpaqueBlock bool // The directive owns a `{ ... }` body that formatters must preserve verbatim.
+	Name               string
+	Example            string
+	Handler            func(context.Context, DirectiveReq) (DirectiveRes, error)
+	OpaqueBlock        bool // The directive owns a body that formatters must preserve verbatim.
+	FindOpaqueBlockEnd func(lines []string, start int) (end int, found bool)
 }
 
 func (d Directive) Action() *action.BuiltAction[DirectiveReq, DirectiveRes] {

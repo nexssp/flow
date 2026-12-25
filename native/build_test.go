@@ -30,6 +30,10 @@ func TestPlanBuildSelectsProgressAndActualDirectiveAndSourceTokens(t *testing.T)
 	ktest.RequireNoError(t, err)
 	ktest.RequireEqual(t, idsOf(got), []string{"runtime", "progress"})
 
+	got, err = native.PlanBuild([]compiler.BuildSource{{Directives: []string{"go"}}}, nil, false)
+	ktest.RequireNoError(t, err)
+	ktest.RequireCondition(t, slices.Contains(idsOf(got), "goactions"), "@go action directive should select the Go-action build bundle")
+
 	got, err = native.PlanBuild([]compiler.BuildSource{{Directives: []string{"approval"}}}, nil, false)
 	ktest.RequireNoError(t, err)
 	ktest.RequireCondition(t, slices.Contains(idsOf(got), "approval"), "executed @approval should select approval")

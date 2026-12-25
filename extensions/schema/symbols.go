@@ -78,7 +78,7 @@ func typedDefaultMatches(field *Field, value compiler.TypedSymbolValue) bool {
 		return field.Kind == KindString
 	case "int":
 		return field.Kind == KindInt
-	case "float64":
+	case goTypeFloat64:
 		return field.Kind == KindFloat
 	case "bool":
 		return field.Kind == KindBool
@@ -129,7 +129,7 @@ func typedValidationOperand(field *Field, ruleName, reference string, symbol com
 	switch symbol.Type {
 	case "int":
 		return typedIntValidationOperand(field, ruleName, reference, symbol.Value)
-	case "float64":
+	case goTypeFloat64:
 		return typedFloatValidationOperand(field, ruleName, reference, symbol.Value)
 	case "duration":
 		return typedDurationValidationOperand(field, ruleName, reference, symbol.Value)
@@ -153,7 +153,7 @@ func typedIntValidationOperand(field *Field, ruleName, reference string, raw any
 func typedFloatValidationOperand(field *Field, ruleName, reference string, raw any) (string, error) {
 	value, ok := raw.(float64)
 	if field.Kind != KindFloat || !numericValidationRule(ruleName) || !ok {
-		return "", typedValidationMismatch(field, ruleName, reference, "float64")
+		return "", typedValidationMismatch(field, ruleName, reference, goTypeFloat64)
 	}
 	return strconv.FormatFloat(value, 'g', -1, 64), nil
 }

@@ -17,6 +17,7 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 		{id: "flow_version", pkg: "github.com/nexssp/flow/extensions/flow_version"},
 		{id: "include", pkg: "github.com/nexssp/flow/extensions/include"},
 		{id: "runtime", pkg: "github.com/nexssp/flow/extensions/runtime"},
+		{id: "goactions", pkg: "github.com/nexssp/flow/extensions/goactions"},
 		{id: "progress", pkg: "github.com/nexssp/flow/extensions/progress"},
 		{id: "console", pkg: "github.com/nexssp/flow/extensions/console"},
 		{id: "fs", pkg: "github.com/nexssp/flow/extensions/fs"},
@@ -31,11 +32,11 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runtimeBundles) != 9 || runtimeBundles[0].id != "runtime" || runtimeBundles[1].id != "progress" || runtimeBundles[2].id != "console" || runtimeBundles[3].id != "fs" || runtimeBundles[4].id != "external" || runtimeBundles[5].id != "io" || runtimeBundles[6].id != "stream_ops" || runtimeBundles[7].id != "on_error" || runtimeBundles[8].id != "symbols" {
-		t.Fatalf("runtime bundles = %#v, want runtime, progress, console, fs, external, io, stream_ops, on_error, and symbols runtime bundles", runtimeBundles)
+	if len(runtimeBundles) != 10 || runtimeBundles[0].id != "runtime" || runtimeBundles[1].id != "goactions" || runtimeBundles[2].id != "progress" || runtimeBundles[3].id != "console" || runtimeBundles[4].id != "fs" || runtimeBundles[5].id != "external" || runtimeBundles[6].id != "io" || runtimeBundles[7].id != "stream_ops" || runtimeBundles[8].id != "on_error" || runtimeBundles[9].id != "symbols" {
+		t.Fatalf("runtime bundles = %#v, want runtime, goactions, progress, console, fs, external, io, stream_ops, on_error, and symbols runtime bundles", runtimeBundles)
 	}
 
-	mainSource, err := buildGeneratedMain(runtimeBundles, nil, "sample.nflow")
+	mainSource, err := buildGeneratedMain(runtimeBundles, nil, "sample.nflow", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,21 +68,27 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 		t.Fatal("generated main does not construct the runtime-only runtime bundle")
 	}
 	if !strings.Contains(mainSource, "native1.RuntimeBundle(nil)") {
-		t.Fatal("generated main does not construct the runtime-only progress bundle")
+		t.Fatal("generated main does not construct the Go-action runtime bundle")
 	}
 	if !strings.Contains(mainSource, "native2.RuntimeBundle(nil)") {
+		t.Fatal("generated main does not construct the runtime-only progress bundle")
+	}
+	if !strings.Contains(mainSource, "native3.RuntimeBundle(nil)") {
 		t.Fatal("generated main does not construct the selected console runtime bundle")
+	}
+	if !strings.Contains(mainSource, "github.com/nexssp/flow/extensions/goactions") {
+		t.Fatal("generated main omits the Go-action runtime bundle")
 	}
 	for _, test := range []struct {
 		index int
 		pkg   string
 	}{
-		{index: 3, pkg: "github.com/nexssp/flow/extensions/fs"},
-		{index: 4, pkg: "github.com/nexssp/flow/extensions/external"},
-		{index: 5, pkg: "github.com/nexssp/flow/extensions/io"},
-		{index: 6, pkg: "github.com/nexssp/flow/extensions/stream_ops"},
-		{index: 7, pkg: "github.com/nexssp/flow/extensions/on_error"},
-		{index: 8, pkg: "github.com/nexssp/flow/extensions/symbols"},
+		{index: 4, pkg: "github.com/nexssp/flow/extensions/fs"},
+		{index: 5, pkg: "github.com/nexssp/flow/extensions/external"},
+		{index: 6, pkg: "github.com/nexssp/flow/extensions/io"},
+		{index: 7, pkg: "github.com/nexssp/flow/extensions/stream_ops"},
+		{index: 8, pkg: "github.com/nexssp/flow/extensions/on_error"},
+		{index: 9, pkg: "github.com/nexssp/flow/extensions/symbols"},
 	} {
 		if !strings.Contains(mainSource, test.pkg) || !strings.Contains(mainSource, fmt.Sprintf("native%d.RuntimeBundle(nil)", test.index)) {
 			t.Errorf("generated main omits runtime constructor/import for %q", test.pkg)
