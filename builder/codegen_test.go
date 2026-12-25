@@ -446,16 +446,42 @@ parallel {
 	}
 }
 
-func TestGenerateKernelProgramRejectsDynamicConditionAtSourcePosition(t *testing.T) {
-	const source = "@require runtime\nruntime.noop -> if (.enabled) { \"yes\" } else { \"no\" }"
+func TestGenerateKernelProgramLowersDynamicConditionToDirectGo(t *testing.T) {
+	const source = "@require runtime\nruntime.noop -> if (.enabled && input.request == \"original\") { \"yes\" } else { \"no\" }"
 	compiled := compileCodegenSource(t, source)
-	_, err := generateKernelProgram(source, compiled, "dynamic-condition.nflow")
-	if err == nil || !strings.Contains(err.Error(), "non-literal if conditions") {
-		t.Fatalf("generateKernelProgram error = %v, want dynamic condition rejection", err)
+	program, err := generateKernelProgram(source, compiled, "dynamic-condition.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
 	}
-	position, ok := compiler.PositionOf(err)
-	if !ok || position != (compiler.Position{File: "dynamic-condition.nflow", Line: 2, Col: 21}) {
-		t.Fatalf("error position = %#v, found %t; want condition position dynamic-condition.nflow:2:21", position, ok)
+	for _, want := range []string{
+		"runner.NewGeneratedDynamicIf(func(env map[string]any) (any, error)",
+		"runner.GeneratedIfConditionPath(env, \"__root__\", \"enabled\")",
+		"runner.GeneratedIfConditionPath(env, \"input\", \"request\")",
+		"runner.GeneratedIfConditionEqual(leftValue, rightValue)",
+		"if !left { return false, nil }",
+	} {
+		if !strings.Contains(program.graphSource, want) {
+			t.Errorf("generated dynamic-if graph lacks %q:\n%s", want, program.graphSource)
+		}
+	}
+	generatedSource := generatedProgramSource(program, strings.Repeat("d", 64))
+	if _, err := parser.ParseFile(token.NewFileSet(), "dynamic_if_generated.go", generatedSource, parser.AllErrors); err != nil {
+		t.Fatalf("generated dynamic-if Go is not syntactically valid: %v\n%s", err, generatedSource)
+	}
+}
+
+func TestGenerateKernelProgramRejectsUnsupportedDynamicConditionAtSourcePosition(t *testing.T) {
+	const source = "@require runtime\nruntime.noop -> if (input.value > 0) { \"yes\" } else { \"no\" }"
+	compiled := compileCodegenSource(t, source)
+	_, err := generateKernelProgram(source, compiled, "unsupported-if.nflow")
+	if err == nil || !strings.Contains(err.Error(), "supported dynamic conditions") {
+		t.Fatalf("generateKernelProgram error = %v, want unsupported dynamic condition diagnostic", err)
+	}
+	conditionOffset := strings.Index(source, "input.value")
+	lineStart := strings.LastIndex(source[:conditionOffset], "\n")
+	want := compiler.Position{File: "unsupported-if.nflow", Line: 2, Col: conditionOffset - lineStart}
+	if position, ok := compiler.PositionOf(err); !ok || position != want {
+		t.Fatalf("error position = %#v, found %t; want condition position %#v", position, ok, want)
 	}
 }
 

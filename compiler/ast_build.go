@@ -1676,6 +1676,16 @@ func PreprocessDots(src string) string {
 // PreprocessDotsWithRoots additionally qualifies current-payload paths whose
 // first field collides with one of the named roots in extraRoots.
 func PreprocessDotsWithRoots(src string, extraRoots map[string]struct{}) string {
+	return preprocessDots(src, extraRoots, false)
+}
+
+// PreprocessDotsForCurrentPayload qualifies every leading payload-dot path
+// with __root__, preserving the distinction from lexical expression roots.
+func PreprocessDotsForCurrentPayload(src string) string {
+	return preprocessDots(src, nil, true)
+}
+
+func preprocessDots(src string, extraRoots map[string]struct{}, forceCurrentPayload bool) string {
 	var out strings.Builder
 	out.Grow(len(src))
 
@@ -1715,7 +1725,7 @@ func PreprocessDotsWithRoots(src string, extraRoots map[string]struct{}) string 
 				}
 				// Use the installed expr version's registry, not a drifting hand-written list.
 				// Ordinary fields retain the established .name -> name rewrite.
-				if dotFieldNeedsRoot(src[i+1:end], extraRoots) {
+				if forceCurrentPayload || dotFieldNeedsRoot(src[i+1:end], extraRoots) {
 					out.WriteString("__root__.")
 				}
 				i++

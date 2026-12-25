@@ -190,6 +190,119 @@ func NewGeneratedIf(condition bool, position GeneratedPosition, thenBranch, else
 	}).Tag("control", "if").Build()
 }
 
+// NewGeneratedDynamicIf builds Flow if semantics from a direct Go condition
+// evaluator. The evaluator receives the current expression environment; it is
+// invoked once, and its result must be a concrete bool.
+func NewGeneratedDynamicIf(condition func(map[string]any) (any, error), position GeneratedPosition, thenBranch, elseBranch action.AnyAction) action.AnyAction {
+	if condition == nil || thenBranch == nil {
+		return action.New("if.evaluate", func(context.Context, any) (any, error) {
+			return nil, newGeneratedActionError(position, errors.New("generated dynamic if requires a condition and then branch"))
+		}).Tag("control", "if").Build()
+	}
+	thenBranch = compiler.WithChildExpressionScopeAction(thenBranch)
+	if elseBranch != nil {
+		elseBranch = compiler.WithChildExpressionScopeAction(elseBranch)
+	}
+	return action.New("if.evaluate", func(execCtx context.Context, input any) (any, error) {
+		if !compiler.HasExpressionScope(execCtx) {
+			execCtx = compiler.WithExpressionScope(execCtx, input)
+		}
+		environment := compiler.MergeSymbolNamespaces(execCtx, compiler.BuildEnv(input))
+		value, err := condition(environment)
+		if err != nil {
+			return nil, newGeneratedActionError(position, xerr.Validation("if: condition evaluation failed", err))
+		}
+		conditionValue, ok := value.(bool)
+		if !ok {
+			return nil, newGeneratedActionError(position, xerr.Validation(fmt.Sprintf("if: condition must return bool, got %T", value)))
+		}
+		if conditionValue {
+			return action.InvokeAny(execCtx, thenBranch, input)
+		}
+		if elseBranch == nil {
+			return input, nil
+		}
+		return action.InvokeAny(execCtx, elseBranch, input)
+	}).Tag("control", "if").Build()
+}
+
+// GeneratedIfConditionPath reads one statically generated identifier/member
+// path from the current Flow expression environment without interpreting source.
+func GeneratedIfConditionPath(environment map[string]any, path ...string) (any, error) {
+	if len(path) == 0 {
+		return nil, errors.New("generated if condition path is empty")
+	}
+	value, ok := environment[path[0]]
+	if !ok {
+		// Flow represents missing bindings as nil; strict bool validation reports it at the condition.
+		//nolint:nilnil // preserve Flow's missing-value semantics for generated conditions
+		return nil, nil
+	}
+	for _, member := range path[1:] {
+		var err error
+		value, err = generatedIfConditionMember(value, member)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return value, nil
+}
+
+func generatedIfConditionMember(value any, member string) (any, error) {
+	if value == nil {
+		return nil, fmt.Errorf("generated if condition cannot read member %q from nil", member)
+	}
+	reflected := reflect.ValueOf(value)
+	for reflected.Kind() == reflect.Interface || reflected.Kind() == reflect.Pointer {
+		if reflected.IsNil() {
+			return nil, fmt.Errorf("generated if condition cannot read member %q from nil %T", member, value)
+		}
+		reflected = reflected.Elem()
+	}
+	switch reflected.Kind() {
+	case reflect.Map:
+		keyType := reflected.Type().Key()
+		if keyType.Kind() != reflect.String {
+			return nil, fmt.Errorf("generated if condition cannot read string member %q from map with %s keys", member, keyType)
+		}
+		field := reflected.MapIndex(reflect.ValueOf(member).Convert(keyType))
+		if !field.IsValid() {
+			// Flow represents absent payload members as nil; strict bool validation reports it at the condition.
+			//nolint:nilnil // preserve Flow's missing-value semantics for generated conditions
+			return nil, nil
+		}
+		return field.Interface(), nil
+	case reflect.Struct:
+		field := reflected.FieldByName(member)
+		if !field.IsValid() || !field.CanInterface() {
+			return nil, fmt.Errorf("generated if condition member %q is unavailable on %T", member, value)
+		}
+		return field.Interface(), nil
+	case reflect.Invalid, reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128, reflect.Array, reflect.Chan,
+		reflect.Func, reflect.Interface, reflect.Pointer, reflect.Slice, reflect.String, reflect.UnsafePointer:
+		return nil, fmt.Errorf("generated if condition cannot read member %q from %T", member, value)
+	}
+	return nil, fmt.Errorf("generated if condition cannot read member %q from %T", member, value)
+}
+
+// GeneratedIfConditionBool applies Flow's strict bool requirement to a
+// generated logical operand; it does not coerce truthy values.
+func GeneratedIfConditionBool(value any, operator string) (bool, error) {
+	condition, ok := value.(bool)
+	if !ok {
+		return false, fmt.Errorf("if condition operator %q requires bool, got %T", operator, value)
+	}
+	return condition, nil
+}
+
+// GeneratedIfConditionEqual compares already evaluated values using Go's
+// structural equality for the supported path and string/bool literal subset.
+func GeneratedIfConditionEqual(left, right any) bool {
+	return reflect.DeepEqual(left, right)
+}
+
 // NewGeneratedConditional creates a static Kernel conditional with Flow's
 // child expression scopes, bool normalization, and lazy branch selection.
 func NewGeneratedConditional(condition, thenBranch, elseBranch action.AnyAction) action.AnyAction {

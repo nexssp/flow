@@ -66,6 +66,38 @@ func TestIfBranchesFixtureDoesNotEvaluateLaterArithmeticCondition(t *testing.T) 
 	}
 }
 
+func TestIfDynamicPrecompiledFixtureSourceSemantics(t *testing.T) {
+	t.Parallel()
+
+	fixture, err := fs.ReadFile(syntaxext.Bundle(nil).Fixtures, "nflows/if_dynamic_precompiled.nflow")
+	if err != nil {
+		t.Fatalf("read dynamic if fixture: %v", err)
+	}
+	cfg, err := runner.BuildConfig(native.SelftestBundles())
+	if err != nil {
+		t.Fatalf("build self-test config: %v", err)
+	}
+	execution, err := runner.Execute(t.Context(), cfg, string(fixture), "if_dynamic_precompiled.nflow", map[string]any{})
+	if err != nil {
+		t.Fatalf("execute dynamic if fixture: %v", err)
+	}
+	result, ok := execution.Output.(map[string]any)
+	if !ok {
+		t.Fatalf("dynamic if fixture output = %#v, want named parallel result map", execution.Output)
+	}
+	if result["lexical"] != "scope-preserved" {
+		t.Fatalf("lexical dynamic-if result = %#v, want branch-local binding to preserve the outer value", result["lexical"])
+	}
+	if result["and_short_circuit"] != "and-short-circuited" || result["or_short_circuit"] != "or-short-circuited" {
+		t.Fatalf("logical short-circuit results = %#v, want both unselected right operands skipped", result)
+	}
+	noElse, ok := result["no_else"].(map[string]any)
+	value, valueOK := noElse["value"].(map[string]any)
+	if !ok || !valueOK || value["keep"] != "current input" || value["enabled"] != false {
+		t.Fatalf("false if without else = %#v, want the unchanged current input", result["no_else"])
+	}
+}
+
 func TestIfBranchBindingDoesNotEscapeIntoFollowingProjection(t *testing.T) {
 	t.Parallel()
 

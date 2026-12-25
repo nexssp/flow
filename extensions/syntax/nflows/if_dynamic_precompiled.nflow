@@ -1,0 +1,30 @@
+@require runtime
+parallel {
+  lexical: runtime.noop(value: { enabled: true, request: "original" }) as outer
+    -> if (.value.enabled && outer.value.request == "original" && outer.value.enabled == true) {
+      "inner" as outer
+    } else {
+      runtime.fail ( message: "dynamic if did not select the true branch" )
+    }
+    -> if (outer.value.enabled == true) {
+      "scope-preserved"
+    } else {
+      runtime.fail ( message: "if branch binding escaped its child scope" )
+    },
+  and_short_circuit: runtime.noop(value: { enabled: false })
+    -> if (.value.enabled && input.missing.field) {
+      runtime.fail ( message: "logical and evaluated its unselected right operand" )
+    } else {
+      "and-short-circuited"
+    },
+  or_short_circuit: runtime.noop(value: { enabled: true })
+    -> if (.value.enabled || input.missing.field) {
+      "or-short-circuited"
+    } else {
+      runtime.fail ( message: "logical or evaluated its unselected right operand" )
+    },
+  no_else: runtime.noop(value: { enabled: false, keep: "current input" })
+    -> if (.value.enabled) {
+      runtime.fail ( message: "false if without else selected then" )
+    },
+}

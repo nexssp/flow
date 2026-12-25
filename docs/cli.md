@@ -402,13 +402,13 @@ input is placed under `__root__`. Actions that declare input isolation receive
 only their explicit arguments. Kernel's `action.InvokeAny` remains responsible
 for converting those request maps to the action's typed request.
 
-### Static control flow and compound expressions
+### Control flow and compound expressions
 
 Precompiled pipelines can also contain named `parallel { label: expression, ... }`
-branches, `&`-joined parallel branches, static `if` expressions, ternary
-expressions, and `as` bindings around supported steps. Nested `->` pipelines are
-supported inside these branches when every child expression is in the generated
-subset. For example:
+branches, `&`-joined parallel branches, `if` expressions, ternary expressions,
+and `as` bindings around supported steps. Nested `->` pipelines are supported
+inside these branches when every child expression is in the generated subset.
+For example:
 
 ```nflow
 @require runtime
@@ -422,13 +422,23 @@ parallel {
 } -> runtime.noop
 ```
 
-An `if` condition must be the literal `true` or `false`; dynamic `if` conditions
-fail with a source-positioned build error. Both `if` branches are lowered during
-the build, so an unsupported construct in an untaken branch still fails the build.
-A ternary may use either `condition ? then : else` or `condition ? then`; the
-two-arm form returns `nil` when its condition is false. `as` bindings preserve the
-binding wrapper for supported steps, while dynamic/reference-based action
-arguments remain outside this generated subset.
+An `if` condition may be the literal `true` or `false`, or a supported dynamic
+expression made from current-payload, original-`input`, or lexical-binding field
+paths. Dynamic conditions support `!`/`not`, `&&`/`and`, `||`/`or`, and `==`/`!=`
+over those paths and string or boolean literals. The generated program reads
+these values directly; it does not parse or run an expression VM at startup.
+Dynamic conditions are evaluated once and must return a concrete boolean, as in
+source execution. Condition errors remain validation errors with their cause;
+only the selected branch runs, and a false `if` without `else` passes through its
+current input unchanged.
+
+Unsupported condition nodes—such as function calls, computed indexes, arithmetic,
+or ordering comparisons—fail with a source-positioned build error. Both `if`
+branches are lowered during the build, so an unsupported construct in an untaken
+branch still fails the build. A ternary may use either `condition ? then : else`
+or `condition ? then`; the two-arm form returns `nil` when its condition is false.
+`as` bindings preserve the binding wrapper for supported steps, while
+dynamic/reference-based action arguments remain outside this generated subset.
 
 ### Static `@schema` subset
 

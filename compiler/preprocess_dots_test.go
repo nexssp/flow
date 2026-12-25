@@ -41,6 +41,24 @@ func TestPreprocessDots_UnifiedBehavior(t *testing.T) {
 	}
 }
 
+func TestPreprocessDotsForCurrentPayload(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		source string
+		want   string
+	}{
+		{source: `.request.task`, want: `__root__.request.task`},
+		{source: `.enabled`, want: `__root__.enabled`},
+		{source: `input.request`, want: `input.request`},
+		{source: `".request"`, want: `".request"`},
+	} {
+		if got := compiler.PreprocessDotsForCurrentPayload(tc.source); got != tc.want {
+			t.Errorf("PreprocessDotsForCurrentPayload(%q) = %q, want %q", tc.source, got, tc.want)
+		}
+	}
+}
+
 func TestPreprocessDotsWithTypedPipelineRoots(t *testing.T) {
 	t.Parallel()
 	roots := map[string]struct{}{"request": {}}
