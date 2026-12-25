@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"runtime"
 	"strings"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/observe"
 	"github.com/nexssp/kernel/xctx"
+	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/compiler/contracts"
@@ -160,6 +162,266 @@ func invokeGeneratedAction(
 		return nil, newGeneratedActionError(position, err)
 	}
 	return output, err
+}
+
+// NewGeneratedIf builds Flow if semantics from a static bool condition. The
+// condition is restricted during code generation; only the selected child runs.
+func NewGeneratedIf(condition bool, position GeneratedPosition, thenBranch, elseBranch action.AnyAction) action.AnyAction {
+	if thenBranch == nil {
+		return action.New("if.evaluate", func(context.Context, any) (any, error) {
+			return nil, newGeneratedActionError(position, errors.New("generated if expression has no then branch"))
+		}).Tag("control", "if").Build()
+	}
+	thenBranch = compiler.WithChildExpressionScopeAction(thenBranch)
+	if elseBranch != nil {
+		elseBranch = compiler.WithChildExpressionScopeAction(elseBranch)
+	}
+	return action.New("if.evaluate", func(execCtx context.Context, input any) (any, error) {
+		if !compiler.HasExpressionScope(execCtx) {
+			execCtx = compiler.WithExpressionScope(execCtx, input)
+		}
+		if condition {
+			return action.InvokeAny(execCtx, thenBranch, input)
+		}
+		if elseBranch == nil {
+			return input, nil
+		}
+		return action.InvokeAny(execCtx, elseBranch, input)
+	}).Tag("control", "if").Build()
+}
+
+// NewGeneratedConditional creates a static Kernel conditional with Flow's
+// child expression scopes, bool normalization, and lazy branch selection.
+func NewGeneratedConditional(condition, thenBranch, elseBranch action.AnyAction) action.AnyAction {
+	if condition == nil || thenBranch == nil {
+		return action.New("conditional", func(context.Context, any) (any, error) {
+			return nil, errors.New("generated conditional requires a condition and then branch")
+		}).Build()
+	}
+	condition = compiler.WithChildExpressionScopeAction(condition)
+	condition = action.Dynamic(condition).UseFirst(func(next action.Fn[any, any]) action.Fn[any, any] {
+		return func(ctx context.Context, input any) (any, error) {
+			value, err := next(ctx, input)
+			if err != nil {
+				return nil, err
+			}
+			reflected := reflect.ValueOf(value)
+			if reflected.IsValid() && reflected.Kind() == reflect.Bool {
+				return reflected.Bool(), nil
+			}
+			return value, nil
+		}
+	}).Build()
+	thenBranch = compiler.WithChildExpressionScopeAction(thenBranch)
+	if elseBranch != nil {
+		elseBranch = compiler.WithChildExpressionScopeAction(elseBranch)
+	}
+	return action.TernaryAny("conditional", condition, thenBranch, elseBranch).Build()
+}
+
+// NewGeneratedBinding installs a named expression value while preserving the
+// inner action's identity in the generated Kernel graph.
+func NewGeneratedBinding(name string, position GeneratedPosition, inner action.AnyAction) action.AnyAction {
+	if inner == nil {
+		return action.New("binding", func(context.Context, any) (any, error) {
+			return nil, newGeneratedActionError(position, fmt.Errorf("generated binding %q has no inner action", name))
+		}).Build()
+	}
+	return action.Dynamic(inner).UseFirst(func(next action.Fn[any, any]) action.Fn[any, any] {
+		return func(ctx context.Context, request any) (any, error) {
+			if !compiler.HasExpressionScope(ctx) {
+				ctx = compiler.WithExpressionScope(ctx, request)
+			}
+			output, err := next(ctx, request)
+			if err != nil {
+				compiler.MarkExpressionBindingUnavailable(ctx, name)
+				return nil, err
+			}
+			if err := compiler.BindExpressionValue(ctx, name, output); err != nil {
+				return nil, newGeneratedActionError(position, xerr.Validation(err.Error()))
+			}
+			return output, nil
+		}
+	}).Build()
+}
+
+// GeneratedParallelBranch describes one statically generated Flow parallel
+// branch. Name is the source action name used as its result-map key; direct
+// value branches retain Flow's legacy "const" key.
+type GeneratedParallelBranch struct {
+	Name        string
+	DirectValue bool
+	Action      action.AnyAction
+}
+
+// GeneratedNamedParallelBranch describes one branch with an explicit Flow
+// result label.
+type GeneratedNamedParallelBranch struct {
+	Label  string
+	Action action.AnyAction
+}
+
+type generatedNamedParallelTask struct {
+	index int
+	input any
+}
+
+type generatedNamedParallelActionBranch struct {
+	label  string
+	action action.AnyAction
+}
+
+// NewGeneratedNamedParallel builds the labeled parallel block used by Flow's
+// `parallel { label: expression, ... }` syntax.
+func NewGeneratedNamedParallel(generated []GeneratedNamedParallelBranch) action.AnyAction {
+	invalid := func(err error) action.AnyAction {
+		return action.New("parallel", func(context.Context, any) (any, error) { return nil, err }).Build()
+	}
+	if len(generated) == 0 {
+		return invalid(errors.New("generated named parallel requires at least one branch"))
+	}
+	branches := make([]generatedNamedParallelActionBranch, len(generated))
+	labels := make(map[string]struct{}, len(generated))
+	for index, branch := range generated {
+		if strings.TrimSpace(branch.Label) == "" {
+			return invalid(fmt.Errorf("generated named parallel branch %d has no label", index+1))
+		}
+		if _, exists := labels[branch.Label]; exists {
+			return invalid(fmt.Errorf("generated named parallel has duplicate label %q", branch.Label))
+		}
+		if branch.Action == nil {
+			return invalid(fmt.Errorf("generated named parallel branch %q has no action", branch.Label))
+		}
+		labels[branch.Label] = struct{}{}
+		branches[index] = generatedNamedParallelActionBranch{
+			label:  branch.Label,
+			action: compiler.WithParallelInputIsolationAction(compiler.WithChildExpressionScopeAction(branch.Action)),
+		}
+	}
+	branchWorker := action.New("parallel.named.branch", func(execCtx context.Context, task generatedNamedParallelTask) (any, error) {
+		branch := branches[task.index]
+		var result any
+		var branchErr error
+		func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					branchErr = fmt.Errorf("panic in parallel branch [%s]: %v", branch.label, recovered)
+				}
+			}()
+			result, branchErr = action.InvokeAny(execCtx, branch.action, task.input)
+		}()
+		return result, branchErr
+	}).Build()
+	program := action.New("parallel", func(execCtx context.Context, input any) (map[string]any, error) {
+		tasks := make([]generatedNamedParallelTask, len(branches))
+		for index := range branches {
+			tasks[index] = generatedNamedParallelTask{index: index, input: input}
+		}
+		outcomes := action.FanOutWithOptions(execCtx, branchWorker, tasks, action.AsyncOptions{})
+		results := make(map[string]any, len(branches))
+		for index, outcome := range outcomes {
+			if outcome.Err != nil {
+				return results, fmt.Errorf("parallel branch [%s] failed: %w", branches[index].label, outcome.Err)
+			}
+			results[branches[index].label] = outcome.Value
+		}
+		return results, nil
+	}).Description(fmt.Sprintf("Heterogeneous parallel execution of %d branches", len(branches)))
+	tags := []string{"parallel", "named", "composer"}
+	seenTags := map[string]struct{}{"parallel": {}, "named": {}, "composer": {}}
+	for _, branch := range branches {
+		if meta := branch.action.Describe(); meta != nil {
+			for _, tag := range meta.Tags {
+				if _, exists := seenTags[tag]; exists {
+					continue
+				}
+				seenTags[tag] = struct{}{}
+				tags = append(tags, tag)
+			}
+		}
+	}
+	return program.Tag(tags...).Build()
+}
+
+// NewGeneratedParallel creates a static Kernel parallel action with Flow's
+// branch-local expression scopes, input isolation, and deterministic keys.
+func NewGeneratedParallel(generated []GeneratedParallelBranch) action.AnyAction {
+	branches := make([]action.AnyAction, len(generated))
+	baseKeys := make([]string, len(generated))
+	counts := make(map[string]int, len(generated))
+	for index, branch := range generated {
+		if branch.Action == nil {
+			return action.New("parallel", func(context.Context, any) (any, error) {
+				return nil, fmt.Errorf("generated parallel branch %d has no action", index+1)
+			}).Build()
+		}
+		branches[index] = compiler.WithParallelInputIsolationAction(
+			compiler.WithChildExpressionScopeAction(branch.Action),
+		)
+		key := branch.Name
+		if branch.DirectValue {
+			key = "const"
+		} else if key == "" {
+			key = fmt.Sprintf("branch_%d", index)
+			if meta := branch.Action.Describe(); meta != nil && meta.Name != "" {
+				key = meta.Name
+			}
+		}
+		baseKeys[index] = key
+		counts[key]++
+	}
+
+	used := make(map[string]struct{}, len(branches))
+	for _, key := range baseKeys {
+		if counts[key] == 1 {
+			used[key] = struct{}{}
+		}
+	}
+	occurrences := make(map[string]int, len(counts))
+	for index, key := range baseKeys {
+		label := key
+		if counts[key] != 1 {
+			occurrences[key]++
+			label = fmt.Sprintf("%s#%d", key, occurrences[key])
+			for {
+				if _, exists := used[label]; !exists {
+					break
+				}
+				label += "#"
+			}
+			used[label] = struct{}{}
+		}
+		branches[index] = &generatedParallelLabeledAction{AnyAction: branches[index], name: label}
+	}
+	return action.ParallelAny("parallel", branches...).Build()
+}
+
+type generatedParallelLabeledAction struct {
+	action.AnyAction
+	name string
+}
+
+func (a *generatedParallelLabeledAction) Describe() *action.Meta {
+	meta := &action.Meta{Name: a.name}
+	if original := a.AnyAction.Describe(); original != nil {
+		*meta = *original
+		meta.Name = a.name
+	}
+	return meta
+}
+
+func (a *generatedParallelLabeledAction) Children() []action.AnyAction {
+	if composite, ok := a.AnyAction.(action.Composite); ok {
+		return composite.Children()
+	}
+	return nil
+}
+
+func (a *generatedParallelLabeledAction) CloneWithHooks(hooks ...action.AnyHook) action.AnyAction {
+	return &generatedParallelLabeledAction{
+		AnyAction: a.AnyAction.CloneWithHooks(hooks...),
+		name:      a.name,
+	}
 }
 
 // GeneratedProgram is the source-free runtime descriptor for a generated Flow

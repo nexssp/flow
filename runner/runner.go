@@ -285,31 +285,35 @@ func reportRunSourceError(ex Execution, err error, src, name string, stderr io.W
 }
 
 func configureRunSourceJournal(cfg *Config, journalDir string, stderr io.Writer) (journal *FileJournal, exitCode int) {
-	return configureRunJournal(&cfg.Journal, &cfg.IdempotencyStore, journalDir, stderr, "runner.Config")
+	journalSlot, idempotencyStore, fileJournal, exitCode := configureRunJournal(cfg.Journal, cfg.IdempotencyStore, journalDir, stderr, "runner.Config")
+	cfg.Journal, cfg.IdempotencyStore = journalSlot, idempotencyStore
+	return fileJournal, exitCode
 }
 
 func configureGeneratedRunJournal(cfg *GeneratedConfig, journalDir string, stderr io.Writer) (journal *FileJournal, exitCode int) {
-	return configureRunJournal(&cfg.Journal, &cfg.IdempotencyStore, journalDir, stderr, "runner.GeneratedConfig")
+	journalSlot, idempotencyStore, fileJournal, exitCode := configureRunJournal(cfg.Journal, cfg.IdempotencyStore, journalDir, stderr, "runner.GeneratedConfig")
+	cfg.Journal, cfg.IdempotencyStore = journalSlot, idempotencyStore
+	return fileJournal, exitCode
 }
 
-func configureRunJournal(journalSlot *action.Journal, idempotencySlot *action.IdempotencyStore, journalDir string, stderr io.Writer, configName string) (journal *FileJournal, exitCode int) {
+func configureRunJournal(journalSlot action.Journal, idempotencySlot action.IdempotencyStore, journalDir string, stderr io.Writer, configName string) (action.Journal, action.IdempotencyStore, *FileJournal, int) {
 	if journalDir == "" {
-		return nil, 0
+		return journalSlot, idempotencySlot, nil, 0
 	}
-	if *journalSlot != nil {
+	if journalSlot != nil {
 		fmt.Fprintf(stderr, "❌ run: --journal-dir cannot be combined with a journal already set in %s.Journal\n", configName)
-		return nil, 2
+		return journalSlot, idempotencySlot, nil, 2
 	}
 	journal, err := NewFileJournal(journalDir)
 	if err != nil {
 		fmt.Fprintf(stderr, "❌ journal: %v\n", err)
-		return nil, 2
+		return journalSlot, idempotencySlot, nil, 2
 	}
-	*journalSlot = journal
-	if *idempotencySlot == nil {
-		*idempotencySlot = journal
+	journalSlot = journal
+	if idempotencySlot == nil {
+		idempotencySlot = journal
 	}
-	return journal, 0
+	return journalSlot, idempotencySlot, journal, 0
 }
 
 func printSourceInfo(ctx context.Context, cfg Config, src, name string, stdout, stderr io.Writer) int {

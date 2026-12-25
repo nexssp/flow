@@ -63,7 +63,7 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 	if strings.Contains(mainSource, "compiler.Bundle") || !strings.Contains(mainSource, "compiler.RuntimeBundle") {
 		t.Fatal("generated main must use parser-free compiler.RuntimeBundle values")
 	}
-	if !strings.Contains(mainSource, "native0.RuntimeBundle(nil)") {
+	if !strings.Contains(mainSource, "native0.PrecompiledBundle(nil)") {
 		t.Fatal("generated main does not construct the runtime-only runtime bundle")
 	}
 	if !strings.Contains(mainSource, "native1.RuntimeBundle(nil)") {

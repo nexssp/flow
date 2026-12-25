@@ -24,6 +24,7 @@ import (
 	flowrequire "github.com/nexssp/flow/extensions/require"
 	flowschema "github.com/nexssp/flow/extensions/schema"
 	schemaruntime "github.com/nexssp/flow/extensions/schema/runtime"
+	flowsyntax "github.com/nexssp/flow/extensions/syntax"
 	"github.com/nexssp/flow/runner"
 )
 
@@ -146,7 +147,7 @@ func validateGeneratedBuildFeatures(source, sourceName string, meta map[string]a
 	if assertions, ok := meta["asserts"].([]string); ok && len(assertions) != 0 {
 		return generatedSymbolMetadata{}, errors.New("precompiled build does not yet support @assert directives; use nflow build without --precompiled")
 	}
-	if _, err := generatedLocalSymbols(meta); err != nil {
+	if err := generatedLocalSymbols(meta); err != nil {
 		return generatedSymbolMetadata{}, compiler.SourceError(generatedDirectivePosition(source, sourceName, "symbols"), "precompiled build cannot preserve @symbols metadata: %v; use nflow build without --precompiled", err)
 	}
 	namespaces := compiler.SymbolsFromMeta(meta)
@@ -177,7 +178,7 @@ func validateGeneratedSourceImports(imports []compiler.SourceImport) error {
 		if err := validateGeneratedIncludedDirectives(childText, child.SourceName()); err != nil {
 			return err
 		}
-		if _, err := generatedLocalSymbols(child.MetadataReadOnly()); err != nil {
+		if err := generatedLocalSymbols(child.MetadataReadOnly()); err != nil {
 			childPosition := generatedDirectivePosition(childText, child.SourceName(), "symbols")
 			return compiler.SourceError(childPosition, "precompiled build cannot preserve included @symbols metadata: %v; use nflow build without --precompiled", err)
 		}
@@ -406,16 +407,15 @@ func generatedTokenPosition(source, sourceName string, token compiler.Token) com
 	return compiler.Position{File: sourceName, Line: token.Line, Col: offset - lineStart + 1}
 }
 
-func generatedLocalSymbols(meta map[string]any) (map[string]compiler.SymbolNamespace, error) {
+func generatedLocalSymbols(meta map[string]any) error {
 	value, exists := meta["symbols"]
 	if !exists {
-		return map[string]compiler.SymbolNamespace{}, nil
+		return nil
 	}
-	namespaces, ok := value.(map[string]compiler.SymbolNamespace)
-	if !ok {
-		return nil, fmt.Errorf("metadata has type %T, want map[string]compiler.SymbolNamespace", value)
+	if _, ok := value.(map[string]compiler.SymbolNamespace); !ok {
+		return fmt.Errorf("metadata has type %T, want map[string]compiler.SymbolNamespace", value)
 	}
-	return namespaces, nil
+	return nil
 }
 
 func generatedSymbolNamespacesExpression(namespaces map[string]compiler.SymbolNamespace) (sourceExpr string, importsMath, importsTime bool, generationErr error) {
@@ -574,63 +574,334 @@ func generatedPipelineSteps(expr compiler.Expr, sourceName string, schemas map[s
 		return nil, false, false, false, errors.New("precompiled build requires a top-level action pipeline")
 	}
 	steps := make([]generatedKernelStep, len(nodes))
-	actionCount := 0
-	needsSchemaRuntime := false
-	needsMath := false
-	needsTime := false
+	state := generatedLoweringState{}
 	for i, node := range nodes {
-		switch expr := node.(type) {
-		case *compiler.Atom:
-			if err := validateGeneratedAtom(expr); err != nil {
-				return nil, false, false, false, compiler.SourceError(expr.Pos, "%v", err)
-			}
-			actionExpr, isSchemaAction, usesMath, err := generatedSchemaActionExpression(expr, sourceName, schemas)
-			if err != nil {
-				return nil, false, false, false, err
-			}
-			actionNeedsMath := false
-			actionNeedsTime := false
-			if !isSchemaAction {
-				actionExpr, actionNeedsMath, actionNeedsTime, err = generatedActionExpression(expr, sourceName)
-			}
-			if err != nil {
-				return nil, false, false, false, compiler.SourceError(expr.Pos, "%v", err)
-			}
-			steps[i] = generatedKernelStep{name: expr.Name, actionExpr: actionExpr}
-			needsSchemaRuntime = needsSchemaRuntime || isSchemaAction
-			needsMath = needsMath || usesMath || actionNeedsMath
-			needsTime = needsTime || actionNeedsTime
-			actionCount++
-		case *compiler.LiteralExpr:
-			value, err := generatedLiteralExpression(expr.Val)
-			if err != nil {
-				return nil, false, false, false, fmt.Errorf("precompiled build cannot lower pipeline literal %d: %w; use nflow build without --precompiled", i+1, err)
-			}
-			position := generatedPosition(expr.Pos, sourceName)
-			steps[i] = generatedKernelStep{
-				name:       "literal",
-				actionExpr: fmt.Sprintf("runner.NewGeneratedLiteral(%s, func() any { return %s })", position, value),
-			}
-		case *compiler.ValueExpr:
-			value, usesMath, usesTime, err := generatedValueExpression(expr.Value)
-			if err != nil {
-				return nil, false, false, false, compiler.SourceError(expr.Pos, "precompiled build cannot lower pipeline value %d: %v; use nflow build without --precompiled", i+1, err)
-			}
-			needsMath = needsMath || usesMath
-			needsTime = needsTime || usesTime
-			position := generatedPosition(expr.Pos, sourceName)
-			steps[i] = generatedKernelStep{
-				name:       "literal",
-				actionExpr: fmt.Sprintf("runner.NewGeneratedLiteral(%s, func() any { return %s })", position, value),
-			}
-		default:
-			return nil, false, false, false, fmt.Errorf("precompiled build supports literal pipeline values and actions joined by ->; expression %d is %T; use nflow build without --precompiled", i+1, node)
+		actionExpr, err := generatedExpressionAction(node, sourceName, schemas, &state)
+		if err != nil {
+			return nil, false, false, false, err
 		}
+		steps[i] = generatedKernelStep{name: generatedStepName(node), actionExpr: actionExpr}
 	}
-	if actionCount == 0 {
+	if state.actionCount == 0 {
 		return nil, false, false, false, errors.New("precompiled build requires at least one action; literal pipeline values must feed an action; use nflow build without --precompiled")
 	}
-	return steps, needsSchemaRuntime, needsMath, needsTime, nil
+	return steps, state.needsSchemaRuntime, state.needsMath, state.needsTime, nil
+}
+
+type generatedLoweringState struct {
+	needsSchemaRuntime bool
+	needsMath          bool
+	needsTime          bool
+	actionCount        int
+}
+
+func generatedExpressionAction(
+	expr compiler.Expr,
+	sourceName string,
+	schemas map[string]schemaruntime.Schema,
+	state *generatedLoweringState,
+) (string, error) {
+	switch node := expr.(type) {
+	case *compiler.Atom:
+		return generatedAtomActionExpression(node, sourceName, schemas, state)
+	case *compiler.LiteralExpr:
+		return generatedLiteralActionExpression(node, sourceName)
+	case *compiler.ValueExpr:
+		return generatedValueActionExpression(node, sourceName, state)
+	case *compiler.BindingExpr:
+		return generatedBindingActionExpression(node, sourceName, schemas, state)
+	case *compiler.PipeExpr:
+		return generatedPipeActionExpression(node, sourceName, schemas, state)
+	case *flowsyntax.IfExpr:
+		return generatedIfActionExpression(node, sourceName, schemas, state)
+	case *compiler.ConditionalExpr:
+		return generatedConditionalActionExpression(node, sourceName, schemas, state)
+	case *compiler.ParallelExpr:
+		return generatedParallelActionExpression(node, sourceName, schemas, state)
+	case *flowsyntax.NamedParallelExpr:
+		return generatedNamedParallelActionExpression(node, sourceName, schemas, state)
+	default:
+		return "", compiler.SourceError(generatedExpressionPosition(expr, sourceName), "precompiled build does not yet support Flow expression node %T; use nflow build without --precompiled", expr)
+	}
+}
+
+func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	if err := validateGeneratedAtom(node); err != nil {
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "%v", err)
+	}
+	actionExpr, isSchemaAction, usesMath, err := generatedSchemaActionExpression(node, sourceName, schemas)
+	if err != nil {
+		return "", err
+	}
+	actionNeedsMath, actionNeedsTime := false, false
+	if !isSchemaAction {
+		actionExpr, actionNeedsMath, actionNeedsTime, err = generatedActionExpression(node, sourceName)
+	}
+	if err != nil {
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "%v", err)
+	}
+	state.needsSchemaRuntime = state.needsSchemaRuntime || isSchemaAction
+	state.needsMath = state.needsMath || usesMath || actionNeedsMath
+	state.needsTime = state.needsTime || actionNeedsTime
+	state.actionCount++
+	return actionExpr, nil
+}
+
+func generatedLiteralActionExpression(node *compiler.LiteralExpr, sourceName string) (string, error) {
+	value, err := generatedLiteralExpression(node.Val)
+	if err != nil {
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower pipeline literal: %v; use nflow build without --precompiled", err)
+	}
+	return fmt.Sprintf("runner.NewGeneratedLiteral(%s, func() any { return %s })", generatedPosition(node.Pos, sourceName), value), nil
+}
+
+func generatedValueActionExpression(node *compiler.ValueExpr, sourceName string, state *generatedLoweringState) (string, error) {
+	value, usesMath, usesTime, err := generatedValueExpression(node.Value)
+	if err != nil {
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower pipeline value: %v; use nflow build without --precompiled", err)
+	}
+	state.needsMath = state.needsMath || usesMath
+	state.needsTime = state.needsTime || usesTime
+	return fmt.Sprintf("runner.NewGeneratedLiteral(%s, func() any { return %s })", generatedPosition(node.Pos, sourceName), value), nil
+}
+
+func generatedBindingActionExpression(node *compiler.BindingExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	if node.Inner == nil {
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower an empty pipeline binding; use nflow build without --precompiled")
+	}
+	inner, err := generatedExpressionAction(node.Inner, sourceName, schemas, state)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("runner.NewGeneratedBinding(%s, %s, %s)", strconv.Quote(node.Name), generatedPosition(node.Pos, sourceName), inner), nil
+}
+
+func generatedPipeActionExpression(node *compiler.PipeExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	nodes := flattenGeneratedPipe(node)
+	if len(nodes) == 0 {
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower an empty nested pipeline; use nflow build without --precompiled")
+	}
+	var program string
+	for _, child := range nodes {
+		childAction, err := generatedExpressionAction(child, sourceName, schemas, state)
+		if err != nil {
+			return "", err
+		}
+		if program == "" {
+			program = childAction
+			continue
+		}
+		program = fmt.Sprintf("action.PipeAny(%s, %s, %s).Build()", strconv.Quote("pipe"), program, childAction)
+	}
+	return program, nil
+}
+
+func generatedIfActionExpression(node *flowsyntax.IfExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	condition, err := generatedStaticIfCondition(node, sourceName)
+	if err != nil {
+		return "", err
+	}
+	if node.Then == nil {
+		return "", compiler.SourceError(generatedIfConditionPosition(node, sourceName), "precompiled build cannot lower an if expression without a then branch; use nflow build without --precompiled")
+	}
+	thenBranch, err := generatedExpressionAction(node.Then, sourceName, schemas, state)
+	if err != nil {
+		return "", err
+	}
+	elseBranch := "nil"
+	if node.Else != nil {
+		elseBranch, err = generatedExpressionAction(node.Else, sourceName, schemas, state)
+		if err != nil {
+			return "", err
+		}
+	}
+	return fmt.Sprintf("runner.NewGeneratedIf(%t, %s, %s, %s)", condition, generatedPosition(generatedIfConditionPosition(node, sourceName), sourceName), thenBranch, elseBranch), nil
+}
+
+func generatedConditionalActionExpression(node *compiler.ConditionalExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	if node.Cond == nil || node.Then == nil {
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower a conditional without a condition and then branch; use nflow build without --precompiled")
+	}
+	condition, err := generatedExpressionAction(node.Cond, sourceName, schemas, state)
+	if err != nil {
+		return "", err
+	}
+	thenBranch, err := generatedExpressionAction(node.Then, sourceName, schemas, state)
+	if err != nil {
+		return "", err
+	}
+	elseBranch := "nil"
+	if node.Else != nil {
+		elseBranch, err = generatedExpressionAction(node.Else, sourceName, schemas, state)
+		if err != nil {
+			return "", err
+		}
+	}
+	return fmt.Sprintf("runner.NewGeneratedConditional(%s, %s, %s)", condition, thenBranch, elseBranch), nil
+}
+
+func generatedParallelActionExpression(node *compiler.ParallelExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	branches := flattenGeneratedParallel(node.Branches)
+	var source strings.Builder
+	source.WriteString("runner.NewGeneratedParallel([]runner.GeneratedParallelBranch{")
+	for _, branch := range branches {
+		branchAction, err := generatedExpressionAction(branch, sourceName, schemas, state)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&source, "{Name:%s, DirectValue:%t, Action:%s},", strconv.Quote(generatedParallelBranchName(branch)), isGeneratedDirectValueBranch(branch), branchAction)
+	}
+	source.WriteString("})")
+	return source.String(), nil
+}
+
+func generatedNamedParallelActionExpression(node *flowsyntax.NamedParallelExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	children := node.Children()
+	labels := node.DescribeActionGraph().ChildLabels
+	if len(children) == 0 || len(children) != len(labels) {
+		return "", compiler.SourceError(compiler.Position{File: sourceName}, "precompiled build cannot lower named parallel with missing or inconsistent branch labels; use nflow build without --precompiled")
+	}
+	var source strings.Builder
+	source.WriteString("runner.NewGeneratedNamedParallel([]runner.GeneratedNamedParallelBranch{")
+	for index, branch := range children {
+		if strings.TrimSpace(labels[index]) == "" {
+			return "", compiler.SourceError(compiler.Position{File: sourceName}, "precompiled build cannot lower named parallel with an empty branch label; use nflow build without --precompiled")
+		}
+		branchAction, err := generatedExpressionAction(branch, sourceName, schemas, state)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&source, "{Label:%s, Action:%s},", strconv.Quote(labels[index]), branchAction)
+	}
+	source.WriteString("})")
+	return source.String(), nil
+}
+
+func generatedStaticIfCondition(node *flowsyntax.IfExpr, sourceName string) (bool, error) {
+	position := generatedIfConditionPosition(node, sourceName)
+	if node == nil {
+		return false, compiler.SourceError(position, "precompiled build cannot lower a nil if expression; use nflow build without --precompiled")
+	}
+	tree, err := exprparser.Parse(compiler.PreprocessDots(compiler.StripExprComments(node.Condition)))
+	if err == nil {
+		if literal, ok := tree.Node.(*exprast.BoolNode); ok {
+			return literal.Value, nil
+		}
+	}
+	return false, compiler.SourceError(position, "precompiled build does not yet support non-literal if conditions; only static bool literals are supported; use nflow build without --precompiled")
+}
+
+func generatedIfConditionPosition(node *flowsyntax.IfExpr, sourceName string) compiler.Position {
+	var position compiler.Position
+	if node != nil {
+		position = node.ConditionPos
+		if position == (compiler.Position{}) {
+			position = node.Position()
+		}
+	}
+	if sourceName != "" {
+		position.File = sourceName
+	}
+	return position
+}
+
+func flattenGeneratedParallel(nodes []compiler.Expr) []compiler.Expr {
+	var out []compiler.Expr
+	for _, node := range nodes {
+		if parallel, ok := node.(*compiler.ParallelExpr); ok {
+			out = append(out, flattenGeneratedParallel(parallel.Branches)...)
+			continue
+		}
+		out = append(out, node)
+	}
+	return out
+}
+
+func generatedStepName(expr compiler.Expr) string {
+	switch node := expr.(type) {
+	case *compiler.Atom:
+		return node.Name
+	case *compiler.LiteralExpr, *compiler.ValueExpr:
+		return "literal"
+	case *compiler.BindingExpr:
+		return generatedStepName(node.Inner)
+	case *flowsyntax.IfExpr:
+		return "if.evaluate"
+	case *compiler.ConditionalExpr:
+		return "conditional"
+	case *compiler.ParallelExpr, *flowsyntax.NamedParallelExpr:
+		return "parallel"
+	default:
+		return "expression"
+	}
+}
+
+func generatedParallelBranchName(expr compiler.Expr) string {
+	switch node := expr.(type) {
+	case *compiler.Atom:
+		return node.Name
+	case *compiler.ValueExpr:
+		return "value"
+	case *compiler.LiteralExpr:
+		return "literal"
+	case *compiler.BindingExpr:
+		return generatedParallelBranchName(node.Inner)
+	case *flowsyntax.IfExpr:
+		return "if.evaluate"
+	case *compiler.ConditionalExpr:
+		return "conditional"
+	case *compiler.ParallelExpr, *flowsyntax.NamedParallelExpr:
+		return "parallel"
+	case *compiler.PipeExpr:
+		return "pipe"
+	default:
+		return ""
+	}
+}
+
+func isGeneratedDirectValueBranch(expr compiler.Expr) bool {
+	_, ok := expr.(*compiler.ValueExpr)
+	return ok
+}
+
+func generatedExpressionPosition(expr compiler.Expr, sourceName string) compiler.Position {
+	var position compiler.Position
+	switch node := expr.(type) {
+	case *compiler.Atom:
+		position = node.Pos
+	case *compiler.LiteralExpr:
+		position = node.Pos
+	case *compiler.ValueExpr:
+		position = node.Pos
+	case *compiler.BindingExpr:
+		position = node.Pos
+	case *compiler.PipeExpr:
+		position = node.Pos
+	case *compiler.ConditionalExpr:
+		position = node.Pos
+	case *compiler.ParallelExpr:
+		position = node.Pos
+	case *flowsyntax.IfExpr:
+		position = node.Position()
+	case *compiler.FallbackExpr:
+		position = node.Pos
+	case *compiler.ProjectionExpr:
+		position = node.Pos
+	case *compiler.AssertExpr:
+		position = node.Pos
+	case *compiler.LoopExpr:
+		position = node.Pos
+	case *compiler.DecoratedExpr:
+		position = node.Pos
+	default:
+		if positioned, ok := expr.(interface{ Position() compiler.Position }); ok {
+			position = positioned.Position()
+		}
+	}
+	if position.File == "" {
+		position.File = sourceName
+	}
+	return position
 }
 
 func flattenGeneratedPipe(expr compiler.Expr) []compiler.Expr {

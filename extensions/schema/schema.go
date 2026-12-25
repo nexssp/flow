@@ -239,7 +239,8 @@ func RuntimeSchemaForGenerated(schema Schema) (schemaruntime.Schema, error) {
 		field := schema.Fields[unsupportedIndex]
 		return schemaruntime.Schema{}, compiler.SourceError(field.Position, "precompiled build does not support @schema field %q of type %q: %s", field.Name, field.Type, reason)
 	}
-	for _, field := range schema.Fields {
+	for index := range schema.Fields {
+		field := &schema.Fields[index]
 		if field.HasTypedDefault {
 			return schemaruntime.Schema{}, compiler.SourceError(field.Position, "precompiled build does not support typed @schema defaults for field %q", field.Name)
 		}
@@ -262,14 +263,15 @@ func runtimeSchemaForSource(schema Schema) (schemaruntime.Schema, bool) {
 	return runtimeSchema, unsupportedIndex < 0 && err == nil
 }
 
-func schemaRuntimeDescriptor(schema Schema) (schemaruntime.Schema, int, string, error) {
-	runtimeSchema := schemaruntime.Schema{Name: schema.Name, Fields: make([]schemaruntime.Field, 0, len(schema.Fields))}
-	for index, field := range schema.Fields {
+func schemaRuntimeDescriptor(schema Schema) (runtimeSchema schemaruntime.Schema, unsupportedIndex int, reason string, err error) {
+	runtimeSchema = schemaruntime.Schema{Name: schema.Name, Fields: make([]schemaruntime.Field, 0, len(schema.Fields))}
+	for index := range schema.Fields {
+		field := &schema.Fields[index]
 		kind, reason, supported := schemaRuntimeKind(field)
 		if !supported {
 			return schemaruntime.Schema{}, index, reason, nil
 		}
-		defaultValue, hasDefault, err := fieldDefaultValue(field)
+		defaultValue, hasDefault, err := fieldDefaultValue(*field)
 		if err != nil {
 			return schemaruntime.Schema{}, index, "", err
 		}
@@ -286,7 +288,7 @@ func schemaRuntimeDescriptor(schema Schema) (schemaruntime.Schema, int, string, 
 	return runtimeSchema, -1, "", nil
 }
 
-func schemaRuntimeKind(field Field) (schemaruntime.Kind, string, bool) {
+func schemaRuntimeKind(field *Field) (schemaruntime.Kind, string, bool) {
 	if field.Pointer || field.Slice || field.Map || field.Embed != "" || field.EnumType != "" || len(field.EnumValues) > 0 || field.NestedSchema != nil {
 		return 0, "pointers, collections, embedded fields, enums, and nested schemas are not in the generated subset", false
 	}
@@ -297,6 +299,8 @@ func schemaRuntimeKind(field Field) (schemaruntime.Kind, string, bool) {
 		return schemaruntime.KindNumber, "", true
 	case KindBool:
 		return schemaruntime.KindBool, "", true
+	case KindDuration, KindStruct, KindSecret:
+		return 0, "duration, struct, and secret fields are not in the generated subset", false
 	case KindAny:
 		if field.Type == "any" || field.Type == "interface{}" {
 			return schemaruntime.KindAny, "", true

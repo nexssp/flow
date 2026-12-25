@@ -410,6 +410,55 @@ func TestGenerateKernelProgramRejectsUnsupportedSyntax(t *testing.T) {
 	}
 }
 
+func TestGenerateKernelProgramEmitsStaticControlFlow(t *testing.T) {
+	const source = `@require runtime
+parallel {
+  first: if (false) { runtime.fail ( message: "unselected then" ) } else if (true) { "chosen" } else { runtime.fail ( message: "unselected else" ) },
+  second: if (false) { runtime.fail ( message: "unselected false" ) } else { "fallback" },
+  pass: if (false) { runtime.fail ( message: "unselected omitted else" ) },
+	  flat: (["flat-one"] & ["flat-two"]),
+  nested: parallel { nested_one: "nested-one", nested_two: "nested-two" },
+} -> runtime.noop`
+	compiled := compileCodegenSource(t, source)
+	program, err := generateKernelProgram(source, compiled, "control-flow.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
+	}
+	if got, want := strings.Join(program.atomNames, ","), "parallel,runtime.noop"; got != want {
+		t.Fatalf("generated pipeline names = %q, want %q", got, want)
+	}
+	for _, want := range []string{
+		"runner.NewGeneratedNamedParallel([]runner.GeneratedNamedParallelBranch{",
+		"runner.NewGeneratedIf(false, runner.GeneratedPosition{",
+		"runner.NewGeneratedIf(true, runner.GeneratedPosition{",
+		"runner.NewGeneratedParallel([]runner.GeneratedParallelBranch{",
+		"Label:\"first\"",
+		"Label:\"pass\"",
+		"Name:\"value\", DirectValue:true",
+	} {
+		if !strings.Contains(program.graphSource, want) {
+			t.Errorf("generated control-flow graph lacks %q:\n%s", want, program.graphSource)
+		}
+	}
+	generatedSource := generatedProgramSource(program, strings.Repeat("d", 64))
+	if _, err := parser.ParseFile(token.NewFileSet(), "control_flow_generated.go", generatedSource, parser.AllErrors); err != nil {
+		t.Fatalf("generated control-flow Go is not syntactically valid: %v\n%s", err, generatedSource)
+	}
+}
+
+func TestGenerateKernelProgramRejectsDynamicConditionAtSourcePosition(t *testing.T) {
+	const source = "@require runtime\nruntime.noop -> if (.enabled) { \"yes\" } else { \"no\" }"
+	compiled := compileCodegenSource(t, source)
+	_, err := generateKernelProgram(source, compiled, "dynamic-condition.nflow")
+	if err == nil || !strings.Contains(err.Error(), "non-literal if conditions") {
+		t.Fatalf("generateKernelProgram error = %v, want dynamic condition rejection", err)
+	}
+	position, ok := compiler.PositionOf(err)
+	if !ok || position != (compiler.Position{File: "dynamic-condition.nflow", Line: 2, Col: 21}) {
+		t.Fatalf("error position = %#v, found %t; want condition position dynamic-condition.nflow:2:21", position, ok)
+	}
+}
+
 func TestGenerateKernelProgramRejectsExplicitProjectionRequirement(t *testing.T) {
 	const source = "@require projection\nruntime.noop"
 	compiled := compileCodegenSource(t, "runtime.noop")
@@ -506,7 +555,7 @@ func prepareCodegenFiles(t *testing.T, rootSource string, files map[string]strin
 	return cfg, prepared, rootPath
 }
 
-func compileCodegenFiles(t *testing.T, rootSource string, files map[string]string) (runner.Compilation, string) {
+func compileCodegenFiles(t *testing.T, rootSource string, files map[string]string) (compiled runner.Compilation, rootPath string) {
 	t.Helper()
 	cfg, prepared, rootPath := prepareCodegenFiles(t, rootSource, files)
 	compiled, err := runner.CompilePreparedForPrecompiledBuild(t.Context(), cfg, prepared)

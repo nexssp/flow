@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -173,5 +174,74 @@ func TestRunBuildPrecompiledRejectsExternalRequirementBeforeCompile(t *testing.T
 	}
 	if compileCalls != 0 {
 		t.Fatalf("compiler callback calls = %d, want 0 before external-require rejection", compileCalls)
+	}
+}
+
+func TestRunBuildPrecompiledControlFlowMatchesSourceExecution(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping precompiled control-flow parity build in short mode")
+	}
+	const source = `@require runtime
+	parallel {
+	  first: if (false) { runtime.fail ( message: "unselected then" ) } else if (true) { "chosen" } else { runtime.fail ( message: "unselected else" ) },
+	  second: if (false) { runtime.fail ( message: "unselected false" ) } else { "fallback" },
+	  pass: if (false) { runtime.fail ( message: "unselected omitted else" ) },
+	  flat: (["flat-one"] & ["flat-two"]),
+	  nested: parallel { nested_one: "nested-one", nested_two: "nested-two" },
+	  ternary_three: (true ? "ternary-then" : "ternary-else"),
+	  ternary_two_true: (true ? "two-arm-then"),
+	  ternary_two_false: (false ? "two-arm-skipped"),
+	  bound: "seed" as bound_value -> runtime.noop,
+	  nested_pipe: if (true) { "nested-pipe" -> runtime.noop },
+	} -> runtime.noop`
+	ctx := t.Context()
+	workDir := t.TempDir()
+	flowPath := filepath.Join(workDir, "control-flow.nflow")
+	if err := os.WriteFile(flowPath, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := runner.BuildConfig(native.Bundles())
+	if err != nil {
+		t.Fatalf("runner.BuildConfig: %v", err)
+	}
+	sourceExecution, err := runner.Execute(ctx, config, source, flowPath, map[string]any{})
+	if err != nil {
+		t.Fatalf("source execution: %v", err)
+	}
+	expectedJSON, err := json.Marshal(sourceExecution.Output)
+	if err != nil {
+		t.Fatalf("marshal source output: %v", err)
+	}
+	var expected any
+	if err := json.Unmarshal(expectedJSON, &expected); err != nil {
+		t.Fatalf("normalize source output: %v", err)
+	}
+
+	binaryPath := ensureExeSuffix(filepath.Join(workDir, "generated-control-flow"))
+	compile := func(ctx context.Context, source, name string) (runner.Compilation, error) {
+		cfg, err := runner.BuildConfig(native.Bundles())
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		prepared, err := runner.Preflight(ctx, cfg, source, name)
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		return runner.CompilePreparedForPrecompiledBuild(ctx, cfg, prepared)
+	}
+	if code := RunBuildWithCompiler(ctx, []string{flowPath, "--precompiled", "--debug", "-o", binaryPath}, SourceRequires, compile); code != 0 {
+		t.Fatalf("precompiled control-flow build returned %d", code)
+	}
+	command := exec.CommandContext(ctx, binaryPath, "--json")
+	stdout, err := command.Output()
+	if err != nil {
+		t.Fatalf("run generated control-flow binary: %v\nstdout:\n%s", err, stdout)
+	}
+	var actual any
+	if err := json.Unmarshal(stdout, &actual); err != nil {
+		t.Fatalf("decode generated control-flow output: %v\nstdout:\n%s", err, stdout)
+	}
+	if !reflect.DeepEqual(actual, expected) {
+		t.Fatalf("source and generated control-flow outputs differ\nsource:    %#v\ngenerated: %#v", expected, actual)
 	}
 }

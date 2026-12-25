@@ -2,6 +2,7 @@ package builder
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,15 +71,36 @@ func TestStandaloneBuildResolvesUnversionedGoWorkSiblingModuleOffline(t *testing
 	if err != nil {
 		t.Fatalf("read workflow source: %v", err)
 	}
-	buildDir, err := stageBuildDir(t.Context(), flowPath, source, requirements, buildOptions{})
+	buildDir, err := stageBuildDir(t.Context(), flowPath, source, requirements)
 	if err != nil {
 		t.Fatalf("stage standalone build: %v", err)
 	}
-	defer func() { _ = os.RemoveAll(buildDir) }()
+	defer func() {
+		if err := removeBuildDir(buildDir); err != nil {
+			t.Errorf("remove staged build directory: %v", err)
+		}
+	}()
 
-	generated, err := os.ReadFile(filepath.Join(buildDir, "go.mod"))
+	buildRoot, err := os.OpenRoot(buildDir)
 	if err != nil {
-		t.Fatalf("read generated standalone go.mod: %v", err)
+		t.Fatalf("open staged build directory: %v", err)
+	}
+	generatedFile, err := buildRoot.Open("go.mod")
+	if err != nil {
+		_ = buildRoot.Close()
+		t.Fatalf("open generated standalone go.mod: %v", err)
+	}
+	generated, readErr := io.ReadAll(generatedFile)
+	closeFileErr := generatedFile.Close()
+	closeRootErr := buildRoot.Close()
+	if readErr != nil {
+		t.Fatalf("read generated standalone go.mod: %v", readErr)
+	}
+	if closeFileErr != nil {
+		t.Fatalf("close generated standalone go.mod: %v", closeFileErr)
+	}
+	if closeRootErr != nil {
+		t.Fatalf("close staged build directory: %v", closeRootErr)
 	}
 	assertGeneratedWorkspaceReplacement(t, string(generated), siblingRoot)
 

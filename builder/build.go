@@ -121,7 +121,11 @@ func RunBuildWithCompiler(
 	if err != nil {
 		return buildFail("stage", err)
 	}
-	defer func() { _ = os.RemoveAll(buildDir) }()
+	defer func() {
+		if cleanupErr := removeBuildDir(buildDir); cleanupErr != nil {
+			fmt.Fprintf(os.Stderr, "⚠ nflow: cleanup build directory %s: %v\n", buildDir, cleanupErr)
+		}
+	}()
 	buildStart := time.Now()
 	if err = linkBinary(ctx, buildDir, nflowPath, binName, opts); err != nil {
 		return buildFail("build", err)
@@ -232,9 +236,8 @@ func stageBuildDir(
 	nflowPath string,
 	src []byte,
 	reqs []require.Requirement,
-	opts buildOptions,
 ) (buildDirResult string, stageErr error) {
-	return stageBuildDirWithProgram(ctx, nflowPath, src, reqs, opts, nil)
+	return stageBuildDirWithProgram(ctx, nflowPath, src, reqs, buildOptions{}, nil)
 }
 
 func stageBuildDirWithProgram(
@@ -249,8 +252,8 @@ func stageBuildDirWithProgram(
 	if err := validateDriverInfo(driverRoot, driverVersion); err != nil {
 		return "", err
 	}
-	goworkPath := findGoWork(filepath.Dir(nflowPath))
 	flowDir := filepath.Dir(nflowPath)
+	goworkPath := findGoWork(flowDir)
 	ctx = compiler.WithSourceLoader(ctx, buildSourceLoader{root: flowDir})
 	allRequirements, sourceBundles, cleanupSources, err := buildStandaloneSourceGraph(ctx, nflowPath, reqs, driverRoot, driverVersion, goworkPath, flowDir)
 	if err != nil {
@@ -269,91 +272,133 @@ func stageBuildDirWithProgram(
 		return "", err
 	}
 	external := filterExternalRequires(resolvedReqs)
-
 	buildDir, err := os.MkdirTemp("", "nflow-build-*")
 	if err != nil {
 		return "", fmt.Errorf("temp: %w", err)
 	}
-	cleanupBuildDir := true
+	keepBuildDir := false
 	defer func() {
-		if cleanupBuildDir {
-			_ = os.RemoveAll(buildDir)
+		if !keepBuildDir {
+			if cleanupErr := removeBuildDir(buildDir); cleanupErr != nil {
+				stageErr = errors.Join(stageErr, fmt.Errorf("build directory cleanup: %w", cleanupErr))
+			}
 		}
 	}()
-
-	imports, err := prepareBundleImports(buildDir, external)
-	if err != nil {
-		return "", fmt.Errorf("bundles: %w", err)
-	}
-	buildRoot, err := os.OpenRoot(buildDir)
-	if err != nil {
-		return "", fmt.Errorf("open build directory: %w", err)
-	}
-	defer func() { _ = buildRoot.Close() }()
-
-	embeddedSource := rewriteEmbeddedRequires(string(src), filepath.Dir(nflowPath), resolvedReqs)
-
-	sources, sourceFiles, graphErr := packageBuildSources(ctx, nflowPath, embeddedSource, resolvedReqs, sourceBundles)
-	if graphErr != nil {
-		return "", fmt.Errorf("source graph: %w", graphErr)
+	if err := stageBuildArtifacts(ctx, buildDir, nflowPath, src, resolvedReqs, sourceBundles, external, driverRoot, driverVersion, goworkPath, flowDir, opts, generated); err != nil {
+		return "", err
 	}
 	cleanupErr := cleanupSources()
 	cleanupSourcesPending = false
 	if cleanupErr != nil {
 		return "", fmt.Errorf("source graph cleanup: %w", cleanupErr)
 	}
+	keepBuildDir = true
+	return buildDir, nil
+}
+
+func removeBuildDir(path string) error {
+	parent, name := filepath.Dir(path), filepath.Base(path)
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return fmt.Errorf("open parent directory %s: %w", parent, err)
+	}
+	defer root.Close()
+	if err := root.RemoveAll(name); err != nil {
+		return fmt.Errorf("remove %s: %w", path, err)
+	}
+	return nil
+}
+
+func stageBuildArtifacts(
+	ctx context.Context,
+	buildDir, nflowPath string,
+	src []byte,
+	resolvedReqs []require.Requirement,
+	sourceBundles []compiler.Bundle,
+	external []require.Requirement,
+	driverRoot, driverVersion, goworkPath, flowDir string,
+	opts buildOptions,
+	generated *generatedKernelProgram,
+) error {
+	imports, err := prepareBundleImports(buildDir, external)
+	if err != nil {
+		return fmt.Errorf("bundles: %w", err)
+	}
+	buildRoot, err := os.OpenRoot(buildDir)
+	if err != nil {
+		return fmt.Errorf("open build directory: %w", err)
+	}
+	defer buildRoot.Close()
+	embeddedSource := rewriteEmbeddedRequires(string(src), flowDir, resolvedReqs)
+	sources, sourceFiles, err := packageBuildSources(ctx, nflowPath, embeddedSource, resolvedReqs, sourceBundles)
+	if err != nil {
+		return fmt.Errorf("source graph: %w", err)
+	}
 	usedNative, err := nativeBundlesForSources(sources, resolvedReqs, opts.allBundles)
 	if err != nil {
-		return "", fmt.Errorf("bundle plan: %w", err)
+		return fmt.Errorf("bundle plan: %w", err)
 	}
-
-	if generated == nil {
-		sourceManifest, marshalErr := json.Marshal(compiler.SourceMap(sourceFiles))
-		if marshalErr != nil {
-			return "", fmt.Errorf("source manifest: %w", marshalErr)
-		}
-		if writeErr := writeBuildFile(buildRoot, "sources.json", sourceManifest); writeErr != nil {
-			return "", fmt.Errorf("source manifest: %w", writeErr)
-		}
+	if manifestErr := writeBuildManifest(buildRoot, sourceFiles, generated); manifestErr != nil {
+		return manifestErr
 	}
-	sourceName, err := relativeBuildSourceName(filepath.Dir(nflowPath), nflowPath)
+	sourceName, err := relativeBuildSourceName(flowDir, nflowPath)
 	if err != nil {
-		return "", fmt.Errorf("source name: %w", err)
+		return fmt.Errorf("source name: %w", err)
 	}
 	mod := harnessGoMod(driverRoot, driverVersion, goworkPath, external, flowDir)
+	mainSource, err := buildStageMain(buildRoot, sourceFiles, generated, usedNative, imports, sourceName, opts, mod)
+	if err != nil {
+		return err
+	}
+	if err := writeBuildFile(buildRoot, "main.go", []byte(mainSource)); err != nil {
+		return fmt.Errorf("main.go: %w", err)
+	}
+	if err := writeBuildFile(buildRoot, "go.mod", []byte(mod)); err != nil {
+		return fmt.Errorf("go.mod: %w", err)
+	}
+	return nil
+}
+
+func writeBuildManifest(root *os.Root, sourceFiles map[string]string, generated *generatedKernelProgram) error {
+	if generated != nil {
+		return nil
+	}
+	manifest, err := json.Marshal(compiler.SourceMap(sourceFiles))
+	if err != nil {
+		return fmt.Errorf("source manifest: %w", err)
+	}
+	if err := writeBuildFile(root, "sources.json", manifest); err != nil {
+		return fmt.Errorf("source manifest: %w", err)
+	}
+	return nil
+}
+
+func buildStageMain(root *os.Root, sourceFiles map[string]string, generated *generatedKernelProgram, usedNative []nativeBundleInfo, imports []bundleImport, sourceName string, opts buildOptions, mod string) (string, error) {
 	mainSource := buildMain(usedNative, imports, sourceName)
 	if generated == nil {
 		rootSource, ok := sourceFiles[sourceName]
 		if !ok {
 			return "", fmt.Errorf("source graph: root source %q is missing from snapshot", sourceName)
 		}
-		if writeErr := writeBuildFile(buildRoot, "workflow.nflow", []byte(rootSource)); writeErr != nil {
-			return "", fmt.Errorf("embed: %w", writeErr)
+		if err := writeBuildFile(root, "workflow.nflow", []byte(rootSource)); err != nil {
+			return "", fmt.Errorf("embed: %w", err)
 		}
-	} else {
-		generated.sourceName = sourceName
-		generatedBundles, bundleErr := precompiledRuntimeBundles(usedNative, opts.allBundles)
-		if bundleErr != nil {
-			return "", bundleErr
-		}
-		mainSource, err = buildGeneratedMain(generatedBundles, imports, sourceName)
-		if err != nil {
-			return "", fmt.Errorf("main.go: %w", err)
-		}
-		artifactHash := generatedArtifactHash(*generated, mainSource, mod)
-		if writeErr := writeBuildFile(buildRoot, "program_generated.go", []byte(generatedProgramSource(*generated, artifactHash))); writeErr != nil {
-			return "", fmt.Errorf("generated program: %w", writeErr)
-		}
+		return mainSource, nil
 	}
-	if err := writeBuildFile(buildRoot, "main.go", []byte(mainSource)); err != nil {
+	generated.sourceName = sourceName
+	generatedBundles, err := precompiledRuntimeBundles(usedNative, opts.allBundles)
+	if err != nil {
+		return "", err
+	}
+	mainSource, err = buildGeneratedMain(generatedBundles, imports, sourceName)
+	if err != nil {
 		return "", fmt.Errorf("main.go: %w", err)
 	}
-	if err := writeBuildFile(buildRoot, "go.mod", []byte(mod)); err != nil {
-		return "", fmt.Errorf("go.mod: %w", err)
+	hash := generatedArtifactHash(*generated, mainSource, mod)
+	if err := writeBuildFile(root, "program_generated.go", []byte(generatedProgramSource(*generated, hash))); err != nil {
+		return "", fmt.Errorf("generated program: %w", err)
 	}
-
-	cleanupBuildDir = false
-	return buildDir, nil
+	return mainSource, nil
 }
 
 func buildStandaloneSourceGraph(ctx context.Context, nflowPath string, requirements []require.Requirement, driverRoot, driverVersion, goworkPath, flowDir string) ([]require.Requirement, []compiler.Bundle, func() error, error) {
@@ -640,16 +685,24 @@ func humanBytes(n int64) string {
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
+func buildOptionValue(args []string, index int) (string, bool) {
+	if index < 0 || index >= len(args) {
+		return "", false
+	}
+	return args[index], true
+}
+
 func parseBuildArgs(args []string) (opts buildOptions, rc int) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "-o" || a == "--output":
-			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
+			value, ok := buildOptionValue(args, i+1)
+			if !ok || value == "" || strings.HasPrefix(value, "-") {
 				return opts, fatalf("build: flag %s requires a value", a)
 			}
 			i++
-			opts.output = args[i]
+			opts.output = value
 		case strings.HasPrefix(a, "-o="):
 			opts.output = strings.TrimPrefix(a, "-o=")
 			if opts.output == "" {
@@ -742,16 +795,24 @@ func writeStandaloneNativeBundle(builder *strings.Builder, bundle nativeBundleIn
 }
 
 func writeStandaloneRuntimeBundle(builder *strings.Builder, bundle nativeBundleInfo, index int) {
+	constructor := runtimeBundleConstructor(bundle.pkg)
 	if len(bundle.options) == 0 && bundle.alias == "" {
-		fmt.Fprintf(builder, "\t\tnative%d.RuntimeBundle(nil),\n", index)
+		fmt.Fprintf(builder, "\t\tnative%d.%s(nil),\n", index, constructor)
 		return
 	}
 
-	fmt.Fprintf(builder, "\t\tfunc() compiler.RuntimeBundle {\n\t\t\tbundle := native%d.RuntimeBundle(%s)\n", index, goStringMapLiteral(bundle.options))
+	fmt.Fprintf(builder, "\t\tfunc() compiler.RuntimeBundle {\n\t\t\tbundle := native%d.%s(%s)\n", index, constructor, goStringMapLiteral(bundle.options))
 	if bundle.alias != "" {
 		fmt.Fprintf(builder, "\t\t\tbundle.Alias = %s\n", strconv.Quote(bundle.alias))
 	}
 	builder.WriteString("\t\t\treturn bundle\n\t\t}(),\n")
+}
+
+func runtimeBundleConstructor(packagePath string) string {
+	if packagePath == "github.com/nexssp/flow/extensions/runtime" {
+		return "PrecompiledBundle"
+	}
+	return "RuntimeBundle"
 }
 
 func goStringMapLiteral(values map[string]string) string {

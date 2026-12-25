@@ -116,7 +116,7 @@ func TestStageBuildDirDetectsChildNativeBundlesAndKeepsWorkflowSource(t *testing
 @end
 `)
 
-	buildDir, err := stageBuildDir(t.Context(), flow, []byte(source), nil, buildOptions{})
+	buildDir, err := stageBuildDir(t.Context(), flow, []byte(source), nil)
 	ktest.RequireNoError(t, err)
 	defer func() { _ = os.RemoveAll(buildDir) }()
 

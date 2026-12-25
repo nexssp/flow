@@ -391,7 +391,8 @@ nflow build docs/examples/precompiled-literals.nflow --precompiled -o ./bin/prec
 ```
 
 The supported top-level form is a sequence joined by `->` containing at least one
-registered action and, optionally, constant value steps. Scalar strings,
+registered action and, optionally, constant value steps. Its nested expressions
+may use the control-flow subset below. Scalar strings,
 booleans, nulls, finite numbers, and recursively literal arrays are supported as
 pipeline values. Actions may have named arguments whose values are literal
 strings, booleans, nulls, finite numbers, or recursively literal maps and
@@ -400,6 +401,34 @@ each execution. Ordinary named arguments overlay the current map input; a scalar
 input is placed under `__root__`. Actions that declare input isolation receive
 only their explicit arguments. Kernel's `action.InvokeAny` remains responsible
 for converting those request maps to the action's typed request.
+
+### Static control flow and compound expressions
+
+Precompiled pipelines can also contain named `parallel { label: expression, ... }`
+branches, `&`-joined parallel branches, static `if` expressions, ternary
+expressions, and `as` bindings around supported steps. Nested `->` pipelines are
+supported inside these branches when every child expression is in the generated
+subset. For example:
+
+```nflow
+@require runtime
+parallel {
+  selected: if (true) { "yes" } else { "no" },
+  joined: (["left"] & ["right"]),
+  ternary: (true ? "then" : "else"),
+  two_arm: (true ? "then only"),
+  bound: "seed" as named -> runtime.noop,
+  nested_pipe: if (true) { "nested" -> runtime.noop },
+} -> runtime.noop
+```
+
+An `if` condition must be the literal `true` or `false`; dynamic `if` conditions
+fail with a source-positioned build error. Both `if` branches are lowered during
+the build, so an unsupported construct in an untaken branch still fails the build.
+A ternary may use either `condition ? then : else` or `condition ? then`; the
+two-arm form returns `nil` when its condition is false. `as` bindings preserve the
+binding wrapper for supported steps, while dynamic/reference-based action
+arguments remain outside this generated subset.
 
 ### Static `@schema` subset
 

@@ -188,7 +188,7 @@ func TestStageBuildDir_ResilienceWithRetryMountsOnePolicyBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	buildDir, err := stageBuildDir(t.Context(), flowPath, []byte(source), nil, buildOptions{})
+	buildDir, err := stageBuildDir(t.Context(), flowPath, []byte(source), nil)
 	if err != nil {
 		t.Fatalf("stage generated binary: %v", err)
 	}
@@ -315,7 +315,7 @@ router.run ( members: [runtime.noop], payload: { value: "native-alias" } )
 	if err != nil {
 		t.Fatalf("read native @require declarations: %v", err)
 	}
-	buildDir, err := stageBuildDir(t.Context(), flowPath, []byte(source), requirements, buildOptions{})
+	buildDir, err := stageBuildDir(t.Context(), flowPath, []byte(source), requirements)
 	if err != nil {
 		t.Fatalf("stage standalone binary: %v", err)
 	}

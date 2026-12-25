@@ -108,7 +108,7 @@ func WrapKindRouting(protected action.AnyAction, routing GeneratedRouting) actio
 func GeneratedPipelineWrapper(meta map[string]any, inner action.AnyAction) (action.AnyAction, error) {
 	if _, hasLegacy := meta[GeneratedTargetMetadataKey]; hasLegacy {
 		if _, hasRouting := meta[GeneratedRoutingMetadataKey]; hasRouting {
-			return nil, fmt.Errorf("on_error: generated metadata contains both legacy and ordered routing")
+			return nil, errors.New("on_error: generated metadata contains both legacy and ordered routing")
 		}
 		value := meta[GeneratedTargetMetadataKey]
 		target, ok := value.(string)
@@ -127,7 +127,7 @@ func GeneratedPipelineWrapper(meta map[string]any, inner action.AnyAction) (acti
 		return nil, fmt.Errorf("on_error: invalid generated routing metadata of type %T", value)
 	}
 	if len(routing.Rules) == 0 && routing.ElseTarget == "" {
-		return nil, fmt.Errorf("on_error: generated routing needs at least one kind rule or an else target")
+		return nil, errors.New("on_error: generated routing needs at least one kind rule or an else target")
 	}
 	for index, rule := range routing.Rules {
 		if !validGeneratedTarget(rule.Target) {
@@ -135,7 +135,7 @@ func GeneratedPipelineWrapper(meta map[string]any, inner action.AnyAction) (acti
 		}
 	}
 	if routing.ElseTarget != "" && !validGeneratedTarget(routing.ElseTarget) {
-		return nil, fmt.Errorf("on_error: generated else route has an invalid target")
+		return nil, errors.New("on_error: generated else route has an invalid target")
 	}
 	return WrapKindRouting(inner, routing), nil
 }

@@ -77,86 +77,121 @@ func BuildGeneratedConfig(bundles []compiler.RuntimeBundle) (GeneratedConfig, er
 	if err != nil {
 		return GeneratedConfig{}, err
 	}
+	collected, err := mountGeneratedBundles(resolver, bundles)
+	if err != nil {
+		return GeneratedConfig{}, err
+	}
+	return GeneratedConfig{
+		Resolver:         resolver,
+		FileResolver:     newFileResolver(collected.fileResolvers),
+		PipelineWrappers: collected.wrappers,
+		ArgSchemas:       collected.argSchemas,
+		EventSpecs:       collected.eventSpecs,
+		Hooks:            collected.hooks,
+		serviceProviders: serviceProviders,
+	}, nil
+}
 
+type generatedBundleMetadata struct {
+	fileResolvers map[xfile.Provider][]xfile.Resolver
+	argSchemas    map[string][]compiler.ArgFieldSpec
+	eventSpecs    []compiler.MountedEventSpec
+	hooks         []action.AnyHook
+	wrappers      []compiler.PipelineWrapFunc
+}
+
+func mountGeneratedBundles(resolver *compiler.DynamicResolver, bundles []compiler.RuntimeBundle) (generatedBundleMetadata, error) {
+	metadata := generatedBundleMetadata{
+		fileResolvers: make(map[xfile.Provider][]xfile.Resolver),
+		argSchemas:    make(map[string][]compiler.ArgFieldSpec),
+	}
 	seenBundles := make(map[string]struct{}, len(bundles))
 	seenAliases := make(map[string]string)
 	seenLibraries := make(map[string]string)
 	seenEvents := make(map[string]string)
 	seenSubjects := make(map[string]string)
-	fileResolvers := make(map[xfile.Provider][]xfile.Resolver)
-	argSchemas := make(map[string][]compiler.ArgFieldSpec)
-	var eventSpecs []compiler.MountedEventSpec
-	var hooks []action.AnyHook
-	var wrappers []compiler.PipelineWrapFunc
 	for i := range bundles {
 		bundle := &bundles[i]
-		if strings.TrimSpace(bundle.ID) == "" {
-			return GeneratedConfig{}, errors.New("generated bundle: ID is required")
+		if err := validateGeneratedBundleIdentity(bundle, seenBundles, seenAliases); err != nil {
+			return generatedBundleMetadata{}, err
 		}
-		if _, duplicate := seenBundles[bundle.ID]; duplicate {
-			return GeneratedConfig{}, fmt.Errorf("duplicate generated bundle %q", bundle.ID)
+		if err := mountGeneratedLibraries(resolver, bundle, seenLibraries); err != nil {
+			return generatedBundleMetadata{}, err
 		}
-		seenBundles[bundle.ID] = struct{}{}
-		if bundle.Alias != "" {
-			if !compiler.IsValidNamespaceQualifier(bundle.Alias) {
-				return GeneratedConfig{}, fmt.Errorf("bundle %q: invalid @require namespace qualifier %q", bundle.ID, bundle.Alias)
-			}
-			if previous, duplicate := seenAliases[bundle.Alias]; duplicate {
-				return GeneratedConfig{}, fmt.Errorf("duplicate @require namespace qualifier %q in bundles %q and %q", bundle.Alias, previous, bundle.ID)
-			}
-			seenAliases[bundle.Alias] = bundle.ID
-		}
-		hooks = append(hooks, bundle.Hooks...)
-		wrappers = append(wrappers, bundle.PipelineWrappers...)
-		for j := range bundle.Libraries {
-			library := bundle.Libraries[j]
-			if previous, duplicate := seenLibraries[library.Name]; duplicate {
-				return GeneratedConfig{}, fmt.Errorf("duplicate library %q in bundles %q and %q", library.Name, previous, bundle.ID)
-			}
-			seenLibraries[library.Name] = bundle.ID
-			var mountErr error
-			if bundle.Alias != "" {
-				mountErr = resolver.MountWithAlias(library, bundle.Alias)
-			} else {
-				mountErr = resolver.Mount(library)
-			}
-			if mountErr != nil {
-				return GeneratedConfig{}, fmt.Errorf("bundle %q library %q: mount: %w", bundle.ID, library.Name, mountErr)
-			}
-		}
-		for _, binding := range bundle.FileResolvers {
-			if strings.TrimSpace(string(binding.Provider)) == "" || binding.Resolver == nil {
-				return GeneratedConfig{}, fmt.Errorf("bundle %q: invalid file resolver binding", bundle.ID)
-			}
-			fileResolvers[binding.Provider] = append(fileResolvers[binding.Provider], binding.Resolver)
-		}
-		for name, fields := range bundle.ArgSchemas {
-			if _, duplicate := argSchemas[name]; duplicate {
-				return GeneratedConfig{}, fmt.Errorf("duplicate generated argument schema %q in bundle %q", name, bundle.ID)
-			}
-			argSchemas[name] = slices.Clone(fields)
-		}
-		for _, event := range bundle.EventSpecs {
-			if previous, duplicate := seenEvents[event.Name]; duplicate {
-				return GeneratedConfig{}, fmt.Errorf("duplicate generated event %q in bundles %q and %q", event.Name, previous, bundle.ID)
-			}
-			if previous, duplicate := seenSubjects[event.Subject]; duplicate {
-				return GeneratedConfig{}, fmt.Errorf("duplicate generated event subject %q in bundles %q and %q", event.Subject, previous, bundle.ID)
-			}
-			seenEvents[event.Name] = bundle.ID
-			seenSubjects[event.Subject] = bundle.ID
-			eventSpecs = append(eventSpecs, event)
+		if err := collectGeneratedMetadata(&metadata, bundle, seenEvents, seenSubjects); err != nil {
+			return generatedBundleMetadata{}, err
 		}
 	}
-	return GeneratedConfig{
-		Resolver:         resolver,
-		FileResolver:     newFileResolver(fileResolvers),
-		PipelineWrappers: wrappers,
-		ArgSchemas:       argSchemas,
-		EventSpecs:       eventSpecs,
-		Hooks:            hooks,
-		serviceProviders: serviceProviders,
-	}, nil
+	return metadata, nil
+}
+
+func validateGeneratedBundleIdentity(bundle *compiler.RuntimeBundle, seenBundles map[string]struct{}, seenAliases map[string]string) error {
+	if strings.TrimSpace(bundle.ID) == "" {
+		return errors.New("generated bundle: ID is required")
+	}
+	if _, duplicate := seenBundles[bundle.ID]; duplicate {
+		return fmt.Errorf("duplicate generated bundle %q", bundle.ID)
+	}
+	seenBundles[bundle.ID] = struct{}{}
+	if bundle.Alias == "" {
+		return nil
+	}
+	if !compiler.IsValidNamespaceQualifier(bundle.Alias) {
+		return fmt.Errorf("bundle %q: invalid @require namespace qualifier %q", bundle.ID, bundle.Alias)
+	}
+	if previous, duplicate := seenAliases[bundle.Alias]; duplicate {
+		return fmt.Errorf("duplicate @require namespace qualifier %q in bundles %q and %q", bundle.Alias, previous, bundle.ID)
+	}
+	seenAliases[bundle.Alias] = bundle.ID
+	return nil
+}
+
+func mountGeneratedLibraries(resolver *compiler.DynamicResolver, bundle *compiler.RuntimeBundle, seen map[string]string) error {
+	for index := range bundle.Libraries {
+		library := &bundle.Libraries[index]
+		if previous, duplicate := seen[library.Name]; duplicate {
+			return fmt.Errorf("duplicate library %q in bundles %q and %q", library.Name, previous, bundle.ID)
+		}
+		seen[library.Name] = bundle.ID
+		var err error
+		if bundle.Alias != "" {
+			err = resolver.MountWithAlias(*library, bundle.Alias)
+		} else {
+			err = resolver.Mount(*library)
+		}
+		if err != nil {
+			return fmt.Errorf("bundle %q library %q: mount: %w", bundle.ID, library.Name, err)
+		}
+	}
+	return nil
+}
+
+func collectGeneratedMetadata(metadata *generatedBundleMetadata, bundle *compiler.RuntimeBundle, seenEvents, seenSubjects map[string]string) error {
+	metadata.hooks = append(metadata.hooks, bundle.Hooks...)
+	metadata.wrappers = append(metadata.wrappers, bundle.PipelineWrappers...)
+	for _, binding := range bundle.FileResolvers {
+		if strings.TrimSpace(string(binding.Provider)) == "" || binding.Resolver == nil {
+			return fmt.Errorf("bundle %q: invalid file resolver binding", bundle.ID)
+		}
+		metadata.fileResolvers[binding.Provider] = append(metadata.fileResolvers[binding.Provider], binding.Resolver)
+	}
+	for name, fields := range bundle.ArgSchemas {
+		if _, duplicate := metadata.argSchemas[name]; duplicate {
+			return fmt.Errorf("duplicate generated argument schema %q in bundle %q", name, bundle.ID)
+		}
+		metadata.argSchemas[name] = slices.Clone(fields)
+	}
+	for _, event := range bundle.EventSpecs {
+		if previous, duplicate := seenEvents[event.Name]; duplicate {
+			return fmt.Errorf("duplicate generated event %q in bundles %q and %q", event.Name, previous, bundle.ID)
+		}
+		if previous, duplicate := seenSubjects[event.Subject]; duplicate {
+			return fmt.Errorf("duplicate generated event subject %q in bundles %q and %q", event.Subject, previous, bundle.ID)
+		}
+		seenEvents[event.Name], seenSubjects[event.Subject] = bundle.ID, bundle.ID
+		metadata.eventSpecs = append(metadata.eventSpecs, event)
+	}
+	return nil
 }
 
 func buildGeneratedServiceProviderPlan(bundles []compiler.RuntimeBundle) ([]contracts.ServiceProvider, error) {

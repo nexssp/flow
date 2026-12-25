@@ -59,7 +59,7 @@ func TestGeneratedCatchAllOnErrorMatchesSourceExecution(t *testing.T) {
 		t.Fatalf("BuildConfig: %v", err)
 	}
 	generatedConfig, err := runner.BuildGeneratedConfig([]compiler.RuntimeBundle{
-		flowruntime.RuntimeBundle(nil),
+		flowruntime.PrecompiledBundle(nil),
 		flowonerror.RuntimeBundle(nil),
 		{ID: "generated-on-error-parity-test", Libraries: []action.Library{testLibrary}},
 	})
@@ -228,7 +228,7 @@ func TestGeneratedConditionalOnErrorMatchesSourceExecution(t *testing.T) {
 		t.Fatalf("BuildConfig: %v", err)
 	}
 	generatedConfig, err := runner.BuildGeneratedConfig([]compiler.RuntimeBundle{
-		flowruntime.RuntimeBundle(nil),
+		flowruntime.PrecompiledBundle(nil),
 		flowonerror.RuntimeBundle(nil),
 		{ID: "generated-on-error-conditional-parity-test", Libraries: []action.Library{testLibrary}},
 	})
