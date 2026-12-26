@@ -1692,18 +1692,8 @@ func preprocessDots(src string, extraRoots map[string]struct{}, forceCurrentPayl
 	var quote byte
 	for i, n := 0, len(src); i < n; {
 		c := src[i]
-
 		if quote != 0 {
-			out.WriteByte(c)
-			if c == '\\' && quote != '`' && i+1 < n {
-				out.WriteByte(src[i+1])
-				i += 2
-				continue
-			}
-			if c == quote {
-				quote = 0
-			}
-			i++
+			quote, i = writePreprocessedQuotedByte(src, i, quote, &out)
 			continue
 		}
 
@@ -1713,32 +1703,51 @@ func preprocessDots(src string, extraRoots map[string]struct{}, forceCurrentPayl
 			out.WriteByte(c)
 			i++
 		case '.':
-			if i > 0 && (isDotMemberAccess(src[i-1]) || src[i-1] == '?') {
-				out.WriteByte(c)
-				i++
-				continue
-			}
-			if i+1 < n && isDotIdentStart(src[i+1]) {
-				end := i + 2
-				for end < n && (isDotIdentStart(src[end]) || src[end] >= '0' && src[end] <= '9') {
-					end++
-				}
-				// Use the installed expr version's registry, not a drifting hand-written list.
-				// Ordinary fields retain the established .name -> name rewrite.
-				if forceCurrentPayload || dotFieldNeedsRoot(src[i+1:end], extraRoots) {
-					out.WriteString("__root__.")
-				}
-				i++
-				continue
-			}
-			out.WriteString("__root__")
-			i++
+			i = writePreprocessedDot(src, i, extraRoots, forceCurrentPayload, &out)
 		default:
 			out.WriteByte(c)
 			i++
 		}
 	}
 	return out.String()
+}
+
+func writePreprocessedQuotedByte(src string, index int, quote byte, out *strings.Builder) (nextQuote byte, nextIndex int) {
+	c := src[index]
+	out.WriteByte(c)
+	if c == '\\' && quote != '`' && index+1 < len(src) {
+		out.WriteByte(src[index+1])
+		return quote, index + 2
+	}
+	if c == quote {
+		quote = 0
+	}
+	return quote, index + 1
+}
+
+func writePreprocessedDot(src string, index int, extraRoots map[string]struct{}, forceCurrentPayload bool, out *strings.Builder) int {
+	if index+1 < len(src) && src[index+1] == '.' && (index+2 == len(src) || src[index+2] != '.') {
+		out.WriteString("..")
+		return index + 2
+	}
+	if index > 0 && (isDotMemberAccess(src[index-1]) || src[index-1] == '?') {
+		out.WriteByte('.')
+		return index + 1
+	}
+	if index+1 < len(src) && isDotIdentStart(src[index+1]) {
+		end := index + 2
+		for end < len(src) && (isDotIdentStart(src[end]) || src[end] >= '0' && src[end] <= '9') {
+			end++
+		}
+		// Use the installed expr version's registry, not a drifting hand-written list.
+		// Ordinary fields retain the established .name -> name rewrite.
+		if forceCurrentPayload || dotFieldNeedsRoot(src[index+1:end], extraRoots) {
+			out.WriteString("__root__.")
+		}
+		return index + 1
+	}
+	out.WriteString("__root__")
+	return index + 1
 }
 
 func dotFieldNeedsRoot(name string, extraRoots map[string]struct{}) bool {

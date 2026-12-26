@@ -85,7 +85,7 @@ func generatedProjectionNodeCode(node exprast.Node, environment string) (string,
 
 func generatedProjectionNodeCodeWithFunctions(node exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
 	if node == nil {
-		return "", fmt.Errorf("empty expression node")
+		return "", errors.New("empty expression node")
 	}
 	if code, handled, err := generatedProjectionLeafCode(node, environment, functions); handled || err != nil {
 		return code, err
@@ -119,8 +119,18 @@ func generatedProjectionLeafCode(node exprast.Node, environment string, function
 		code, err := generatedProjectionNodeCodeWithFunctions(current.Node, environment, functions)
 		return code, true, err
 	case *exprast.VariableDeclaratorNode:
-		code, err := generatedProjectionNodeCodeWithFunctions(current.Expr, environment, functions)
-		return code, true, err
+		if current.Value == nil || current.Expr == nil {
+			return "", true, errors.New("let declaration is missing its value or body")
+		}
+		valueCode, err := generatedProjectionNodeCodeWithFunctions(current.Value, environment, functions)
+		if err != nil {
+			return "", true, fmt.Errorf("let %q value: %w", current.Name, err)
+		}
+		bodyCode, err := generatedProjectionNodeCodeWithFunctions(current.Expr, "localEnvironment", functions)
+		if err != nil {
+			return "", true, fmt.Errorf("let %q body: %w", current.Name, err)
+		}
+		return generatedProjectionWrap("value, err := " + valueCode + "; if err != nil { return nil, err }; localEnvironment := runner.GeneratedProjectionBind(" + environment + ", " + strconv.Quote(current.Name) + ", value); return " + bodyCode), true, nil
 	case *exprast.PairNode:
 		return "", true, errors.New("standalone object entry is unsupported")
 	case *exprast.PredicateNode:
@@ -246,7 +256,7 @@ func generatedProjectionSequenceCode(node *exprast.SequenceNode, environment str
 		if err != nil {
 			return "", fmt.Errorf("let %q: %w", declaration.Name, err)
 		}
-		fmt.Fprintf(&body, "letValue%d, err := %s; if err != nil { return nil, err }; localEnvironment[%s] = letValue%d;", index, valueCode, strconv.Quote(declaration.Name), index)
+		fmt.Fprintf(&body, "letValue%d, err := %s; if err != nil { return nil, err }; localEnvironment = runner.GeneratedProjectionBind(localEnvironment, %s, letValue%d);", index, valueCode, strconv.Quote(declaration.Name), index)
 	}
 	lastCode, err := generatedProjectionNodeCodeWithFunctions(node.Nodes[len(node.Nodes)-1], "localEnvironment", functions)
 	if err != nil {
@@ -380,6 +390,9 @@ func generatedProjectionBinaryCode(node *exprast.BinaryNode, environment string,
 			return "", fmt.Errorf("pipeline right side %T is unsupported", node.Right)
 		}
 	}
+	if !generatedProjectionBinaryOperatorSupported(node.Operator) {
+		return "", fmt.Errorf("binary operator %q is unsupported in precompiled projections", node.Operator)
+	}
 	left, err := generatedProjectionNodeCodeWithFunctions(node.Left, environment, functions)
 	if err != nil {
 		return "", err
@@ -412,6 +425,17 @@ func generatedProjectionBinaryCode(node *exprast.BinaryNode, environment string,
 		return "", err
 	}
 	return "func() (any, error) { left, err := " + left + "; if err != nil { return nil, err }; right, err := " + right + "; if err != nil { return nil, err }; return runner.GeneratedProjectionBinary(" + strconv.Quote(node.Operator) + ", left, right) }()", nil
+}
+
+func generatedProjectionBinaryOperatorSupported(operator string) bool {
+	switch operator {
+	case "and", "&&", "or", "||", "??",
+		"==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "**", "^",
+		"in", "matches", "contains", "startsWith", "endsWith", "..":
+		return true
+	default:
+		return false
+	}
 }
 
 func generatedProjectionBuiltinCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {

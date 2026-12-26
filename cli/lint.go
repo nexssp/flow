@@ -70,7 +70,7 @@ func lintHarnessBuildIssue(path string, err error) LintIssue {
 
 func goDiagnosticPosition(message string) (compiler.Position, bool) {
 	const marker = ".nflow:"
-	for _, line := range strings.Split(message, "\n") {
+	for line := range strings.SplitSeq(message, "\n") {
 		index := strings.Index(line, marker)
 		if index < 0 {
 			continue

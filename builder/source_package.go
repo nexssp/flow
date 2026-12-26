@@ -22,8 +22,8 @@ var errOutsideBuildRoot = errors.New("outside the build root")
 // lifecycle, rather than flattening executable source or interpreting @include.
 // The generated binary installs a SourceMap, so no packaged reference can fall
 // back to a source file that happens to exist on the runtime machine.
-func packageBuildSources(ctx context.Context, path, source string, requirements []require.Requirement, sourceBundles ...[]compiler.Bundle) (inventory []compiler.BuildSource, snapshots map[string]string, err error) {
-	return packageBuildSourcesWithSnapshot(ctx, path, source, requirements, nil, sourceBundles...)
+func packageBuildSources(ctx context.Context, path, source string, requirements []require.Requirement) (inventory []compiler.BuildSource, snapshots map[string]string, err error) {
+	return packageBuildSourcesWithSnapshot(ctx, path, source, requirements, nil)
 }
 
 func packageBuildSourcesWithSnapshot(ctx context.Context, path, source string, requirements []require.Requirement, expectedSourceSnapshot map[string]string, sourceBundles ...[]compiler.Bundle) (inventory []compiler.BuildSource, snapshots map[string]string, err error) {

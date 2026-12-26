@@ -217,14 +217,11 @@ func ExpressionScopeValues(ctx context.Context) (input any, bindings map[string]
 		chain = append(chain, current)
 	}
 	bindings = make(map[string]any)
-	for index := len(chain) - 1; index >= 0; index-- {
-		current := chain[index]
+	for _, current := range slices.Backward(chain) {
 		if current.hasSingleBinding {
 			bindings[current.singleBindingName] = current.singleBindingValue
 		}
-		for name, value := range current.bindings {
-			bindings[name] = value
-		}
+		maps.Copy(bindings, current.bindings)
 		input = current.input
 	}
 	return input, bindings, true

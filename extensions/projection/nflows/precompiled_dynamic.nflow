@@ -1,13 +1,27 @@
 @description "Precompiled dynamic projection coverage"
 @require runtime
-{ customer: "Ada", amount: 12, items: [{ sku: "A", price: 4, active: true }, { sku: "B", price: 8, active: false }, { sku: "C", price: 6, active: true }] } as original
+{ customer: "Ada", amount: 12, total: 100, items: [{ sku: "A", price: 4, active: true, total: 1 }, { sku: "B", price: 8, active: false, total: 2 }, { sku: "C", price: 6, active: true, total: 3 }] } as original
 -> runtime.noop
 -> {
+  let total = .amount;
   customer: original.customer,
   amount_with_fee: .amount + 2,
   discount: .amount > 10 ? .amount - 5 : .amount,
+  division: 7 / 2,
   active_prices: items | filter(#.active) | map(#.price),
   active_count: len(items | filter(#.active)),
   total: sum(items | map(#.price)),
+  local_totals: items | map(total + #.total),
+  large_int_equal_distinguishes: 9007199254740993 != 9007199254740992,
+  large_int_add_preserves_value: 9007199254740993 + 1 == 9007199254740994,
+  large_int_sum_preserves_value: sum([9007199254740993, 1]) == 9007199254740994,
+  large_int_unary_preserves_value: -9007199254740993 != -9007199254740992,
+  op_starts_with: "nflow" startsWith "n",
+  op_ends_with: "nflow" endsWith "w",
+  op_contains: "nflow" contains "flo",
+  op_matches: "nflow" matches "^nf",
+  not_in: "z" not in ["x"],
+  power: 2 ** 3,
+  range: 2..4,
   top: items | sortBy(#.price, "desc") | take(1)
 }

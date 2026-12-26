@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
+	"maps"
 	"reflect"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"unicode"
 
+	exprruntime "github.com/expr-lang/expr/vm/runtime"
 	"github.com/nexssp/kernel/action"
 
 	"github.com/nexssp/flow/compiler"
@@ -54,7 +56,7 @@ func NewGeneratedProjectionWithFunctions(
 			if err != nil {
 				return nil, newGeneratedActionError(position, fmt.Errorf("projection binding %q: %w", binding.Name, err))
 			}
-			environment[binding.Name] = value
+			environment = GeneratedProjectionBind(environment, binding.Name, value)
 		}
 		if len(functions) > 0 {
 			environment[generatedProjectionFunctionsKey] = functions
@@ -129,7 +131,7 @@ func generatedProjectionFields(input any) map[string]any {
 		if jsonName, _, _ := strings.Cut(field.Tag.Get("json"), ","); jsonName != "" && jsonName != "-" {
 			setGeneratedProjectionField(fields, jsonName, fieldValue.Interface())
 		}
-		setGeneratedProjectionField(fields, generatedProjectionSnakeCase(name), fieldValue.Interface())
+		setGeneratedProjectionField(fields, compiler.SnakeCase(name), fieldValue.Interface())
 	}
 	return fields
 }
@@ -154,7 +156,7 @@ func GeneratedProjectionLookup(environment map[string]any, name string) any {
 func GeneratedProjectionMember(value, property any, optional bool) (any, error) {
 	if value == nil {
 		if optional {
-			return nil, nil
+			return nil, nil //nolint:nilnil // Optional access has a valid nil-valued expression result.
 		}
 		return nil, errors.New("cannot read a member from nil")
 	}
@@ -168,45 +170,57 @@ func GeneratedProjectionMember(value, property any, optional bool) (any, error) 
 	for reflected.Kind() == reflect.Interface || reflected.Kind() == reflect.Pointer {
 		if reflected.IsNil() {
 			if optional {
-				return nil, nil
+				return nil, nil //nolint:nilnil // Optional access has a valid nil-valued expression result.
 			}
 			return nil, fmt.Errorf("cannot read a member from nil %T", value)
 		}
 		reflected = reflected.Elem()
 	}
 	if reflected.Kind() == reflect.Map {
-		key, ok := generatedProjectionMapKey(property, reflected.Type().Key())
-		if !ok {
-			return nil, fmt.Errorf("map key %v is incompatible with %s", property, reflected.Type().Key())
-		}
-		item := reflected.MapIndex(key)
-		if !item.IsValid() {
-			return nil, nil
-		}
-		return item.Interface(), nil
+		return generatedProjectionMapMember(reflected, property)
 	}
 	if reflected.Kind() == reflect.Struct {
-		name, ok := property.(string)
-		if !ok {
-			return nil, fmt.Errorf("struct field name must be a string, got %T", property)
-		}
-		field := generatedProjectionStructField(reflected, name)
-		if !field.IsValid() || !field.CanInterface() {
-			return nil, nil
-		}
-		return field.Interface(), nil
+		return generatedProjectionStructMember(reflected, property)
 	}
 	if reflected.Kind() == reflect.Array || reflected.Kind() == reflect.Slice || reflected.Kind() == reflect.String {
-		index, ok := generatedProjectionIndex(property)
-		if !ok {
-			return nil, fmt.Errorf("sequence index must be an integer, got %T", property)
-		}
-		if index < 0 || index >= reflected.Len() {
-			return nil, nil
-		}
-		return reflected.Index(index).Interface(), nil
+		return generatedProjectionSequenceMember(reflected, property)
 	}
 	return nil, fmt.Errorf("cannot read member %v from %T", property, value)
+}
+
+func generatedProjectionMapMember(value reflect.Value, property any) (any, error) {
+	key, ok := generatedProjectionMapKey(property, value.Type().Key())
+	if !ok {
+		return nil, fmt.Errorf("map key %v is incompatible with %s", property, value.Type().Key())
+	}
+	item := value.MapIndex(key)
+	if !item.IsValid() {
+		return nil, nil //nolint:nilnil // A missing map member evaluates to nil in Flow.
+	}
+	return item.Interface(), nil
+}
+
+func generatedProjectionStructMember(value reflect.Value, property any) (any, error) {
+	name, ok := property.(string)
+	if !ok {
+		return nil, fmt.Errorf("struct field name must be a string, got %T", property)
+	}
+	field := generatedProjectionStructField(value, name)
+	if !field.IsValid() || !field.CanInterface() {
+		return nil, nil //nolint:nilnil // A missing struct member evaluates to nil in Flow.
+	}
+	return field.Interface(), nil
+}
+
+func generatedProjectionSequenceMember(value reflect.Value, property any) (any, error) {
+	index, ok := generatedProjectionIndex(property)
+	if !ok {
+		return nil, fmt.Errorf("sequence index must be an integer, got %T", property)
+	}
+	if index < 0 || index >= value.Len() {
+		return nil, nil //nolint:nilnil // An out-of-range optional member evaluates to nil in Flow.
+	}
+	return value.Index(index).Interface(), nil
 }
 
 func generatedProjectionMapKey(value any, keyType reflect.Type) (reflect.Value, bool) {
@@ -237,9 +251,13 @@ func generatedProjectionIndex(value any) (int, bool) {
 			return 0, false
 		}
 		return int(index), true
-	default:
+	case reflect.Invalid, reflect.Bool, reflect.Uintptr, reflect.Float32, reflect.Float64,
+		reflect.Complex64, reflect.Complex128, reflect.Array, reflect.Chan, reflect.Func,
+		reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice, reflect.String,
+		reflect.Struct, reflect.UnsafePointer:
 		return 0, false
 	}
+	return 0, false
 }
 
 func generatedProjectionStructField(value reflect.Value, name string) reflect.Value {
@@ -249,173 +267,129 @@ func generatedProjectionStructField(value reflect.Value, name string) reflect.Va
 		if field.PkgPath != "" {
 			continue
 		}
-		aliases := []string{field.Name, generatedProjectionSnakeCase(field.Name), field.Tag.Get("expr")}
+		aliases := []string{field.Name, compiler.SnakeCase(field.Name), field.Tag.Get("expr")}
 		if jsonName, _, _ := strings.Cut(field.Tag.Get("json"), ","); jsonName != "-" {
 			aliases = append(aliases, jsonName)
 		}
-		for _, alias := range aliases {
-			if alias == name {
-				return value.Field(index)
-			}
+		if slices.Contains(aliases, name) {
+			return value.Field(index)
 		}
 	}
 	return reflect.Value{}
 }
 
-func generatedProjectionSnakeCase(name string) string {
-	var out strings.Builder
-	for index, current := range name {
-		if unicode.IsUpper(current) {
-			if index > 0 {
-				out.WriteByte('_')
-			}
-			out.WriteRune(unicode.ToLower(current))
-		} else {
-			out.WriteRune(current)
-		}
-	}
-	return out.String()
-}
-
 // GeneratedProjectionBinary evaluates the arithmetic and comparison operators
-// emitted by precompiled projection code.
-func GeneratedProjectionBinary(operator string, left, right any) (any, error) {
-	if operator == "==" {
-		leftNumber, _, leftNumeric := generatedProjectionNumber(left)
-		rightNumber, _, rightNumeric := generatedProjectionNumber(right)
-		if leftNumeric && rightNumeric {
-			return leftNumber == rightNumber, nil
+func GeneratedProjectionBinary(operator string, left, right any) (result any, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result = nil
+			err = fmt.Errorf("operator %q failed: %v", operator, recovered)
 		}
-		return reflect.DeepEqual(left, right), nil
+	}()
+	if value, ok := generatedProjectionCompare(operator, left, right); ok {
+		return value, nil
 	}
-	if operator == "!=" {
-		leftNumber, _, leftNumeric := generatedProjectionNumber(left)
-		rightNumber, _, rightNumeric := generatedProjectionNumber(right)
-		if leftNumeric && rightNumeric {
-			return leftNumber != rightNumber, nil
-		}
-		return !reflect.DeepEqual(left, right), nil
-	}
-	if operator == "in" {
-		return generatedProjectionContains(right, left)
-	}
-	if operator == "+" {
-		if leftText, ok := left.(string); ok {
-			rightText, rightOK := right.(string)
-			if rightOK {
-				return leftText + rightText, nil
-			}
-		}
-	}
-	if leftText, ok := left.(string); ok {
-		if rightText, rightOK := right.(string); rightOK {
-			switch operator {
-			case "<":
-				return leftText < rightText, nil
-			case "<=":
-				return leftText <= rightText, nil
-			case ">":
-				return leftText > rightText, nil
-			case ">=":
-				return leftText >= rightText, nil
-			}
-		}
-	}
-	leftNumber, leftInteger, leftOK := generatedProjectionNumber(left)
-	rightNumber, rightInteger, rightOK := generatedProjectionNumber(right)
-	if !leftOK || !rightOK {
-		return nil, fmt.Errorf("operator %q requires numeric operands, got %T and %T", operator, left, right)
-	}
-	if operator == "<" || operator == "<=" || operator == ">" || operator == ">=" {
-		switch operator {
-		case "<":
-			return leftNumber < rightNumber, nil
-		case "<=":
-			return leftNumber <= rightNumber, nil
-		case ">":
-			return leftNumber > rightNumber, nil
-		default:
-			return leftNumber >= rightNumber, nil
-		}
-	}
-	if leftInteger && rightInteger {
-		leftInt, rightInt := int64(leftNumber), int64(rightNumber)
-		switch operator {
-		case "+":
-			return leftInt + rightInt, nil
-		case "-":
-			return leftInt - rightInt, nil
-		case "*":
-			return leftInt * rightInt, nil
-		case "/":
-			if rightInt == 0 {
-				return nil, errors.New("division by zero")
-			}
-			return leftInt / rightInt, nil
-		case "%":
-			if rightInt == 0 {
-				return nil, errors.New("remainder by zero")
-			}
-			return leftInt % rightInt, nil
-		}
+	if value, ok := generatedProjectionArithmetic(operator, left, right); ok {
+		return value, nil
 	}
 	switch operator {
-	case "+":
-		return leftNumber + rightNumber, nil
-	case "-":
-		return leftNumber - rightNumber, nil
-	case "*":
-		return leftNumber * rightNumber, nil
-	case "/":
-		if rightNumber == 0 {
-			return nil, errors.New("division by zero")
-		}
-		return leftNumber / rightNumber, nil
-	case "%":
-		if rightNumber == 0 {
-			return nil, errors.New("remainder by zero")
-		}
-		return math.Mod(leftNumber, rightNumber), nil
+	case "in":
+		return exprruntime.In(left, right), nil
+	case "matches":
+		return generatedProjectionMatches(left, right)
+	case "contains", "startsWith", "endsWith":
+		return generatedProjectionStringBinary(operator, left, right)
+	case "..":
+		return exprruntime.MakeRange(exprruntime.ToInt(left), exprruntime.ToInt(right)), nil
 	default:
 		return nil, fmt.Errorf("unsupported generated projection operator %q", operator)
 	}
 }
 
-func generatedProjectionNumber(value any) (float64, bool, bool) {
-	reflected := reflect.ValueOf(value)
-	if !reflected.IsValid() {
-		return 0, false, false
-	}
-	switch reflected.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return float64(reflected.Int()), true, true
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return float64(reflected.Uint()), true, true
-	case reflect.Float32, reflect.Float64:
-		return reflected.Convert(reflect.TypeFor[float64]()).Float(), false, true
+func generatedProjectionCompare(operator string, left, right any) (any, bool) {
+	switch operator {
+	case "==":
+		return exprruntime.Equal(left, right), true
+	case "!=":
+		return !exprruntime.Equal(left, right), true
+	case "<":
+		return exprruntime.Less(left, right), true
+	case "<=":
+		return exprruntime.LessOrEqual(left, right), true
+	case ">":
+		return exprruntime.More(left, right), true
+	case ">=":
+		return exprruntime.MoreOrEqual(left, right), true
 	default:
-		return 0, false, false
+		return nil, false
 	}
 }
 
-func generatedProjectionContains(container, item any) (bool, error) {
-	if text, ok := container.(string); ok {
-		needle, needleOK := item.(string)
-		if !needleOK {
-			return false, fmt.Errorf("string membership requires a string value, got %T", item)
-		}
+func generatedProjectionArithmetic(operator string, left, right any) (any, bool) {
+	switch operator {
+	case "+":
+		return exprruntime.Add(left, right), true
+	case "-":
+		return exprruntime.Subtract(left, right), true
+	case "*":
+		return exprruntime.Multiply(left, right), true
+	case "/":
+		return exprruntime.Divide(left, right), true
+	case "%":
+		return exprruntime.Modulo(left, right), true
+	case "**", "^":
+		return exprruntime.Exponent(left, right), true
+	default:
+		return nil, false
+	}
+}
+
+func generatedProjectionStringBinary(operator string, left, right any) (any, error) {
+	if exprruntime.IsNil(left) || exprruntime.IsNil(right) {
+		return false, nil
+	}
+	text, ok := left.(string)
+	if !ok {
+		return nil, fmt.Errorf("operator %q requires a string left operand, got %T", operator, left)
+	}
+	needle, ok := right.(string)
+	if !ok {
+		return nil, fmt.Errorf("operator %q requires a string right operand, got %T", operator, right)
+	}
+	switch operator {
+	case "contains":
 		return strings.Contains(text, needle), nil
+	case "startsWith":
+		return strings.HasPrefix(text, needle), nil
+	case "endsWith":
+		return strings.HasSuffix(text, needle), nil
+	default:
+		return nil, fmt.Errorf("unsupported generated projection string operator %q", operator)
 	}
-	value := reflect.ValueOf(container)
-	if !value.IsValid() || (value.Kind() != reflect.Array && value.Kind() != reflect.Slice) {
-		return false, fmt.Errorf("membership requires a string or sequence, got %T", container)
+}
+
+func generatedProjectionMatches(value, pattern any) (bool, error) {
+	if exprruntime.IsNil(value) || exprruntime.IsNil(pattern) {
+		return false, nil
 	}
-	for index := range value.Len() {
-		if reflect.DeepEqual(value.Index(index).Interface(), item) {
-			return true, nil
-		}
+	patternText, ok := pattern.(string)
+	if !ok {
+		return false, fmt.Errorf("matches requires a string pattern, got %T", pattern)
 	}
-	return false, nil
+	var matched bool
+	var err error
+	switch text := value.(type) {
+	case string:
+		matched, err = regexp.MatchString(patternText, text)
+	case []byte:
+		matched, err = regexp.Match(patternText, text)
+	default:
+		return false, fmt.Errorf("matches is not defined for %T", value)
+	}
+	if err != nil {
+		return false, err
+	}
+	return matched, nil
 }
 
 // GeneratedProjectionBool applies Flow's strict boolean rule to logical
@@ -443,41 +417,33 @@ func GeneratedProjectionLen(value any) (int, error) {
 	switch reflected.Kind() {
 	case reflect.Array, reflect.Slice, reflect.Map, reflect.String:
 		return reflected.Len(), nil
-	default:
+	case reflect.Invalid, reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128, reflect.Chan, reflect.Func,
+		reflect.Interface, reflect.Pointer, reflect.Struct, reflect.UnsafePointer:
 		return 0, fmt.Errorf("len requires a string, array, slice, or map, got %T", value)
 	}
+	return 0, fmt.Errorf("len requires a string, array, slice, or map, got %T", value)
 }
 
-// GeneratedProjectionSum sums a numeric sequence and preserves integer results
-// when every item is integral.
-func GeneratedProjectionSum(value any) (any, error) {
+// GeneratedProjectionSum uses expr's accumulator semantics for generated sums.
+func GeneratedProjectionSum(value any) (result any, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result = nil
+			err = fmt.Errorf("sum failed: %v", recovered)
+		}
+	}()
 	reflected := reflect.ValueOf(value)
 	if !reflected.IsValid() || reflected.Kind() != reflect.Slice && reflected.Kind() != reflect.Array {
 		return nil, fmt.Errorf("sum requires a sequence, got %T", value)
 	}
-	var integerSum int64
-	var floatSum float64
-	allIntegers := true
+	result = 0
 	for index := range reflected.Len() {
 		item := reflected.Index(index).Interface()
-		number, integer, ok := generatedProjectionNumber(item)
-		if !ok {
-			return nil, fmt.Errorf("sum item %d is not numeric: %T", index, item)
-		}
-		if integer && allIntegers {
-			integerSum += int64(number)
-		} else {
-			if allIntegers {
-				floatSum = float64(integerSum)
-				allIntegers = false
-			}
-			floatSum += number
-		}
+		result = exprruntime.Add(result, item)
 	}
-	if allIntegers {
-		return integerSum, nil
-	}
-	return floatSum, nil
+	return result, nil
 }
 
 // GeneratedProjectionCoalesce implements the null-coalescing operator.
@@ -498,25 +464,62 @@ func GeneratedProjectionParseIndex(value string) (int, error) {
 	return index, nil
 }
 
-// GeneratedProjectionUnary evaluates a supported unary expression operation.
-func GeneratedProjectionUnary(operator string, value any) (any, error) {
+// GeneratedProjectionUnary evaluates unary operators with expr-compatible
+// numeric semantics.
+func GeneratedProjectionUnary(operator string, value any) (result any, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result = nil
+			err = fmt.Errorf("unary operator %q failed: %v", operator, recovered)
+		}
+	}()
 	switch operator {
 	case "!", "not":
 		condition, err := GeneratedProjectionCondition(value)
 		return !condition, err
 	case "-":
-		if number, integer, ok := generatedProjectionNumber(value); ok {
-			if integer {
-				return -int64(number), nil
-			}
-			return -number, nil
-		}
+		return exprruntime.Negate(value), nil
 	case "+":
-		if _, _, ok := generatedProjectionNumber(value); ok {
+		if generatedProjectionIsNumber(value) {
 			return value, nil
 		}
 	}
 	return nil, fmt.Errorf("unary operator %q does not support %T", operator, value)
+}
+
+func generatedProjectionIsNumber(value any) bool {
+	reflected := reflect.ValueOf(value)
+	if !reflected.IsValid() {
+		return false
+	}
+	switch reflected.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return true
+	case reflect.Invalid, reflect.Bool, reflect.Uintptr, reflect.Complex64, reflect.Complex128,
+		reflect.Array, reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer,
+		reflect.Slice, reflect.String, reflect.Struct, reflect.UnsafePointer:
+		return false
+	}
+	return false
+}
+
+// GeneratedProjectionBind returns a child expression environment containing a
+// local binding and its lexical-name marker for nested callbacks.
+func GeneratedProjectionBind(environment map[string]any, name string, value any) map[string]any {
+	child := make(map[string]any, len(environment)+1)
+	maps.Copy(child, environment)
+	lexical := make(map[string]struct{})
+	if existing, ok := environment["__projection_lexical_names__"].(map[string]struct{}); ok {
+		for key := range existing {
+			lexical[key] = struct{}{}
+		}
+	}
+	lexical[name] = struct{}{}
+	child[name] = value
+	child["__projection_lexical_names__"] = lexical
+	return child
 }
 
 // GeneratedProjectionCondition applies the strict bool rule used by Flow
@@ -555,11 +558,12 @@ func GeneratedProjectionPointer(environment map[string]any, name string) any {
 func GeneratedProjectionChildEnvironment(parent map[string]any, item any, index int) map[string]any {
 	child := make(map[string]any, len(parent)+4)
 	lexical, _ := parent["__projection_lexical_names__"].(map[string]struct{})
+	rootFields := generatedProjectionFields(parent["__root__"])
 	for name, value := range parent {
 		if name == "__root__" || name == "__state__" || name == "__projection_pointer_value__" || name == "__projection_pointer_index__" {
 			continue
 		}
-		if _, wasRoot := generatedProjectionFields(parent["__root__"])[name]; wasRoot {
+		if _, wasRoot := rootFields[name]; wasRoot {
 			if _, isLexical := lexical[name]; !isLexical {
 				continue
 			}
@@ -700,9 +704,7 @@ func GeneratedProjectionMerge(values ...any) (map[string]any, error) {
 		if fields == nil {
 			return nil, fmt.Errorf("spread item %d must be an object, got %T", index, value)
 		}
-		for key, item := range fields {
-			result[key] = item
-		}
+		maps.Copy(result, fields)
 	}
 	return result, nil
 }

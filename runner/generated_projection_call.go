@@ -406,21 +406,32 @@ func generatedProjectionCoerceScalar(value any, source reflect.Value, target ref
 }
 
 func generatedProjectionCoerceInteger(value any, source reflect.Value, target reflect.Type) (any, error) {
-	number, ok := generatedProjectionCoercionNumber(value)
-	if !ok || math.IsNaN(number) || math.IsInf(number, 0) || math.Trunc(number) != number {
-		return nil, fmt.Errorf("got %T, want an integer %s", value, target)
-	}
 	bits := target.Bits()
-	if bits == 64 {
-		if number < math.MinInt64 || number >= math.MaxInt64 {
+	switch source.Kind() {
+	case reflect.Int, reflect.Int64:
+		integer := source.Int()
+		if bits < 64 {
+			minimum := -(int64(1) << (bits - 1))
+			maximum := (int64(1) << (bits - 1)) - 1
+			if integer < minimum || integer > maximum {
+				return nil, fmt.Errorf("integer %d is outside %s range", integer, target)
+			}
+		}
+	case reflect.Float64:
+		number := source.Float()
+		if math.IsNaN(number) || math.IsInf(number, 0) || math.Trunc(number) != number {
+			return nil, fmt.Errorf("got %T, want an integer %s", value, target)
+		}
+		limit := math.Ldexp(1, bits-1)
+		if number < -limit || number >= limit {
 			return nil, fmt.Errorf("integer %v is outside %s range", number, target)
 		}
-	} else {
-		minimum := -math.Pow(2, float64(bits-1))
-		maximum := math.Pow(2, float64(bits-1))
-		if number < minimum || number >= maximum {
-			return nil, fmt.Errorf("integer %v is outside %s range", number, target)
-		}
+	case reflect.Invalid, reflect.Bool, reflect.Int8, reflect.Int16, reflect.Int32,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Complex64, reflect.Complex128, reflect.Array, reflect.Chan,
+		reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice,
+		reflect.String, reflect.Struct, reflect.UnsafePointer:
+		return nil, fmt.Errorf("got %T, want an integer %s", value, target)
 	}
 	return source.Convert(target).Interface(), nil
 }
@@ -430,17 +441,4 @@ func generatedProjectionCoerceFloat(value any, source reflect.Value, target refl
 		return nil, fmt.Errorf("got %T, want float64", value)
 	}
 	return source.Convert(target).Interface(), nil
-}
-
-func generatedProjectionCoercionNumber(value any) (float64, bool) {
-	switch number := value.(type) {
-	case int:
-		return float64(number), true
-	case int64:
-		return float64(number), true
-	case float64:
-		return number, true
-	default:
-		return 0, false
-	}
 }

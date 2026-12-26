@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"go/format"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -285,9 +286,7 @@ func stageBuildDirWithProgram(
 		return "", err
 	}
 	packageSourceSnapshot := make(map[string]string, len(sourceSnapshot.files))
-	for name, content := range sourceSnapshot.files {
-		packageSourceSnapshot[name] = content
-	}
+	maps.Copy(packageSourceSnapshot, sourceSnapshot.files)
 	packageSourceSnapshot[rootSourceName] = rewriteEmbeddedRequires(string(src), flowDir, resolvedReqs)
 	external := filterExternalRequires(resolvedReqs)
 	buildDir, err := os.MkdirTemp("", "nflow-build-*")

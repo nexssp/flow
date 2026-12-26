@@ -278,14 +278,18 @@ func TestGoActionLintRejectsHandlerBodyTypeErrorsForSingleAndBatchTargets(t *tes
 	}
 	assertGoActionLintIssue(t, stdout, stderr, fixture, expectedMessage, line)
 
-	batchDir, err := os.MkdirTemp(flowRoot, ".nflow-lint-batch-")
+	batchDir := t.TempDir()
+	batchFile, err := os.CreateTemp(batchDir, "handler_body_type_rejects-*.nflow")
 	if err != nil {
-		t.Fatalf("create batch-lint fixture directory: %v", err)
+		t.Fatalf("create batch-lint fixture: %v", err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(batchDir) })
-	batchFixture := filepath.Join(batchDir, filepath.Base(fixture))
-	if err := os.WriteFile(batchFixture, source, 0o600); err != nil {
+	batchFixture := batchFile.Name()
+	if _, err := batchFile.Write(source); err != nil {
+		_ = batchFile.Close()
 		t.Fatalf("write batch-lint fixture: %v", err)
+	}
+	if err := batchFile.Close(); err != nil {
+		t.Fatalf("close batch-lint fixture: %v", err)
 	}
 	stdout, stderr, runErr = runNflowWithHarnessCacheResult(t, goBin, flowRoot, cacheDir, "lint", batchDir)
 	if runErr == nil {
