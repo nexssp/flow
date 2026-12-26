@@ -1,0 +1,24 @@
+@include "./includes/memory_pipeline_actions.nflow" AS left
+@include "./includes/memory_pipeline_actions.nflow" AS right
+
+@go action score
+import "context"
+
+func Score(ctx context.Context, input left.ScoreInput) (left.ScoreOutput, error) {
+	return left.ScoreOutput{Length: len(input.Text) + 100}, nil
+}
+@end
+
+parallel {
+  included_left: left.pipeline.score_text,
+  included_left_direct: left.go.score,
+  included_right: right.pipeline.score_text,
+  root: go.score,
+}
+
+@assert {
+  included_left.Length == 5
+  included_left_direct.Length == 5
+  included_right.Length == 5
+  root.Length == 105
+}

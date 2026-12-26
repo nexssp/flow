@@ -29,6 +29,8 @@ import (
 	"github.com/nexssp/flow/runner"
 )
 
+const schemaExtensionName = "schema"
+
 type generatedKernelProgram struct {
 	graphSource         string
 	atomNames           []string
@@ -101,7 +103,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	}
 	compileMeta.symbolsExpr = symbolMetadata.expression
 	compileMeta.hasSymbols = len(symbolMetadata.namespaces) != 0
-	goActions, err := goactionscodegen.Generate(compiled.Meta, sourceName)
+	goActions, err := goactionscodegen.GenerateGraph(compiled.Meta, sourceName)
 	if err != nil {
 		return generatedKernelProgram{}, err
 	}
@@ -193,7 +195,7 @@ func validateGeneratedSourceImports(imports []compiler.SourceImport) error {
 		token := compiler.NewLexer(clean).Next()
 		if token.Type != compiler.TokEOF {
 			childPosition := generatedTokenPosition(clean, child.SourceName(), token)
-			return compiler.SourceError(childPosition, "precompiled build only supports declaration-only local @include child modules containing @symbols; executable child Flow bodies are unsupported; use nflow build without --precompiled")
+			return compiler.SourceError(childPosition, "precompiled build supports declaration-only local @include child modules containing @symbols, @schema, and @go declarations; executable child Flow bodies are unsupported; use nflow build without --precompiled")
 		}
 	}
 	return nil
@@ -206,14 +208,18 @@ func validateGeneratedIncludedDirectives(source, sourceName string) error {
 			continue
 		}
 		fields := strings.Fields(token.Lit)
-		if len(fields) == 0 || fields[0] == "symbols" {
+		if len(fields) == 0 {
+			continue
+		}
+		switch fields[0] {
+		case "symbols", schemaExtensionName, "go", "end":
 			continue
 		}
 		position := generatedTokenPosition(source, sourceName, token)
 		if fields[0] == "include" {
-			return compiler.SourceError(position, "precompiled build does not yet support nested @include directives in child modules; included modules may contain only @symbols declarations; use nflow build without --precompiled")
+			return compiler.SourceError(position, "precompiled build does not yet support nested @include directives in child modules; included modules may contain only @symbols, @schema, and @go declarations; use nflow build without --precompiled")
 		}
-		return compiler.SourceError(position, "precompiled build only supports @symbols declarations in local @include child modules; @%s is unsupported there; use nflow build without --precompiled", fields[0])
+		return compiler.SourceError(position, "precompiled build only supports @symbols, @schema, and @go declarations in local @include child modules; @%s is unsupported there; use nflow build without --precompiled", fields[0])
 	}
 	return nil
 }
@@ -258,7 +264,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 }
 
 func validateGeneratedDirectives(source, sourceName string) error {
-	allowed := map[string]struct{}{"require": {}, "version": {}, "description": {}, "nflow_version": {}, "schema": {}, "on_error": {}, "symbols": {}, "include": {}, "go": {}, "end": {}}
+	allowed := map[string]struct{}{"require": {}, "version": {}, "description": {}, "nflow_version": {}, schemaExtensionName: {}, "on_error": {}, "symbols": {}, "include": {}, "go": {}, "end": {}}
 	lexer := compiler.NewLexer(source)
 	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
 		if !generatedDirectiveToken(source, token) {
@@ -527,7 +533,7 @@ func generatedSymbolDeclarationExpression(value any) (sourceExpr string, imports
 }
 
 func generatedSchemaDescriptors(meta map[string]any) (map[string]schemaruntime.Schema, error) {
-	schemas := flowschema.SchemasFromMap(meta)
+	schemas := flowschema.VisibleSchemasFromMeta(meta)
 	descriptors := make(map[string]schemaruntime.Schema, len(schemas))
 	for _, schema := range schemas {
 		descriptor, err := flowschema.RuntimeSchemaForGenerated(schema)
@@ -550,7 +556,7 @@ func validateGeneratedSchemaBoundaryModifiers(meta map[string]any) error {
 		for _, raw := range pipelineModifiers[pipelineName] {
 			name := compiler.ModifierName(raw)
 			switch name {
-			case "schema", "request-schema", "response-schema", "in-schema", "out-schema":
+			case schemaExtensionName, "request-schema", "response-schema", "in-schema", "out-schema":
 				position, _ := compiler.DeclarationPosition(meta, "pipeline", pipelineName)
 				return compiler.SourceError(position, "precompiled build does not yet support @schema pipeline boundary modifier :%s; use nflow build without --precompiled", name)
 			}

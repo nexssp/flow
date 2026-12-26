@@ -12,10 +12,118 @@ import (
 	"testing"
 
 	"github.com/nexssp/flow/compiler"
+	goactions "github.com/nexssp/flow/extensions/goactions"
 	goactionscodegen "github.com/nexssp/flow/extensions/goactions/codegen"
 	"github.com/nexssp/flow/native"
 	"github.com/nexssp/flow/runner"
 )
+
+func TestGoActionGraphGeneratesIncludedSchemasAndHandlers(t *testing.T) {
+	for _, test := range []struct {
+		fixture string
+		files   []string
+		checks  []string
+	}{
+		{
+			fixture: "included_schema_root_handler.nflow",
+			files: []string{
+				"internal/goactions/modules/root/action_001.go",
+				"internal/goactions/modules/include_memory/schemas_gen.go",
+			},
+			checks: []string{
+				"memory.ChatTurn",
+				"kernelaction.New(\"go.inspectMemory\"",
+			},
+		},
+		{
+			fixture: "included_action.nflow",
+			files: []string{
+				"internal/goactions/modules/include_memory/action_001.go",
+				"internal/goactions/modules/include_memory/schemas_gen.go",
+			},
+			checks: []string{
+				"ScoreInput",
+				"ScoreOutput",
+				"kernelaction.New(\"memory.go.score\"",
+			},
+		},
+	} {
+		t.Run(test.fixture, func(t *testing.T) {
+			flowPath := filepath.Join("..", "extensions", "goactions", "nflows", test.fixture)
+			source, err := os.ReadFile(flowPath)
+			if err != nil {
+				t.Fatalf("read Go-action fixture: %v", err)
+			}
+			sources, err := buildSourcesFrom(t.Context(), flowPath, string(source))
+			if err != nil {
+				t.Fatalf("preprocess Go-action fixture: %v", err)
+			}
+			generated, err := goActionsForRoot(sources, flowPath)
+			if err != nil {
+				t.Fatalf("generate Go-action source graph: %v", err)
+			}
+			files := make(map[string]string, len(generated.Files))
+			for _, file := range generated.Files {
+				files[file.Path] = file.Content
+			}
+			for _, expected := range test.files {
+				if _, exists := files[expected]; !exists {
+					t.Errorf("generated source graph is missing file %q", expected)
+				}
+			}
+			if _, exists := files["internal/goactions/bundle_graph_gen.go"]; !exists {
+				t.Fatal("generated Go-action graph is missing its root bundle")
+			}
+			var content strings.Builder
+			for _, file := range generated.Files {
+				content.WriteString(file.Content)
+				content.WriteByte('\n')
+			}
+			contents := content.String()
+			for _, expected := range test.checks {
+				if !strings.Contains(contents, expected) {
+					t.Errorf("generated source graph is missing %q", expected)
+				}
+			}
+		})
+	}
+}
+
+func TestIncludedGoActionMaterializesNamespacedPlaceholder(t *testing.T) {
+	flowPath := filepath.Join("..", "extensions", "goactions", "nflows", "included_action.nflow")
+	source, err := os.ReadFile(flowPath)
+	if err != nil {
+		t.Fatalf("read included-action fixture: %v", err)
+	}
+	sources, err := buildSourcesFrom(t.Context(), flowPath, string(source))
+	if err != nil {
+		t.Fatalf("preprocess included-action fixture: %v", err)
+	}
+	absFlowPath, err := filepath.Abs(flowPath)
+	if err != nil {
+		t.Fatalf("resolve included-action fixture: %v", err)
+	}
+	var rootMeta map[string]any
+	for _, source := range sources {
+		if filepath.Clean(source.File) == filepath.Clean(absFlowPath) {
+			rootMeta = source.Metadata
+			break
+		}
+	}
+	if rootMeta == nil {
+		t.Fatalf("root metadata for %q was not observed", absFlowPath)
+	}
+	resolver, err := compiler.NewDynamicResolver()
+	if err != nil {
+		t.Fatalf("create dynamic resolver: %v", err)
+	}
+	if err := goactions.Bundle(nil).Materialize(compiler.MaterializeReq{Ctx: t.Context(), Meta: rootMeta, Resolver: resolver}); err != nil {
+		t.Fatalf("materialize included Go action: %v", err)
+	}
+	if _, exists := resolver.Action("memory.go.score"); !exists {
+		t.Fatal("included Go-action placeholder memory.go.score was not materialized")
+	}
+}
 
 func TestValidateGoActionImportsUsesGeneratedModuleGraph(t *testing.T) {
 	goMod := "module nflow-harness\n\ngo 1.27.5\n\nrequire (\n\tgithub.com/nexssp/flow v0.0.0\n\texample.com/known v1.2.3\n)\n"
@@ -85,6 +193,73 @@ func TestGoActionStandaloneBuildModes(t *testing.T) {
 	}
 }
 
+func TestGoActionIncludedSourceGraphExecutesInNormalAndPrecompiledBuilds(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping included Go-action graph build integration test in short mode")
+	}
+	for _, mode := range []struct {
+		name        string
+		precompiled bool
+	}{{name: "normal"}, {name: "precompiled", precompiled: true}} {
+		t.Run(mode.name, func(t *testing.T) {
+			for _, test := range []struct {
+				fixture string
+				payload string
+				want    []string
+			}{
+				{fixture: "included_action.nflow", payload: `{"text":"hello"}`, want: []string{`"length"`, `5`}},
+				{fixture: "included_schema_root_handler.nflow", payload: `{"text":"hello"}`, want: []string{`"text"`, `"hello"`}},
+			} {
+				t.Run(test.fixture, func(t *testing.T) {
+					flowPath := filepath.Join("..", "extensions", "goactions", "nflows", test.fixture)
+					binaryPath := ensureExeSuffix(filepath.Join(t.TempDir(), "included-go-action"))
+					buildGoActionTestBinary(t, flowPath, binaryPath, mode.precompiled)
+					cmd := exec.CommandContext(t.Context(), binaryPath, "--json", test.payload)
+					var stdout, stderr bytes.Buffer
+					cmd.Stdout, cmd.Stderr = &stdout, &stderr
+					if err := cmd.Run(); err != nil {
+						t.Fatalf("included-source executable failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+					}
+					for _, expected := range test.want {
+						if !strings.Contains(stdout.String(), expected) {
+							t.Errorf("included-source output %q does not contain %q", stdout.String(), expected)
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestGoActionIncludedPipelineDiamondExecutesInNormalBuild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping included-pipeline Go-action build integration test in short mode")
+	}
+	flowPath := filepath.Join("..", "extensions", "goactions", "nflows", "included_pipeline_diamond.nflow")
+	binaryPath := ensureExeSuffix(filepath.Join(t.TempDir(), "included-pipeline-go-action"))
+	buildGoActionTestBinary(t, flowPath, binaryPath, false)
+
+	cmd := exec.CommandContext(t.Context(), binaryPath, "--json", `{"text":"hello"}`)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("included-pipeline executable failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+	}
+	var result map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatalf("decode included-pipeline output %q: %v", stdout.String(), err)
+	}
+	want := map[string]any{
+		"included_left":        map[string]any{"length": float64(5)},
+		"included_left_direct": map[string]any{"length": float64(5)},
+		"included_right":       map[string]any{"length": float64(5)},
+		"root":                 map[string]any{"length": float64(105)},
+	}
+	if !reflect.DeepEqual(result, want) {
+		t.Fatalf("included-pipeline output = %#v, want %#v", result, want)
+	}
+}
+
 func TestGoActionDurationStringInput(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping standalone Go-action duration test in short mode")
@@ -125,25 +300,35 @@ func TestGoActionTypedShapesNormalBuildAndFailures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read typed-shape Go-action fixture: %v", err)
 	}
-	validPayload := `{"name":"  Ada   Lovelace ","enabled":true,"count":7,"ratio":1.75,"tags":[" Red ","BLUE "],"address":{"city":" Gdansk "},"items":[{"label":" Widget ","units":2},{"label":" Cable ","units":3}],"timeout":"3s","status":"ready","optional_count":4,"metadata":{"active":true,"rank":2}}`
+	validPayload := `{"name":"  Ada   Lovelace ","enabled":true,"count":7,"ratio":1.75,"tags":[" Red ","BLUE "],"address":{"city":" Gdansk "},"items":[{"sku":" Widget ","quantity":2,"unit_price_cents":1250},{"sku":" Cable ","quantity":3,"unit_price_cents":400}],"timeout":"3s","status":"ready","optional_count":4,"metadata":{"active":true,"rank":2}}`
+	item := `{"sku":"Widget","quantity":1,"unit_price_cents":9007199254740991}`
+	accumulatedItems := strings.TrimSuffix(strings.Repeat(item+",", 1025), ",")
+	accumulatedOverflowPayload := `{"name":"Ada","address":{"city":"Gdansk"},"items":[` + accumulatedItems + `],"status":"ready"}`
 	failures := []struct {
 		name, payload, wantError string
 	}{
 		{
 			name:      "handler-error",
-			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[],"status":"ready","reject":true}`,
+			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"sku":"Widget","quantity":1,"unit_price_cents":100}],"status":"ready","reject":true}`,
 			wantError: "normalizeProfile: request rejected by input flag",
 		},
 		{
 			name:      "output-validation",
-			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[],"status":"ready","invalid_output":true}`,
+			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"sku":"Widget","quantity":1,"unit_price_cents":100}],"status":"ready","invalid_output":true}`,
 			wantError: `field "display_name" is required`,
 		},
 		{
 			name:      "input-status-validation",
-			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[],"status":"unknown"}`,
+			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"sku":"Widget","quantity":1,"unit_price_cents":100}],"status":"unknown"}`,
 			wantError: "status",
 		},
+		{name: "missing-items", payload: `{"name":"Ada","address":{"city":"Gdansk"},"status":"ready"}`, wantError: "items"},
+		{name: "empty-items", payload: `{"name":"Ada","address":{"city":"Gdansk"},"items":[],"status":"ready"}`, wantError: "items"},
+		{name: "missing-sku", payload: `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"quantity":1,"unit_price_cents":100}],"status":"ready"}`, wantError: "sku"},
+		{name: "zero-quantity", payload: `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"sku":"Widget","quantity":0,"unit_price_cents":100}],"status":"ready"}`, wantError: "quantity"},
+		{name: "negative-price", payload: `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"sku":"Widget","quantity":1,"unit_price_cents":-1}],"status":"ready"}`, wantError: "unit_price_cents"},
+		{name: "line-total-overflow", payload: `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"sku":"Widget","quantity":65535,"unit_price_cents":140739635871745}],"status":"ready"}`, wantError: "line total overflows int64"},
+		{name: "accumulated-total-overflow", payload: accumulatedOverflowPayload, wantError: "accumulated total overflows int64"},
 	}
 
 	t.Run("normal", func(t *testing.T) {
@@ -179,8 +364,8 @@ func TestGoActionTypedShapesNormalBuildAndFailures(t *testing.T) {
 			"ratio":          float64(3.5),
 			"tags":           []any{"red", "blue"},
 			"city":           "Gdansk",
-			"item_labels":    []any{"widget", "cable"},
-			"total_units":    float64(5),
+			"item_skus":      []any{"widget", "cable"},
+			"total_cents":    float64(3700),
 			"timeout":        float64(3_000_000_000),
 			"status":         "ready",
 			"optional_count": float64(4),

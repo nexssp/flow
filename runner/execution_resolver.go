@@ -33,8 +33,9 @@ type executionResolver struct {
 }
 
 type executionOwner struct {
-	kind    string
-	library string
+	kind      string
+	library   string
+	localOnly bool
 }
 
 const baseResolverOwner = "base resolver"
@@ -336,6 +337,39 @@ func (r *executionResolver) MountWithAlias(lib action.Library, alias string) err
 		return err
 	}
 	r.invalidateAllSnapshotsLocked()
+	return nil
+}
+
+// MountLocalActionAlias installs an action alias only in this resolver. The
+// aliased action already carries this resolver's hooks, so do not append them
+// again. A local alias may shadow a base action in this source-module scope,
+// but it cannot replace another mounted declaration or a base source/operator.
+func (r *executionResolver) MountLocalActionAlias(act action.AnyAction) error {
+	if act == nil {
+		return errors.New("executionResolver: local action alias has no name")
+	}
+	meta := act.Describe()
+	if meta == nil || meta.Name == "" {
+		return errors.New("executionResolver: local action alias has no name")
+	}
+	name := meta.Name
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if previous, exists := r.owners[name]; exists {
+		return fmt.Errorf("canonical collision: local action alias %q conflicts with kind %s owner %q", name, previous.kind, previous.library)
+	}
+	if previous, exists := r.baseOwner(name); exists && previous.kind != "action" {
+		return fmt.Errorf("canonical collision: local action alias %q conflicts with kind %s owner %q", name, previous.kind, previous.library)
+	}
+
+	r.mountedActions[name] = act.CloneWithHooks()
+	r.owners[name] = executionOwner{
+		kind:      "action",
+		library:   fmt.Sprintf("local action alias %q", name),
+		localOnly: true,
+	}
+	r.actionsSnapshot = nil
 	return nil
 }
 

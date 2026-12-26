@@ -1,0 +1,12 @@
+# @syntax-only
+@include "./includes/memory_types.nflow" AS memory
+
+@go action inspectMemory
+import "context"
+
+func InspectMemory(ctx context.Context, input memory.ChatTurn) (memory.ChatTurn, error) {
+	return input, nil
+}
+@end
+
+go.inspectMemory

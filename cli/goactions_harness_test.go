@@ -43,7 +43,7 @@ func TestGoActionSourceRunTypedFixtureAndFailures(t *testing.T) {
 	flowRoot := flowModuleRoot(t)
 	flowPath := filepath.Join(flowRoot, "extensions", "goactions", "nflows", "typed_shapes.nflow")
 	cacheDir := filepath.Join(t.TempDir(), "harness-cache")
-	payload := `{"name":"  Ada   Lovelace ","enabled":true,"count":7,"ratio":1.75,"tags":[" Red ","BLUE "],"address":{"city":" Gdansk "},"items":[{"label":" Widget ","units":2},{"label":" Cable ","units":3}],"timeout":"3s","status":"ready","optional_count":4,"metadata":{"active":true,"rank":2}}`
+	payload := `{"name":"  Ada   Lovelace ","enabled":true,"count":7,"ratio":1.75,"tags":[" Red ","BLUE "],"address":{"city":" Gdansk "},"items":[{"sku":" Widget ","quantity":2,"unit_price_cents":1250},{"sku":" Cable ","quantity":3,"unit_price_cents":400}],"timeout":"3s","status":"ready","optional_count":4,"metadata":{"active":true,"rank":2}}`
 
 	stdout, stderr, err := runNflowWithHarnessCacheResult(t, goBin, flowRoot, cacheDir, "run", flowPath, payload, "--json")
 	if err != nil {
@@ -60,8 +60,8 @@ func TestGoActionSourceRunTypedFixtureAndFailures(t *testing.T) {
 		"ratio":          float64(3.5),
 		"tags":           []any{"red", "blue"},
 		"city":           "Gdansk",
-		"item_labels":    []any{"widget", "cable"},
-		"total_units":    float64(5),
+		"item_skus":      []any{"widget", "cable"},
+		"total_cents":    float64(3700),
 		"timeout":        float64(3_000_000_000),
 		"status":         "ready",
 		"optional_count": float64(4),
@@ -71,24 +71,34 @@ func TestGoActionSourceRunTypedFixtureAndFailures(t *testing.T) {
 		t.Fatalf("typed source-run output = %#v, want %#v", result, want)
 	}
 
+	item := `{"sku":"Widget","quantity":1,"unit_price_cents":9007199254740991}`
+	accumulatedItems := strings.TrimSuffix(strings.Repeat(item+",", 1025), ",")
+	accumulatedOverflowPayload := `{"name":"Ada","address":{"city":"Gdansk"},"items":[` + accumulatedItems + `],"status":"ready"}`
 	failures := []struct {
 		name, payload, wantError string
 	}{
 		{
 			name:      "handler-error",
-			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[],"status":"ready","reject":true}`,
+			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"sku":"Widget","quantity":1,"unit_price_cents":100}],"status":"ready","reject":true}`,
 			wantError: "normalizeProfile: request rejected by input flag",
 		},
 		{
 			name:      "output-validation",
-			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[],"status":"ready","invalid_output":true}`,
+			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"sku":"Widget","quantity":1,"unit_price_cents":100}],"status":"ready","invalid_output":true}`,
 			wantError: `field "display_name" is required`,
 		},
 		{
 			name:      "input-status-validation",
-			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[],"status":"unknown"}`,
+			payload:   `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"sku":"Widget","quantity":1,"unit_price_cents":100}],"status":"unknown"}`,
 			wantError: "status",
 		},
+		{name: "missing-items", payload: `{"name":"Ada","address":{"city":"Gdansk"},"status":"ready"}`, wantError: "items"},
+		{name: "empty-items", payload: `{"name":"Ada","address":{"city":"Gdansk"},"items":[],"status":"ready"}`, wantError: "items"},
+		{name: "missing-sku", payload: `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"quantity":1,"unit_price_cents":100}],"status":"ready"}`, wantError: "sku"},
+		{name: "zero-quantity", payload: `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"sku":"Widget","quantity":0,"unit_price_cents":100}],"status":"ready"}`, wantError: "quantity"},
+		{name: "negative-price", payload: `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"sku":"Widget","quantity":1,"unit_price_cents":-1}],"status":"ready"}`, wantError: "unit_price_cents"},
+		{name: "line-total-overflow", payload: `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"sku":"Widget","quantity":65535,"unit_price_cents":140739635871745}],"status":"ready"}`, wantError: "line total overflows int64"},
+		{name: "accumulated-total-overflow", payload: accumulatedOverflowPayload, wantError: "accumulated total overflows int64"},
 	}
 	for _, test := range failures {
 		t.Run(test.name, func(t *testing.T) {
@@ -100,6 +110,63 @@ func TestGoActionSourceRunTypedFixtureAndFailures(t *testing.T) {
 				t.Fatalf("source-run error %q does not contain %q", stderr, test.wantError)
 			}
 		})
+	}
+}
+
+func TestIncludedGoActionsExecuteThroughSourceRunHarness(t *testing.T) {
+	if testing.Short() {
+		t.Skip("included Go-action source-run integration test; skipped in short mode")
+	}
+	goBin := requireTool(t, "go")
+	flowRoot := flowModuleRoot(t)
+	cacheDir := filepath.Join(t.TempDir(), "harness-cache")
+	for _, test := range []struct {
+		fixture string
+		payload string
+		want    []string
+	}{
+		{fixture: "included_action.nflow", payload: `{"text":"hello"}`, want: []string{`"length"`, `5`}},
+		{fixture: "included_schema_root_handler.nflow", payload: `{"text":"hello"}`, want: []string{`"text"`, `"hello"`}},
+	} {
+		t.Run(test.fixture, func(t *testing.T) {
+			flowPath := filepath.Join(flowRoot, "extensions", "goactions", "nflows", test.fixture)
+			stdout, stderr, err := runNflowWithHarnessCacheResult(t, goBin, flowRoot, cacheDir, "run", flowPath, test.payload, "--json")
+			if err != nil {
+				t.Fatalf("included source-run failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+			}
+			for _, expected := range test.want {
+				if !strings.Contains(stdout, expected) {
+					t.Errorf("included source-run output %q does not contain %q", stdout, expected)
+				}
+			}
+		})
+	}
+}
+
+func TestIncludedPipelineGoActionsExecuteThroughSourceRunHarness(t *testing.T) {
+	if testing.Short() {
+		t.Skip("included-pipeline Go-action source-run integration test; skipped in short mode")
+	}
+	goBin := requireTool(t, "go")
+	flowRoot := flowModuleRoot(t)
+	flowPath := filepath.Join(flowRoot, "extensions", "goactions", "nflows", "included_pipeline_diamond.nflow")
+	cacheDir := filepath.Join(t.TempDir(), "harness-cache")
+	stdout, stderr, err := runNflowWithHarnessCacheResult(t, goBin, flowRoot, cacheDir, "run", flowPath, `{"text":"hello"}`, "--json")
+	if err != nil {
+		t.Fatalf("included-pipeline source-run failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	var result map[string]any
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatalf("decode included-pipeline source-run output %q: %v", stdout, err)
+	}
+	want := map[string]any{
+		"included_left":        map[string]any{"length": float64(5)},
+		"included_left_direct": map[string]any{"length": float64(5)},
+		"included_right":       map[string]any{"length": float64(5)},
+		"root":                 map[string]any{"length": float64(105)},
+	}
+	if !reflect.DeepEqual(result, want) {
+		t.Fatalf("included-pipeline source-run output = %#v, want %#v", result, want)
 	}
 }
 

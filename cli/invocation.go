@@ -332,7 +332,7 @@ func (inv *invocation) requirementsAndGoActionsForHarness(ctx context.Context, p
 	if err == nil {
 		requirements, requirementsErr := require.SourceRequirements(meta)
 		if requirementsErr == nil {
-			return requirements, len(goactions.ActionsFromMeta(meta)) > 0, nil
+			return requirements, goactions.HasActionsInSourceGraph(meta), nil
 		}
 		err = requirementsErr
 	}
@@ -356,7 +356,7 @@ func (inv *invocation) requirementsAndGoActionsForHarness(ctx context.Context, p
 		return nil, false, preprocessErr
 	}
 	requirements, requirementsErr := require.SourceRequirements(meta)
-	return requirements, len(goactions.ActionsFromMeta(meta)) > 0, requirementsErr
+	return requirements, goactions.HasActionsInSourceGraph(meta), requirementsErr
 }
 
 // prepareRequiredSource first discovers root requirements, then preprocesses

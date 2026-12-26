@@ -18,7 +18,7 @@ func precompiledRuntimeBundles(bundles []nativeBundleInfo, allBundles bool) ([]n
 	runtimeBundles := make([]nativeBundleInfo, 0, len(bundles))
 	for _, bundle := range bundles {
 		switch bundle.id {
-		case "syntax", "projection", "schema", "require", "description", "flow_version", "include":
+		case "syntax", "projection", schemaExtensionName, "require", "description", "flow_version", "include":
 			continue
 		case "summary":
 			return nil, fmt.Errorf("precompiled build does not support bundle %q because it parses Flow source at runtime; remove @require summary or use nflow build without --precompiled", bundle.id)

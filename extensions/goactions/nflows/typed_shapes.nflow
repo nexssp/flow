@@ -5,8 +5,9 @@
 }
 
 @schema LineItem {
-  Label! string `json:"label" validate:"required"`
-  Units uint16 `json:"units"`
+  SKU! string `json:"sku" validate:"required"`
+  Quantity uint16 `json:"quantity" validate:"gt=0"`
+  UnitPriceCents int64 `json:"unit_price_cents" validate:"gte=0"`
 }
 
 @schema TransformInput {
@@ -16,7 +17,7 @@
   Ratio float64 `json:"ratio"`
   Tags []string `json:"tags"`
   Address! Address `json:"address"`
-  Items []LineItem `json:"items"`
+  Items! []LineItem `json:"items" validate:"min=1,dive,required"`
   Timeout duration `json:"timeout"`
   Status! string `json:"status" validate:"oneof=ready blocked"`
   OptionalCount *int `json:"optional_count"`
@@ -32,8 +33,8 @@
   Ratio float64 `json:"ratio"`
   Tags []string `json:"tags"`
   City! string `json:"city" validate:"required"`
-  ItemLabels []string `json:"item_labels"`
-  TotalUnits uint64 `json:"total_units"`
+  ItemSKUs []string `json:"item_skus"`
+  TotalCents int64 `json:"total_cents"`
   Timeout duration `json:"timeout"`
   Status! string `json:"status" validate:"oneof=ready blocked"`
   OptionalCount *int `json:"optional_count"`
@@ -44,6 +45,7 @@
 import (
   "context"
   "errors"
+  "math"
   "strings"
 )
 
@@ -60,11 +62,19 @@ func NormalizeProfile(ctx context.Context, input TransformInput) (TransformOutpu
     tags[i] = strings.ToLower(strings.TrimSpace(tag))
   }
 
-  labels := make([]string, 0, len(input.Items))
-  var totalUnits uint64
+  skus := make([]string, 0, len(input.Items))
+  var totalCents int64
   for _, item := range input.Items {
-    labels = append(labels, strings.ToLower(strings.TrimSpace(item.Label)))
-    totalUnits += uint64(item.Units)
+    quantity := int64(item.Quantity)
+    if item.UnitPriceCents > math.MaxInt64/quantity {
+      return TransformOutput{}, errors.New("normalizeProfile: line total overflows int64")
+    }
+    lineTotal := item.UnitPriceCents * quantity
+    if totalCents > math.MaxInt64-lineTotal {
+      return TransformOutput{}, errors.New("normalizeProfile: accumulated total overflows int64")
+    }
+    totalCents += lineTotal
+    skus = append(skus, strings.ToLower(strings.TrimSpace(item.SKU)))
   }
 
   return TransformOutput{
@@ -74,8 +84,8 @@ func NormalizeProfile(ctx context.Context, input TransformInput) (TransformOutpu
     Ratio:        input.Ratio * 2,
     Tags:         tags,
     City:         strings.TrimSpace(input.Address.City),
-    ItemLabels:   labels,
-    TotalUnits:   totalUnits,
+    ItemSKUs:     skus,
+    TotalCents:   totalCents,
     Timeout:      input.Timeout,
     Status:       input.Status,
     OptionalCount: input.OptionalCount,

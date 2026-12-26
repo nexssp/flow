@@ -1,0 +1,4 @@
+# @syntax-only
+@include "./includes/memory_actions.nflow" AS memory
+
+memory.go.score

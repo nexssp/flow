@@ -19,6 +19,7 @@ func TestHarnessKeyWithGoActionsTracksGeneratedSourcesAndBaseInputs(t *testing.T
 		return harnessKeyForDriverWithBuildConfig([]require.Requirement{req}, "", "", "", buildConfig, "")
 	}
 	files := []codegen.File{
+		{Path: "internal/goactions/schemas_gen.go", Content: "package goactions\ntype Input struct { Name string }\n"},
 		{Path: "internal/goactions/action_0.go", Content: "package goactions\nfunc Run() int { return 1 }\n"},
 		{Path: "internal/goactions/bundle_gen.go", Content: "package goactions\n"},
 	}
@@ -27,7 +28,7 @@ func TestHarnessKeyWithGoActionsTracksGeneratedSourcesAndBaseInputs(t *testing.T
 	if key == base {
 		t.Fatal("generated action source did not affect the harness key")
 	}
-	if got := harnessKeyWithGoActions(base, []codegen.File{files[1], files[0]}); got != key {
+	if got := harnessKeyWithGoActions(base, []codegen.File{files[2], files[0], files[1]}); got != key {
 		t.Fatalf("generated file order changed harness key: got %q, want %q", got, key)
 	}
 	if got := harnessKeyWithGoActions(base, nil); got != base {
@@ -35,9 +36,14 @@ func TestHarnessKeyWithGoActionsTracksGeneratedSourcesAndBaseInputs(t *testing.T
 	}
 
 	changedSource := append([]codegen.File(nil), files...)
-	changedSource[0].Content = strings.Replace(changedSource[0].Content, "return 1", "return 2", 1)
+	changedSource[1].Content = strings.Replace(changedSource[1].Content, "return 1", "return 2", 1)
 	if got := harnessKeyWithGoActions(base, changedSource); got == key {
 		t.Fatal("handler source edit reused the prior harness key")
+	}
+	changedSchema := append([]codegen.File(nil), files...)
+	changedSchema[0].Content = strings.Replace(changedSchema[0].Content, "Name string", "Name string; Age int", 1)
+	if got := harnessKeyWithGoActions(base, changedSchema); got == key {
+		t.Fatal("generated schema edit reused the prior harness key")
 	}
 
 	changedRequirement := requirement

@@ -101,7 +101,7 @@ func (r *executionResolver) sourceDeclarations() []action.Library {
 	byOwner := make(map[string]*action.Library)
 	names := make([]string, 0, len(r.owners))
 	for name, owner := range r.owners {
-		if owner.library != baseResolverOwner {
+		if owner.library != baseResolverOwner && !owner.localOnly {
 			names = append(names, name)
 		}
 	}

@@ -71,25 +71,37 @@ type Plan struct {
 	Actions      []ActionPlan
 	Schemas      []schema.Schema
 	schemaByName map[string]schema.Schema
+	localSchemas map[string]struct{}
+	Namespace    string
 }
 
 // ParseAndValidate parses every action body, resolves its schema types, checks
 // imports and signatures, and produces the contracts used by strict analysis.
 func ParseAndValidate(meta map[string]any) (Plan, error) {
+	return ParseAndValidateModule(meta, "")
+}
+
+// ParseAndValidateModule validates one source module while retaining its Flow
+// include namespace for action contracts and visible schema references.
+func ParseAndValidateModule(meta map[string]any, namespace string) (Plan, error) {
 	actions := model.ActionsFromMeta(meta)
-	if len(actions) == 0 {
-		return Plan{}, nil
-	}
-	schemas := schema.SchemasFromMap(meta)
+	localSchemas := schema.SchemasFromMap(meta)
+	schemas := schema.VisibleSchemasFromMeta(meta)
 	schemaByName, err := indexSchemas(schemas)
 	if err != nil {
 		return Plan{}, err
+	}
+	plan := Plan{Schemas: schemas, schemaByName: schemaByName, localSchemas: make(map[string]struct{}, len(localSchemas)), Namespace: namespace}
+	for _, declared := range localSchemas {
+		plan.localSchemas[declared.Name] = struct{}{}
+	}
+	if len(actions) == 0 {
+		return plan, nil
 	}
 	goNames, err := validateActionNames(actions)
 	if err != nil {
 		return Plan{}, err
 	}
-	plan := Plan{Schemas: schemas, schemaByName: schemaByName}
 	plan.Actions, err = validateActionPlans(actions, schemaByName)
 	if err != nil {
 		return Plan{}, err
@@ -164,6 +176,9 @@ func validateUsedSchemaNames(schemas []schema.Schema, goNames map[string]compile
 		helperNames[fmt.Sprintf("_flowSchemaAlias%d", index)] = struct{}{}
 	}
 	for _, declared := range schemas {
+		if strings.Contains(declared.Name, ".") {
+			continue
+		}
 		if !validGoIdentifier(declared.Name) {
 			return compiler.SourceError(schemaPosition(declared), "@go: schema %q cannot be represented as a Go type", declared.Name)
 		}
@@ -218,7 +233,7 @@ func (plan Plan) Contracts() map[string]compiler.CapabilityContract {
 		input := plan.typeDescriptor(action.InputSchema, true)
 		output := plan.typeDescriptor(action.OutputSchema, false)
 		contracts[action.Source.Name] = compiler.CapabilityContract{
-			Name:          "go." + action.Source.Name,
+			Name:          qualifiedGoActionName(plan.Namespace, action.Source.Name),
 			Input:         input,
 			Output:        output,
 			IsolatedInput: false,
@@ -241,28 +256,36 @@ func (plan Plan) ActionPosition(name string) compiler.Position {
 // Generate emits a schema file, one raw action file per action, and formatted
 // package glue. User function source is kept verbatim and receives a //line map.
 func Generate(meta map[string]any, sourceName string) (Generated, error) {
-	plan, err := ParseAndValidate(meta)
+	return generateModule(meta, sourceName, "", generatedPackage, nil, nil)
+}
+
+func generateModule(meta map[string]any, sourceName, namespace, packageDir string, modulePackages map[string]string, requiredLocalSchemas map[string]struct{}) (Generated, error) {
+	plan, err := ParseAndValidateModule(meta, namespace)
 	if err != nil {
 		return Generated{}, err
 	}
-	if len(plan.Actions) == 0 {
+	if len(plan.Actions) == 0 && len(requiredLocalSchemas) == 0 {
 		return Generated{}, nil
 	}
-	schemas, err := plan.usedSchemas()
+	schemas, localUsed, err := moduleSchemas(plan, requiredLocalSchemas)
 	if err != nil {
 		return Generated{}, err
 	}
-	schemaSource, err := generateSchemas(schemas, plan.schemaByName)
+	schemaSource, err := generateSchemasForModuleWithImports(schemas, plan.schemaByName, localUsed, modulePackages)
 	if err != nil {
 		return Generated{}, err
 	}
-	glue, err := generateBundleGlue(plan.Actions, schemas)
-	if err != nil {
-		return Generated{}, err
+	var glue string
+	if len(plan.Actions) > 0 {
+		glue, err = generateBundleGlueForModule(plan.Actions, schemas, namespace, modulePackages)
+		if err != nil {
+			return Generated{}, err
+		}
 	}
-	generated := Generated{Files: []File{
-		{Path: path.Join(generatedPackage, "schemas_gen.go"), Content: schemaSource},
-	}}
+	generated := Generated{}
+	if len(localUsed) > 0 || len(schemas) > 0 {
+		generated.Files = append(generated.Files, File{Path: path.Join(packageDir, "schemas_gen.go"), Content: schemaSource})
+	}
 	for index := range plan.Actions {
 		action := &plan.Actions[index]
 		for _, imported := range action.imports {
@@ -270,17 +293,51 @@ func Generate(meta map[string]any, sourceName string) (Generated, error) {
 				Action: action.Source.Name, Path: imported.Path, Position: imported.Position,
 			})
 		}
-		content := generateActionFile(*action, sourceName)
+		imports, importErr := moduleImportsForAction(*action, modulePackages)
+		if importErr != nil {
+			return Generated{}, importErr
+		}
+		content := generateActionFileWithImports(*action, sourceName, imports)
 		generated.Files = append(generated.Files, File{
-			Path:    path.Join(generatedPackage, fmt.Sprintf("action_%03d.go", index+1)),
+			Path:    path.Join(packageDir, fmt.Sprintf("action_%03d.go", index+1)),
 			Content: content,
 		})
 	}
-	generated.Files = append(generated.Files, File{
-		Path:    path.Join(generatedPackage, "bundle_gen.go"),
-		Content: glue,
-	})
+	if glue != "" {
+		generated.Files = append(generated.Files, File{Path: path.Join(packageDir, "bundle_gen.go"), Content: glue})
+	}
 	return generated, nil
+}
+
+func moduleSchemas(plan Plan, requiredLocalSchemas map[string]struct{}) ([]schema.Schema, map[string]struct{}, error) {
+	usedSchemas, err := plan.usedSchemas()
+	if err != nil {
+		return nil, nil, err
+	}
+	used := make(map[string]struct{}, len(usedSchemas)+len(requiredLocalSchemas))
+	for _, declared := range usedSchemas {
+		used[declared.Name] = struct{}{}
+	}
+	for _, declared := range plan.Schemas {
+		if _, local := plan.localSchemas[declared.Name]; !local {
+			continue
+		}
+		if _, required := requiredLocalSchemas[declared.Name]; required {
+			used[declared.Name] = struct{}{}
+		}
+	}
+	schemas := make([]schema.Schema, 0, len(used))
+	localUsed := make(map[string]struct{}, len(used))
+	for _, declared := range plan.Schemas {
+		if _, exists := used[declared.Name]; !exists {
+			continue
+		}
+		schemas = append(schemas, declared)
+		if _, local := plan.localSchemas[declared.Name]; local {
+			localUsed[declared.Name] = struct{}{}
+		}
+	}
+	return schemas, localUsed, nil
 }
 
 func validateAction(source model.ActionSource, schemas map[string]schema.Schema) (ActionPlan, error) {
@@ -434,11 +491,17 @@ func validateSignature(source model.ActionSource, fset *token.FileSet, function 
 	}
 	second := function.Type.Params.List[1]
 	inputName, inputOK := namedSchemaIdentifier(second.Type)
+	if !inputOK {
+		inputName, inputOK = qualifiedSchemaIdentifier(second.Type)
+	}
 	if !inputOK || len(second.Names) > 1 {
 		return "", "", compiler.SourceError(positionForNode(source, fset, second.Pos()), "@go action %q second parameter must be a named @schema type", source.Name)
 	}
 	firstResult := function.Type.Results.List[0]
 	outputName, outputOK := namedSchemaIdentifier(firstResult.Type)
+	if !outputOK {
+		outputName, outputOK = qualifiedSchemaIdentifier(firstResult.Type)
+	}
 	if !outputOK {
 		return "", "", compiler.SourceError(positionForNode(source, fset, firstResult.Pos()), "@go action %q first result must be a named @schema type", source.Name)
 	}
@@ -477,6 +540,33 @@ func namedSchemaIdentifier(expression ast.Expr) (string, bool) {
 		return "", false
 	}
 	return ident.Name, true
+}
+
+func qualifiedSchemaIdentifier(expression ast.Expr) (string, bool) {
+	parts := make([]string, 0, 3)
+	var collect func(ast.Expr) bool
+	collect = func(current ast.Expr) bool {
+		switch node := current.(type) {
+		case *ast.Ident:
+			if !validGoIdentifier(node.Name) {
+				return false
+			}
+			parts = append(parts, node.Name)
+			return true
+		case *ast.SelectorExpr:
+			if !collect(node.X) || !validGoIdentifier(node.Sel.Name) {
+				return false
+			}
+			parts = append(parts, node.Sel.Name)
+			return true
+		default:
+			return false
+		}
+	}
+	if !collect(expression) || len(parts) < 2 {
+		return "", false
+	}
+	return strings.Join(parts, "."), true
 }
 
 func contextTypePackage(expression *ast.SelectorExpr) (string, bool) {
@@ -518,7 +608,7 @@ func validateActionSchema(declared schema.Schema, schemas map[string]schema.Sche
 		}
 		seenGoFields[goName] = position
 		if field.Kind == schema.KindStruct {
-			nestedName := schemaTypeName(*field)
+			nestedName := resolveNestedSchemaName(declared.Name, *field, schemas)
 			nested, exists := schemas[nestedName]
 			if !exists {
 				return compiler.SourceError(position, "@go: schema %s field %q references undeclared nested @schema type %q", declared.Name, field.Name, nestedName)
@@ -527,14 +617,14 @@ func validateActionSchema(declared schema.Schema, schemas map[string]schema.Sche
 				return err
 			}
 		}
-		if _, err := schemaGoType(*field, schemas); err != nil {
+		if _, err := schemaGoType(*field, schemas, declared.Name); err != nil {
 			return compiler.SourceError(position, "@go: schema %s field %q: %v", declared.Name, field.Name, err)
 		}
 	}
 	return nil
 }
 
-func schemaGoType(field schema.Field, schemas map[string]schema.Schema) (string, error) {
+func schemaGoType(field schema.Field, schemas map[string]schema.Schema, parentName string) (string, error) {
 	if field.Map {
 		return "", errors.New("map fields are not supported yet")
 	}
@@ -546,7 +636,7 @@ func schemaGoType(field schema.Field, schemas map[string]schema.Schema) (string,
 	if field.Slice && strings.HasPrefix(baseType, "*") {
 		return "", errors.New("slice fields with pointer elements are not supported yet")
 	}
-	base, err := schemaGoBaseType(field, baseType, schemas)
+	base, err := schemaGoBaseTypeForParent(field, baseType, schemas, parentName)
 	if err != nil {
 		return "", err
 	}
@@ -559,7 +649,7 @@ func schemaGoType(field schema.Field, schemas map[string]schema.Schema) (string,
 	return base, nil
 }
 
-func schemaGoBaseType(field schema.Field, baseType string, schemas map[string]schema.Schema) (string, error) {
+func schemaGoBaseTypeForParent(field schema.Field, baseType string, schemas map[string]schema.Schema, parentName string) (string, error) {
 	if field.EnumType != "" {
 		return "string", nil
 	}
@@ -585,10 +675,11 @@ func schemaGoBaseType(field schema.Field, baseType string, schemas map[string]sc
 	case schema.KindAny:
 		return "any", nil
 	case schema.KindStruct:
-		if !validGoIdentifier(baseType) {
+		if !validQualifiedGoIdentifier(baseType) {
 			break
 		}
-		if _, exists := schemas[baseType]; !exists {
+		nestedName := resolveNestedSchemaName(parentName, field, schemas)
+		if _, exists := schemas[nestedName]; !exists {
 			return "", fmt.Errorf("nested schema type %q is not declared locally", baseType)
 		}
 		return baseType, nil
@@ -596,36 +687,95 @@ func schemaGoBaseType(field schema.Field, baseType string, schemas map[string]sc
 	return "", fmt.Errorf("field type %q is not supported yet", field.Type)
 }
 
+func resolveNestedSchemaName(parentName string, field schema.Field, schemas map[string]schema.Schema) string {
+	name := schemaTypeName(field)
+	if _, exists := schemas[name]; exists {
+		return name
+	}
+	if separator := strings.LastIndexByte(parentName, '.'); separator >= 0 {
+		namespaced := parentName[:separator+1] + name
+		if _, exists := schemas[namespaced]; exists {
+			return namespaced
+		}
+	}
+	return name
+}
+
 func isOneOf(value string, choices ...string) bool {
 	return slices.Contains(choices, value)
 }
 
-func generateSchemas(schemas []schema.Schema, all map[string]schema.Schema) (string, error) {
+func generateSchemasForModuleWithImports(schemas []schema.Schema, all map[string]schema.Schema, localSchemas map[string]struct{}, modulePackages map[string]string) (string, error) {
+	var source strings.Builder
+	source.WriteString("package goactions\n\nimport (\n")
+	for _, imported := range schemaGenerationImports(schemas, localSchemas, modulePackages) {
+		fmt.Fprintf(&source, "\t%s %s\n", imported.Alias, strconv.Quote(imported.Path))
+	}
+	source.WriteString(")\n\n")
+	indexes := schemaIndexes(schemas)
+	localTypes, err := generateLocalSchemaTypes(schemas, all, localSchemas)
+	if err != nil {
+		return "", err
+	}
+	source.WriteString(localTypes)
+	descriptors, err := generateSchemaDescriptors(schemas, all, indexes)
+	if err != nil {
+		return "", err
+	}
+	source.WriteString(descriptors)
+	formatted, err := format.Source([]byte(source.String()))
+	if err != nil {
+		return "", fmt.Errorf("format generated Go-action schemas: %w", err)
+	}
+	return string(formatted), nil
+}
+
+func schemaGenerationImports(schemas []schema.Schema, localSchemas map[string]struct{}, modulePackages map[string]string) []generatedModuleImport {
+	imports := make([]generatedModuleImport, 0)
+	if len(localSchemas) > 0 {
+		imports = append(imports,
+			generatedModuleImport{Alias: "goactionsjson", Path: "encoding/json"},
+			generatedModuleImport{Alias: "goactionsxerr", Path: "github.com/nexssp/kernel/xerr"},
+		)
+	}
+	if len(schemas) > 0 {
+		imports = append(imports, generatedModuleImport{Alias: "goactionsschema", Path: "github.com/nexssp/flow/extensions/schema"})
+	}
 	needsTime, needsSecret := false, false
 	for _, declared := range schemas {
+		_, local := localSchemas[declared.Name]
 		for fieldIndex := range declared.Fields {
 			field := &declared.Fields[fieldIndex]
 			if schemaJSONName(*field) == "-" {
 				continue
 			}
-			needsTime = needsTime || field.Kind == schema.KindDuration
-			needsSecret = needsSecret || field.Kind == schema.KindSecret
+			needsTime = needsTime || (field.Kind == schema.KindDuration && (local || field.HasTypedDefault))
+			needsSecret = needsSecret || (local && field.Kind == schema.KindSecret)
 		}
 	}
-	var source strings.Builder
-	source.WriteString("package goactions\n\nimport (\n\tgoactionsjson \"encoding/json\"\n\tgoactionsschema \"github.com/nexssp/flow/extensions/schema\"\n\tgoactionsxerr \"github.com/nexssp/kernel/xerr\"\n")
 	if needsTime {
-		source.WriteString("\tgoactionstime \"time\"\n")
+		imports = append(imports, generatedModuleImport{Alias: "goactionstime", Path: "time"})
 	}
 	if needsSecret {
-		source.WriteString("\tgoactionssecret \"github.com/nexssp/flow/compiler/secret\"\n")
+		imports = append(imports, generatedModuleImport{Alias: "goactionssecret", Path: "github.com/nexssp/flow/compiler/secret"})
 	}
-	source.WriteString(")\n\n")
+	return append(imports, moduleImportsForSchemas(schemas, localSchemas, modulePackages)...)
+}
+
+func schemaIndexes(schemas []schema.Schema) map[string]int {
 	indexes := make(map[string]int, len(schemas))
 	for index, declared := range schemas {
 		indexes[declared.Name] = index
 	}
+	return indexes
+}
+
+func generateLocalSchemaTypes(schemas []schema.Schema, all map[string]schema.Schema, localSchemas map[string]struct{}) (string, error) {
+	var source strings.Builder
 	for index, declared := range schemas {
+		if _, local := localSchemas[declared.Name]; !local {
+			continue
+		}
 		fmt.Fprintf(&source, "type %s struct {\n", declared.Name)
 		for fieldIndex := range declared.Fields {
 			field := &declared.Fields[fieldIndex]
@@ -636,7 +786,7 @@ func generateSchemas(schemas []schema.Schema, all map[string]schema.Schema) (str
 			if err != nil {
 				return "", compiler.SourceError(field.Position, "@go: schema %s field %q: %v", declared.Name, field.Name, err)
 			}
-			fieldType, err := schemaGoType(*field, all)
+			fieldType, err := schemaGoType(*field, all, declared.Name)
 			if err != nil {
 				return "", compiler.SourceError(field.Position, "@go: schema %s field %q: %v", declared.Name, field.Name, err)
 			}
@@ -654,6 +804,11 @@ func generateSchemas(schemas []schema.Schema, all map[string]schema.Schema) (str
 		fmt.Fprintf(&source, "\tencoded, err := goactionsjson.Marshal(effective)\n\tif err != nil { return goactionsxerr.Validation(\"schema %s: \" + err.Error()) }\n", declared.Name)
 		fmt.Fprintf(&source, "\tif err := goactionsjson.Unmarshal(encoded, (*_flowSchemaAlias%d)(value)); err != nil { return goactionsxerr.Validation(\"schema %s: decode typed input: \" + err.Error()) }\n\treturn nil\n}\n\n", index, declared.Name)
 	}
+	return source.String(), nil
+}
+
+func generateSchemaDescriptors(schemas []schema.Schema, all map[string]schema.Schema, indexes map[string]int) (string, error) {
+	var source strings.Builder
 	for index, declared := range schemas {
 		fmt.Fprintf(&source, "var _flowSchema%d = goactionsschema.Schema{Name:%s, Fields: []goactionsschema.Field{\n", index, strconv.Quote(declared.Name))
 		for fieldIndex := range declared.Fields {
@@ -661,7 +816,7 @@ func generateSchemas(schemas []schema.Schema, all map[string]schema.Schema) (str
 			if schemaJSONName(*field) == "-" {
 				continue
 			}
-			fieldExpr, err := schemaFieldExpression(*field, indexes)
+			fieldExpr, err := schemaFieldExpression(*field, indexes, declared.Name, all)
 			if err != nil {
 				return "", compiler.SourceError(field.Position, "@go: schema %s field %q: %v", declared.Name, field.Name, err)
 			}
@@ -669,11 +824,7 @@ func generateSchemas(schemas []schema.Schema, all map[string]schema.Schema) (str
 		}
 		source.WriteString("}}\n\n")
 	}
-	formatted, err := format.Source([]byte(source.String()))
-	if err != nil {
-		return "", fmt.Errorf("format generated Go-action schemas: %w", err)
-	}
-	return string(formatted), nil
+	return source.String(), nil
 }
 
 func structTag(field schema.Field) string {
@@ -697,7 +848,7 @@ func structTag(field schema.Field) string {
 	return strings.Join(parts, " ")
 }
 
-func schemaFieldExpression(field schema.Field, indexes map[string]int) (string, error) {
+func schemaFieldExpression(field schema.Field, indexes map[string]int, parentName string, schemas map[string]schema.Schema) (string, error) {
 	var expression strings.Builder
 	fmt.Fprintf(&expression, "goactionsschema.Field{Name:%s, JSONName:%s, Type:%s, Kind:goactionsschema.Kind(%d), Required:%t, ElemType:%s, Pointer:%t, Slice:%t, Map:%t",
 		strconv.Quote(field.Name), strconv.Quote(schemaJSONName(field)), strconv.Quote(field.Type), field.Kind, field.Required,
@@ -738,7 +889,7 @@ func schemaFieldExpression(field schema.Field, indexes map[string]int) (string, 
 		fmt.Fprintf(&expression, ", TypedDefault:%s, HasTypedDefault:true", value)
 	}
 	if field.Kind == schema.KindStruct {
-		name := schemaTypeName(field)
+		name := resolveNestedSchemaName(parentName, field, schemas)
 		if index, exists := indexes[name]; exists {
 			fmt.Fprintf(&expression, ", NestedSchema:&_flowSchema%d", index)
 		}
@@ -808,9 +959,87 @@ func defaultSliceExpression(values []any) (string, error) {
 	return source.String(), nil
 }
 
-func generateActionFile(action ActionPlan, sourceName string) string {
+type generatedModuleImport struct {
+	Alias string
+	Path  string
+}
+
+func moduleImportsForAction(action ActionPlan, modulePackages map[string]string) ([]generatedModuleImport, error) {
+	used := make(map[string]struct{})
+	ast.Inspect(action.function, func(node ast.Node) bool {
+		selector, ok := node.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		ident, ok := selector.X.(*ast.Ident)
+		if ok {
+			if _, exists := modulePackages[ident.Name]; exists {
+				used[ident.Name] = struct{}{}
+			}
+		}
+		return true
+	})
+	for alias := range used {
+		for _, imported := range action.imports {
+			if imported.Alias == alias {
+				return nil, compiler.SourceError(action.Source.Position,
+					"@go action %q import alias %q conflicts with the @include namespace used for schema types", action.Source.Name, alias)
+			}
+		}
+	}
+	aliases := make([]string, 0, len(used))
+	for alias := range used {
+		aliases = append(aliases, alias)
+	}
+	sort.Strings(aliases)
+	imports := make([]generatedModuleImport, 0, len(aliases))
+	for _, alias := range aliases {
+		imports = append(imports, generatedModuleImport{Alias: alias, Path: modulePackages[alias]})
+	}
+	return imports, nil
+}
+
+func moduleImportsForSchemas(schemas []schema.Schema, localSchemas map[string]struct{}, modulePackages map[string]string) []generatedModuleImport {
+	used := make(map[string]struct{})
+	for _, declared := range schemas {
+		if _, local := localSchemas[declared.Name]; !local {
+			continue
+		}
+		for fieldIndex := range declared.Fields {
+			field := &declared.Fields[fieldIndex]
+			if field.Kind != schema.KindStruct {
+				continue
+			}
+			alias, _, qualified := strings.Cut(schemaTypeName(*field), ".")
+			if qualified {
+				if _, exists := modulePackages[alias]; exists {
+					used[alias] = struct{}{}
+				}
+			}
+		}
+	}
+	aliases := make([]string, 0, len(used))
+	for alias := range used {
+		aliases = append(aliases, alias)
+	}
+	sort.Strings(aliases)
+	imports := make([]generatedModuleImport, 0, len(aliases))
+	for _, alias := range aliases {
+		imports = append(imports, generatedModuleImport{Alias: alias, Path: modulePackages[alias]})
+	}
+	return imports
+}
+
+func generateActionFileWithImports(action ActionPlan, sourceName string, imports []generatedModuleImport) string {
 	var source strings.Builder
 	source.WriteString("package goactions\n")
+	if len(imports) > 0 {
+		source.WriteString("\nimport (\n")
+		for _, imported := range imports {
+			fmt.Fprintf(&source, "%s %s\n", imported.Alias, strconv.Quote(imported.Path))
+		}
+		source.WriteString(")\n")
+	}
 	positionFile := action.Source.Position.File
 	if positionFile == "" {
 		positionFile = sourceName
@@ -828,13 +1057,34 @@ func generateActionFile(action ActionPlan, sourceName string) string {
 	return source.String()
 }
 
-func generateBundleGlue(actions []ActionPlan, schemas []schema.Schema) (string, error) {
+func generateBundleGlueForModule(actions []ActionPlan, schemas []schema.Schema, namespace string, modulePackages map[string]string) (string, error) {
 	indexes := make(map[string]int, len(schemas))
 	for index, declared := range schemas {
 		indexes[declared.Name] = index
 	}
 	var source strings.Builder
-	source.WriteString("package goactions\n\nimport (\n\tgoctx \"context\"\n\tflowcompiler \"github.com/nexssp/flow/compiler\"\n\tgoactionsschema \"github.com/nexssp/flow/extensions/schema\"\n\tkernelaction \"github.com/nexssp/kernel/action\"\n\tkernelxerr \"github.com/nexssp/kernel/xerr\"\n)\n\n")
+	source.WriteString("package goactions\n\nimport (\n\tgoctx \"context\"\n\tflowcompiler \"github.com/nexssp/flow/compiler\"\n\tgoactionsschema \"github.com/nexssp/flow/extensions/schema\"\n\tkernelaction \"github.com/nexssp/kernel/action\"\n\tkernelxerr \"github.com/nexssp/kernel/xerr\"\n")
+	usedPackages := make(map[string]struct{})
+	for index := range actions {
+		for _, declared := range []schema.Schema{actions[index].InputSchema, actions[index].OutputSchema} {
+			if dot := strings.IndexByte(declared.Name, '.'); dot > 0 {
+				usedPackages[declared.Name[:dot]] = struct{}{}
+			}
+		}
+	}
+	aliases := make([]string, 0, len(usedPackages))
+	for alias := range usedPackages {
+		aliases = append(aliases, alias)
+	}
+	sort.Strings(aliases)
+	for _, alias := range aliases {
+		importPath, exists := modulePackages[alias]
+		if !exists {
+			return "", compiler.SourceError(actions[0].Source.Position, "@go action refers to included schema namespace %q, but no generated module package is available", alias)
+		}
+		fmt.Fprintf(&source, "\t%s %s\n", alias, strconv.Quote(importPath))
+	}
+	source.WriteString(")\n\n")
 	source.WriteString(`type _flowActionBoundary struct {
 	kernelaction.AnyAction
 	input goactionsschema.Schema
@@ -870,12 +1120,13 @@ func (boundary _flowActionBoundary) CloneWithHooks(hooks ...kernelaction.AnyHook
 }
 
 	`)
-	fmt.Fprintf(&source, "func Bundle() flowcompiler.Bundle {\n\treturn flowcompiler.Bundle{ID:%s, Libraries: []kernelaction.Library{{Name:\"go\", Actions: []kernelaction.AnyAction{\n", strconv.Quote(GeneratedBundleID))
+	fmt.Fprintf(&source, "func Bundle() flowcompiler.Bundle {\n\treturn flowcompiler.Bundle{ID:%s, Libraries: []kernelaction.Library{{Name:%s, Actions: []kernelaction.AnyAction{\n", strconv.Quote(GeneratedBundleID), strconv.Quote(goActionLibraryName(namespace)))
 	for index := range actions {
 		declaration := &actions[index]
 		inputIndex := indexes[declaration.InputSchema.Name]
 		outputIndex := indexes[declaration.OutputSchema.Name]
-		fmt.Fprintf(&source, "_flowActionBoundary{AnyAction:kernelaction.New(%s, func(ctx goctx.Context, request %s) (%s, error) {\n", strconv.Quote("go."+declaration.Source.Name), declaration.InputSchema.Name, declaration.OutputSchema.Name)
+		canonicalName := qualifiedGoActionName(namespace, declaration.Source.Name)
+		fmt.Fprintf(&source, "_flowActionBoundary{AnyAction:kernelaction.New(%s, func(ctx goctx.Context, request %s) (%s, error) {\n", strconv.Quote(canonicalName), declaration.InputSchema.Name, declaration.OutputSchema.Name)
 		fmt.Fprintf(&source, "response, err := %s(ctx, request); if err != nil { return response, err }\n", declaration.Source.Function)
 		fmt.Fprintf(&source, "if err := _flowValidateOutput(ctx, _flowSchema%d, response); err != nil { var zero %s; return zero, err }\nreturn response, nil\n}).Build(), input:_flowSchema%d},\n", outputIndex, declaration.OutputSchema.Name, inputIndex)
 	}
@@ -903,7 +1154,7 @@ func (plan Plan) usedSchemas() ([]schema.Schema, error) {
 			if schemaJSONName(*field) == "-" || field.Kind != schema.KindStruct {
 				continue
 			}
-			name := schemaTypeName(*field)
+			name := resolveNestedSchemaName(declared.Name, *field, plan.schemaByName)
 			nested, exists := plan.schemaByName[name]
 			if !exists {
 				return compiler.SourceError(field.Position, "@go: schema %s field %q references undeclared nested @schema type %q", declared.Name, field.Name, name)
@@ -1137,6 +1388,19 @@ func exportedFieldName(name string) (string, error) {
 
 func validGoIdentifier(name string) bool {
 	return token.IsIdentifier(name) && !token.Lookup(name).IsKeyword()
+}
+
+func validQualifiedGoIdentifier(name string) bool {
+	parts := strings.Split(name, ".")
+	if len(parts) == 0 {
+		return false
+	}
+	for _, part := range parts {
+		if !validGoIdentifier(part) {
+			return false
+		}
+	}
+	return true
 }
 
 func isGeneratedPackageName(name string) bool {

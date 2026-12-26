@@ -24,7 +24,7 @@ func goActionsForRoot(sources []compiler.BuildSource, rootPath string) (goaction
 		if filepath.Clean(absoluteSource) != filepath.Clean(absoluteRoot) {
 			continue
 		}
-		generated, generateErr := goactionscodegen.Generate(source.Metadata, source.File)
+		generated, generateErr := goactionscodegen.GenerateGraph(source.Metadata, source.File)
 		if generateErr != nil {
 			return goactionscodegen.Generated{}, generateErr
 		}

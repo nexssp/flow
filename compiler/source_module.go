@@ -20,6 +20,30 @@ type SourceImport struct {
 
 const sourceScopeKey = "compiler.source.scope"
 
+type sourceNamespaceContextKey struct{}
+
+// WithSourceNamespace appends one include alias to the current source-module
+// namespace carried through recursive compilation and materialization.
+func WithSourceNamespace(ctx context.Context, namespace string) context.Context {
+	if ctx == nil || namespace == "" {
+		return ctx
+	}
+	if parent := SourceNamespaceFromContext(ctx); parent != "" {
+		namespace = parent + "." + namespace
+	}
+	return context.WithValue(ctx, sourceNamespaceContextKey{}, namespace)
+}
+
+// SourceNamespaceFromContext returns the include namespace for the source being
+// compiled, or an empty string for the root source.
+func SourceNamespaceFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	namespace, _ := ctx.Value(sourceNamespaceContextKey{}).(string)
+	return namespace
+}
+
 type sourceScope struct {
 	declarations       map[string]Position
 	imports            []SourceImport

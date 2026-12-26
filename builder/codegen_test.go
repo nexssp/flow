@@ -669,6 +669,22 @@ func TestGenerateKernelProgramRejectsUnsupportedIncludedChildConstructsAtChildPo
 			wantLine:   1,
 			wantColumn: 1,
 		},
+		{
+			name:       "child @assert",
+			files:      map[string]string{"child.nflow": "@assert: true"},
+			wantError:  "@assert is unsupported there",
+			childFile:  "child.nflow",
+			wantLine:   1,
+			wantColumn: 1,
+		},
+		{
+			name:       "included schema outside generated subset",
+			files:      map[string]string{"child.nflow": "@schema Records {\nItems []string\n}"},
+			wantError:  `precompiled build does not support @schema field "Items" of type "[]string"`,
+			childFile:  "child.nflow",
+			wantLine:   2,
+			wantColumn: 1,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := rootSource

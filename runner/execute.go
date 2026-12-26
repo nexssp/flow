@@ -346,9 +346,11 @@ func compileSource(ctx context.Context, cfg Config, prepared *compiler.PreparedS
 }
 
 func compileImportedSource(ctx context.Context, cfg Config, imported compiler.SourceImport, importedCache map[string]Compilation) (Compilation, error) {
+	ctx = compiler.WithSourceNamespace(ctx, imported.Namespace)
+	namespace := compiler.SourceNamespaceFromContext(ctx)
 	cacheKey := ""
 	if name, hash := imported.Source.SourceIdentity(); name != "" && hash != "" {
-		cacheKey = name + "\x00" + hash
+		cacheKey = namespace + "\x00" + name + "\x00" + hash
 	}
 	if cacheKey != "" {
 		if child, cached := importedCache[cacheKey]; cached {

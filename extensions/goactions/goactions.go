@@ -4,6 +4,7 @@ package goactions
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/nexssp/kernel/action"
@@ -20,12 +21,42 @@ const (
 	actionLibrary = "go"
 )
 
+type localActionAliasMounter interface {
+	MountLocalActionAlias(action.AnyAction) error
+}
+
 // ActionSource is a Go implementation captured from one @go action block.
 type ActionSource = model.ActionSource
 
 // ActionsFromMeta returns a copy of source-defined Go actions in metadata.
 func ActionsFromMeta(meta map[string]any) []ActionSource {
 	return model.ActionsFromMeta(meta)
+}
+
+// HasActionsInSourceGraph reports whether the root or any included source
+// declares a Go action.
+func HasActionsInSourceGraph(meta map[string]any) bool {
+	visited := make(map[*compiler.PreparedSource]struct{})
+	var hasActions func(map[string]any) bool
+	hasActions = func(sourceMeta map[string]any) bool {
+		if len(ActionsFromMeta(sourceMeta)) > 0 {
+			return true
+		}
+		for _, imported := range compiler.SourceImports(sourceMeta) {
+			if imported.Source == nil {
+				continue
+			}
+			if _, seen := visited[imported.Source]; seen {
+				continue
+			}
+			visited[imported.Source] = struct{}{}
+			if hasActions(imported.Source.MetadataReadOnly()) {
+				return true
+			}
+		}
+		return false
+	}
+	return hasActions(meta)
 }
 
 // HasGeneratedBundle reports whether the generated inline-action bundle is present.
@@ -52,7 +83,7 @@ var Directive = compiler.Directive{
 	FindOpaqueBlockEnd: model.FindBlockEnd,
 }
 
-func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.DirectiveRes, error) {
+func handleDirective(ctx context.Context, req compiler.DirectiveReq) (compiler.DirectiveRes, error) {
 	position := compiler.Position{File: req.File, Line: req.I + 1}
 	if req.I < 0 || req.I >= len(req.Lines) {
 		return compiler.DirectiveRes{}, compiler.SourceError(position, "@go: directive header is unavailable")
@@ -73,7 +104,15 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 		return compiler.DirectiveRes{Next: end + 1}, err
 	}
 
-	body := strings.Join(req.Lines[req.I+1:end], "\n")
+	bodyLines := req.Lines[req.I+1 : end]
+	body := strings.Join(bodyLines, "\n")
+	if len(bodyLines) > 100 {
+		compiler.EmitCompileWarning(ctx, compiler.CompileWarning{
+			Position: position,
+			Kind:     "go-action-size",
+			Message:  fmt.Sprintf("@go action %q has %d body lines; consider extracting reusable or larger logic into an imported Go package so the Flow remains focused on orchestration", name, len(bodyLines)),
+		})
+	}
 	actions := ActionsFromMeta(req.Out)
 	actions = append(actions, ActionSource{
 		Name: name, Function: function, Source: body, Position: position,
@@ -95,65 +134,128 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 }
 
 func materialize(req compiler.MaterializeReq) error {
-	plan, err := codegen.ParseAndValidate(req.Meta)
+	modules, err := codegen.ParseGraph(req.Meta, "")
 	if err != nil {
 		return err
 	}
-	if len(plan.Actions) == 0 {
+	hasActions := false
+	for index := range modules {
+		hasActions = hasActions || len(modules[index].Plan.Actions) > 0
+	}
+	if !hasActions {
 		return nil
 	}
-	if err := rejectImportedActions(req.Meta, make(map[*compiler.PreparedSource]struct{})); err != nil {
-		return err
-	}
 
-	placeholders := make([]action.AnyAction, 0, len(plan.Actions))
-	for index := range plan.Actions {
-		declaration := &plan.Actions[index]
-		canonical := actionLibrary + "." + declaration.Source.Name
-		if _, exists := req.Resolver.Action(canonical); exists {
-			continue
-		}
-		name := declaration.Source.Name
-		placeholders = append(placeholders, action.New(canonical, func(context.Context, any) (any, error) {
-			return nil, xerr.Unavailable(fmt.Sprintf("Go action %q runs only in an executable built with nflow build", name))
-		}).Build())
+	moduleNamespace := compiler.SourceNamespaceFromContext(req.Ctx)
+	localAliasMounter, canMountLocalAliases := req.Resolver.(localActionAliasMounter)
+	type localAlias struct {
+		act       action.AnyAction
+		canonical string
+		name      string
+		position  compiler.Position
 	}
-	if len(placeholders) > 0 {
-		if err := req.Resolver.Mount(action.Library{Name: actionLibrary, Actions: placeholders}); err != nil {
+	var localAliases []localAlias
+	placeholders := make(map[string][]action.AnyAction)
+	for moduleIndex := range modules {
+		module := &modules[moduleIndex]
+		for actionIndex := range module.Plan.Actions {
+			declaration := &module.Plan.Actions[actionIndex]
+			canonical := qualifiedActionName(module.Namespace, declaration.Source.Name)
+			qualified := qualifiedActionName(joinActionNamespace(moduleNamespace, module.Namespace), declaration.Source.Name)
+			if qualified != canonical {
+				if realAction, exists := req.Resolver.Action(qualified); exists {
+					if canMountLocalAliases {
+						localAliases = append(localAliases, localAlias{
+							act:       action.Dynamic(realAction).Name(canonical).Build(),
+							canonical: canonical,
+							name:      declaration.Source.Name,
+							position:  declaration.Source.Position,
+						})
+					}
+					continue
+				}
+			}
+			if _, exists := req.Resolver.Action(canonical); exists {
+				continue
+			}
+			name := declaration.Source.Name
+			placeholders[actionLibraryName(module.Namespace)] = append(placeholders[actionLibraryName(module.Namespace)], action.New(canonical, func(context.Context, any) (any, error) {
+				return nil, xerr.Unavailable(fmt.Sprintf("Go action %q runs only in an executable built with nflow build", name))
+			}).Build())
+		}
+	}
+	libraryNames := make([]string, 0, len(placeholders))
+	for name := range placeholders {
+		libraryNames = append(libraryNames, name)
+	}
+	sort.Strings(libraryNames)
+	for _, name := range libraryNames {
+		if err := req.Resolver.Mount(action.Library{Name: name, Actions: placeholders[name]}); err != nil {
 			return xerr.Internal("@go action materialization failed", err)
+		}
+	}
+	for _, alias := range localAliases {
+		if err := localAliasMounter.MountLocalActionAlias(alias.act); err != nil {
+			return compiler.SourceError(alias.position, "@go action %q: mount local alias %q: %v", alias.name, alias.canonical, err)
 		}
 	}
 	registrar, ok := req.Resolver.(compiler.ContractRegistrar)
 	if !ok {
 		if compiler.StrictTypesFromContext(req.Ctx) {
-			return compiler.SourceError(plan.Actions[0].Source.Position, "@go: resolver cannot preserve typed action contracts")
+			return compiler.SourceError(firstActionPosition(modules), "@go: resolver cannot preserve typed action contracts")
 		}
 		return nil
 	}
-	for name, contract := range plan.Contracts() {
-		if err := registrar.RegisterContract(actionLibrary+"."+name, contract); err != nil {
-			return compiler.SourceError(plan.ActionPosition(name), "@go action %q: register typed contract: %v", name, err)
+	for moduleIndex := range modules {
+		module := &modules[moduleIndex]
+		for name, contract := range module.Plan.Contracts() {
+			contractName := contract.Name
+			canonical := qualifiedActionName(module.Namespace, name)
+			qualified := qualifiedActionName(joinActionNamespace(moduleNamespace, module.Namespace), name)
+			if qualified != canonical {
+				if _, exists := req.Resolver.Action(qualified); exists {
+					if canMountLocalAliases {
+						contractName = canonical
+					} else {
+						contractName = qualified
+					}
+				}
+			}
+			contract.Name = contractName
+			if err := registrar.RegisterContract(contractName, contract); err != nil {
+				return compiler.SourceError(module.Plan.ActionPosition(name), "@go action %q: register typed contract: %v", contractName, err)
+			}
 		}
 	}
 	return nil
 }
 
-func rejectImportedActions(meta map[string]any, visited map[*compiler.PreparedSource]struct{}) error {
-	for _, imported := range compiler.SourceImports(meta) {
-		if imported.Source == nil {
-			continue
-		}
-		if _, seen := visited[imported.Source]; seen {
-			continue
-		}
-		visited[imported.Source] = struct{}{}
-		childMeta := imported.Source.MetadataReadOnly()
-		if actions := ActionsFromMeta(childMeta); len(actions) != 0 {
-			return compiler.SourceError(actions[0].Position, "@go actions in included source modules are not supported yet; declare the action in the root .nflow file")
-		}
-		if err := rejectImportedActions(childMeta, visited); err != nil {
-			return err
+func actionLibraryName(namespace string) string {
+	if namespace == "" {
+		return actionLibrary
+	}
+	return namespace + "." + actionLibrary
+}
+
+func qualifiedActionName(namespace, name string) string {
+	return actionLibraryName(namespace) + "." + name
+}
+
+func joinActionNamespace(parent, child string) string {
+	if parent == "" {
+		return child
+	}
+	if child == "" {
+		return parent
+	}
+	return parent + "." + child
+}
+
+func firstActionPosition(modules []codegen.ModulePlan) compiler.Position {
+	for index := range modules {
+		if len(modules[index].Plan.Actions) > 0 {
+			return modules[index].Plan.Actions[0].Source.Position
 		}
 	}
-	return nil
+	return compiler.Position{}
 }

@@ -73,3 +73,92 @@ func TestMaterializeMountsPlaceholderAndTypedSchemaContract(t *testing.T) {
 		t.Fatalf("input contract does not carry the schema default: %#v", contract.Input.Object.Fields["age"])
 	}
 }
+
+func TestMaterializeRegistersIncludedGeneratedActionContractByQualifiedName(t *testing.T) {
+	meta := make(map[string]any)
+	_, err := schemaext.Directive.Handler(context.Background(), compiler.DirectiveReq{
+		Lines: []string{
+			"@schema User {",
+			`Name string ` + "`json:\"name\"`",
+			"}",
+		},
+		Out: meta, File: "included-actions.nflow",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = goactions.Directive.Handler(context.Background(), compiler.DirectiveReq{
+		Lines: []string{
+			"@go action normalizeUser",
+			`import "context"`,
+			"func NormalizeUser(ctx context.Context, input User) (User, error) { return input, nil }",
+			"@end",
+		},
+		Out: meta, File: "included-actions.nflow",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resolver, err := compiler.NewDynamicResolver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	generatedAction := action.New("memory.go.normalizeUser", func(context.Context, any) (any, error) {
+		return nil, nil
+	}).Build()
+	if err := resolver.Mount(action.Library{Name: "memory.go", Actions: []action.AnyAction{generatedAction}}); err != nil {
+		t.Fatalf("mount generated included action: %v", err)
+	}
+	if err := goactions.Bundle(nil).Materialize(compiler.MaterializeReq{
+		Ctx: compiler.WithSourceNamespace(t.Context(), "memory"), Meta: meta, Resolver: resolver,
+	}); err != nil {
+		t.Fatalf("materialize included Go action: %v", err)
+	}
+
+	contract, ok := resolver.Contract("memory.go.normalizeUser")
+	if !ok || contract.Input.Object == nil || contract.Output.Object == nil {
+		t.Fatalf("namespaced typed action contract = %#v, found %t", contract, ok)
+	}
+	if contract.Input.Object.SchemaName != "User" || contract.Output.Object.SchemaName != "User" {
+		t.Fatalf("namespaced contract schemas = input %q / output %q, want User / User", contract.Input.Object.SchemaName, contract.Output.Object.SchemaName)
+	}
+	if _, ok := resolver.Contract("go.normalizeUser"); ok {
+		t.Fatal("included contract was also registered under the root action name")
+	}
+}
+
+func TestLargeGoActionEmitsExtractionWarning(t *testing.T) {
+	lines := []string{
+		"@go action largeHandler",
+		`import "context"`,
+		"func LargeHandler(ctx context.Context, input Input) (Output, error) {",
+	}
+	for range 100 {
+		lines = append(lines, "\t// implementation detail")
+	}
+	lines = append(lines, "}", "@end")
+
+	var warnings []compiler.CompileWarning
+	ctx := compiler.WithCompileWarningObserver(t.Context(), func(warning compiler.CompileWarning) {
+		warnings = append(warnings, warning)
+	})
+	_, err := goactions.Directive.Handler(ctx, compiler.DirectiveReq{
+		Lines: lines, Out: make(map[string]any), File: "large.nflow",
+	})
+	if err != nil {
+		t.Fatalf("capture large Go action: %v", err)
+	}
+	if len(warnings) != 1 {
+		t.Fatalf("large Go-action warnings = %#v, want one advisory", warnings)
+	}
+	warning := warnings[0]
+	if warning.Kind != "go-action-size" || warning.Position.File != "large.nflow" || warning.Position.Line != 1 {
+		t.Fatalf("large Go-action warning = %#v, want a source-positioned size warning", warning)
+	}
+	for _, expected := range []string{"103 body lines", "consider extracting", "orchestration"} {
+		if !strings.Contains(warning.Message, expected) {
+			t.Errorf("large Go-action warning %q does not contain %q", warning.Message, expected)
+		}
+	}
+}

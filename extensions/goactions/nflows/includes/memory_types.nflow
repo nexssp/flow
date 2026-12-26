@@ -1,0 +1,4 @@
+# @syntax-only
+@schema ChatTurn {
+  Text! string `json:"text" validate:"required"`
+}
