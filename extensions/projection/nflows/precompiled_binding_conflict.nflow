@@ -1,0 +1,5 @@
+# @syntax-only
+@description "Precompiled projection rejects a bare binding name that collides with a runtime input field"
+@require runtime
+runtime.noop as tool
+-> { value: tool.name }

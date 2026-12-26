@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nexssp/kernel/xerr"
+
 	"github.com/nexssp/flow/extensions/require"
 	"github.com/nexssp/flow/native"
 	"github.com/nexssp/flow/runner"
@@ -577,5 +579,74 @@ func TestRunBuildPrecompiledCoalesceTreatsTypedNilAsAbsent(t *testing.T) {
 	}
 	if !reflect.DeepEqual(actual, want) {
 		t.Fatalf("generated typed-nil coalesce output = %#v, want %#v", actual, want)
+	}
+}
+
+func TestRunBuildPrecompiledBindingConflictMatchesSource(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping precompiled binding-conflict parity build in short mode")
+	}
+	fixturePath := filepath.Join("..", "extensions", "projection", "nflows", "precompiled_binding_conflict.nflow")
+	sourceBytes, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read binding-conflict fixture %q: %v", fixturePath, err)
+	}
+	source := string(sourceBytes)
+	payload := map[string]any{"tool": map[string]any{"name": "payload"}}
+	ctx := t.Context()
+	config, err := runner.BuildConfig(native.Bundles())
+	if err != nil {
+		t.Fatalf("runner.BuildConfig: %v", err)
+	}
+	if _, err := runner.Execute(ctx, config, source, fixturePath, payload); xerr.KindFrom(err) != xerr.KindConflict {
+		t.Fatalf("source execution error = %v (kind %q), want Conflict", err, xerr.KindFrom(err))
+	}
+	safeExecution, err := runner.Execute(ctx, config, source, fixturePath, map[string]any{})
+	if err != nil {
+		t.Fatalf("source execution without colliding input failed: %v", err)
+	}
+	safeOutput, err := json.Marshal(safeExecution.Output)
+	if err != nil {
+		t.Fatalf("marshal source output: %v", err)
+	}
+
+	binaryPath := ensureExeSuffix(filepath.Join(t.TempDir(), "generated-binding-conflict"))
+	compile := func(ctx context.Context, source, name string) (runner.Compilation, error) {
+		cfg, err := runner.BuildConfig(native.Bundles())
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		prepared, err := runner.Preflight(ctx, cfg, source, name)
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		return runner.CompilePreparedForPrecompiledBuild(ctx, cfg, prepared)
+	}
+	if code := RunBuildWithCompiler(ctx, []string{fixturePath, "--precompiled", "--debug", "-o", binaryPath}, SourceRequires, compile); code != 0 {
+		t.Fatalf("precompiled binding-conflict build returned %d", code)
+	}
+	conflictOutput, err := exec.CommandContext(ctx, binaryPath, "--json", `{"tool":{"name":"payload"}}`).CombinedOutput()
+	if err == nil {
+		t.Fatalf("generated binding-conflict executable succeeded; output:\n%s", conflictOutput)
+	}
+	for _, want := range []string{"Conflict:", `ambiguous bare identifier "tool"`, "runtime input has a field", "was not evaluated"} {
+		if !strings.Contains(string(conflictOutput), want) {
+			t.Errorf("generated binding-conflict output %q does not contain %q", conflictOutput, want)
+		}
+	}
+	safeStdout, err := exec.CommandContext(ctx, binaryPath, "--json", `{}`).Output()
+	if err != nil {
+		t.Fatalf("generated executable without colliding input failed: %v\nstdout:\n%s", err, safeStdout)
+	}
+	var actualSafe any
+	if err := json.Unmarshal(safeStdout, &actualSafe); err != nil {
+		t.Fatalf("decode generated safe output: %v\nstdout:\n%s", err, safeStdout)
+	}
+	var expectedSafe any
+	if err := json.Unmarshal(safeOutput, &expectedSafe); err != nil {
+		t.Fatalf("decode source safe output: %v\nstdout:\n%s", err, safeOutput)
+	}
+	if !reflect.DeepEqual(actualSafe, expectedSafe) {
+		t.Fatalf("source and generated safe outputs differ\nsource:    %#v\ngenerated: %#v", expectedSafe, actualSafe)
 	}
 }

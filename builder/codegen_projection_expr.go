@@ -41,10 +41,27 @@ func generatedProjectionExpression(node *compiler.ProjectionExpr, sourceName str
 	if functions != "nil" {
 		constructor = "runner.NewGeneratedProjectionWithFunctions"
 	}
-	if constructor == "runner.NewGeneratedProjection" {
-		return fmt.Sprintf("%s(%s, nil, func(environment map[string]any) (any, error) { return %s })", constructor, generatedPosition(node.Pos, sourceName), code), nil
+	referencedBindings := generatedProjectionReferencedBindings(node.Raw, state.expressionNames)
+	var bindingArgs strings.Builder
+	for _, name := range referencedBindings {
+		fmt.Fprintf(&bindingArgs, ", %s", strconv.Quote(name))
 	}
-	return fmt.Sprintf("%s(%s, nil, %s, func(environment map[string]any) (any, error) { return %s })", constructor, generatedPosition(node.Pos, sourceName), functions, code), nil
+	if constructor == "runner.NewGeneratedProjection" {
+		return fmt.Sprintf("%s(%s, nil, func(environment map[string]any) (any, error) { return %s }%s)", constructor, generatedPosition(node.Pos, sourceName), code, bindingArgs.String()), nil
+	}
+	return fmt.Sprintf("%s(%s, nil, %s, func(environment map[string]any) (any, error) { return %s }%s)", constructor, generatedPosition(node.Pos, sourceName), functions, code, bindingArgs.String()), nil
+}
+
+func generatedProjectionReferencedBindings(raw string, bindingNames map[string]struct{}) []string {
+	if len(bindingNames) == 0 {
+		return nil
+	}
+	candidates := make([]string, 0, len(bindingNames))
+	for name := range bindingNames {
+		candidates = append(candidates, name)
+	}
+	sort.Strings(candidates)
+	return flowprojection.ReferencedBindingNames(raw, candidates)
 }
 
 func generatedProjectionFunctionsCode(functions map[string]flowprojection.FunctionDefinition) (string, error) {

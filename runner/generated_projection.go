@@ -14,6 +14,7 @@ import (
 
 	exprruntime "github.com/expr-lang/expr/vm/runtime"
 	"github.com/nexssp/kernel/action"
+	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
 )
@@ -31,8 +32,9 @@ func NewGeneratedProjection(
 	position GeneratedPosition,
 	bindings []GeneratedProjectionBinding,
 	evaluate func(map[string]any) (any, error),
+	referencedBindings ...string,
 ) action.AnyAction {
-	return NewGeneratedProjectionWithFunctions(position, bindings, nil, evaluate)
+	return NewGeneratedProjectionWithFunctions(position, bindings, nil, evaluate, referencedBindings...)
 }
 
 // NewGeneratedProjectionWithFunctions evaluates direct Go emitted from a
@@ -42,12 +44,16 @@ func NewGeneratedProjectionWithFunctions(
 	bindings []GeneratedProjectionBinding,
 	functions map[string]GeneratedProjectionFunction,
 	evaluate func(map[string]any) (any, error),
+	referencedBindings ...string,
 ) action.AnyAction {
 	return action.New("projection.project", func(ctx context.Context, input any) (any, error) {
 		if evaluate == nil {
 			return nil, newGeneratedActionError(position, errors.New("generated projection has no evaluator"))
 		}
-		environment := GeneratedProjectionEnvironment(ctx, input)
+		environment, err := generatedProjectionEnvironment(ctx, input, referencedBindings)
+		if err != nil {
+			return nil, newGeneratedActionError(position, err)
+		}
 		for _, binding := range bindings {
 			if binding.Action == nil {
 				return nil, newGeneratedActionError(position, fmt.Errorf("generated projection binding %q has no action", binding.Name))
@@ -74,6 +80,11 @@ func NewGeneratedProjectionWithFunctions(
 // generated projection, preserving the current payload, original request, and
 // visible lexical bindings.
 func GeneratedProjectionEnvironment(ctx context.Context, input any) map[string]any {
+	environment, _ := generatedProjectionEnvironment(ctx, input, nil)
+	return environment
+}
+
+func generatedProjectionEnvironment(ctx context.Context, input any, referencedBindings []string) (map[string]any, error) {
 	root := generatedProjectionFields(input)
 	environment := make(map[string]any, len(root)+4)
 	environment["__root__"] = input
@@ -87,16 +98,78 @@ func GeneratedProjectionEnvironment(ctx context.Context, input any) map[string]a
 		}
 		environment[name] = value
 	}
-	if original, bindings, ok := compiler.ExpressionScopeValues(ctx); ok {
+	var bindings map[string]any
+	if original, scopeBindings, ok := compiler.ExpressionScopeValues(ctx); ok {
+		bindings = scopeBindings
 		environment["input"] = original
-		lexicalNames := make(map[string]struct{}, len(bindings))
-		for name, value := range bindings {
+		lexicalNames := make(map[string]struct{}, len(scopeBindings))
+		for name, value := range scopeBindings {
 			environment[name] = value
 			lexicalNames[name] = struct{}{}
 		}
 		environment["__projection_lexical_names__"] = lexicalNames
 	}
-	return compiler.MergeSymbolNamespaces(ctx, environment)
+	if err := checkGeneratedProjectionBindings(ctx, root, bindings, referencedBindings); err != nil {
+		return nil, err
+	}
+	return compiler.MergeSymbolNamespaces(ctx, environment), nil
+}
+
+func checkGeneratedProjectionBindings(ctx context.Context, root, bindings map[string]any, referencedBindings []string) error {
+	if len(referencedBindings) == 0 {
+		return nil
+	}
+	unavailable := make(map[string]struct{})
+	for _, name := range compiler.ExpressionUnavailableBindingNames(ctx) {
+		if _, available := bindings[name]; available {
+			continue
+		}
+		unavailable[name] = struct{}{}
+	}
+	for _, name := range referencedBindings {
+		if _, missing := unavailable[name]; missing {
+			return xerr.Validation(fmt.Sprintf("pipeline binding %q is unavailable because its action failed", name))
+		}
+	}
+	pipelineInputs := compiler.ExpressionPipelineInputBindingNames(ctx)
+	for _, name := range referencedBindings {
+		if _, bound := bindings[name]; !bound {
+			continue
+		}
+		if _, isPipelineInput := pipelineInputs[name]; isPipelineInput {
+			continue
+		}
+		if name == "input" || name == "__root__" || name == "__state__" {
+			continue
+		}
+		if _, builtin := compiler.ExpressionBuiltinCollision(name); builtin {
+			continue
+		}
+		if !generatedProjectionRootHasField(root, name) {
+			continue
+		}
+		return xerr.Conflict(fmt.Sprintf(
+			"projection: ambiguous bare identifier %q: the runtime input has a field with the same name as pipeline %#q binding; use %#q for the current input field or %#q for the original request, or rename the binding (for example, %#q). The projection was not evaluated",
+			name,
+			"as "+name,
+			"."+name,
+			"input."+name,
+			name+"_binding",
+		))
+	}
+	return nil
+}
+
+func generatedProjectionRootHasField(root map[string]any, name string) bool {
+	if _, exists := root[name]; exists {
+		return true
+	}
+	for key := range root {
+		if compiler.SnakeCase(key) == name {
+			return true
+		}
+	}
+	return false
 }
 
 func generatedProjectionFields(input any) map[string]any {

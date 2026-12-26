@@ -65,6 +65,27 @@ func projectionUsedBindingReferences(source string, bindingNames []string) []pro
 	return references
 }
 
+// ReferencedBindingNames returns the bare binding names referenced by a
+// projection body in first-use order. Build-time code generation uses it to
+// retain the runtime ambiguity and unavailable-binding checks without shipping
+// the projection parser in generated executables.
+func ReferencedBindingNames(source string, bindingNames []string) []string {
+	references := projectionUsedBindingReferences(source, bindingNames)
+	if len(references) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(references))
+	seen := make(map[string]struct{}, len(references))
+	for _, reference := range references {
+		if _, exists := seen[reference.name]; exists {
+			continue
+		}
+		seen[reference.name] = struct{}{}
+		names = append(names, reference.name)
+	}
+	return names
+}
+
 func projectionShorthandFieldSpans(source string) []projectionIdentifierSpan {
 	var spans []projectionIdentifierSpan
 	scanner := projectionShorthandScanner{

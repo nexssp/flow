@@ -1,9 +1,15 @@
 package runner
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/nexssp/kernel/action"
+	"github.com/nexssp/kernel/xerr"
+
+	"github.com/nexssp/flow/compiler"
 )
 
 func TestGeneratedProjectionBinaryMatchesExprOperatorSemantics(t *testing.T) {
@@ -147,6 +153,75 @@ func TestGeneratedProjectionIntegerCoercionKeepsExactInt64Range(t *testing.T) {
 		if got != value {
 			t.Errorf("coerce %d to int64 = (%T) %v", value, got, got)
 		}
+	}
+}
+
+func TestGeneratedProjectionRejectsBindingConflictWithRuntimeInputField(t *testing.T) {
+	t.Parallel()
+
+	payload := map[string]any{"tool": map[string]any{"name": "payload"}}
+	ctx := compiler.WithExpressionScope(t.Context(), payload)
+	binding := NewGeneratedBinding("tool", GeneratedPosition{File: "conflict.nflow", Line: 2, Col: 1}, action.New("test.tool", func(context.Context, any) (any, error) {
+		return map[string]any{"name": "bound"}, nil
+	}).Build())
+	if _, err := action.InvokeAny(ctx, binding, payload); err != nil {
+		t.Fatalf("invoke binding action: %v", err)
+	}
+	evaluated := false
+	projection := NewGeneratedProjection(GeneratedPosition{File: "conflict.nflow", Line: 3, Col: 4}, nil, func(map[string]any) (any, error) {
+		evaluated = true
+		return "ok", nil
+	}, "tool")
+	_, err := action.InvokeAny(ctx, projection, payload)
+	if err == nil {
+		t.Fatal("generated projection succeeded despite a bare binding name colliding with a runtime input field")
+	}
+	if xerr.KindFrom(err) != xerr.KindConflict {
+		t.Fatalf("generated projection error kind = %q, want Conflict; error: %v", xerr.KindFrom(err), err)
+	}
+	for _, want := range []string{`ambiguous bare identifier "tool"`, "runtime input has a field", "was not evaluated"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("generated projection error %q does not contain %q", err.Error(), want)
+		}
+	}
+	if evaluated {
+		t.Fatal("generated projection evaluator ran despite the binding conflict")
+	}
+
+	out, err := action.InvokeAny(ctx, projection, map[string]any{})
+	if err != nil {
+		t.Fatalf("generated projection without a colliding input field failed: %v", err)
+	}
+	if out != "ok" {
+		t.Fatalf("generated projection output = %#v, want ok", out)
+	}
+}
+
+func TestGeneratedProjectionRejectsUnavailableBinding(t *testing.T) {
+	t.Parallel()
+
+	ctx := compiler.WithExpressionScope(t.Context(), map[string]any{})
+	failing := action.New("test.fail", func(context.Context, any) (any, error) {
+		return nil, xerr.Unavailable("expected failure")
+	}).Build()
+	binding := NewGeneratedBinding("failed", GeneratedPosition{File: "unavailable.nflow", Line: 2, Col: 1}, failing)
+	if _, err := action.InvokeAny(ctx, binding, map[string]any{}); err == nil {
+		t.Fatal("failing binding action unexpectedly succeeded")
+	}
+	evaluated := false
+	projection := NewGeneratedProjection(GeneratedPosition{File: "unavailable.nflow", Line: 3, Col: 4}, nil, func(map[string]any) (any, error) {
+		evaluated = true
+		return "ok", nil
+	}, "failed")
+	_, err := action.InvokeAny(ctx, projection, map[string]any{})
+	if err == nil || !strings.Contains(err.Error(), `pipeline binding "failed" is unavailable because its action failed`) {
+		t.Fatalf("generated projection error = %v, want unavailable-binding error", err)
+	}
+	if xerr.KindFrom(err) != xerr.KindValidation {
+		t.Fatalf("generated unavailable-binding error kind = %q, want Validation", xerr.KindFrom(err))
+	}
+	if evaluated {
+		t.Fatal("generated projection evaluator ran with an unavailable binding")
 	}
 }
 
