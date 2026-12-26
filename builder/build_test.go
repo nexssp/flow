@@ -223,7 +223,7 @@ func TestStageBuildDir_ResilienceWithRetryMountsOnePolicyBundle(t *testing.T) {
 	if got := string(workflow); got != sourceFiles["resilience.nflow"] {
 		t.Fatalf("embedded workflow and source manifest root differ: embedded=%q manifest=%q", got, sourceFiles["resilience.nflow"])
 	}
-	if !strings.Contains(mainSource, `signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)`) ||
+	if !strings.Contains(mainSource, `ctx, stop := runner.SignalContext()`) ||
 		!strings.Contains(mainSource, `ctx = compiler.WithSourceLoader(ctx,sourceFiles)`) {
 		t.Fatalf("generated main does not use a signal-aware source-loader context:\n%s", mainSource)
 	}
