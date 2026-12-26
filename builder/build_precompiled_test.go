@@ -147,6 +147,10 @@ func TestRunBuildPrecompiledStandalone(t *testing.T) {
 	if err == nil || !strings.Contains(stderr, "do not include Flow assertion evaluators") {
 		t.Fatalf("generated executable did not clearly reject runtime assertions: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
 	}
+	stdout, stderr, err = run("--approval=review")
+	if err == nil || !strings.Contains(stderr, "--approval is unavailable in precompiled executables") {
+		t.Fatalf("generated executable did not clearly reject --approval: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
 	stdout, stderr, err = run("--help")
 	if err != nil || !strings.Contains(stdout, "Workflow-specific flags, positional values, and stdin transport are not included") {
 		t.Fatalf("generated executable help did not describe the supported boundary: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)

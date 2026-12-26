@@ -549,6 +549,27 @@ func TestGenerateKernelProgramRejectsSchemaValidateActionAtSourcePosition(t *tes
 	}
 }
 
+func TestGenerateKernelProgramIgnoresDirectiveLikeTextInOpaqueGoBlocks(t *testing.T) {
+	const source = "@schema Payload {\n" +
+		"  Name string `json:\"name\"`\n" +
+		"}\n" +
+		"@go action echoPayload\n" +
+		"import \"context\"\n\n" +
+		"func EchoPayload(ctx context.Context, input Payload) (Payload, error) {\n" +
+		"  _ = `\n" +
+		"@notadirective\n" +
+		"@include \"missing.nflow\"\n" +
+		"`\n" +
+		"  return input, nil\n" +
+		"}\n" +
+		"@end\n" +
+		"{ name: \"Ada\" } -> go.echoPayload"
+	compiled := compileCodegenSource(t, source)
+	if _, err := generateKernelProgram(source, compiled, "opaque-go.nflow"); err != nil {
+		t.Fatalf("generateKernelProgram treated directive-like text inside @go body as Flow directives: %v", err)
+	}
+}
+
 func TestGenerateKernelProgramRejectsExplicitProjectionRequirement(t *testing.T) {
 	const source = "@require projection\nruntime.noop"
 	compiled := compileCodegenSource(t, "runtime.noop")

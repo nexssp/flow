@@ -68,6 +68,20 @@ func TestFmtCompletionIncludesOptions(t *testing.T) {
 	}
 }
 
+func TestBuildCompletionIncludesPrecompiledOption(t *testing.T) {
+	for _, shell := range SupportedShells {
+		t.Run(shell, func(t *testing.T) {
+			var script bytes.Buffer
+			if err := Completion(shell, &script); err != nil {
+				t.Fatalf("Completion(%q): %v", shell, err)
+			}
+			if !strings.Contains(script.String(), "--precompiled") {
+				t.Fatalf("completion script for %q does not advertise the build --precompiled option", shell)
+			}
+		})
+	}
+}
+
 func TestCompletionIncludesRegisteredCommands(t *testing.T) {
 	for _, shell := range SupportedShells {
 		t.Run(shell, func(t *testing.T) {

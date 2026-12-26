@@ -1212,32 +1212,19 @@ func run() (exitCode int) {
 		fmt.Fprintf(os.Stderr, "run options: %v\n", err)
 		return 2
 	}
-	approvalToken, runArgs, err := runner.ParseApprovalOption(runArgs)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "run options: %v\n", err)
-		return 2
-	}
 
 	payload := map[string]any{}
-	opts := runner.Opts{ApprovalToken: approvalToken}
+	opts := runner.Opts{}
 	showBanner := true
 	for i := 0; i < len(runArgs); i++ {
 		arg := runArgs[i]
 		switch {
-		case arg == "--assert":
-			if i+1 >= len(runArgs) || strings.HasPrefix(runArgs[i+1], "--") {
-				fmt.Fprintln(os.Stderr, "run options: --assert requires an expression")
-				return 2
-			}
-			i++
-			opts.Asserts = append(opts.Asserts, runArgs[i])
-		case strings.HasPrefix(arg, "--assert="):
-			expression := strings.TrimPrefix(arg, "--assert=")
-			if strings.TrimSpace(expression) == "" {
-				fmt.Fprintln(os.Stderr, "run options: --assert requires an expression")
-				return 2
-			}
-			opts.Asserts = append(opts.Asserts, expression)
+		case arg == "--assert" || strings.HasPrefix(arg, "--assert="):
+			fmt.Fprintln(os.Stderr, "❌ run: generated programs do not include Flow assertion evaluators; rebuild without --precompiled")
+			return 2
+		case arg == "--approval" || strings.HasPrefix(arg, "--approval="):
+			fmt.Fprintln(os.Stderr, "❌ run: --approval is unavailable in precompiled executables because @approval declarations are not supported; rebuild without --precompiled")
+			return 2
 		case arg == "--info" || arg == "-info" || (arg == "info" && i == 0):
 			opts.Info = true
 			showBanner = false

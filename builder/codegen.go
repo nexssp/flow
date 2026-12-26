@@ -18,6 +18,7 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	flowapproval "github.com/nexssp/flow/extensions/approval"
+	"github.com/nexssp/flow/extensions/goactions"
 	goactionscodegen "github.com/nexssp/flow/extensions/goactions/codegen"
 	flowmatch "github.com/nexssp/flow/extensions/match"
 	flowonerror "github.com/nexssp/flow/extensions/on_error"
@@ -208,7 +209,7 @@ func validateGeneratedSourceImports(imports []compiler.SourceImport) error {
 }
 
 func validateGeneratedIncludedDirectives(source, sourceName string) error {
-	lexer := compiler.NewLexer(source)
+	lexer := compiler.NewLexer(generatedDirectiveScanSource(source))
 	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
 		if !generatedDirectiveToken(source, token) {
 			continue
@@ -269,9 +270,13 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 	return hex.EncodeToString(digest[:]), nil
 }
 
+var generatedAllowedDirectiveNames = map[string]struct{}{
+	"require": {}, "version": {}, "description": {}, "nflow_version": {}, schemaExtensionName: {},
+	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {},
+}
+
 func validateGeneratedDirectives(source, sourceName string) error {
-	allowed := map[string]struct{}{"require": {}, "version": {}, "description": {}, "nflow_version": {}, schemaExtensionName: {}, "on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}}
-	lexer := compiler.NewLexer(source)
+	lexer := compiler.NewLexer(generatedDirectiveScanSource(source))
 	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
 		if !generatedDirectiveToken(source, token) {
 			continue
@@ -281,11 +286,66 @@ func validateGeneratedDirectives(source, sourceName string) error {
 			continue
 		}
 		directive := fields[0]
-		if _, ok := allowed[directive]; !ok {
+		if _, ok := generatedAllowedDirectiveNames[directive]; !ok {
 			return compiler.SourceError(generatedDirectivePosition(source, sourceName, directive), "precompiled build does not yet support @%s directives; use nflow build without --precompiled", directive)
 		}
 	}
 	return nil
+}
+
+// generatedDirectiveScanSource masks opaque directive bodies while preserving
+// byte offsets and line breaks, so directive-like text inside @go Go source or
+// a @schema/@on_error/@symbols/@config block is not mistaken for a Flow
+// directive.
+func generatedDirectiveScanSource(source string) string {
+	masked := goactions.MaskSource(source)
+	lines := strings.Split(masked, "\n")
+	for index := 0; index < len(lines); index++ {
+		trimmed := strings.TrimSpace(lines[index])
+		if len(trimmed) < 2 || trimmed[0] != '@' || strings.HasPrefix(trimmed, "@{") {
+			continue
+		}
+		name := generatedDirectiveName(trimmed)
+		if _, allowed := generatedAllowedDirectiveNames[name]; !allowed {
+			continue
+		}
+		if !strings.Contains(trimmed, "{") {
+			continue
+		}
+		_, next, err := compiler.ReadBlock(lines, index)
+		if err != nil {
+			continue
+		}
+		for blank := index + 1; blank < next && blank < len(lines); blank++ {
+			lines[blank] = generatedBlankSourceLine(lines[blank])
+		}
+		index = next - 1
+	}
+	return strings.Join(lines, "\n")
+}
+
+func generatedDirectiveName(trimmed string) string {
+	rest := trimmed[1:]
+	for index := range len(rest) {
+		switch rest[index] {
+		case ' ', '\t', ':', '=', '{':
+			return rest[:index]
+		}
+	}
+	return rest
+}
+
+func generatedBlankSourceLine(line string) string {
+	if line == "" {
+		return ""
+	}
+	bytes := []byte(line)
+	for index := range bytes {
+		if bytes[index] != '\r' {
+			bytes[index] = ' '
+		}
+	}
+	return string(bytes)
 }
 
 func generatedOnErrorRouting(meta map[string]any) (onerruntime.GeneratedRouting, bool, compiler.Position, error) {
@@ -390,7 +450,7 @@ func generatedDirectiveToken(source string, token compiler.Token) bool {
 }
 
 func generatedDirectivePosition(source, sourceName, name string) compiler.Position {
-	lexer := compiler.NewLexer(source)
+	lexer := compiler.NewLexer(generatedDirectiveScanSource(source))
 	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
 		if !generatedDirectiveToken(source, token) {
 			continue
@@ -407,7 +467,7 @@ func generatedDirectivePosition(source, sourceName, name string) compiler.Positi
 
 func generatedDirectiveCount(source, name string) int {
 	count := 0
-	lexer := compiler.NewLexer(source)
+	lexer := compiler.NewLexer(generatedDirectiveScanSource(source))
 	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
 		if !generatedDirectiveToken(source, token) {
 			continue
