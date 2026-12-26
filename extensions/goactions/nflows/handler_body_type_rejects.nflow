@@ -1,0 +1,19 @@
+# @syntax-only
+# @expect-go-compile-error cannot use "not-an-int"
+@schema Input {
+    Value! int `json:"value" validate:"required"`
+}
+
+@schema Output {
+    Value! int `json:"value" validate:"required"`
+}
+
+@go action badResult
+import "context"
+
+func BadResult(ctx context.Context, input Input) (Output, error) {
+    return Output{Value: "not-an-int"}, nil
+}
+@end
+
+go.badResult

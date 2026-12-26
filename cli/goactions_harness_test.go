@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -248,4 +249,78 @@ func replaceTestEnv(env []string, name, value string) []string {
 		updated = append(updated, prefix+value)
 	}
 	return updated
+}
+
+func TestGoActionLintRejectsHandlerBodyTypeErrorsForSingleAndBatchTargets(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Go-action lint type-check integration test; skipped in short mode")
+	}
+	goBin := requireTool(t, "go")
+	flowRoot := flowModuleRoot(t)
+	fixture := filepath.Join(flowRoot, "extensions", "goactions", "nflows", "handler_body_type_rejects.nflow")
+	source, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatalf("read Go-action type-error fixture: %v", err)
+	}
+	const expectedMessage = `cannot use "not-an-int"`
+	if !strings.Contains(string(source), "# @expect-go-compile-error "+expectedMessage) {
+		t.Fatalf("fixture does not declare expected Go compile error %q", expectedMessage)
+	}
+	line := goActionFixtureLine(string(source), `return Output{Value: "not-an-int"}`)
+	if line == 0 {
+		t.Fatal("could not find invalid return expression in fixture")
+	}
+	cacheDir := filepath.Join(t.TempDir(), "harness-cache")
+
+	stdout, stderr, runErr := runNflowWithHarnessCacheResult(t, goBin, flowRoot, cacheDir, "lint", fixture)
+	if runErr == nil {
+		t.Fatalf("single-file lint accepted invalid handler body\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+	}
+	assertGoActionLintIssue(t, stdout, stderr, fixture, expectedMessage, line)
+
+	batchDir, err := os.MkdirTemp(flowRoot, ".nflow-lint-batch-")
+	if err != nil {
+		t.Fatalf("create batch-lint fixture directory: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(batchDir) })
+	batchFixture := filepath.Join(batchDir, filepath.Base(fixture))
+	if err := os.WriteFile(batchFixture, source, 0o600); err != nil {
+		t.Fatalf("write batch-lint fixture: %v", err)
+	}
+	stdout, stderr, runErr = runNflowWithHarnessCacheResult(t, goBin, flowRoot, cacheDir, "lint", batchDir)
+	if runErr == nil {
+		t.Fatalf("batch lint accepted invalid handler body\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+	}
+	assertGoActionLintIssue(t, stdout, stderr, batchFixture, expectedMessage, line)
+}
+
+func assertGoActionLintIssue(t *testing.T, stdout, stderr, flowPath, expectedMessage string, line int) {
+	t.Helper()
+	var issues []struct {
+		File    string `json:"file"`
+		Line    int    `json:"line"`
+		Column  int    `json:"column"`
+		Kind    string `json:"kind"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &issues); err != nil {
+		t.Fatalf("decode lint issues %q: %v\nstderr:\n%s", stdout, err, stderr)
+	}
+	if len(issues) != 1 {
+		t.Fatalf("lint issues = %#v, want one source-positioned Go compile error\nstderr:\n%s", issues, stderr)
+	}
+	issue := issues[0]
+	if issue.Kind != "compile" || filepath.Base(issue.File) != filepath.Base(flowPath) || issue.Line != line || !strings.Contains(issue.Message, expectedMessage) {
+		t.Fatalf("lint issue = %#v, want compile error at %s:%d containing %q\nstderr:\n%s", issue, filepath.Base(flowPath), line, expectedMessage, stderr)
+	}
+}
+
+func goActionFixtureLine(source, expression string) int {
+	for lineNumber, text := range strings.Split(source, "\n") {
+		if !strings.Contains(text, expression) {
+			continue
+		}
+		return lineNumber + 1
+	}
+	return 0
 }

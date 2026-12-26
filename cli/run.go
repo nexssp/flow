@@ -126,6 +126,9 @@ func withHarnessRequirementsAndGoActions(ctx context.Context, inv *invocation, s
 	}
 	bin, runtimeRequirements, err := ensureHarness(ctx, reqs, flowPath)
 	if err != nil {
+		if subcommand == "lint" {
+			return reportLintHarnessBuildFailure(flowPath, err)
+		}
 		return fatalf("%v", err)
 	}
 	commandArgs := append([]string{subcommand}, args...)

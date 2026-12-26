@@ -73,8 +73,8 @@ func HasGeneratedBundle(bundles []compiler.Bundle) bool {
 func MaskSource(source string) string { return model.MaskSource(source) }
 
 // Directive parses a source-defined action block. Its Go source is compiled by
-// nflow build or the cached source-mode harness; in-process runs without a
-// generated bundle use an unavailable placeholder.
+// nflow lint, nflow build, or the cached source-mode harness; in-process runs
+// without a generated bundle use an unavailable placeholder.
 var Directive = compiler.Directive{
 	Name:               "go",
 	Example:            "@go action normalizeUser\nfunc NormalizeUser(ctx context.Context, input User) (User, error) { ... }\n@end",

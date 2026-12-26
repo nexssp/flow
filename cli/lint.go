@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/nexssp/flow/builder"
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/extensions/goactions"
 	"github.com/nexssp/flow/extensions/require"
 	"github.com/nexssp/flow/runner"
 )
@@ -42,6 +44,10 @@ func lintIssueFromError(path, kind string, err error) LintIssue {
 		}
 		issue.Line = position.Line
 		issue.Column = position.Col
+	} else if position, ok := goDiagnosticPosition(err.Error()); ok {
+		issue.File = position.File
+		issue.Line = position.Line
+		issue.Column = position.Col
 	}
 	return issue
 }
@@ -49,7 +55,53 @@ func lintIssueFromError(path, kind string, err error) LintIssue {
 const (
 	lintIssueCompile = "compile"
 	lintIssueWarning = "warning"
+	lintIssueConfig  = "config"
 )
+
+func lintHarnessBuildIssue(path string, err error) LintIssue {
+	kind := lintIssueConfig
+	if _, ok := compiler.PositionOf(err); ok {
+		kind = lintIssueCompile
+	} else if _, ok := goDiagnosticPosition(err.Error()); ok {
+		kind = lintIssueCompile
+	}
+	return lintIssueFromError(path, kind, err)
+}
+
+func goDiagnosticPosition(message string) (compiler.Position, bool) {
+	const marker = ".nflow:"
+	for _, line := range strings.Split(message, "\n") {
+		index := strings.Index(line, marker)
+		if index < 0 {
+			continue
+		}
+		fileEnd := index + len(marker) - 1
+		lineText, rest, ok := strings.Cut(line[fileEnd+1:], ":")
+		if !ok {
+			continue
+		}
+		lineNumber, lineErr := strconv.Atoi(lineText)
+		if lineErr != nil || lineNumber < 1 {
+			continue
+		}
+		columnNumber := 0
+		if columnText, _, hasColumn := strings.Cut(strings.TrimSpace(rest), ":"); hasColumn {
+			if parsedColumn, err := strconv.Atoi(columnText); err == nil && parsedColumn > 0 {
+				columnNumber = parsedColumn
+			}
+		}
+		return compiler.Position{File: line[:fileEnd], Line: lineNumber, Col: columnNumber}, true
+	}
+	return compiler.Position{}, false
+}
+
+func reportLintHarnessBuildFailure(path string, err error) int {
+	issue := lintHarnessBuildIssue(path, err)
+	if writeErr := writeJSON(os.Stdout, []LintIssue{issue}, true); writeErr != nil {
+		return fatalf("encode issues: %v", writeErr)
+	}
+	return lintIssuesExitCode([]LintIssue{issue})
+}
 
 func runLint(args []string) int {
 	inv, err := newNativeInvocation(nil, nil)
@@ -214,6 +266,20 @@ func inspectLintRequirements(ctx context.Context, inv *invocation, files []strin
 	return allRequirements, requirementErrors
 }
 
+func lintGoActionHandlers(ctx context.Context, inv *invocation, path string, metadata map[string]any) error {
+	if inv.hasGeneratedGoActions() || !goactions.HasActionsInSourceGraph(metadata) {
+		return nil
+	}
+	requirements, err := require.SourceRequirements(metadata)
+	if err != nil {
+		return fmt.Errorf("resolve @go handler requirements: %w", err)
+	}
+	if _, _, err := builder.EnsureHarnessCLIContextWithRequirements(ctx, requirements, path); err != nil {
+		return fmt.Errorf("compile @go handlers: %w", err)
+	}
+	return nil
+}
+
 var lintDiscoveryExcludedDirs = map[string]struct{}{
 	".git":         {},
 	".hg":          {},
@@ -364,12 +430,17 @@ func runLintInProcess(ctx context.Context, inv *invocation, args []string) int {
 		return fatalf("%v", err)
 	}
 
-	_, _, cfg, err := inv.prepareRequiredSource(ctx, string(src), path)
+	_, metadata, cfg, err := inv.prepareRequiredSource(ctx, string(src), path)
 	if err != nil {
 		return fatalf("requires: %v", err)
 	}
 
 	issues := lintFileWithContext(ctx, path, string(src), cfg)
+	if lintIssuesExitCode(issues) == 0 {
+		if err := lintGoActionHandlers(ctx, inv, path, metadata); err != nil {
+			issues = append(issues, lintHarnessBuildIssue(path, err))
+		}
+	}
 
 	if len(issues) == 0 {
 		fmt.Fprintln(os.Stdout, "ok")
@@ -415,23 +486,29 @@ func runLintBatchForInvocationWithHarnessError(ctx context.Context, inv *invocat
 			continue
 		}
 		if harnessErr != nil && requirementsNeedExternalHarness(inv, reqs) {
-			issues = append(issues, LintIssue{
-				File:    path,
-				Kind:    "config",
-				Message: fmt.Sprintf("external harness unavailable: %v", harnessErr),
-			})
+			issue := lintHarnessBuildIssue(path, harnessErr)
+			if issue.Kind == lintIssueConfig {
+				issue.Message = fmt.Sprintf("external harness unavailable: %v", harnessErr)
+			}
+			issues = append(issues, issue)
 			continue
 		}
 		if _, configErr := inv.buildConfig(reqs); configErr != nil {
 			issues = append(issues, LintIssue{File: path, Kind: "config", Message: configErr.Error()})
 			continue
 		}
-		_, _, cfg, err := inv.prepareRequiredSource(ctx, string(src), path)
+		_, metadata, cfg, err := inv.prepareRequiredSource(ctx, string(src), path)
 		if err != nil {
 			issues = append(issues, LintIssue{File: path, Kind: lintIssueCompile, Message: err.Error()})
 			continue
 		}
-		issues = append(issues, lintFileWithContext(ctx, path, string(src), cfg)...)
+		fileIssues := lintFileWithContext(ctx, path, string(src), cfg)
+		issues = append(issues, fileIssues...)
+		if lintIssuesExitCode(fileIssues) == 0 {
+			if err := lintGoActionHandlers(ctx, inv, path, metadata); err != nil {
+				issues = append(issues, lintHarnessBuildIssue(path, err))
+			}
+		}
 	}
 
 	if len(issues) == 0 {
