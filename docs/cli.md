@@ -564,6 +564,12 @@ compiler callback runs: they do not yet have parser-free generated runtime
 constructors. `@version`, `@description`, and the compile-time `@nflow_version`
 check are supported.
 
+Stream pipelines are outside the generated subset: stream sources (for example
+`fs.walk` and `io.stdin`), stream operators (`fs.filter`, `stream.*`, and the
+other registered operators in allowed runtime bundles), and the `collect` boundary
+are rejected at their source positions instead of being emitted as unary actions.
+Ordinary actions from the same bundles remain supported.
+
 The precompiled runtime bundle allowlist is currently `runtime`, `progress`,
 `console`, `fs`, built-in `external`, `io`, `stream_ops`, `on_error`, and `symbols`;
 compile-time-only requirements (including `schema`) are filtered from the

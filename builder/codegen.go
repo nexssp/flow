@@ -99,7 +99,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	if sourceFunctions, ok := compiler.ExpressionCompilerFromMeta(compiled.Meta).(*flowprojection.FunctionSet); ok {
 		functionSet = sourceFunctions
 	}
-	steps, needsSchemaRuntime, needsMath, needsTime, err := generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet)
+	steps, needsSchemaRuntime, needsMath, needsTime, err := generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet, compiled.Resolver)
 	if err != nil {
 		return generatedKernelProgram{}, err
 	}
@@ -587,7 +587,7 @@ func validateGeneratedRequirements(meta map[string]any) error {
 	return nil
 }
 
-func generatedPipelineSteps(expr compiler.Expr, sourceName string, schemas map[string]schemaruntime.Schema, functionSet *flowprojection.FunctionSet) (generated []generatedKernelStep, includesSchemaRuntime, importsMath, importsTime bool, generationErr error) {
+func generatedPipelineSteps(expr compiler.Expr, sourceName string, schemas map[string]schemaruntime.Schema, functionSet *flowprojection.FunctionSet, resolver compiler.CapabilityResolver) (generated []generatedKernelStep, includesSchemaRuntime, importsMath, importsTime bool, generationErr error) {
 	nodes := flattenGeneratedPipe(expr)
 	if len(nodes) == 0 {
 		return nil, false, false, false, errors.New("precompiled build requires a top-level action pipeline")
@@ -596,6 +596,7 @@ func generatedPipelineSteps(expr compiler.Expr, sourceName string, schemas map[s
 	state := generatedLoweringState{
 		expressionNames: generatedExpressionBindingNames(expr),
 		functions:       make(map[string]flowprojection.FunctionDefinition),
+		resolver:        resolver,
 	}
 	for _, function := range functionSet.Definitions() {
 		state.functions[function.Name] = function
@@ -638,6 +639,7 @@ type generatedLoweringState struct {
 	actionCount        int
 	expressionNames    map[string]struct{}
 	functions          map[string]flowprojection.FunctionDefinition
+	resolver           compiler.CapabilityResolver
 }
 
 func generatedExpressionAction(
@@ -680,6 +682,9 @@ func generatedExpressionAction(
 
 func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
 	if err := validateGeneratedAtom(node); err != nil {
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "%v", err)
+	}
+	if err := validateGeneratedAtomCapability(node, state.resolver); err != nil {
 		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "%v", err)
 	}
 	actionExpr, isSchemaAction, usesMath, usesTime, err := generatedSchemaActionExpression(node, sourceName, schemas)
@@ -1162,6 +1167,24 @@ func validateGeneratedAtom(atom *compiler.Atom) error {
 	unsupported := generatedAtomUnsupportedFeatures(atom)
 	if len(unsupported) != 0 {
 		return fmt.Errorf("precompiled build cannot generate action %q with %s; use nflow build without --precompiled", atom.Name, strings.Join(unsupported, ", "))
+	}
+	return nil
+}
+
+func validateGeneratedAtomCapability(atom *compiler.Atom, resolver compiler.CapabilityResolver) error {
+	if atom == nil {
+		return nil
+	}
+	if resolver != nil {
+		if _, ok := resolver.Stream(atom.Name); ok {
+			return fmt.Errorf("precompiled build does not yet support stream source %q; use nflow build without --precompiled", atom.Name)
+		}
+		if _, ok := resolver.Operator(atom.Name); ok {
+			return fmt.Errorf("precompiled build does not yet support stream operator %q; use nflow build without --precompiled", atom.Name)
+		}
+	}
+	if _, ok := compiler.BoundaryByName(atom.Name); ok {
+		return fmt.Errorf("precompiled build does not yet support stream boundary %q; use nflow build without --precompiled", atom.Name)
 	}
 	return nil
 }

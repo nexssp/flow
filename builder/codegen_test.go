@@ -485,6 +485,38 @@ func TestGenerateKernelProgramRejectsUnsupportedDynamicConditionAtSourcePosition
 	}
 }
 
+func TestGenerateKernelProgramRejectsStreamPipelinesAtSourcePosition(t *testing.T) {
+	const source = "@require fs\nfs.walk ( dir: \".\" ) -> collect"
+	compiled := compileCodegenSource(t, source)
+	_, err := generateKernelProgram(source, compiled, "stream.nflow")
+	if err == nil || !strings.Contains(err.Error(), `precompiled build does not yet support stream source "fs.walk"`) {
+		t.Fatalf("generateKernelProgram error = %v, want explicit stream-source rejection", err)
+	}
+	if position, ok := compiler.PositionOf(err); !ok || position != (compiler.Position{File: "codegen.nflow", Line: 2, Col: 1}) {
+		t.Fatalf("stream source error position = %#v, found %t; want codegen.nflow:2:1", position, ok)
+	}
+}
+
+func TestValidateGeneratedAtomCapabilityRejectsStreamOperatorsAndBoundaries(t *testing.T) {
+	compiled := compileCodegenSource(t, "@require fs\nfs.walk ( dir: \".\" ) -> collect")
+	for _, test := range []struct {
+		name string
+		want string
+	}{
+		{name: "fs.walk", want: `stream source "fs.walk"`},
+		{name: "fs.filter", want: `stream operator "fs.filter"`},
+		{name: "collect", want: `stream boundary "collect"`},
+	} {
+		err := validateGeneratedAtomCapability(&compiler.Atom{Name: test.name}, compiled.Resolver)
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("validateGeneratedAtomCapability(%q) error = %v, want substring %q", test.name, err, test.want)
+		}
+	}
+	if err := validateGeneratedAtomCapability(&compiler.Atom{Name: "runtime.noop"}, compiled.Resolver); err != nil {
+		t.Fatalf("validateGeneratedAtomCapability rejected an ordinary action: %v", err)
+	}
+}
+
 func TestGenerateKernelProgramRejectsExplicitProjectionRequirement(t *testing.T) {
 	const source = "@require projection\nruntime.noop"
 	compiled := compileCodegenSource(t, "runtime.noop")
