@@ -58,6 +58,7 @@ func NewGeneratedProjectionWithFunctions(
 			}
 			environment = GeneratedProjectionBind(environment, binding.Name, value)
 		}
+		environment[generatedProjectionBudgetKey] = newGeneratedProjectionBudget(ctx)
 		if len(functions) > 0 {
 			environment[generatedProjectionFunctionsKey] = functions
 		}
@@ -300,7 +301,7 @@ func GeneratedProjectionBinary(operator string, left, right any) (result any, er
 	case "contains", "startsWith", "endsWith":
 		return generatedProjectionStringBinary(operator, left, right)
 	case "..":
-		return exprruntime.MakeRange(exprruntime.ToInt(left), exprruntime.ToInt(right)), nil
+		return GeneratedProjectionMeter(nil).Range(left, right)
 	default:
 		return nil, fmt.Errorf("unsupported generated projection operator %q", operator)
 	}

@@ -168,9 +168,11 @@ func generatedProjectionCompositeCode(node exprast.Node, environment string, fun
 	case *exprast.ConditionalNode:
 		return generatedProjectionConditionalCode(current, environment, functions)
 	case *exprast.ArrayNode:
-		return generatedProjectionArrayCode(current, environment, functions)
+		code, err := generatedProjectionArrayCode(current, environment, functions)
+		return generatedProjectionCharged(environment, code, err)
 	case *exprast.MapNode:
-		return generatedProjectionMapCode(current, environment, functions)
+		code, err := generatedProjectionMapCode(current, environment, functions)
+		return generatedProjectionCharged(environment, code, err)
 	case *exprast.SequenceNode:
 		return generatedProjectionSequenceCode(current, environment, functions)
 	case *exprast.BuiltinNode:
@@ -459,6 +461,9 @@ func generatedProjectionEagerBinaryCode(node *exprast.BinaryNode, left, environm
 	if err != nil {
 		return "", err
 	}
+	if node.Operator == ".." {
+		return "func() (any, error) { left, err := " + left + "; if err != nil { return nil, err }; right, err := " + right + "; if err != nil { return nil, err }; return runner.GeneratedProjectionMeter(" + environment + ").Range(left, right) }()", nil
+	}
 	return "func() (any, error) { left, err := " + left + "; if err != nil { return nil, err }; right, err := " + right + "; if err != nil { return nil, err }; return runner.GeneratedProjectionBinary(" + strconv.Quote(node.Operator) + ", left, right) }()", nil
 }
 
@@ -473,7 +478,26 @@ func generatedProjectionBinaryOperatorSupported(operator string) bool {
 	}
 }
 
+// generatedProjectionCharged counts the collection built by code against the
+// evaluation's memory budget.
+func generatedProjectionCharged(environment, code string, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	return "runner.GeneratedProjectionMeter(" + environment + ").Charge(" + code + ")", nil
+}
+
 func generatedProjectionBuiltinCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
+	code, err := generatedProjectionUnchargedBuiltinCode(name, arguments, environment, functions)
+	switch name {
+	case "map", "filter", "take", "sortBy", "merge":
+		return generatedProjectionCharged(environment, code, err)
+	default:
+		return code, err
+	}
+}
+
+func generatedProjectionUnchargedBuiltinCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
 	switch name {
 	case "len", "sum":
 		return generatedProjectionSingleArgumentBuiltin(name, arguments, environment, functions)
