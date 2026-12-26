@@ -1,0 +1,9 @@
+# @syntax-only
+@schema Address {
+  City! string `json:"city" validate:"required"`
+}
+
+@schema Profile {
+  Name! string `json:"name" validate:"required"`
+  Address! Address `json:"address" validate:"required"`
+}

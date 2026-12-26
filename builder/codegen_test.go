@@ -678,6 +678,15 @@ func TestGenerateKernelProgramRejectsUnsupportedIncludedChildConstructsAtChildPo
 			wantColumn: 1,
 		},
 		{
+			name:       "directly included nested schema field is outside generated subset",
+			root:       "@include \"child.nflow\" AS memory\n\n@schema InspectRequest {\n  Profile! memory.Profile `json:\"profile\" validate:\"required\"`\n}\n@schema InspectResponse {\n  City! string `json:\"city\" validate:\"required\"`\n}\n@go action inspectProfileCity\nimport \"context\"\n\nfunc InspectProfileCity(ctx context.Context, input InspectRequest) (InspectResponse, error) {\n  return InspectResponse{City: input.Profile.Name}, nil\n}\n@end\n\ngo.inspectProfileCity\n",
+			files:      map[string]string{"child.nflow": "@schema Profile {\n  Name! string `json:\"name\" validate:\"required\"`\n}"},
+			wantError:  `precompiled build does not support @schema field "Profile" of type "memory.Profile"`,
+			childFile:  "root.nflow",
+			wantLine:   4,
+			wantColumn: 3,
+		},
+		{
 			name:       "included schema outside generated subset",
 			files:      map[string]string{"child.nflow": "@schema Records {\nItems []string\n}"},
 			wantError:  `precompiled build does not support @schema field "Items" of type "[]string"`,

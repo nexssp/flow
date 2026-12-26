@@ -14,6 +14,7 @@ import (
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/goactions"
 	"github.com/nexssp/flow/extensions/require"
+	schemaext "github.com/nexssp/flow/extensions/schema"
 	"github.com/nexssp/flow/runner"
 )
 
@@ -158,19 +159,26 @@ func (inv *invocation) requirementDiscoveryTable() (*compiler.DirectiveTable, er
 	var directives []compiler.Directive
 	for i := range bundles {
 		for _, directive := range bundles[i].Directives {
-			if directive.Name != "include" {
+			if requirementDiscoveryDirective(directive.Name) {
 				directives = append(directives, directive)
 			}
 		}
 	}
 	for i := range inv.modeBundles {
 		for _, directive := range inv.modeBundles[i].Directives {
-			if directive.Name != "include" {
+			if requirementDiscoveryDirective(directive.Name) {
 				directives = append(directives, directive)
 			}
 		}
 	}
 	return compiler.NewDirectiveTable(directives...), nil
+}
+
+// requirementDiscoveryDirective keeps the bootstrap pass focused on bundle
+// requirements. Includes and schema declarations are validated in the later
+// include-aware preflight, where imported schema metadata is available.
+func requirementDiscoveryDirective(name string) bool {
+	return name != "include" && name != schemaext.Directive.Name && name != schemaext.EnumDirective.Name
 }
 
 func (inv *invocation) discoverRootRequirements(ctx context.Context, source, name string) ([]require.Requirement, error) {

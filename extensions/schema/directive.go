@@ -100,7 +100,7 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 	if err != nil {
 		return compiler.DirectiveRes{Next: next}, err
 	}
-	if err := resolveNestedSchemaTypes(fields, existing, req.Lines[next:]); err != nil {
+	if err := resolveNestedSchemaTypes(fields, VisibleSchemasFromMeta(req.Out), req.Lines[next:]); err != nil {
 		return compiler.DirectiveRes{Next: next}, err
 	}
 

@@ -1,0 +1,11 @@
+@include "./includes/memory_nested_types.nflow" AS memory
+
+@go action inspectProfile
+import "context"
+
+func InspectProfile(ctx context.Context, input memory.Profile) (memory.Profile, error) {
+	return input, nil
+}
+@end
+
+go.inspectProfile

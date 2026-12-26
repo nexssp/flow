@@ -127,6 +127,8 @@ func TestIncludedGoActionsExecuteThroughSourceRunHarness(t *testing.T) {
 	}{
 		{fixture: "included_action.nflow", payload: `{"text":"hello"}`, want: []string{`"length"`, `5`}},
 		{fixture: "included_schema_root_handler.nflow", payload: `{"text":"hello"}`, want: []string{`"text"`, `"hello"`}},
+		{fixture: "included_nested_schema_root_handler.nflow", payload: `{"name":"Ada","address":{"city":"Gdansk"}}`, want: []string{`"name"`, `"Ada"`, `"city"`, `"Gdansk"`}},
+		{fixture: "included_schema_field_reference.nflow", payload: `{"profile":{"name":"Ada","address":{"city":"Gdansk"}}}`, want: []string{`"city"`, `"Gdansk"`}},
 	} {
 		t.Run(test.fixture, func(t *testing.T) {
 			flowPath := filepath.Join(flowRoot, "extensions", "goactions", "nflows", test.fixture)

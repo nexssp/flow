@@ -36,6 +36,19 @@ func TestGoActionGraphGeneratesIncludedSchemasAndHandlers(t *testing.T) {
 			},
 		},
 		{
+			fixture: "included_nested_schema_root_handler.nflow",
+			files: []string{
+				"internal/goactions/modules/root/action_001.go",
+				"internal/goactions/modules/include_memory/schemas_gen.go",
+			},
+			checks: []string{
+				"memory.Profile",
+				"type Address struct",
+				`json:\"address\"`,
+				"kernelaction.New(\"go.inspectProfile\"",
+			},
+		},
+		{
 			fixture: "included_action.nflow",
 			files: []string{
 				"internal/goactions/modules/include_memory/action_001.go",
@@ -228,6 +241,86 @@ func TestGoActionIncludedSourceGraphExecutesInNormalAndPrecompiledBuilds(t *test
 				})
 			}
 		})
+	}
+}
+
+func TestGoActionIncludedNestedSchemaExecutesInNormalBuild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping included nested-schema Go-action build integration test in short mode")
+	}
+	flowPath := filepath.Join("..", "extensions", "goactions", "nflows", "included_nested_schema_root_handler.nflow")
+	binaryPath := ensureExeSuffix(filepath.Join(t.TempDir(), "included-nested-schema-go-action"))
+	buildGoActionTestBinary(t, flowPath, binaryPath, false)
+
+	cmd := exec.CommandContext(t.Context(), binaryPath, "--json", `{"name":"Ada","address":{"city":"Gdansk"}}`)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("included nested-schema executable failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+	}
+	var result struct {
+		Name    string `json:"name"`
+		Address struct {
+			City string `json:"city"`
+		} `json:"address"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatalf("decode included nested-schema output %q: %v", stdout.String(), err)
+	}
+	if result.Name != "Ada" || result.Address.City != "Gdansk" {
+		t.Fatalf("included nested-schema output = %#v, want Ada at Gdansk", result)
+	}
+}
+
+func TestGoActionRootSchemaFieldCanReferenceDirectIncludeInNormalBuild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping direct-include Go-action build integration test in short mode")
+	}
+	flowPath := filepath.Join("..", "extensions", "goactions", "nflows", "included_schema_field_reference.nflow")
+	binaryPath := ensureExeSuffix(filepath.Join(t.TempDir(), "direct-include-schema-go-action"))
+	buildGoActionTestBinary(t, flowPath, binaryPath, false)
+
+	cmd := exec.CommandContext(t.Context(), binaryPath, "--json", `{"profile":{"name":"Ada","address":{"city":"Gdansk"}}}`)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("direct-include schema executable failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+	}
+	var result struct {
+		City string `json:"city"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatalf("decode direct-include schema output %q: %v", stdout.String(), err)
+	}
+	if result.City != "Gdansk" {
+		t.Fatalf("direct-include schema output = %#v, want Gdansk", result)
+	}
+}
+
+func TestGoActionRejectsMultiHopSchemaTypeAtSourcePosition(t *testing.T) {
+	flowPath := filepath.Join("..", "extensions", "goactions", "nflows", "multihop_schema_type_rejects.nflow")
+	source, err := os.ReadFile(flowPath)
+	if err != nil {
+		t.Fatalf("read multi-hop schema fixture: %v", err)
+	}
+	sources, err := buildSourcesFrom(t.Context(), flowPath, string(source))
+	if err != nil {
+		t.Fatalf("preprocess multi-hop schema fixture: %v", err)
+	}
+	if _, err := goActionsForRoot(sources, flowPath); err == nil || !strings.Contains(err.Error(), `multi-hop qualified @schema type "relay.memory.Profile"`) || !strings.Contains(err.Error(), "include the schema's module directly") {
+		t.Fatalf("Go-action graph error = %v, want actionable multi-hop schema diagnostic", err)
+	} else {
+		position, ok := compiler.PositionOf(err)
+		functionLine := "func InspectProfile(ctx context.Context, input relay.memory.Profile) (relay.memory.Profile, error) {"
+		want := bytes.Index(source, []byte(functionLine))
+		if want < 0 {
+			t.Fatal("multi-hop fixture handler signature was not found")
+		}
+		wantColumn := strings.Index(functionLine, "relay.memory.Profile") + 1
+		wantLine := strings.Count(string(source)[:want], "\n") + 1
+		if !ok || filepath.Base(position.File) != filepath.Base(flowPath) || position.Line != wantLine || position.Col != wantColumn {
+			t.Fatalf("multi-hop schema position = %#v (found %t), want %s:%d:%d; error: %v", position, ok, filepath.Base(flowPath), wantLine, wantColumn, err)
+		}
 	}
 }
 

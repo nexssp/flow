@@ -1,4 +1,3 @@
-# @syntax-only
 @include "./includes/memory_types.nflow" AS memory
 
 @go action inspectMemory

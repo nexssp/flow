@@ -112,6 +112,97 @@ func TestDiscoverFixtures_LoadsFlatCompanionFiles(t *testing.T) {
 	}
 }
 
+func TestDiscoverFixtures_LoadsRecursiveDiamondIncludeTree(t *testing.T) {
+	t.Parallel()
+
+	root := "@description \"Diamond include fixture\"\n" +
+		"@include \"./includes/left.nflow\" AS left\n" +
+		"@include \"./includes/right.nflow\" AS right\n" +
+		"left.run\nright.run\n"
+	left := "@include \"./shared.nflow\" AS common\n@pipeline run\n  noop\n@end\n"
+	right := "@include \"./shared.nflow\" AS common\n@pipeline run\n  noop\n@end\n"
+	shared := "@symbols common {\n  label: \"shared\"\n}\n"
+	fixtures := fstest.MapFS{
+		"nflows/root.nflow":            &fstest.MapFile{Data: []byte(root)},
+		"nflows/independent.nflow":     &fstest.MapFile{Data: []byte("@description \"Independent fixture\"\nnoop")},
+		"nflows/includes/left.nflow":   &fstest.MapFile{Data: []byte(left)},
+		"nflows/includes/right.nflow":  &fstest.MapFile{Data: []byte(right)},
+		"nflows/includes/shared.nflow": &fstest.MapFile{Data: []byte(shared)},
+	}
+
+	features := discoverFixtures("sample", fixtures)
+	if len(features) != 2 {
+		t.Fatalf("discovered %d fixtures, want only the root and independent fixtures", len(features))
+	}
+	var rootFeature *SelfTestFeature
+	for i := range features {
+		if features[i].Name == "Diamond include fixture" {
+			rootFeature = &features[i]
+		}
+		if strings.Contains(features[i].Source, "/includes/") {
+			t.Errorf("included helper %q was also discovered as a standalone fixture", features[i].Source)
+		}
+	}
+	if rootFeature == nil {
+		t.Fatal("diamond root fixture was not discovered")
+	}
+	if got := rootFeature.Files[rootFeature.Source]; got != root {
+		t.Fatalf("staged root content = %q, want source fixture", got)
+	}
+	for sourcePath, want := range map[string]string{
+		"sample/nflows/includes/left.nflow":   left,
+		"sample/nflows/includes/right.nflow":  right,
+		"sample/nflows/includes/shared.nflow": shared,
+	} {
+		if got := rootFeature.Files[sourcePath]; got != want {
+			t.Errorf("staged include %q = %q, want %q", sourcePath, got, want)
+		}
+	}
+}
+
+func TestDiscoverFixtures_StagesFlatCompanionIncludeAtSourcePath(t *testing.T) {
+	t.Parallel()
+
+	root := "@include \"./child.nflow\" AS child\nchild.run\n"
+	child := "@pipeline run\n  noop\n@end\n"
+	fixtures := fstest.MapFS{
+		"nflows/root.nflow":        &fstest.MapFile{Data: []byte(root)},
+		"nflows/root--child.nflow": &fstest.MapFile{Data: []byte(child)},
+	}
+
+	features := discoverFixtures("sample", fixtures)
+	if len(features) != 1 {
+		t.Fatalf("discovered %d fixtures, want one root fixture", len(features))
+	}
+	feature := features[0]
+	if got := feature.Files[feature.Source]; got != root {
+		t.Fatalf("staged root content = %q, want source fixture", got)
+	}
+	if got := feature.Files["sample/nflows/child.nflow"]; got != child {
+		t.Fatalf("staged flat companion include = %q, want %q", got, child)
+	}
+}
+
+func TestLocalFixtureIncludeTargetSkipsBundleAndAbsolutePaths(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		line string
+		want string
+		ok   bool
+	}{
+		{line: `@include ".\includes\actions.nflow" AS actions`, want: "./includes/actions.nflow", ok: true},
+		{line: `@include selftestkit:nflows/shared.nflow AS shared`},
+		{line: `@include "C:\flows\shared.nflow" AS shared`},
+		{line: `@include "//server/flows/shared.nflow" AS shared`},
+	} {
+		got, ok := localFixtureIncludeTarget(tc.line)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("localFixtureIncludeTarget(%q) = (%q, %v), want (%q, %v)", tc.line, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
 func TestDiscoverFixturesRecognizesSyntaxOnlyMarker(t *testing.T) {
 	t.Parallel()
 

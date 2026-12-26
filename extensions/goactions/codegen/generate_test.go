@@ -4,6 +4,7 @@ import (
 	"context"
 	"go/parser"
 	"go/token"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -314,4 +315,154 @@ func modelParseHeaderForTest(header string) (string, error) {
 		return "", nil
 	}
 	return actions[0].Name, nil
+}
+
+func TestContractsResolveNestedSchemaTypesWithinIncludedNamespace(t *testing.T) {
+	meta := map[string]any{"schemas": []schema.Schema{
+		{
+			Name: "memory.Address",
+			Fields: []schema.Field{{
+				Name: "City", JSONName: "city", Type: "string", Kind: schema.KindString, Required: true,
+			}},
+		},
+		{
+			Name: "memory.Profile",
+			Fields: []schema.Field{{
+				Name: "Address", JSONName: "address", Type: "Address", Kind: schema.KindStruct, Required: true,
+			}},
+		},
+	}}
+	if err := captureGoAction(meta,
+		"@go action inspectProfile",
+		"import \"context\"",
+		"func InspectProfile(ctx context.Context, input memory.Profile) (memory.Profile, error) { return input, nil }",
+		"@end",
+	); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := codegen.ParseAndValidateModule(meta, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract, exists := plan.Contracts()["inspectProfile"]
+	if !exists {
+		t.Fatal("Go-action contract was not generated")
+	}
+	for _, endpoint := range []struct {
+		name       string
+		descriptor compiler.TypeDescriptor
+	}{
+		{name: "input", descriptor: contract.Input},
+		{name: "output", descriptor: contract.Output},
+	} {
+		if endpoint.descriptor.Type == nil || endpoint.descriptor.Type.Kind() != reflect.Struct {
+			t.Fatalf("%s type = %v, want a typed struct", endpoint.name, endpoint.descriptor.Type)
+		}
+		addressField := structFieldByJSONName(t, endpoint.name, endpoint.descriptor.Type, "address")
+		if addressField.Type.Kind() != reflect.Struct {
+			t.Fatalf("%s address type = %v, want nested struct rather than any", endpoint.name, addressField.Type)
+		}
+		cityField := structFieldByJSONName(t, endpoint.name+" address", addressField.Type, "city")
+		if cityField.Type.Kind() != reflect.String {
+			t.Fatalf("%s address.city type = %v, want string", endpoint.name, cityField.Type)
+		}
+		if endpoint.descriptor.Object == nil {
+			t.Fatalf("%s object contract is nil", endpoint.name)
+		}
+		address, exists := endpoint.descriptor.Object.Fields["address"]
+		if !exists || address.Nested == nil {
+			t.Fatalf("%s address contract = %#v, want nested object contract", endpoint.name, address)
+		}
+		if address.Nested.SchemaName != "memory.Address" {
+			t.Errorf("%s nested schema name = %q, want memory.Address", endpoint.name, address.Nested.SchemaName)
+		}
+		city, exists := address.Nested.Fields["city"]
+		if !exists || city.Type == nil || city.Type.Kind() != reflect.String {
+			t.Errorf("%s nested city contract = %#v, want string field", endpoint.name, city)
+		}
+	}
+}
+
+func structFieldByJSONName(t *testing.T, endpoint string, object reflect.Type, name string) reflect.StructField {
+	t.Helper()
+	if object.Kind() != reflect.Struct {
+		t.Fatalf("%s type = %v, want struct containing JSON field %q", endpoint, object, name)
+	}
+	for field := range object.Fields() {
+		jsonName, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if jsonName == name {
+			return field
+		}
+	}
+	t.Fatalf("%s has no JSON field %q", endpoint, name)
+	return reflect.StructField{}
+}
+
+func TestParseAndValidateRejectsMultiHopSchemaTypesAtTypePosition(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		function string
+		typeName string
+	}{
+		{
+			name:     "input",
+			function: "func Inspect(ctx context.Context, input relay.memory.Profile) (User, error) { return User{}, nil }",
+			typeName: "relay.memory.Profile",
+		},
+		{
+			name:     "output",
+			function: "func Inspect(ctx context.Context, input User) (relay.memory.Profile, error) { return relay.memory.Profile{}, nil }",
+			typeName: "relay.memory.Profile",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			meta := map[string]any{"schemas": []schema.Schema{{Name: "User"}, {Name: test.typeName}}}
+			if err := captureGoAction(meta,
+				"@go action inspect",
+				`import "context"`,
+				test.function,
+				"@end",
+			); err != nil {
+				t.Fatal(err)
+			}
+			_, err := codegen.ParseAndValidateModule(meta, "")
+			if err == nil || !strings.Contains(err.Error(), "multi-hop qualified @schema type") || !strings.Contains(err.Error(), "include the schema's module directly") {
+				t.Fatalf("ParseAndValidateModule error = %v, want actionable multi-hop schema diagnostic", err)
+			}
+			position, ok := compiler.PositionOf(err)
+			want := compiler.Position{File: "actions.nflow", Line: 3, Col: strings.Index(test.function, test.typeName) + 1}
+			if !ok || position != want {
+				t.Fatalf("multi-hop %s position = %#v (found %t), want %#v; error: %v", test.name, position, ok, want, err)
+			}
+		})
+	}
+}
+
+func TestParseAndValidateRejectsMultiHopNestedSchemaFieldAtSourcePosition(t *testing.T) {
+	want := compiler.Position{File: "actions.nflow", Line: 2, Col: 3}
+	meta := map[string]any{"schemas": []schema.Schema{
+		{
+			Name: "Request",
+			Fields: []schema.Field{{
+				Name: "Profile", Type: "relay.memory.Profile", ElemType: "relay.memory.Profile", Kind: schema.KindStruct, Position: want,
+			}},
+		},
+		{Name: "relay.memory.Profile"},
+	}}
+	if err := captureGoAction(meta,
+		"@go action inspect",
+		`import "context"`,
+		"func Inspect(ctx context.Context, input Request) (Request, error) { return input, nil }",
+		"@end",
+	); err != nil {
+		t.Fatal(err)
+	}
+	_, err := codegen.ParseAndValidateModule(meta, "")
+	if err == nil || !strings.Contains(err.Error(), `schema "Request" field "Profile" uses multi-hop qualified @schema type`) || !strings.Contains(err.Error(), "include the schema's module directly") {
+		t.Fatalf("ParseAndValidateModule error = %v, want actionable nested-field diagnostic", err)
+	}
+	position, ok := compiler.PositionOf(err)
+	if !ok || position != want {
+		t.Fatalf("nested field position = %#v (found %t), want %#v; error: %v", position, ok, want, err)
+	}
 }

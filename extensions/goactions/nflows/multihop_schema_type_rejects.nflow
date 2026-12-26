@@ -1,0 +1,12 @@
+# @expect-compile-error multi-hop qualified @schema type "relay.memory.Profile"
+@include "./includes/relay_memory_types.nflow" AS relay
+
+@go action inspectProfile
+import "context"
+
+func InspectProfile(ctx context.Context, input relay.memory.Profile) (relay.memory.Profile, error) {
+	return input, nil
+}
+@end
+
+go.inspectProfile

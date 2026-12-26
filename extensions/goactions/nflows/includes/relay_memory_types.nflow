@@ -1,0 +1,2 @@
+# @syntax-only
+@include "./memory_nested_types.nflow" AS memory

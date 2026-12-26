@@ -544,9 +544,22 @@ func discoverFixtures(bundleID string, fsys fs.FS) []SelfTestFeature {
 	}
 
 	sort.Strings(candidates)
+	fixtureFiles := make(map[string]map[string]string, len(candidates))
+	includedPaths := make(map[string]struct{})
+	for _, p := range candidates {
+		files, included := readFixtureFiles(fsys, bundleID, p)
+		fixtureFiles[p] = files
+		for includedPath := range included {
+			includedPaths[includedPath] = struct{}{}
+		}
+	}
+
 	paths := make([]string, 0, len(candidates))
 	for _, p := range candidates {
 		if isFixtureCompanionPath(fsys, p) || isFlatFixtureCompanionPath(p, candidates) {
+			continue
+		}
+		if _, included := includedPaths[p]; included {
 			continue
 		}
 		paths = append(paths, p)
@@ -567,7 +580,7 @@ func discoverFixtures(bundleID string, fsys fs.FS) []SelfTestFeature {
 		features = append(features, SelfTestFeature{
 			Name:               fixtureName(p, string(content)),
 			DSL:                string(content),
-			Files:              readFixtureFiles(fsys, p),
+			Files:              fixtureFiles[p],
 			SyntaxOnly:         fixtureSyntaxOnly(string(content)),
 			ExpectCompileError: fixtureExpectedCompileError(string(content)),
 			Source:             source,
@@ -624,11 +637,31 @@ func isFlatFixtureCompanionPath(p string, candidates []string) bool {
 	return false
 }
 
-// readFixtureFiles loads companion files from either the legacy per-fixture
+// readFixtureFiles loads a fixture's companion files and local relative include
+// tree. Companion data remains relative to the temporary working directory;
+// included flows are staged at their original bundle paths so their own relative
+// includes resolve from the correct directory.
+func readFixtureFiles(fsys fs.FS, bundleID, fixturePath string) (companionFiles map[string]string, includedPaths map[string]struct{}) {
+	companionFiles = readFixtureCompanionFiles(fsys, fixturePath)
+	includedFiles, includedPaths := readFixtureIncludeTree(fsys, fixturePath, companionFiles)
+	if len(includedFiles) > 0 && companionFiles == nil {
+		companionFiles = make(map[string]string, len(includedFiles)+1)
+	}
+	if len(includedPaths) > 0 {
+		if content, err := fs.ReadFile(fsys, fixturePath); err == nil {
+			includedFiles[fixturePath] = string(content)
+		}
+	}
+	for sourcePath, content := range includedFiles {
+		companionFiles[path.Join(bundleID, sourcePath)] = content
+	}
+	return companionFiles, includedPaths
+}
+
+// readFixtureCompanionFiles loads files from either the legacy per-fixture
 // directory or flat files named <fixture-stem>--<relative-path>. For example,
-// read.nflow can use read--input.json, which is exposed to the fixture as
-// input.json; read--schemas--input.yml is exposed as schemas/input.yml.
-func readFixtureFiles(fsys fs.FS, fixturePath string) map[string]string {
+// read.nflow can use read--input.json, exposed as input.json.
+func readFixtureCompanionFiles(fsys fs.FS, fixturePath string) map[string]string {
 	files := make(map[string]string)
 	legacyDir := strings.TrimSuffix(fixturePath, ".nflow")
 	if info, err := fs.Stat(fsys, legacyDir); err == nil && info.IsDir() {
@@ -679,6 +712,108 @@ func readFixtureFiles(fsys fs.FS, fixturePath string) map[string]string {
 		return nil
 	}
 	return files
+}
+
+func readFixtureIncludeTree(fsys fs.FS, fixturePath string, companionFiles map[string]string) (files map[string]string, includedPaths map[string]struct{}) {
+	files = make(map[string]string)
+	includedPaths = make(map[string]struct{})
+	rootDir := path.Dir(fixturePath)
+	pending := []string{fixturePath}
+	visited := map[string]struct{}{fixturePath: {}}
+
+	for len(pending) > 0 {
+		sourcePath := pending[0]
+		pending = pending[1:]
+		source, err := fs.ReadFile(fsys, sourcePath)
+		if err != nil {
+			rel, ok := fixturePathRelativeTo(rootDir, sourcePath)
+			if !ok {
+				continue
+			}
+			companion, ok := companionFiles[rel]
+			if !ok {
+				continue
+			}
+			source = []byte(companion)
+		}
+
+		for line := range strings.SplitSeq(string(source), "\n") {
+			target, ok := localFixtureIncludeTarget(line)
+			if !ok {
+				continue
+			}
+			targetPath := path.Clean(path.Join(path.Dir(sourcePath), target))
+			if !fs.ValidPath(targetPath) {
+				continue
+			}
+			content, err := fs.ReadFile(fsys, targetPath)
+			if err != nil {
+				rel, ok := fixturePathRelativeTo(rootDir, targetPath)
+				if !ok {
+					continue
+				}
+				companion, ok := companionFiles[rel]
+				if !ok {
+					continue
+				}
+				content = []byte(companion)
+			}
+			includedPaths[targetPath] = struct{}{}
+			files[targetPath] = string(content)
+			if _, seen := visited[targetPath]; !seen {
+				visited[targetPath] = struct{}{}
+				pending = append(pending, targetPath)
+			}
+		}
+	}
+
+	return files, includedPaths
+}
+
+func localFixtureIncludeTarget(line string) (string, bool) {
+	trimmed := strings.TrimSpace(line)
+	rest, ok := strings.CutPrefix(trimmed, "@include")
+	if !ok || (rest != "" && rest[0] != ' ' && rest[0] != '\t') {
+		return "", false
+	}
+	rest = strings.TrimLeft(rest, " \t")
+	if rest == "" {
+		return "", false
+	}
+
+	var target string
+	if rest[0] == '"' || rest[0] == '\'' || rest[0] == '`' {
+		end := strings.IndexByte(rest[1:], rest[0])
+		if end < 0 {
+			return "", false
+		}
+		target = rest[1 : end+1]
+	} else {
+		fields := strings.Fields(rest)
+		if len(fields) == 0 {
+			return "", false
+		}
+		target = fields[0]
+	}
+	target = strings.ReplaceAll(target, "\\", "/")
+	if target == "" || strings.Contains(target, ":") || path.IsAbs(target) {
+		return "", false
+	}
+	return target, true
+}
+
+func fixturePathRelativeTo(rootDir, targetPath string) (string, bool) {
+	targetPath = path.Clean(targetPath)
+	if rootDir == "." {
+		return targetPath, fs.ValidPath(targetPath)
+	}
+	rootDir = path.Clean(rootDir)
+	prefix := rootDir + "/"
+	if !strings.HasPrefix(targetPath, prefix) {
+		return "", false
+	}
+	rel := strings.TrimPrefix(targetPath, prefix)
+	return rel, fs.ValidPath(rel)
 }
 
 func fixtureName(fixturePath, source string) string {

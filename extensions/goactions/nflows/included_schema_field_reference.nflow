@@ -1,0 +1,17 @@
+@include "./includes/memory_nested_types.nflow" AS memory
+
+@schema InspectRequest {
+  Profile! memory.Profile `json:"profile" validate:"required"`
+}
+@schema InspectResponse {
+  City! string `json:"city" validate:"required"`
+}
+@go action inspectProfileCity
+import "context"
+
+func InspectProfileCity(ctx context.Context, input InspectRequest) (InspectResponse, error) {
+	return InspectResponse{City: input.Profile.Address.City}, nil
+}
+@end
+
+go.inspectProfileCity

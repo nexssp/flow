@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	"github.com/nexssp/kernel/xerr"
 )
 
 type testSkippableError struct {
@@ -23,6 +25,20 @@ func TestSelfTestSkipReason(t *testing.T) {
 
 func TestSelfTestSkipReasonIgnoresOrdinaryErrors(t *testing.T) {
 	if got := selfTestSkipReason(errors.New("unexpected compile error")); got != "" {
+		t.Fatalf("selfTestSkipReason() = %q; want empty", got)
+	}
+}
+
+func TestSelfTestSkipReasonForGeneratedGoActionPlaceholder(t *testing.T) {
+	err := fmt.Errorf("execution failed: %w", xerr.Unavailable(`Go action "score" runs only in an executable built with nflow build`))
+	if got := selfTestSkipReason(err); got != goActionInProcessSkipReason {
+		t.Fatalf("selfTestSkipReason() = %q; want %q", got, goActionInProcessSkipReason)
+	}
+}
+
+func TestSelfTestSkipReasonDoesNotSkipOtherUnavailableErrors(t *testing.T) {
+	err := xerr.Unavailable("remote service is unavailable")
+	if got := selfTestSkipReason(err); got != "" {
 		t.Fatalf("selfTestSkipReason() = %q; want empty", got)
 	}
 }

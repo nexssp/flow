@@ -10,10 +10,10 @@ func Score(ctx context.Context, input left.ScoreInput) (left.ScoreOutput, error)
 @end
 
 parallel {
-  included_left: left.pipeline.score_text,
-  included_left_direct: left.go.score,
-  included_right: right.pipeline.score_text,
-  root: go.score,
+  included_left: { text: "hello" } -> left.pipeline.score_text,
+  included_left_direct: { text: "hello" } -> left.go.score,
+  included_right: { text: "hello" } -> right.pipeline.score_text,
+  root: { text: "hello" } -> go.score,
 }
 
 @assert {

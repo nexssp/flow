@@ -341,6 +341,9 @@ func moduleSchemas(plan Plan, requiredLocalSchemas map[string]struct{}) ([]schem
 }
 
 func validateAction(source model.ActionSource, schemas map[string]schema.Schema) (ActionPlan, error) {
+	if err := rejectMultiHopSchemaTypeInSignature(source); err != nil {
+		return ActionPlan{}, err
+	}
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, source.Name+".go", "package goactions\n"+source.Source, parser.AllErrors|parser.ParseComments)
 	if err != nil {
@@ -369,6 +372,50 @@ func validateAction(source model.ActionSource, schemas map[string]schema.Schema)
 		importPaths[index] = imported.Path
 	}
 	return ActionPlan{Source: source, InputSchema: schemas[inputName], OutputSchema: schemas[outputName], ImportPaths: importPaths, function: function, imports: imports}, nil
+}
+
+func rejectMultiHopSchemaTypeInSignature(source model.ActionSource) error {
+	goSource := "package goactions\n" + source.Source
+	fset := token.NewFileSet()
+	file := fset.AddFile(source.Name+".go", fset.Base(), len(goSource))
+	var goScanner scanner.Scanner
+	goScanner.Init(file, []byte(goSource), nil, scanner.ScanComments)
+	type scannedToken struct {
+		position token.Pos
+		kind     token.Token
+		literal  string
+	}
+	var tokens []scannedToken
+	for {
+		position, kind, literal := goScanner.Scan()
+		if kind == token.EOF {
+			break
+		}
+		if kind != token.COMMENT {
+			tokens = append(tokens, scannedToken{position: position, kind: kind, literal: literal})
+		}
+	}
+	for index, current := range tokens {
+		if current.kind != token.FUNC || index+1 >= len(tokens) || tokens[index+1].kind != token.IDENT || tokens[index+1].literal != source.Function {
+			continue
+		}
+		for signature := index + 2; signature < len(tokens) && tokens[signature].kind != token.LBRACE; signature++ {
+			if tokens[signature].kind != token.IDENT {
+				continue
+			}
+			parts := []string{tokens[signature].literal}
+			last := signature
+			for last+2 < len(tokens) && tokens[last+1].kind == token.PERIOD && tokens[last+2].kind == token.IDENT {
+				parts = append(parts, tokens[last+2].literal)
+				last += 2
+			}
+			if len(parts) > 2 {
+				position := positionForNode(source, fset, tokens[signature].position)
+				return rejectMultiHopSchemaType(position, fmt.Sprintf("@go action %q signature", source.Name), strings.Join(parts, "."))
+			}
+		}
+	}
+	return nil
 }
 
 func parseActionDeclarations(source model.ActionSource, fset *token.FileSet, file *ast.File) (*ast.FuncDecl, []importSpec, error) {
@@ -497,6 +544,9 @@ func validateSignature(source model.ActionSource, fset *token.FileSet, function 
 	if !inputOK || len(second.Names) > 1 {
 		return "", "", compiler.SourceError(positionForNode(source, fset, second.Pos()), "@go action %q second parameter must be a named @schema type", source.Name)
 	}
+	if err := rejectMultiHopSchemaType(positionForNode(source, fset, second.Type.Pos()), fmt.Sprintf("@go action %q input", source.Name), inputName); err != nil {
+		return "", "", err
+	}
 	firstResult := function.Type.Results.List[0]
 	outputName, outputOK := namedSchemaIdentifier(firstResult.Type)
 	if !outputOK {
@@ -504,6 +554,9 @@ func validateSignature(source model.ActionSource, fset *token.FileSet, function 
 	}
 	if !outputOK {
 		return "", "", compiler.SourceError(positionForNode(source, fset, firstResult.Pos()), "@go action %q first result must be a named @schema type", source.Name)
+	}
+	if err := rejectMultiHopSchemaType(positionForNode(source, fset, firstResult.Type.Pos()), fmt.Sprintf("@go action %q output", source.Name), outputName); err != nil {
+		return "", "", err
 	}
 	secondResult := function.Type.Results.List[1]
 	errorType, errorOK := secondResult.Type.(*ast.Ident)
@@ -608,7 +661,11 @@ func validateActionSchema(declared schema.Schema, schemas map[string]schema.Sche
 		}
 		seenGoFields[goName] = position
 		if field.Kind == schema.KindStruct {
-			nestedName := resolveNestedSchemaName(declared.Name, *field, schemas)
+			nestedName := schemaTypeName(*field)
+			if err := rejectMultiHopSchemaType(position, fmt.Sprintf("@go schema %q field %q", declared.Name, field.Name), nestedName); err != nil {
+				return err
+			}
+			nestedName = resolveNestedSchemaName(declared.Name, *field, schemas)
 			nested, exists := schemas[nestedName]
 			if !exists {
 				return compiler.SourceError(position, "@go: schema %s field %q references undeclared nested @schema type %q", declared.Name, field.Name, nestedName)
@@ -685,6 +742,14 @@ func schemaGoBaseTypeForParent(field schema.Field, baseType string, schemas map[
 		return baseType, nil
 	}
 	return "", fmt.Errorf("field type %q is not supported yet", field.Type)
+}
+
+func rejectMultiHopSchemaType(position compiler.Position, owner, name string) error {
+	if strings.Count(name, ".") <= 1 {
+		return nil
+	}
+	return compiler.SourceError(position,
+		"%s uses multi-hop qualified @schema type %q; include the schema's module directly and refer to it through that include alias", owner, name)
 }
 
 func resolveNestedSchemaName(parentName string, field schema.Field, schemas map[string]schema.Schema) string {
@@ -1206,7 +1271,7 @@ func (plan Plan) analysisType(declared schema.Schema, visiting map[string]bool) 
 		if name == "" || name == "-" {
 			continue
 		}
-		valueType := plan.analysisFieldType(*field, visiting)
+		valueType := plan.analysisFieldType(declared.Name, *field, visiting)
 		fields = append(fields, reflect.StructField{
 			Name: fmt.Sprintf("Field%d", len(fields)),
 			Type: valueType,
@@ -1219,11 +1284,12 @@ func (plan Plan) analysisType(declared schema.Schema, visiting map[string]bool) 
 	return reflect.StructOf(fields)
 }
 
-func (plan Plan) analysisFieldType(field schema.Field, visiting map[string]bool) reflect.Type {
+func (plan Plan) analysisFieldType(parentName string, field schema.Field, visiting map[string]bool) reflect.Type {
 	var valueType reflect.Type
 	switch {
 	case field.Kind == schema.KindStruct:
-		if nested, exists := plan.schemaByName[schemaTypeName(field)]; exists {
+		nestedName := resolveNestedSchemaName(parentName, field, plan.schemaByName)
+		if nested, exists := plan.schemaByName[nestedName]; exists {
 			valueType = plan.analysisType(nested, visiting)
 		}
 	case field.EnumType != "":
@@ -1303,7 +1369,7 @@ func (plan Plan) objectContract(declared schema.Schema, request bool, visiting m
 		if name == "" || name == "-" {
 			continue
 		}
-		fieldType := plan.analysisFieldType(*field, make(map[string]bool))
+		fieldType := plan.analysisFieldType(declared.Name, *field, make(map[string]bool))
 		_, hasDefault := field.Tags["default"]
 		hasDefault = hasDefault || field.HasTypedDefault
 		required := field.Required || topLevelRequired(field.Tags["validate"])
@@ -1319,7 +1385,8 @@ func (plan Plan) objectContract(declared schema.Schema, request bool, visiting m
 		}
 		var nested *compiler.ObjectContract
 		if field.Kind == schema.KindStruct {
-			if nestedSchema, exists := plan.schemaByName[schemaTypeName(*field)]; exists {
+			nestedName := resolveNestedSchemaName(declared.Name, *field, plan.schemaByName)
+			if nestedSchema, exists := plan.schemaByName[nestedName]; exists {
 				nested = plan.objectContract(nestedSchema, request, visiting)
 			}
 		}

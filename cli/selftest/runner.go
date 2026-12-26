@@ -166,7 +166,13 @@ func selfTestSourceName(feature compiler.SelfTestFeature) string {
 	if len(feature.Files) == 0 {
 		return feature.Name
 	}
-	name := filepath.Base(filepath.FromSlash(feature.Source))
+	sourcePath := filepath.FromSlash(feature.Source)
+	if filepath.IsLocal(sourcePath) {
+		if _, staged := feature.Files[filepath.ToSlash(sourcePath)]; staged {
+			return sourcePath
+		}
+	}
+	name := filepath.Base(sourcePath)
 	if name == "." || name == string(filepath.Separator) || name == "" {
 		return "selftest.nflow"
 	}
@@ -316,6 +322,11 @@ func prepareSyntaxFeatureDir(feature compiler.SelfTestFeature) (name string, cle
 		return "", nil, err
 	}
 	base := filepath.Base(filepath.FromSlash(feature.Source))
+	if filepath.IsLocal(filepath.FromSlash(feature.Source)) {
+		if _, staged := feature.Files[filepath.ToSlash(filepath.FromSlash(feature.Source))]; staged {
+			base = selfTestSourceName(feature)
+		}
+	}
 	if base == "." || base == string(filepath.Separator) || base == "" {
 		base = "syntax-only.nflow"
 	}
