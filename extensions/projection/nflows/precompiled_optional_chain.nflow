@@ -1,0 +1,9 @@
+@description "Precompiled optional chaining short-circuits a nil base"
+@require runtime
+runtime.noop
+-> {
+  present: .present?.child.name,
+  absent: .absent?.child.name,
+  nested_absent: .absent?.child?.name,
+  nested_present: .present?.child?.name
+}

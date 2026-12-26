@@ -152,6 +152,12 @@ func GeneratedProjectionLookup(environment map[string]any, name string) any {
 	return environment[name]
 }
 
+// GeneratedProjectionIsNil reports whether a generated value is nil, including
+// a typed nil pointer, slice, or map.
+func GeneratedProjectionIsNil(value any) bool {
+	return exprruntime.IsNil(value)
+}
+
 // GeneratedProjectionMember reads a dynamic member or index without compiling
 // or interpreting expression source.
 func GeneratedProjectionMember(value, property any, optional bool) (any, error) {
