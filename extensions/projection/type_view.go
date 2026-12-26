@@ -28,16 +28,7 @@ func projectionFieldIsBuiltin(name string) bool {
 	return exists
 }
 
-type expressionViewField struct {
-	Name            string
-	SnakeName       string
-	ExpressionName  string
-	ExpressionSnake string
-	JSONName        string
-	Type            reflect.Type
-	Tag             reflect.StructTag
-	Index           []int
-}
+type expressionViewField = compiler.ExpressionField
 
 type expressionViewKey struct {
 	typeOf   reflect.Type
@@ -107,74 +98,7 @@ func (cache *expressionViewTypeCache) fieldsFor(valueType reflect.Type) []expres
 // expressionViewFields returns exported fields in Go's normal direct-field
 // precedence, followed by promoted fields from embedded structs.
 func expressionViewFields(valueType reflect.Type) []expressionViewField {
-	for valueType.Kind() == reflect.Pointer {
-		valueType = valueType.Elem()
-	}
-	if valueType.Kind() != reflect.Struct {
-		return nil
-	}
-	type fieldSource struct {
-		typeOf reflect.Type
-		prefix []int
-		path   map[reflect.Type]bool
-	}
-	var fields []expressionViewField
-	seenNames := make(map[string]bool)
-	layer := []fieldSource{{typeOf: valueType, path: make(map[reflect.Type]bool)}}
-	for len(layer) > 0 {
-		candidates := make(map[string][]expressionViewField)
-		var next []fieldSource
-		for _, source := range layer {
-			if source.path[source.typeOf] {
-				continue
-			}
-			path := make(map[reflect.Type]bool, len(source.path)+1)
-			for seen := range source.path {
-				path[seen] = true
-			}
-			path[source.typeOf] = true
-			for field := range source.typeOf.Fields() {
-				index := append(append([]int(nil), source.prefix...), field.Index...)
-				if field.IsExported() {
-					expressionName := field.Tag.Get("expr")
-					jsonName, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-					if jsonName == "-" {
-						jsonName = ""
-					}
-					candidates[field.Name] = append(candidates[field.Name], expressionViewField{
-						Name: field.Name, SnakeName: compiler.SnakeCase(field.Name),
-						ExpressionName: expressionName, ExpressionSnake: compiler.SnakeCase(expressionName), JSONName: jsonName,
-						Type: field.Type, Tag: field.Tag, Index: index,
-					})
-				}
-				if !field.Anonymous {
-					continue
-				}
-				embedded := field.Type
-				for embedded.Kind() == reflect.Pointer {
-					embedded = embedded.Elem()
-				}
-				if embedded.Kind() == reflect.Struct {
-					next = append(next, fieldSource{typeOf: embedded, prefix: index, path: path})
-				}
-			}
-		}
-		for _, source := range layer {
-			for field := range source.typeOf.Fields() {
-				name := field.Name
-				matches := candidates[name]
-				if seenNames[name] || len(matches) == 0 {
-					continue
-				}
-				seenNames[name] = true
-				if len(matches) == 1 {
-					fields = append(fields, matches[0])
-				}
-			}
-		}
-		layer = next
-	}
-	return fields
+	return compiler.ExpressionStructFields(valueType)
 }
 
 func expressionValueView(value any) any {
@@ -518,7 +442,7 @@ func expressionStructView(value, methodReceiver reflect.Value, state *expression
 	}
 	for index := range fields {
 		field := &fields[index]
-		fieldValue, ok := expressionFieldValue(value, field.Index)
+		fieldValue, ok := compiler.ExpressionFieldValue(value, field.Index)
 		if !ok || !fieldValue.IsValid() || !fieldValue.CanInterface() {
 			continue
 		}
@@ -560,23 +484,6 @@ func expressionStructView(value, methodReceiver reflect.Value, state *expression
 		}
 	}
 	return out
-}
-
-func expressionFieldValue(root reflect.Value, index []int) (reflect.Value, bool) {
-	value := root
-	for _, part := range index {
-		for value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface {
-			if value.IsNil() {
-				return reflect.Value{}, false
-			}
-			value = value.Elem()
-		}
-		if value.Kind() != reflect.Struct {
-			return reflect.Value{}, false
-		}
-		value = value.Field(part)
-	}
-	return value, true
 }
 
 func setExpressionAlias(out map[string]any, name string, value any) {

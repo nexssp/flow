@@ -7,7 +7,6 @@ import (
 	"maps"
 	"reflect"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -186,26 +185,21 @@ func generatedProjectionFields(input any) map[string]any {
 	if !value.IsValid() || value.Kind() != reflect.Struct {
 		return nil
 	}
-	fields := make(map[string]any, value.NumField()*3)
-	typeOf := value.Type()
-	for index := range value.NumField() {
-		field := typeOf.Field(index)
-		if field.PkgPath != "" {
-			continue
+	declared := compiler.ExpressionStructFields(value.Type())
+	fields := make(map[string]any, len(declared)*3)
+	for _, aliases := range []func(compiler.ExpressionField) []string{
+		compiler.ExpressionField.PrimaryAliases,
+		compiler.ExpressionField.SnakeAliases,
+	} {
+		for index := range declared {
+			fieldValue, ok := compiler.ExpressionFieldValue(value, declared[index].Index)
+			if !ok || !fieldValue.CanInterface() {
+				continue
+			}
+			for _, alias := range aliases(declared[index]) {
+				setGeneratedProjectionField(fields, alias, fieldValue.Interface())
+			}
 		}
-		name := field.Tag.Get("expr")
-		if name == "" {
-			name = field.Name
-		}
-		fieldValue := value.Field(index)
-		if !fieldValue.CanInterface() {
-			continue
-		}
-		setGeneratedProjectionField(fields, name, fieldValue.Interface())
-		if jsonName, _, _ := strings.Cut(field.Tag.Get("json"), ","); jsonName != "" && jsonName != "-" {
-			setGeneratedProjectionField(fields, jsonName, fieldValue.Interface())
-		}
-		setGeneratedProjectionField(fields, compiler.SnakeCase(name), fieldValue.Interface())
 	}
 	return fields
 }
@@ -341,21 +335,7 @@ func generatedProjectionIndex(value any) (int, bool) {
 }
 
 func generatedProjectionStructField(value reflect.Value, name string) reflect.Value {
-	typeOf := value.Type()
-	for index := range value.NumField() {
-		field := typeOf.Field(index)
-		if field.PkgPath != "" {
-			continue
-		}
-		aliases := []string{field.Name, compiler.SnakeCase(field.Name), field.Tag.Get("expr")}
-		if jsonName, _, _ := strings.Cut(field.Tag.Get("json"), ","); jsonName != "-" {
-			aliases = append(aliases, jsonName)
-		}
-		if slices.Contains(aliases, name) {
-			return value.Field(index)
-		}
-	}
-	return reflect.Value{}
+	return compiler.ExpressionStructField(value, name)
 }
 
 // GeneratedProjectionBinary evaluates the arithmetic and comparison operators

@@ -1688,7 +1688,6 @@ func BuildExpressionEnv(input any) map[string]any {
 	if !value.IsValid() || value.Kind() != reflect.Struct {
 		return env
 	}
-	typeOf := value.Type()
 	add := func(alias string, fieldValue reflect.Value) {
 		if alias == "" || alias == "input" || alias == "__root__" || alias == "__state__" {
 			return
@@ -1701,24 +1700,20 @@ func BuildExpressionEnv(input any) map[string]any {
 		}
 		env[alias] = fieldValue.Interface()
 	}
-	for index := range value.NumField() {
-		field := typeOf.Field(index)
-		if field.PkgPath != "" {
-			continue
+	fields := ExpressionStructFields(value.Type())
+	for _, aliases := range []func(ExpressionField) []string{
+		ExpressionField.PrimaryAliases,
+		ExpressionField.SnakeAliases,
+	} {
+		for index := range fields {
+			fieldValue, ok := ExpressionFieldValue(value, fields[index].Index)
+			if !ok || !fieldValue.CanInterface() {
+				continue
+			}
+			for _, alias := range aliases(fields[index]) {
+				add(alias, fieldValue)
+			}
 		}
-		fieldValue := value.Field(index)
-		if !fieldValue.CanInterface() {
-			continue
-		}
-		name := field.Tag.Get("expr")
-		if name == "" {
-			name = field.Name
-		}
-		add(name, fieldValue)
-		if jsonName, _, _ := strings.Cut(field.Tag.Get("json"), ","); jsonName != "" && jsonName != "-" {
-			add(jsonName, fieldValue)
-		}
-		add(SnakeCase(field.Name), fieldValue)
 	}
 	return env
 }

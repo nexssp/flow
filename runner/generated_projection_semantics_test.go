@@ -141,6 +141,48 @@ func TestGeneratedProjectionAcronymAliases(t *testing.T) {
 	}
 }
 
+func TestGeneratedProjectionFieldAliasesIncludeEmbeddedAndExpressionNames(t *testing.T) {
+	t.Parallel()
+
+	type embedded struct {
+		Code string `json:"code"`
+	}
+	type record struct {
+		embedded
+		OrderID string `json:"order_id"`
+		Display string `expr:"caption"`
+	}
+	input := record{
+		embedded: embedded{Code: "c-1"},
+		OrderID:  "o-1",
+		Display:  "d-1",
+	}
+	environment := GeneratedProjectionEnvironment(t.Context(), input)
+	for name, want := range map[string]string{
+		"Code":     "c-1",
+		"code":     "c-1",
+		"OrderID":  "o-1",
+		"order_id": "o-1",
+		"Display":  "d-1",
+		"display":  "d-1",
+		"caption":  "d-1",
+	} {
+		if got := environment[name]; got != want {
+			t.Errorf("environment[%q] = %#v, want %q", name, got, want)
+		}
+	}
+	for _, alias := range []string{"Code", "code", "OrderID", "order_id", "Display", "display", "caption"} {
+		got, err := GeneratedProjectionMember(input, alias, false)
+		if err != nil {
+			t.Errorf("GeneratedProjectionMember(%q): %v", alias, err)
+			continue
+		}
+		if want := environment[alias]; got != want {
+			t.Errorf("GeneratedProjectionMember(%q) = %#v, want %#v", alias, got, want)
+		}
+	}
+}
+
 func TestGeneratedProjectionIntegerCoercionKeepsExactInt64Range(t *testing.T) {
 	t.Parallel()
 
