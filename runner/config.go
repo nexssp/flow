@@ -195,53 +195,23 @@ func collectGeneratedMetadata(metadata *generatedBundleMetadata, bundle *compile
 }
 
 func buildGeneratedServiceProviderPlan(bundles []compiler.RuntimeBundle) ([]contracts.ServiceProvider, error) {
-	var entries []bundledServiceProvider
-	var required []string
-	var typed []typedServiceRequirement
+	sources := make([]serviceProviderBundle, len(bundles))
 	for i := range bundles {
-		bundle := &bundles[i]
-		bundleRequired := make(map[string]struct{}, len(bundle.RequiredServices))
-		for j := range bundle.ServiceProviders {
-			provider := bundle.ServiceProviders[j]
-			provider.Provides = slices.Clone(provider.Provides)
-			provider.Requires = slices.Clone(provider.Requires)
-			provider.SlotTypes = maps.Clone(provider.SlotTypes)
-			entries = append(entries, bundledServiceProvider{provider: provider, bundleID: bundle.ID})
-		}
-		for _, slot := range bundle.RequiredServices {
-			if _, duplicate := bundleRequired[slot]; duplicate {
-				return nil, fmt.Errorf("bundle %q declares duplicate required service slot %q", bundle.ID, slot)
-			}
-			bundleRequired[slot] = struct{}{}
-			required = append(required, slot)
-		}
-		for _, slot := range slices.Sorted(maps.Keys(bundle.RequiredServiceTypes)) {
-			required = append(required, slot)
-			typed = append(typed, typedServiceRequirement{bundleID: bundle.ID, slot: slot, want: bundle.RequiredServiceTypes[slot]})
+		sources[i] = serviceProviderBundle{
+			ID:                   bundles[i].ID,
+			ServiceProviders:     bundles[i].ServiceProviders,
+			RequiredServices:     bundles[i].RequiredServices,
+			RequiredServiceTypes: bundles[i].RequiredServiceTypes,
 		}
 	}
-	slices.SortFunc(entries, func(a, b bundledServiceProvider) int {
-		if order := cmp.Compare(a.provider.ID, b.provider.ID); order != 0 {
-			return order
-		}
-		return cmp.Compare(a.bundleID, b.bundleID)
-	})
-	if err := validateServiceProviderEntries(entries); err != nil {
-		return nil, err
-	}
-	providersBySlot, err := serviceProvidersBySlot(entries)
-	if err != nil {
-		return nil, err
-	}
-	slices.Sort(required)
-	required = slices.Compact(required)
-	if err := validateRequiredServices(required, providersBySlot); err != nil {
-		return nil, err
-	}
-	if err := validateTypedServiceRequirements(typed, entries); err != nil {
-		return nil, err
-	}
-	return orderServiceProviders(entries, providersBySlot)
+	return buildServiceProviderPlanFromSources(sources)
+}
+
+type serviceProviderBundle struct {
+	ID                   string
+	ServiceProviders     []contracts.ServiceProvider
+	RequiredServices     []string
+	RequiredServiceTypes map[string]reflect.Type
 }
 
 type bundledServiceProvider struct {
@@ -252,6 +222,19 @@ type bundledServiceProvider struct {
 // buildServiceProviderPlan validates declarations without invoking factories,
 // then orders providers by dependencies with provider ID as the stable tie-breaker.
 func buildServiceProviderPlan(bundles []compiler.Bundle) ([]contracts.ServiceProvider, error) {
+	sources := make([]serviceProviderBundle, len(bundles))
+	for i := range bundles {
+		sources[i] = serviceProviderBundle{
+			ID:                   bundles[i].ID,
+			ServiceProviders:     bundles[i].ServiceProviders,
+			RequiredServices:     bundles[i].RequiredServices,
+			RequiredServiceTypes: bundles[i].RequiredServiceTypes,
+		}
+	}
+	return buildServiceProviderPlanFromSources(sources)
+}
+
+func buildServiceProviderPlanFromSources(bundles []serviceProviderBundle) ([]contracts.ServiceProvider, error) {
 	entries, required, typed, err := collectServiceProviderDeclarations(bundles)
 	if err != nil {
 		return nil, err
@@ -289,7 +272,7 @@ type typedServiceRequirement struct {
 	want     reflect.Type
 }
 
-func collectServiceProviderDeclarations(bundles []compiler.Bundle) ([]bundledServiceProvider, []string, []typedServiceRequirement, error) {
+func collectServiceProviderDeclarations(bundles []serviceProviderBundle) ([]bundledServiceProvider, []string, []typedServiceRequirement, error) {
 	var entries []bundledServiceProvider
 	var required []string
 	var typed []typedServiceRequirement
