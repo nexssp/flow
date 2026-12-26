@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 
+	exprruntime "github.com/expr-lang/expr/vm/runtime"
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/observe"
 	"github.com/nexssp/kernel/xctx"
@@ -274,6 +275,10 @@ func generatedIfConditionMember(value any, member string) (any, error) {
 		return field.Interface(), nil
 	case reflect.Struct:
 		field := reflected.FieldByName(member)
+		if !field.IsValid() {
+			// Accept the same snake_case and tag aliases as projections.
+			field = generatedProjectionStructField(reflected, member)
+		}
 		if !field.IsValid() || !field.CanInterface() {
 			return nil, fmt.Errorf("generated if condition member %q is unavailable on %T", member, value)
 		}
@@ -297,10 +302,11 @@ func GeneratedIfConditionBool(value any, operator string) (bool, error) {
 	return condition, nil
 }
 
-// GeneratedIfConditionEqual compares already evaluated values using Go's
-// structural equality for the supported path and string/bool literal subset.
+// GeneratedIfConditionEqual compares already evaluated values with expr's
+// equality rules, so that for example int64(5) equals float64(5) as it does
+// in source execution.
 func GeneratedIfConditionEqual(left, right any) bool {
-	return reflect.DeepEqual(left, right)
+	return exprruntime.Equal(left, right)
 }
 
 // NewGeneratedConditional creates a static Kernel conditional with Flow's

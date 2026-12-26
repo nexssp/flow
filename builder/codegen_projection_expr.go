@@ -3,6 +3,7 @@ package builder
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -130,7 +131,7 @@ func generatedProjectionLeafCode(node exprast.Node, environment string, function
 		if err != nil {
 			return "", true, fmt.Errorf("let %q body: %w", current.Name, err)
 		}
-		return generatedProjectionWrap("value, err := " + valueCode + "; if err != nil { return nil, err }; localEnvironment := runner.GeneratedProjectionBind(" + environment + ", " + strconv.Quote(current.Name) + ", value); return " + bodyCode), true, nil
+		return generatedProjectionWrap("value, err := " + valueCode + "; if err != nil { return nil, err }; localEnvironment := runner.GeneratedProjectionBind(" + environment + ", " + strconv.Quote(current.Name) + ", value); _ = localEnvironment; return " + bodyCode), true, nil
 	case *exprast.PairNode:
 		return "", true, errors.New("standalone object entry is unsupported")
 	case *exprast.PredicateNode:
@@ -380,46 +381,80 @@ func generatedProjectionConstantCode(value any) (string, error) {
 
 func generatedProjectionBinaryCode(node *exprast.BinaryNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
 	if node.Operator == "|" {
-		switch right := node.Right.(type) {
-		case *exprast.BuiltinNode:
-			arguments := append([]exprast.Node{node.Left}, right.Arguments...)
-			return generatedProjectionBuiltinCode(right.Name, arguments, environment, functions)
-		case *exprast.CallNode:
-			return generatedProjectionCallCode(right, environment, functions, []exprast.Node{node.Left})
-		default:
-			return "", fmt.Errorf("pipeline right side %T is unsupported", node.Right)
-		}
+		return generatedProjectionPipelineCode(node, environment, functions)
 	}
 	if !generatedProjectionBinaryOperatorSupported(node.Operator) {
 		return "", fmt.Errorf("binary operator %q is unsupported in precompiled projections", node.Operator)
+	}
+	if err := generatedProjectionValidatePattern(node); err != nil {
+		return "", err
 	}
 	left, err := generatedProjectionNodeCodeWithFunctions(node.Left, environment, functions)
 	if err != nil {
 		return "", err
 	}
-	if node.Operator == "and" || node.Operator == "&&" || node.Operator == "or" || node.Operator == "||" || node.Operator == "??" {
-		var body strings.Builder
-		fmt.Fprintf(&body, "left, err := %s; if err != nil { return nil, err };", left)
-		switch node.Operator {
-		case "and", "&&":
-			body.WriteString("condition, err := runner.GeneratedProjectionCondition(left); if err != nil { return nil, err }; if !condition { return false, nil };")
-		case "or", "||":
-			body.WriteString("condition, err := runner.GeneratedProjectionCondition(left); if err != nil { return nil, err }; if condition { return true, nil };")
-		case "??":
-			body.WriteString("if left != nil { return left, nil };")
-		}
-		rightCode, rightErr := generatedProjectionNodeCodeWithFunctions(node.Right, environment, functions)
-		if rightErr != nil {
-			return "", rightErr
-		}
-		fmt.Fprintf(&body, "right, err := %s; if err != nil { return nil, err };", rightCode)
-		if node.Operator == "and" || node.Operator == "&&" || node.Operator == "or" || node.Operator == "||" {
-			body.WriteString("condition, err = runner.GeneratedProjectionCondition(right); if err != nil { return nil, err }; return condition, nil")
-		} else {
-			body.WriteString("return right, nil")
-		}
-		return "func() (any, error) { " + body.String() + " }()", nil
+	if generatedProjectionIsLogicalOperator(node.Operator) {
+		return generatedProjectionLogicalBinaryCode(node, left, environment, functions)
 	}
+	return generatedProjectionEagerBinaryCode(node, left, environment, functions)
+}
+
+func generatedProjectionPipelineCode(node *exprast.BinaryNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
+	switch right := node.Right.(type) {
+	case *exprast.BuiltinNode:
+		arguments := append([]exprast.Node{node.Left}, right.Arguments...)
+		return generatedProjectionBuiltinCode(right.Name, arguments, environment, functions)
+	case *exprast.CallNode:
+		return generatedProjectionCallCode(right, environment, functions, []exprast.Node{node.Left})
+	default:
+		return "", fmt.Errorf("pipeline right side %T is unsupported", node.Right)
+	}
+}
+
+func generatedProjectionValidatePattern(node *exprast.BinaryNode) error {
+	pattern, ok := node.Right.(*exprast.StringNode)
+	if ok && node.Operator == "matches" {
+		if _, err := regexp.Compile(pattern.Value); err != nil {
+			return fmt.Errorf("invalid matches pattern %q: %w", pattern.Value, err)
+		}
+	}
+	return nil
+}
+
+func generatedProjectionIsLogicalOperator(operator string) bool {
+	switch operator {
+	case "and", "&&", "or", "||", "??":
+		return true
+	default:
+		return false
+	}
+}
+
+func generatedProjectionLogicalBinaryCode(node *exprast.BinaryNode, left, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
+	var body strings.Builder
+	fmt.Fprintf(&body, "left, err := %s; if err != nil { return nil, err };", left)
+	switch node.Operator {
+	case "and", "&&":
+		body.WriteString("condition, err := runner.GeneratedProjectionCondition(left); if err != nil { return nil, err }; if !condition { return false, nil };")
+	case "or", "||":
+		body.WriteString("condition, err := runner.GeneratedProjectionCondition(left); if err != nil { return nil, err }; if condition { return true, nil };")
+	case "??":
+		body.WriteString("if left != nil { return left, nil };")
+	}
+	rightCode, err := generatedProjectionNodeCodeWithFunctions(node.Right, environment, functions)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(&body, "right, err := %s; if err != nil { return nil, err };", rightCode)
+	if node.Operator == "and" || node.Operator == "&&" || node.Operator == "or" || node.Operator == "||" {
+		body.WriteString("condition, err = runner.GeneratedProjectionCondition(right); if err != nil { return nil, err }; return condition, nil")
+	} else {
+		body.WriteString("return right, nil")
+	}
+	return "func() (any, error) { " + body.String() + " }()", nil
+}
+
+func generatedProjectionEagerBinaryCode(node *exprast.BinaryNode, left, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
 	right, err := generatedProjectionNodeCodeWithFunctions(node.Right, environment, functions)
 	if err != nil {
 		return "", err
