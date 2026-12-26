@@ -1,0 +1,13 @@
+@description "Precompiled dynamic projection coverage"
+@require runtime
+{ customer: "Ada", amount: 12, items: [{ sku: "A", price: 4, active: true }, { sku: "B", price: 8, active: false }, { sku: "C", price: 6, active: true }] } as original
+-> runtime.noop
+-> {
+  customer: original.customer,
+  amount_with_fee: .amount + 2,
+  discount: .amount > 10 ? .amount - 5 : .amount,
+  active_prices: items | filter(#.active) | map(#.price),
+  active_count: len(items | filter(#.active)),
+  total: sum(items | map(#.price)),
+  top: items | sortBy(#.price, "desc") | take(1)
+}

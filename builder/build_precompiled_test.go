@@ -304,3 +304,114 @@ func TestRunBuildPrecompiledDynamicIfFixtureMatchesSourceExecution(t *testing.T)
 		t.Fatalf("source and generated dynamic-if outputs differ\nsource:    %#v\ngenerated: %#v", expected, actual)
 	}
 }
+
+func TestRunBuildPrecompiledDynamicProjectionFixtureMatchesSourceExecution(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping precompiled dynamic-projection parity build in short mode")
+	}
+	fixturePath := filepath.Join("..", "extensions", "projection", "nflows", "precompiled_dynamic.nflow")
+	fixture, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read dynamic-projection fixture %q: %v", fixturePath, err)
+	}
+	source := string(fixture)
+	ctx := t.Context()
+	config, err := runner.BuildConfig(native.Bundles())
+	if err != nil {
+		t.Fatalf("runner.BuildConfig: %v", err)
+	}
+	sourceExecution, err := runner.Execute(ctx, config, source, fixturePath, map[string]any{})
+	if err != nil {
+		t.Fatalf("source execution: %v", err)
+	}
+	expectedJSON, err := json.Marshal(sourceExecution.Output)
+	if err != nil {
+		t.Fatalf("marshal source output: %v", err)
+	}
+	var expected any
+	if err := json.Unmarshal(expectedJSON, &expected); err != nil {
+		t.Fatalf("normalize source output: %v", err)
+	}
+
+	binaryPath := ensureExeSuffix(filepath.Join(t.TempDir(), "generated-dynamic-projection"))
+	compile := func(ctx context.Context, source, name string) (runner.Compilation, error) {
+		cfg, err := runner.BuildConfig(native.Bundles())
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		prepared, err := runner.Preflight(ctx, cfg, source, name)
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		return runner.CompilePreparedForPrecompiledBuild(ctx, cfg, prepared)
+	}
+	if code := RunBuildWithCompiler(ctx, []string{fixturePath, "--precompiled", "--debug", "-o", binaryPath}, SourceRequires, compile); code != 0 {
+		t.Fatalf("precompiled dynamic-projection build returned %d", code)
+	}
+	stdout, err := exec.CommandContext(ctx, binaryPath, "--json").Output()
+	if err != nil {
+		t.Fatalf("run generated dynamic-projection binary: %v\nstdout:\n%s", err, stdout)
+	}
+	var actual any
+	if err := json.Unmarshal(stdout, &actual); err != nil {
+		t.Fatalf("decode generated dynamic-projection output: %v\nstdout:\n%s", err, stdout)
+	}
+	if !reflect.DeepEqual(actual, expected) {
+		t.Fatalf("source and generated dynamic-projection outputs differ\nsource:    %#v\ngenerated: %#v", expected, actual)
+	}
+}
+
+func TestRunBuildPrecompiledInvoiceProjectionFixtureMatchesSourceExecution(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping precompiled invoice projection parity build in short mode")
+	}
+	flowPath := filepath.Join("..", "extensions", "goactions", "nflows", "precompiled_invoice_projection.nflow")
+	sourceBytes, err := os.ReadFile(flowPath)
+	if err != nil {
+		t.Fatalf("read invoice projection fixture %q: %v", flowPath, err)
+	}
+	ctx := t.Context()
+	if len(sourceBytes) == 0 {
+		t.Fatal("invoice projection fixture is empty")
+	}
+	workDir := t.TempDir()
+	sourceBinary := ensureExeSuffix(filepath.Join(workDir, "source-invoice-projection"))
+	if code := RunBuild(ctx, []string{flowPath, "--debug", "-o", sourceBinary}, SourceRequires); code != 0 {
+		t.Fatalf("source invoice build returned %d", code)
+	}
+	expectedJSON, err := exec.CommandContext(ctx, sourceBinary, "--json").Output()
+	if err != nil {
+		t.Fatalf("run source invoice executable: %v\nstdout:\n%s", err, expectedJSON)
+	}
+	var expected any
+	if err := json.Unmarshal(expectedJSON, &expected); err != nil {
+		t.Fatalf("decode source invoice output: %v\nstdout:\n%s", err, expectedJSON)
+	}
+
+	binaryPath := ensureExeSuffix(filepath.Join(workDir, "generated-invoice-projection"))
+	compile := func(ctx context.Context, source, name string) (runner.Compilation, error) {
+		cfg, err := runner.BuildConfig(native.Bundles())
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		prepared, err := runner.Preflight(ctx, cfg, source, name)
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		return runner.CompilePreparedForPrecompiledBuild(ctx, cfg, prepared)
+	}
+	if code := RunBuildWithCompiler(ctx, []string{flowPath, "--precompiled", "-o", binaryPath}, SourceRequires, compile); code != 0 {
+		t.Fatalf("precompiled invoice projection build returned %d", code)
+	}
+	stdout, err := exec.CommandContext(ctx, binaryPath, "--json").Output()
+	if err != nil {
+		t.Fatalf("run generated invoice projection binary: %v\nstdout:\n%s", err, stdout)
+	}
+	var actual any
+	if err := json.Unmarshal(stdout, &actual); err != nil {
+		t.Fatalf("decode generated invoice projection output: %v\nstdout:\n%s", err, stdout)
+	}
+	if !reflect.DeepEqual(actual, expected) {
+		t.Fatalf("source and generated invoice outputs differ\nsource:    %#v\ngenerated: %#v", expected, actual)
+	}
+}

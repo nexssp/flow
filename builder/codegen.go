@@ -22,6 +22,7 @@ import (
 	flowmatch "github.com/nexssp/flow/extensions/match"
 	flowonerror "github.com/nexssp/flow/extensions/on_error"
 	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
+	flowprojection "github.com/nexssp/flow/extensions/projection"
 	flowrequire "github.com/nexssp/flow/extensions/require"
 	flowschema "github.com/nexssp/flow/extensions/schema"
 	schemaruntime "github.com/nexssp/flow/extensions/schema/runtime"
@@ -587,7 +588,7 @@ func generatedPipelineSteps(expr compiler.Expr, sourceName string, schemas map[s
 		return nil, false, false, false, errors.New("precompiled build requires a top-level action pipeline")
 	}
 	steps := make([]generatedKernelStep, len(nodes))
-	state := generatedLoweringState{}
+	state := generatedLoweringState{expressionNames: generatedExpressionBindingNames(expr)}
 	for i, node := range nodes {
 		actionExpr, err := generatedExpressionAction(node, sourceName, schemas, &state)
 		if err != nil {
@@ -601,11 +602,30 @@ func generatedPipelineSteps(expr compiler.Expr, sourceName string, schemas map[s
 	return steps, state.needsSchemaRuntime, state.needsMath, state.needsTime, nil
 }
 
+func generatedExpressionBindingNames(root compiler.Expr) map[string]struct{} {
+	names := make(map[string]struct{})
+	var visit func(compiler.Expr)
+	visit = func(current compiler.Expr) {
+		if current == nil {
+			return
+		}
+		if binding, ok := current.(*compiler.BindingExpr); ok && binding.Name != "" {
+			names[binding.Name] = struct{}{}
+		}
+		for _, child := range current.Children() {
+			visit(child)
+		}
+	}
+	visit(root)
+	return names
+}
+
 type generatedLoweringState struct {
 	needsSchemaRuntime bool
 	needsMath          bool
 	needsTime          bool
 	actionCount        int
+	expressionNames    map[string]struct{}
 }
 
 func generatedExpressionAction(
@@ -619,6 +639,8 @@ func generatedExpressionAction(
 		return generatedAtomActionExpression(node, sourceName, schemas, state)
 	case *compiler.LiteralExpr:
 		return generatedLiteralActionExpression(node, sourceName)
+	case *compiler.ProjectionExpr:
+		return generatedProjectionActionExpression(node, sourceName, state)
 	case *compiler.ValueExpr:
 		return generatedValueActionExpression(node, sourceName, state)
 	case *compiler.BindingExpr:
@@ -676,6 +698,25 @@ func generatedValueActionExpression(node *compiler.ValueExpr, sourceName string,
 	state.needsMath = state.needsMath || usesMath
 	state.needsTime = state.needsTime || usesTime
 	return fmt.Sprintf("runner.NewGeneratedLiteral(%s, func() any { return %s })", generatedPosition(node.Pos, sourceName), value), nil
+}
+
+func generatedProjectionActionExpression(node *compiler.ProjectionExpr, sourceName string, state *generatedLoweringState) (string, error) {
+	position := generatedExpressionPosition(node, sourceName)
+	value, ok := flowprojection.StaticLiteralProjectionValue(node.Raw, node.Pos)
+	if !ok {
+		action, err := generatedProjectionExpression(node, sourceName, state)
+		if err != nil {
+			return "", err
+		}
+		return action, nil
+	}
+	expression, usesMath, usesTime, err := generatedValueExpression(value)
+	if err != nil {
+		return "", compiler.SourceError(position, "precompiled build cannot lower static projection: %v; use nflow build without --precompiled", err)
+	}
+	state.needsMath = state.needsMath || usesMath
+	state.needsTime = state.needsTime || usesTime
+	return fmt.Sprintf("runner.NewGeneratedLiteral(%s, func() any { return %s })", generatedPosition(node.Pos, sourceName), expression), nil
 }
 
 func generatedBindingActionExpression(node *compiler.BindingExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {

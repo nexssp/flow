@@ -204,6 +204,32 @@ func ExpressionBindingNames(ctx context.Context) []string {
 	return result
 }
 
+// ExpressionScopeValues returns the original request and visible lexical
+// bindings for runtimes that evaluate pre-generated expressions. Child scopes
+// shadow parents, and the returned binding map is independent of the scope.
+func ExpressionScopeValues(ctx context.Context) (input any, bindings map[string]any, ok bool) {
+	scope, _ := expressionScopeKey.From(ctx)
+	if scope == nil {
+		return nil, nil, false
+	}
+	var chain []*expressionScope
+	for current := scope; current != nil; current = current.parent {
+		chain = append(chain, current)
+	}
+	bindings = make(map[string]any)
+	for index := len(chain) - 1; index >= 0; index-- {
+		current := chain[index]
+		if current.hasSingleBinding {
+			bindings[current.singleBindingName] = current.singleBindingValue
+		}
+		for name, value := range current.bindings {
+			bindings[name] = value
+		}
+		input = current.input
+	}
+	return input, bindings, true
+}
+
 // BindExpressionValue adds an immutable name to the current lexical scope.
 // Names may shadow a parent frame but may not be rebound within one frame.
 func BindExpressionValue(ctx context.Context, name string, value any) error {

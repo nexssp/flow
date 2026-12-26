@@ -1,0 +1,43 @@
+@description "Precompiled parity for nested static projections and scalar-slice schemas."
+
+@schema InvoiceLine {
+  SKU string `json:"sku" validate:"required"`
+  Quantity int `json:"quantity"`
+  UnitPriceCents int64 `json:"unit_price_cents"`
+}
+
+@schema InvoiceInput {
+  InvoiceID string `json:"invoice_id" validate:"required"`
+  Lines []InvoiceLine `json:"lines" validate:"required"`
+}
+
+@schema InvoiceOutput {
+  InvoiceID string `json:"invoice_id"`
+  LineCount int `json:"line_count"`
+  Decision string `json:"decision"`
+  ReviewReasons []string `json:"review_reasons,omitempty"`
+}
+
+@go action auditInvoice
+import "context"
+
+func AuditInvoice(ctx context.Context, input InvoiceInput) (InvoiceOutput, error) {
+  if err := ctx.Err(); err != nil {
+    return InvoiceOutput{}, err
+  }
+  return InvoiceOutput{
+    InvoiceID: input.InvoiceID,
+    LineCount: len(input.Lines),
+    Decision: "manual_review",
+    ReviewReasons: []string{"review required"},
+  }, nil
+}
+@end
+
+{
+  invoice_id: "INV-TEST",
+  lines: [
+    { sku: "A-17", quantity: 2, unit_price_cents: 1799 },
+    { sku: "B-03", quantity: 1, unit_price_cents: 5400 }
+  ]
+} -> go.auditInvoice

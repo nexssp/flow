@@ -125,19 +125,19 @@ func TestRuntimeSchemaForGeneratedReportsInvalidDefaultAtFieldPosition(t *testin
 	}
 }
 
-func TestGenerateKernelProgramRejectsUnsupportedSchemaAtFieldPosition(t *testing.T) {
+func TestGenerateKernelProgramEmitsStringSliceSchemaAtFieldPosition(t *testing.T) {
 	source := "@require schema\n@schema Inputs {\n  Labels []string `json:\"labels\" validate:\"dive,required\"`\n}\nInputs.validate"
 	compiled := compileCodegenSource(t, source)
-	_, err := generateKernelProgram(source, compiled, "schema-codegen.nflow")
-	if err == nil || !strings.Contains(err.Error(), "pointers, collections") {
-		t.Fatalf("generateKernelProgram error = %v, want explicit collection-schema rejection", err)
+	program, err := generateKernelProgram(source, compiled, "schema-codegen.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
 	}
-	position, ok := compiler.PositionOf(err)
-	if !ok || position.Line != 3 || position.File != "codegen.nflow" {
-		t.Fatalf("unsupported schema position = %#v, found=%t, want codegen.nflow:3", position, ok)
+	if !strings.Contains(program.graphSource, "Name:\"Labels\",JSONName:\"labels\",Kind:schemaruntime.KindString,Slice:true,Nested:nil") {
+		t.Fatalf("generated schema descriptor omitted typed []string metadata:\n%s", program.graphSource)
 	}
-	if !strings.Contains(err.Error(), "codegen.nflow:3:") {
-		t.Fatalf("unsupported schema diagnostic is not source-positioned: %v", err)
+	generated := generatedProgramSource(program, strings.Repeat("c", 64))
+	if _, err := parser.ParseFile(token.NewFileSet(), "string_slice_generated.go", generated, parser.AllErrors); err != nil {
+		t.Fatalf("generated string-slice schema Go is not syntactically valid: %v\n%s", err, generated)
 	}
 }
 

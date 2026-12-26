@@ -297,13 +297,17 @@ func schemaRuntimeKind(field *Field) (schemaruntime.Kind, string, bool) {
 		if hasPointerSliceElement(field.Type) {
 			return 0, "pointer-element slices are not in the generated subset", false
 		}
-		if field.NestedSchema == nil {
-			return 0, "pointers, collections, and scalar slices other than non-pointer local nested-schema slices are not in the generated subset", false
+		if field.NestedSchema != nil {
+			if hasQualifiedNestedSchemaType(field) {
+				return 0, "cross-module nested schema references are not in the generated subset", false
+			}
+			return schemaruntime.KindObject, "", true
 		}
-		if hasQualifiedNestedSchemaType(field) {
-			return 0, "cross-module nested schema references are not in the generated subset", false
+		kind, _, supported := schemaRuntimeScalarKind(field)
+		if supported {
+			return kind, "", true
 		}
-		return schemaruntime.KindObject, "", true
+		return 0, "only non-pointer local nested-schema slices and slices of built-in scalar types are in the generated subset", false
 	}
 	if field.NestedSchema != nil {
 		if hasQualifiedNestedSchemaType(field) {
@@ -311,6 +315,10 @@ func schemaRuntimeKind(field *Field) (schemaruntime.Kind, string, bool) {
 		}
 		return schemaruntime.KindObject, "", true
 	}
+	return schemaRuntimeScalarKind(field)
+}
+
+func schemaRuntimeScalarKind(field *Field) (schemaruntime.Kind, string, bool) {
 	switch field.Kind {
 	case KindString:
 		return schemaruntime.KindString, "", true
@@ -323,7 +331,11 @@ func schemaRuntimeKind(field *Field) (schemaruntime.Kind, string, bool) {
 	case KindStruct, KindSecret:
 		return 0, "struct and secret fields are not in the generated subset", false
 	case KindAny:
-		if field.Type == "any" || field.Type == "interface{}" {
+		typeName := field.Type
+		if field.Slice {
+			typeName = field.ElemType
+		}
+		if typeName == "any" || typeName == "interface{}" {
 			return schemaruntime.KindAny, "", true
 		}
 	}

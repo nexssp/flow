@@ -687,9 +687,9 @@ func TestGenerateKernelProgramRejectsUnsupportedIncludedChildConstructsAtChildPo
 			wantColumn: 3,
 		},
 		{
-			name:       "included schema outside generated subset",
-			files:      map[string]string{"child.nflow": "@schema Records {\nItems []string\n}"},
-			wantError:  `precompiled build does not support @schema field "Items" of type "[]string"`,
+			name:       "included schema map field outside generated subset",
+			files:      map[string]string{"child.nflow": "@schema Records {\nItems map[string]string\n}"},
+			wantError:  `precompiled build does not support @schema field "Items" of type "map[string]string"`,
 			childFile:  "child.nflow",
 			wantLine:   2,
 			wantColumn: 1,
