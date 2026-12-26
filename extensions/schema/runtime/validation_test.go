@@ -92,3 +92,59 @@ func TestApplyDefaultsAndValidateNestedSchemaSlice(t *testing.T) {
 		t.Fatalf("nested validation error = %v, want indexed line sku diagnostic", err)
 	}
 }
+
+func TestValidateWithoutDefaultsDoesNotApplyDefaults(t *testing.T) {
+	t.Parallel()
+
+	product := Schema{
+		Name: "Product",
+		Fields: []Field{{
+			Name: "Name", JSONName: "name", Kind: KindString, Required: true,
+			HasDefault: true, Default: "standard", Validate: "required",
+		}},
+	}
+	invoice := Schema{
+		Name: "Invoice",
+		Fields: []Field{{
+			Name: "Lines", JSONName: "lines", Kind: KindObject, Slice: true, Nested: &product,
+		}},
+	}
+	if err := ValidateWithoutDefaults(context.Background(), invoice, map[string]any{
+		"lines": []any{map[string]any{"name": "explicit"}},
+	}); err != nil {
+		t.Fatalf("ValidateWithoutDefaults with explicit values: %v", err)
+	}
+	payload := map[string]any{"lines": []any{map[string]any{}}}
+	err := ValidateWithoutDefaults(context.Background(), invoice, payload)
+	if err == nil || !strings.Contains(err.Error(), "lines[0]") || !strings.Contains(err.Error(), "name") {
+		t.Fatalf("ValidateWithoutDefaults error = %v, want nested required name error without a default", err)
+	}
+	line, ok := payload["lines"].([]any)[0].(map[string]any)
+	if !ok {
+		t.Fatalf("payload line = %#v, want map", payload["lines"])
+	}
+	if _, exists := line["name"]; exists {
+		t.Fatalf("ValidateWithoutDefaults mutated missing field into %#v", line["name"])
+	}
+
+	input := Schema{
+		Name: "Input",
+		Fields: []Field{{
+			Name: "Name", JSONName: "name", Kind: KindString, HasDefault: true, Default: "guest",
+		}},
+	}
+	object := map[string]any{}
+	if err := ValidateWithoutDefaults(context.Background(), input, object); err != nil {
+		t.Fatalf("ValidateWithoutDefaults top level: %v", err)
+	}
+	if _, exists := object["name"]; exists {
+		t.Fatalf("ValidateWithoutDefaults applied default %#v", object["name"])
+	}
+}
+
+func TestFriendlyTypeNamesDuration(t *testing.T) {
+	t.Parallel()
+	if got := FriendlyType(5 * time.Second); got != "duration" {
+		t.Fatalf("FriendlyType(time.Duration) = %q, want duration", got)
+	}
+}

@@ -2,12 +2,10 @@ package schema
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/nexssp/kernel/xerr"
 	"github.com/nexssp/validation"
@@ -193,6 +191,9 @@ func Validate(ctx context.Context, schema Schema, payload any) error {
 // ValidateWithoutDefaults checks a payload against a schema without adding
 // default values or changing the payload. Unknown fields are left untouched.
 func ValidateWithoutDefaults(ctx context.Context, schema Schema, payload any) error {
+	if runtimeSchema, supported := runtimeSchemaForSource(schema); supported {
+		return schemaruntime.ValidateWithoutDefaults(ctx, runtimeSchema, payload)
+	}
 	values, ok := payload.(map[string]any)
 	if !ok {
 		return xerr.Validation(fmt.Sprintf("schema %s: expected object, got %T", schema.Name, payload))
@@ -391,95 +392,16 @@ func unsupportedGeneratedSchemaMetadata(schema Schema) (unsupportedField *Field,
 // @schema declaration. In defaulting mode it replaces nested values with their
 // effective maps so nested defaults are visible to downstream actions.
 func validateNestedFields(ctx context.Context, schema Schema, values map[string]any, applyDefaults bool) error {
-	for index := range schema.Fields {
-		field := &schema.Fields[index]
-		if field.NestedSchema == nil {
-			continue
-		}
-		value, present := values[field.JSONName]
-		if !present {
-			continue
-		}
-		if field.Slice {
-			items, ok := sliceValue(value)
-			if !ok {
-				continue // The field-kind check reports the container mismatch.
+	return schemaruntime.ValidateNestedFields(ctx, schema.Name, schema.Fields, values, applyDefaults,
+		func(field Field) (string, bool, *Schema) {
+			return field.JSONName, field.Slice, field.NestedSchema
+		},
+		func(ctx context.Context, nested *Schema, object map[string]any, applyDefaults bool) (map[string]any, error) {
+			if !applyDefaults {
+				return object, ValidateWithoutDefaults(ctx, *nested, object)
 			}
-			effective := make([]any, len(items))
-			for index, item := range items {
-				object, err := nestedObject(ctx, schema, field, item, fmt.Sprintf("%s[%d]", field.JSONName, index), applyDefaults)
-				if err != nil {
-					return err
-				}
-				effective[index] = object
-			}
-			if applyDefaults {
-				values[field.JSONName] = preserveNestedSliceType(value, effective)
-			}
-			continue
-		}
-		object, isObject := value.(map[string]any)
-		if !isObject {
-			continue // The field-kind check reports the object mismatch.
-		}
-		effective, err := nestedObject(ctx, schema, field, object, field.JSONName, applyDefaults)
-		if err != nil {
-			return err
-		}
-		if applyDefaults {
-			values[field.JSONName] = effective
-		}
-	}
-	return nil
-}
-
-func nestedObject(ctx context.Context, parent Schema, field *Field, value any, path string, applyDefaults bool) (map[string]any, error) {
-	object, ok := value.(map[string]any)
-	if !ok {
-		return nil, xerr.Validation(fmt.Sprintf("schema %s: field %q must be an object (got %s)", parent.Name, path, friendlyType(value)))
-	}
-	var (
-		effective map[string]any
-		err       error
-	)
-	if applyDefaults {
-		effective, err = ApplyDefaultsAndValidate(ctx, *field.NestedSchema, object)
-	} else {
-		err = ValidateWithoutDefaults(ctx, *field.NestedSchema, object)
-		effective = object
-	}
-	if err != nil {
-		return nil, fmt.Errorf("schema %s field %q: %w", parent.Name, path, err)
-	}
-	return effective, nil
-}
-
-func sliceValue(value any) ([]any, bool) {
-	reflected := reflect.ValueOf(value)
-	if !reflected.IsValid() || reflected.Kind() != reflect.Slice {
-		return nil, false
-	}
-	items := make([]any, reflected.Len())
-	for index := range reflected.Len() {
-		items[index] = reflected.Index(index).Interface()
-	}
-	return items, true
-}
-
-func preserveNestedSliceType(original any, values []any) any {
-	reflected := reflect.ValueOf(original)
-	if !reflected.IsValid() || reflected.Kind() != reflect.Slice {
-		return values
-	}
-	result := reflect.MakeSlice(reflected.Type(), len(values), len(values))
-	for index, value := range values {
-		item := reflect.ValueOf(value)
-		if !item.IsValid() || !item.Type().AssignableTo(reflected.Type().Elem()) {
-			return values
-		}
-		result.Index(index).Set(item)
-	}
-	return result.Interface()
+			return ApplyDefaultsAndValidate(ctx, *nested, object)
+		})
 }
 
 func validateValues(ctx context.Context, schema Schema, m map[string]any) error {
@@ -489,7 +411,7 @@ func validateValues(ctx context.Context, schema Schema, m map[string]any) error 
 		value, present := m[field.JSONName]
 		rule := field.Tags["validate"]
 		required := fieldIsRequired(field)
-		legacyRequired := hasTopLevelValidationTag(rule, "required")
+		legacyRequired := schemaruntime.HasTopLevelValidationTag(rule, "required")
 
 		if !present {
 			if required {
@@ -526,7 +448,7 @@ func validateValues(ctx context.Context, schema Schema, m map[string]any) error 
 		// the plain "email", "min=3", … forms) goes through the
 		// validator.
 		if err := validation.Var(ctx, value, rule); err != nil {
-			details = append(details, detailsFromVarError(err, field.JSONName)...)
+			details = append(details, schemaruntime.DetailsFromVarError(err, field.JSONName)...)
 		}
 	}
 
@@ -577,28 +499,6 @@ func normalizeSecretFields(schema Schema, values map[string]any) error {
 		values[field.JSONName] = secret.New(text)
 	}
 	return nil
-}
-
-// detailsFromVarError unwraps a *xerr.AppError produced by
-// validation.Var and rekeys each ValidationDetail with the JSON field
-// name schema.Validate was checking. Var operates on a single scalar,
-// so its details carry an empty Field.
-func detailsFromVarError(err error, fieldName string) xerr.ValidationDetails {
-	if appErr, ok := errors.AsType[*xerr.AppError](err); ok && len(appErr.ValidationDetails) > 0 {
-		out := make(xerr.ValidationDetails, 0, len(appErr.ValidationDetails))
-		for _, d := range appErr.ValidationDetails {
-			if d.Field == "" {
-				d.Field = fieldName
-			}
-			out = append(out, d)
-		}
-		return out
-	}
-	return xerr.ValidationDetails{{
-		Field:      fieldName,
-		Validation: "custom",
-		Value:      err.Error(),
-	}}
 }
 
 func checkEnumMembership(field Field, value any) (xerr.ValidationDetail, bool) {
@@ -662,118 +562,51 @@ func checkFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 	if field.Pointer && value == nil {
 		return xerr.ValidationDetail{}, false
 	}
-	detail := xerr.ValidationDetail{Field: field.JSONName}
-
-	switch {
-	case field.Slice:
-		// Preserve the caller's concrete slice type. Element constraints are
-		// handled by validation tags such as `dive,required` below.
-		reflected := reflect.ValueOf(value)
-		if !reflected.IsValid() || reflected.Kind() != reflect.Slice {
-			detail.Validation = "slice"
-			detail.Value = fmt.Sprintf("must be an array (got %s)", friendlyType(value))
-			return detail, true
-		}
-		return detail, false
-	case field.Map:
-		if _, ok := value.(map[string]any); !ok {
-			detail.Validation = "map"
-			detail.Value = fmt.Sprintf("must be an object (got %s)", friendlyType(value))
-			return detail, true
-		}
-		return detail, false
+	if field.Slice {
+		return schemaruntime.CheckFieldKind(schemaruntime.Field{JSONName: field.JSONName, Slice: true, Kind: schemaruntime.KindAny}, value)
 	}
-
+	if field.Map {
+		if _, ok := value.(map[string]any); !ok {
+			return xerr.ValidationDetail{Field: field.JSONName, Validation: "map", Value: fmt.Sprintf("must be an object (got %s)", friendlyType(value))}, true
+		}
+		return xerr.ValidationDetail{Field: field.JSONName}, false
+	}
+	if field.Kind == KindSecret {
+		if _, ok := value.(secret.Value); !ok {
+			return xerr.ValidationDetail{Field: field.JSONName, Validation: "secret", Value: fmt.Sprintf("must be a secret value (got %s)", friendlyType(value))}, true
+		}
+		return xerr.ValidationDetail{Field: field.JSONName}, false
+	}
+	runtimeField := schemaruntime.Field{JSONName: field.JSONName}
 	switch field.Kind {
 	case KindString:
-		if _, ok := value.(string); !ok {
-			detail.Validation = typeString
-			detail.Value = fmt.Sprintf("must be a string (got %s)", friendlyType(value))
-			return detail, true
-		}
+		runtimeField.Kind = schemaruntime.KindString
 	case KindInt, KindFloat:
-		switch value.(type) {
-		case int, int8, int16, int32, int64,
-			uint, uint8, uint16, uint32, uint64,
-			float32, float64:
-		default:
-			detail.Validation = typeNumber
-			detail.Value = fmt.Sprintf("must be a number (got %s)", friendlyType(value))
-			return detail, true
-		}
+		runtimeField.Kind = schemaruntime.KindNumber
 	case KindBool:
-		if _, ok := value.(bool); !ok {
-			detail.Validation = "bool"
-			detail.Value = fmt.Sprintf("must be a boolean (got %s)", friendlyType(value))
-			return detail, true
-		}
+		runtimeField.Kind = schemaruntime.KindBool
 	case KindDuration:
-		if _, ok := value.(time.Duration); !ok {
-			detail.Validation = typeDuration
-			detail.Value = fmt.Sprintf("must be a duration (got %s)", friendlyType(value))
-			return detail, true
-		}
-	case KindSecret:
-		if _, ok := value.(secret.Value); !ok {
-			detail.Validation = "secret"
-			detail.Value = fmt.Sprintf("must be a secret value (got %s)", friendlyType(value))
-			return detail, true
-		}
+		runtimeField.Kind = schemaruntime.KindDuration
 	case KindStruct:
-		if _, ok := value.(map[string]any); !ok {
-			detail.Validation = typeObject
-			detail.Value = fmt.Sprintf("must be an object (got %s)", friendlyType(value))
-			return detail, true
-		}
+		runtimeField.Kind = schemaruntime.KindObject
 	case KindAny:
+		runtimeField.Kind = schemaruntime.KindAny
+	case KindSecret:
+		runtimeField.Kind = schemaruntime.KindAny
 	}
-
-	return detail, false
+	return schemaruntime.CheckFieldKind(runtimeField, value)
 }
 
 // friendlyType names a runtime value in vocabulary the schema uses:
 // "string", typeNumber, "boolean", "array", typeObject, "null". Anything
 // unrecognized falls back to Go's %T.
 func friendlyType(v any) string {
-	if v == nil {
-		return "null"
-	}
-	if reflect.ValueOf(v).Kind() == reflect.Slice {
-		return "array"
-	}
-	switch v.(type) {
-	case string:
-		return "string"
-	case bool:
-		return "boolean"
-	case time.Duration:
-		return typeDuration
-	case secret.Value:
+	if _, ok := v.(secret.Value); ok {
 		return "secret"
-	case int, int8, int16, int32, int64,
-		uint, uint8, uint16, uint32, uint64,
-		float32, float64:
-		return typeNumber
-	case map[string]any:
-		return typeObject
-	default:
-		return fmt.Sprintf("%T", v)
 	}
+	return schemaruntime.FriendlyType(v)
 }
 
 func fieldIsRequired(field Field) bool {
-	return field.Required || hasTopLevelValidationTag(field.Tags["validate"], "required")
-}
-
-func hasTopLevelValidationTag(tag, name string) bool {
-	for part := range strings.SplitSeq(tag, ",") {
-		rule := strings.TrimSpace(part)
-		if rule == "dive" {
-			return false
-		}
-		if rule == name {
-			return true
-		}
-	}
-	return false
+	return field.Required || schemaruntime.HasTopLevelValidationTag(field.Tags["validate"], "required")
 }
