@@ -3,7 +3,6 @@ package projection
 import (
 	"context"
 	"fmt"
-	"math"
 	"reflect"
 	"slices"
 	"sort"
@@ -15,6 +14,7 @@ import (
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/internal/functionvalue"
 	"github.com/nexssp/flow/internal/identifier"
 )
 
@@ -542,36 +542,7 @@ func scanQualifiedIdentifier(source string, start int) int {
 }
 
 func functionType(name string) (reflect.Type, bool) {
-	name = strings.TrimSpace(name)
-	switch name {
-	case "int":
-		return reflect.TypeFor[int](), true
-	case "int64":
-		return reflect.TypeFor[int64](), true
-	case "float64":
-		return reflect.TypeFor[float64](), true
-	case "string":
-		return reflect.TypeFor[string](), true
-	case "bool":
-		return reflect.TypeFor[bool](), true
-	case "any":
-		return reflect.TypeFor[any](), true
-	}
-	if element, ok := strings.CutPrefix(name, "[]"); ok {
-		elementType, valid := functionType(strings.TrimSpace(element))
-		if !valid {
-			return nil, false
-		}
-		return reflect.SliceOf(elementType), true
-	}
-	if value, ok := strings.CutPrefix(name, "map[string]"); ok {
-		valueType, valid := functionType(strings.TrimSpace(value))
-		if !valid {
-			return nil, false
-		}
-		return reflect.MapOf(reflect.TypeFor[string](), valueType), true
-	}
-	return nil, false
+	return functionvalue.Type(name)
 }
 
 // ParseFunctionType resolves a supported @func parameter or result type.
@@ -589,124 +560,7 @@ func resultTypeOption(name string) expr.Option {
 }
 
 func coerceFunctionValue(value any, target reflect.Type) (any, error) {
-	if target.Kind() == reflect.Interface && target.NumMethod() == 0 {
-		return value, nil
-	}
-	if value == nil {
-		return nil, fmt.Errorf("cannot use null as %s", target)
-	}
-	source := reflect.ValueOf(value)
-	if source.Type().AssignableTo(target) {
-		return value, nil
-	}
-	//nolint:exhaustive // Slice and map need recursive coercion; scalar kinds are handled below.
-	switch target.Kind() {
-	case reflect.Slice:
-		return coerceFunctionSlice(source, target)
-	case reflect.Map:
-		return coerceFunctionMap(source, target)
-	}
-	return coerceScalarFunctionValue(value, source, target)
-}
-
-func coerceFunctionSlice(source reflect.Value, target reflect.Type) (any, error) {
-	if source.Kind() != reflect.Slice && source.Kind() != reflect.Array {
-		return nil, fmt.Errorf("got %s, want %s", source.Type(), target)
-	}
-	result := reflect.MakeSlice(target, source.Len(), source.Len())
-	for index := range source.Len() {
-		converted, err := coerceFunctionValue(source.Index(index).Interface(), target.Elem())
-		if err != nil {
-			return nil, fmt.Errorf("item %d: %w", index, err)
-		}
-		if converted == nil {
-			result.Index(index).SetZero()
-			continue
-		}
-		result.Index(index).Set(reflect.ValueOf(converted))
-	}
-	return result.Interface(), nil
-}
-
-func coerceFunctionMap(source reflect.Value, target reflect.Type) (any, error) {
-	if source.Kind() != reflect.Map {
-		return nil, fmt.Errorf("got %s, want %s", source.Type(), target)
-	}
-	result := reflect.MakeMapWithSize(target, source.Len())
-	iterator := source.MapRange()
-	for iterator.Next() {
-		key := iterator.Key()
-		if key.Kind() == reflect.Interface {
-			if key.IsNil() {
-				return nil, fmt.Errorf("map key is null, want %s", target.Key())
-			}
-			key = key.Elem()
-		}
-		if key.Kind() == reflect.String && target.Key().Kind() == reflect.String {
-			key = key.Convert(target.Key())
-		} else if !key.Type().AssignableTo(target.Key()) {
-			return nil, fmt.Errorf("got map key type %s, want %s", key.Type(), target.Key())
-		}
-		converted, err := coerceFunctionValue(iterator.Value().Interface(), target.Elem())
-		if err != nil {
-			return nil, fmt.Errorf("key %q: %w", key.String(), err)
-		}
-		if converted == nil {
-			result.SetMapIndex(key, reflect.Zero(target.Elem()))
-			continue
-		}
-		result.SetMapIndex(key, reflect.ValueOf(converted))
-	}
-	return result.Interface(), nil
-}
-
-func coerceScalarFunctionValue(value any, source reflect.Value, target reflect.Type) (any, error) {
-	if !source.Type().ConvertibleTo(target) {
-		return nil, fmt.Errorf("got %s, want %s", source.Type(), target)
-	}
-	//nolint:exhaustive // Only integer, float64, string, and bool targets are accepted.
-	switch target.Kind() {
-	case reflect.Int, reflect.Int64:
-		number, ok := numericFloat64(value)
-		if !ok || math.IsNaN(number) || math.IsInf(number, 0) || math.Trunc(number) != number {
-			return nil, fmt.Errorf("got %T, want an integer %s", value, target)
-		}
-		bits := target.Bits()
-		if bits == 64 {
-			if number < math.MinInt64 || number >= math.MaxInt64 {
-				return nil, fmt.Errorf("integer %v is outside %s range", number, target)
-			}
-		} else {
-			minimum := -math.Pow(2, float64(bits-1))
-			maximum := math.Pow(2, float64(bits-1))
-			if number < minimum || number >= maximum {
-				return nil, fmt.Errorf("integer %v is outside %s range", number, target)
-			}
-		}
-		return source.Convert(target).Interface(), nil
-	case reflect.Float64:
-		if source.Kind() < reflect.Int || source.Kind() > reflect.Float64 {
-			return nil, fmt.Errorf("got %T, want float64", value)
-		}
-		return source.Convert(target).Interface(), nil
-	case reflect.String, reflect.Bool:
-		return nil, fmt.Errorf("got %T, want %s", value, target)
-	default:
-		return nil, fmt.Errorf("unsupported type %s", target)
-	}
-}
-
-func numericFloat64(value any) (float64, bool) {
-	switch number := value.(type) {
-	case int:
-		return float64(number), true
-	case int64:
-		return float64(number), true
-	case float64:
-		return number, true
-	default:
-		return 0, false
-	}
+	return functionvalue.Coerce(value, target)
 }
 
 func isFunctionWhitespace(value byte) bool {
