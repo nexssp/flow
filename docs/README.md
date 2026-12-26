@@ -9,6 +9,7 @@ This folder documents Flow as a domainless orchestration language. Flow provides
 3. [Syntax cheatsheet](syntax-cheatsheet.md) — compact daily reference.
 4. [Cookbook](cookbook.md) — practical patterns and working recipes.
 5. [CLI](cli.md) — run, lint, format, test, inspect, build, and package flows.
+6. [Practical examples](practical_examples.md) — compact syntax examples for core actions, arguments, modifiers, and data flow.
 
 ## Core language
 
@@ -39,6 +40,10 @@ This folder documents Flow as a domainless orchestration language. Flow provides
 - [Templates](template.md) — optional template rendering.
 - [Stream folds](stream-fold.md) — stream aggregation.
 - [Bundle source modules](bundle-source-modules.md) — exported `.nflow` modules from bundles.
+
+## Contributor references
+
+- [Reuse index](REUSE_INDEX.md) — where each capability is owned across the Nexss repositories.
 
 ## Documentation rules
 

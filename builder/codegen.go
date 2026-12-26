@@ -63,6 +63,7 @@ type generatedCompileMetadata struct {
 	hasSourceLines  bool
 	onErrorRouting  onerruntime.GeneratedRouting
 	hasOnError      bool
+	strict          bool
 	symbolsExpr     string
 	hasSymbols      bool
 }
@@ -269,7 +270,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 }
 
 func validateGeneratedDirectives(source, sourceName string) error {
-	allowed := map[string]struct{}{"require": {}, "version": {}, "description": {}, "nflow_version": {}, schemaExtensionName: {}, "on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}}
+	allowed := map[string]struct{}{"require": {}, "version": {}, "description": {}, "nflow_version": {}, schemaExtensionName: {}, "on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}}
 	lexer := compiler.NewLexer(source)
 	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
 		if !generatedDirectiveToken(source, token) {
@@ -1585,6 +1586,9 @@ func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompi
 	var source strings.Builder
 	source.WriteString("func generatedRuntimeMetadata() map[string]any {\n")
 	source.WriteString("\tcompileMeta := map[string]any{}\n")
+	if meta.strict {
+		source.WriteString("\tcompileMeta[\"config\"] = map[string]string{\"strict\": \"true\"}\n")
+	}
 	if meta.hasDescription {
 		fmt.Fprintf(&source, "\tcompileMeta[\"description\"] = %s\n", strconv.Quote(meta.description))
 	}
@@ -1652,6 +1656,9 @@ func generatedCompileMetadataFrom(meta map[string]any, sourceName string) (gener
 	}
 	out.onErrorRouting = routing
 	out.hasOnError = hasOnError
+	// @config references are resolved at compile time. strict also changes
+	// runtime behavior, so it has to reach the generated program.
+	out.strict = compiler.IsStrictConfig(meta)
 	for _, field := range []struct {
 		key   string
 		dst   *string

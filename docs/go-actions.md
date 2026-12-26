@@ -62,6 +62,12 @@ Map fields and slices of pointer elements are currently rejected with a source-o
 
 ## Build and runtime behavior
 
+A file holds one top-level chain; join its steps with `->`.
+
+Output validation is strict about arrays: a nil Go slice encodes as `null` and fails with `must be an array (got null)`. Return an empty slice such as `[]T{}` instead.
+
+`--precompiled` accepts inline and block `@config`. Values are fixed at build time, and `strict=true` still validates typed requests at run time. `@config.load` is not supported in precompiled builds.
+
 Use `nflow build flow.nflow` to create the standalone executable. `nflow build --precompiled flow.nflow` is supported as well; both modes include the generated action library for supported declarations. `nflow run flow.nflow` supports Go actions by preparing or reusing a cached runner harness that compiles and mounts the generated handler. Direct in-process use of the generic runner without generated Go-action code still mounts an unavailable placeholder. Precompiled builds support local, declaration-only included modules containing `@symbols`, supported `@schema` declarations, and `@go action` handlers. Nested includes, included `@require`, `@assert`, executable child Flow bodies, and `@enum` remain unsupported. Precompiled schema lowering is limited to its existing scalar subset and rejects pointers, collections, embedded fields, enums, and nested schemas; use a normal build when a schema needs those shapes.
 
 The [typed-shape fixture](../extensions/goactions/nflows/typed_shapes.nflow) exercises distinct input and output schemas, nested and slice fields, scalar/pointer/duration/`any` values, `required`, `min`/`dive`, `gt`, `gte`, `oneof`, input/output validation, handler errors, and checked `math.MaxInt64` arithmetic in source-run and normal builds. The [basic](../extensions/goactions/nflows/basic.nflow) and [duration](../extensions/goactions/nflows/duration.nflow) fixtures cover normal and precompiled builds for the currently supported simpler fields.

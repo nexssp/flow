@@ -53,7 +53,7 @@ func (b *GeneratedProjectionBudget) Charge(value any, err error) (any, error) {
 	}
 	reflected := reflect.ValueOf(value)
 	if kind := reflected.Kind(); kind == reflect.Slice || kind == reflect.Array || kind == reflect.Map {
-		if budgetErr := b.grow(uint64(reflected.Len())); budgetErr != nil {
+		if budgetErr := b.grow(uint64(reflected.Len())); budgetErr != nil { //nolint:gosec // G115: reflect.Value.Len returns a non-negative length.
 			return nil, budgetErr
 		}
 	}

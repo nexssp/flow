@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -709,6 +710,10 @@ func validateRequestPayload(ctx context.Context, contract schemaBoundaryContract
 	if contract.array {
 		return validateRequestArray(ctx, contract, selection.strict, payload)
 	}
+	payload, err := structAsObject(*contract.schema, payload)
+	if err != nil {
+		return nil, err
+	}
 	effective, err := schemaext.ApplyDefaultsAndValidate(ctx, *contract.schema, payload)
 	if err != nil {
 		return nil, err
@@ -719,6 +724,19 @@ func validateRequestPayload(ctx context.Context, contract schemaBoundaryContract
 		}
 	}
 	return effective, nil
+}
+
+// structAsObject turns a typed struct, such as a @go action result, into the
+// generic object that schema validation reads. Other values pass through.
+func structAsObject(schema schemaext.Schema, payload any) (any, error) {
+	value := reflect.ValueOf(payload)
+	for value.Kind() == reflect.Pointer && !value.IsNil() {
+		value = value.Elem()
+	}
+	if value.Kind() != reflect.Struct {
+		return payload, nil
+	}
+	return schemaext.NormalizeInputObject(schema, payload)
 }
 
 func validateRequestArray(ctx context.Context, contract schemaBoundaryContract, strict bool, payload any) (any, error) {

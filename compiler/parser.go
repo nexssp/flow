@@ -175,7 +175,7 @@ func (p *Parser) Parse() (Expr, error) {
 		if p.Cur().Type == TokInvalid {
 			return nil, p.unexpectedCharacter()
 		}
-		return nil, p.errorf(p.Cur().Line, "unexpected token %q after expression", p.Cur().Lit)
+		return nil, p.errorf(p.Cur().Line, "unexpected token %q after expression (a file holds one top-level chain; join its steps with ->)", p.Cur().Lit)
 	}
 	return e, nil
 }

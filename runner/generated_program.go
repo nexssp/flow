@@ -38,6 +38,9 @@ func (generatedPipelineCompiler) CompilePipeline(string) (action.Executable, err
 func withGeneratedExecutionContext(ctx context.Context, cfg GeneratedConfig, resolver compiler.CapabilityResolver, meta map[string]any) context.Context {
 	ctx = compiler.WithExpressionMemoryBudget(ctx, cfg.ExpressionMemoryBudget)
 	ctx = flowevents.InstallPublisher(ctx, meta)
+	if compiler.IsStrictConfig(meta) {
+		ctx = compiler.WithStrict(ctx)
+	}
 	if cfg.secretScrubber != nil {
 		ctx = secret.WithScrubber(ctx, cfg.secretScrubber)
 	}
@@ -131,6 +134,8 @@ func newGeneratedAction(
 		if !ok {
 			return nil, newGeneratedActionError(position, fmt.Errorf("action %q is not registered in this generated executable", name))
 		}
+
+		resolved = compiler.WithStrictValidation(ctx, resolved)
 
 		request := input
 		if requestFactory != nil {

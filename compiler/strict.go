@@ -27,6 +27,22 @@ func strictFromCtx(ctx context.Context) bool {
 	return v
 }
 
+// IsStrictConfig reports whether meta enables @config:strict=true.
+func IsStrictConfig(meta map[string]any) bool { return isStrictConfig(meta) }
+
+// WithStrictValidation returns act with request validation attached when ctx
+// is strict and act has a typed request. Generated programs use it because
+// they resolve actions at run time.
+func WithStrictValidation(ctx context.Context, act action.AnyAction) action.AnyAction {
+	if !strictFromCtx(ctx) {
+		return act
+	}
+	if typed, ok := act.(action.TypedPayload); ok && typed.ReqPayload() != nil {
+		return act.CloneWithHooks(strictHook())
+	}
+	return act
+}
+
 // isStrictConfig reports whether meta["config"]["strict"] resolves to true.
 // Called from CompileAction after Preprocess.
 func isStrictConfig(meta map[string]any) bool {

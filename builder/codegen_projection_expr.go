@@ -15,6 +15,10 @@ import (
 	flowprojection "github.com/nexssp/flow/extensions/projection"
 )
 
+// generatedProjectionFilterBuiltin is the expr builtin name used by the
+// generated-projection subset dispatch below.
+const generatedProjectionFilterBuiltin = "filter"
+
 func generatedProjectionExpression(node *compiler.ProjectionExpr, sourceName string, state *generatedLoweringState) (string, error) {
 	prepared, err := flowprojection.GeneratedExpressionSource(node.Raw, state.expressionNames)
 	if err != nil {
@@ -357,7 +361,7 @@ func generatedProjectionStaticCalleeName(node exprast.Node) (string, bool) {
 
 func generatedProjectionIsBuiltin(name string) bool {
 	switch name {
-	case "len", "sum", "map", "filter", "take", "sortBy", "merge":
+	case "len", "sum", "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge":
 		return true
 	default:
 		return false
@@ -490,7 +494,7 @@ func generatedProjectionCharged(environment, code string, err error) (string, er
 func generatedProjectionBuiltinCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
 	code, err := generatedProjectionUnchargedBuiltinCode(name, arguments, environment, functions)
 	switch name {
-	case "map", "filter", "take", "sortBy", "merge":
+	case "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge":
 		return generatedProjectionCharged(environment, code, err)
 	default:
 		return code, err
@@ -501,7 +505,7 @@ func generatedProjectionUnchargedBuiltinCode(name string, arguments []exprast.No
 	switch name {
 	case "len", "sum":
 		return generatedProjectionSingleArgumentBuiltin(name, arguments, environment, functions)
-	case "map", "filter":
+	case "map", generatedProjectionFilterBuiltin:
 		return generatedProjectionMapFilterBuiltin(name, arguments, environment, functions)
 	case "take":
 		return generatedProjectionTakeBuiltin(arguments, environment, functions)
@@ -542,7 +546,7 @@ func generatedProjectionMapFilterBuiltin(name string, arguments []exprast.Node, 
 		return "", err
 	}
 	helper := "GeneratedProjectionMap"
-	if name == "filter" {
+	if name == generatedProjectionFilterBuiltin {
 		helper = "GeneratedProjectionFilter"
 	}
 	callback := "func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironment(" + environment + ", item, index); return " + body + " }"
