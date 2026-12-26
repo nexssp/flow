@@ -252,7 +252,7 @@ func (e *IfExpr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action
 		if !compiler.HasExpressionScope(execCtx) {
 			execCtx = compiler.WithExpressionScope(execCtx, input)
 		}
-		value, evalErr := condition.Evaluate(execCtx, input)
+		value, evalErr := condition.EvaluateEnvironment(execCtx, compiler.BuildExpressionEnv(input))
 		if evalErr != nil {
 			return nil, xerr.Validation("if: condition evaluation failed", evalErr)
 		}

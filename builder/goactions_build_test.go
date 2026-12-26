@@ -518,6 +518,40 @@ func TestGoActionDurationStringInput(t *testing.T) {
 	}
 }
 
+func TestGoActionStructOutputDynamicIfInNormalAndPrecompiledBuilds(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping standalone Go-action struct-if build integration test in short mode")
+	}
+	flowPath := filepath.Join("..", "extensions", "goactions", "nflows", "precompiled_struct_if.nflow")
+	for _, mode := range []struct {
+		name        string
+		precompiled bool
+	}{{name: "normal"}, {name: "precompiled", precompiled: true}} {
+		t.Run(mode.name, func(t *testing.T) {
+			binaryPath := ensureExeSuffix(filepath.Join(t.TempDir(), "struct-if"))
+			buildGoActionTestBinary(t, flowPath, binaryPath, mode.precompiled)
+			for _, test := range []struct {
+				payload string
+				want    string
+			}{
+				{payload: `{"value":"yes"}`, want: `accepted`},
+				{payload: `{"value":"no"}`, want: `rejected`},
+			} {
+				cmd := exec.CommandContext(t.Context(), binaryPath, "--json", test.payload)
+				var stdout, stderr bytes.Buffer
+				cmd.Stdout = &stdout
+				cmd.Stderr = &stderr
+				if err := cmd.Run(); err != nil {
+					t.Fatalf("built executable failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+				}
+				if got := strings.TrimSpace(stdout.String()); got != test.want {
+					t.Fatalf("built executable output = %q, want %q", got, test.want)
+				}
+			}
+		})
+	}
+}
+
 func TestGoActionTypedShapesNormalBuildAndFailures(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping standalone Go-action typed-shape normal-build test in short mode")

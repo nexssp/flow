@@ -470,6 +470,18 @@ func TestGenerateKernelProgramLowersDynamicConditionToDirectGo(t *testing.T) {
 	}
 }
 
+func TestGenerateKernelProgramLowersInterpolatedDynamicCondition(t *testing.T) {
+	const source = "@require runtime\nruntime.noop -> if (f\"${.kind}\" == \"yes\") { \"yes\" } else { \"no\" }"
+	compiled := compileCodegenSource(t, source)
+	program, err := generateKernelProgram(source, compiled, "interpolated-condition.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
+	}
+	if !strings.Contains(program.graphSource, "runner.NewGeneratedDynamicIf(") || !strings.Contains(program.graphSource, "runner.GeneratedIfConditionEqual(leftValue, rightValue)") {
+		t.Fatalf("generated interpolated condition was not lowered to direct Go:\n%s", program.graphSource)
+	}
+}
+
 func TestGenerateKernelProgramRejectsUnsupportedDynamicConditionAtSourcePosition(t *testing.T) {
 	const source = "@require runtime\nruntime.noop -> if (input.value > 0) { \"yes\" } else { \"no\" }"
 	compiled := compileCodegenSource(t, source)

@@ -125,3 +125,28 @@ func TestNewGeneratedDynamicIfPreservesConditionCause(t *testing.T) {
 		t.Fatalf("error = %v, want condition evaluation diagnostic", err)
 	}
 }
+
+func TestNewGeneratedDynamicIfUnpacksStructInputFields(t *testing.T) {
+	type actionOutput struct {
+		OK    bool   `json:"ok"`
+		Value string `json:"value"`
+	}
+	for _, want := range []bool{true, false} {
+		thenBranch := action.New("then", func(_ context.Context, _ any) (any, error) { return "then", nil }).Build()
+		elseBranch := action.New("else", func(_ context.Context, _ any) (any, error) { return "else", nil }).Build()
+		generated := runner.NewGeneratedDynamicIf(func(environment map[string]any) (any, error) {
+			return runner.GeneratedIfConditionPath(environment, "ok")
+		}, runner.GeneratedPosition{File: "struct-if.nflow", Line: 2, Col: 5}, thenBranch, elseBranch)
+		output, err := action.InvokeAny(t.Context(), generated, actionOutput{OK: want, Value: "yes"})
+		if err != nil {
+			t.Fatalf("invoke generated if on struct output: %v", err)
+		}
+		expected := "else"
+		if want {
+			expected = "then"
+		}
+		if output != expected {
+			t.Fatalf("generated if output = %#v, want %q", output, expected)
+		}
+	}
+}

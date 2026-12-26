@@ -1669,6 +1669,60 @@ func BuildEnv(input any) map[string]any {
 	return map[string]any{"__root__": input, "result": input}
 }
 
+// BuildExpressionEnv extends BuildEnv by exposing exported struct fields and
+// their expr/json/snake_case aliases as top-level names. Map inputs already
+// expose their keys directly. This lets bare identifiers in conditions read
+// typed action outputs without changing member-path semantics.
+func BuildExpressionEnv(input any) map[string]any {
+	env := BuildEnv(input)
+	if _, ok := input.(map[string]any); ok {
+		return env
+	}
+	value := reflect.ValueOf(input)
+	for value.IsValid() && (value.Kind() == reflect.Interface || value.Kind() == reflect.Pointer) {
+		if value.IsNil() {
+			return env
+		}
+		value = value.Elem()
+	}
+	if !value.IsValid() || value.Kind() != reflect.Struct {
+		return env
+	}
+	typeOf := value.Type()
+	add := func(alias string, fieldValue reflect.Value) {
+		if alias == "" || alias == "input" || alias == "__root__" || alias == "__state__" {
+			return
+		}
+		if _, builtin := ExpressionBuiltinCollision(alias); builtin {
+			return
+		}
+		if _, exists := env[alias]; exists {
+			return
+		}
+		env[alias] = fieldValue.Interface()
+	}
+	for index := range value.NumField() {
+		field := typeOf.Field(index)
+		if field.PkgPath != "" {
+			continue
+		}
+		fieldValue := value.Field(index)
+		if !fieldValue.CanInterface() {
+			continue
+		}
+		name := field.Tag.Get("expr")
+		if name == "" {
+			name = field.Name
+		}
+		add(name, fieldValue)
+		if jsonName, _, _ := strings.Cut(field.Tag.Get("json"), ","); jsonName != "" && jsonName != "-" {
+			add(jsonName, fieldValue)
+		}
+		add(SnakeCase(field.Name), fieldValue)
+	}
+	return env
+}
+
 func PreprocessDots(src string) string {
 	return PreprocessDotsWithRoots(src, nil)
 }

@@ -213,7 +213,7 @@ func NewGeneratedDynamicIf(condition func(map[string]any) (any, error), position
 		if !compiler.HasExpressionScope(execCtx) {
 			execCtx = compiler.WithExpressionScope(execCtx, input)
 		}
-		environment := compiler.MergeSymbolNamespaces(execCtx, compiler.BuildEnv(input))
+		environment := compiler.MergeSymbolNamespaces(execCtx, compiler.BuildExpressionEnv(input))
 		value, err := condition(environment)
 		if err != nil {
 			return nil, newGeneratedActionError(position, xerr.Validation("if: condition evaluation failed", err))
@@ -312,6 +312,12 @@ func GeneratedIfConditionBool(value any, operator string) (bool, error) {
 // in source execution.
 func GeneratedIfConditionEqual(left, right any) bool {
 	return exprruntime.Equal(left, right)
+}
+
+// GeneratedIfConditionString applies expr's string() builtin to an already
+// evaluated value, including interpolated condition fragments.
+func GeneratedIfConditionString(value any) string {
+	return fmt.Sprintf("%v", value)
 }
 
 // NewGeneratedConditional creates a static Kernel conditional with Flow's

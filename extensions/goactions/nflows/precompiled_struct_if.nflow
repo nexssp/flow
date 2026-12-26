@@ -1,0 +1,16 @@
+@description "Precompiled dynamic if reads bare fields and interpolation from a Go-action struct output"
+@schema StructIfInput {
+  Value string `json:"value"`
+}
+@schema StructIfOutput {
+  OK bool `json:"ok"`
+  Value string `json:"value"`
+}
+@go action structIf
+import "context"
+
+func StructIf(ctx context.Context, input StructIfInput) (StructIfOutput, error) {
+  return StructIfOutput{OK: input.Value == "yes", Value: input.Value}, nil
+}
+@end
+go.structIf -> if (ok && f"${value}" == "yes") { "accepted" } else { "rejected" }

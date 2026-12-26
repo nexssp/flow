@@ -863,7 +863,11 @@ func generatedIfConditionCode(node *flowsyntax.IfExpr, sourceName string) (condi
 	if node == nil {
 		return "", nil, compiler.SourceError(position, "precompiled build cannot lower a nil if expression; use nflow build without --precompiled")
 	}
-	tree, err := exprparser.Parse(compiler.PreprocessDotsForCurrentPayload(compiler.StripExprComments(node.Condition)))
+	conditionSource, err := compiler.RewriteInterpolatedStrings(compiler.StripExprComments(node.Condition))
+	if err != nil {
+		return "", nil, compiler.SourceError(position, "precompiled build cannot lower this if condition: %v", err)
+	}
+	tree, err := exprparser.Parse(compiler.PreprocessDotsForCurrentPayload(conditionSource))
 	if err == nil {
 		if literal, ok := tree.Node.(*exprast.BoolNode); ok {
 			condition := literal.Value
@@ -908,6 +912,19 @@ func generatedIfConditionFunction(node exprast.Node) (string, bool) {
 			if err != nil { return nil, err }
 			return !condition, nil
 		}`, operand, strconv.Quote(node.Operator)), true
+	case *exprast.BuiltinNode:
+		if node.Name != "string" || len(node.Arguments) != 1 {
+			return "", false
+		}
+		operand, ok := generatedIfConditionFunction(node.Arguments[0])
+		if !ok {
+			return "", false
+		}
+		return fmt.Sprintf(`func(env map[string]any) (any, error) {
+			value, err := (%s)(env)
+			if err != nil { return nil, err }
+			return runner.GeneratedIfConditionString(value), nil
+		}`, operand), true
 	case *exprast.BinaryNode:
 		left, leftOK := generatedIfConditionFunction(node.Left)
 		right, rightOK := generatedIfConditionFunction(node.Right)
@@ -938,9 +955,6 @@ func generatedIfConditionFunction(node exprast.Node) (string, bool) {
 				return runner.GeneratedIfConditionBool(rightValue, %s)
 			}`, left, strconv.Quote(node.Operator), right, strconv.Quote(node.Operator)), true
 		case "==", "!=":
-			if !generatedIfEqualityOperand(node.Left) || !generatedIfEqualityOperand(node.Right) {
-				return "", false
-			}
 			equality := "runner.GeneratedIfConditionEqual(leftValue, rightValue)"
 			if node.Operator == "!=" {
 				equality = "!(" + equality + ")"
@@ -952,21 +966,19 @@ func generatedIfConditionFunction(node exprast.Node) (string, bool) {
 				if err != nil { return nil, err }
 				return %s, nil
 			}`, left, right, equality), true
+		case "+":
+			return fmt.Sprintf(`func(env map[string]any) (any, error) {
+				leftValue, err := (%s)(env)
+				if err != nil { return nil, err }
+				rightValue, err := (%s)(env)
+				if err != nil { return nil, err }
+				return runner.GeneratedProjectionBinary("+", leftValue, rightValue)
+			}`, left, right), true
 		default:
 			return "", false
 		}
 	default:
 		return "", false
-	}
-}
-
-func generatedIfEqualityOperand(node exprast.Node) bool {
-	switch node.(type) {
-	case *exprast.BoolNode, *exprast.StringNode:
-		return true
-	default:
-		_, ok := generatedIfConditionPath(node)
-		return ok
 	}
 }
 
