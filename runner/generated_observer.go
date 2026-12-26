@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/nexssp/kernel/observe"
 )
+
+var errGeneratedTraceFailed = errors.New("action failed")
 
 type generatedObserverRecord struct {
 	action   string
@@ -82,27 +85,12 @@ func (o *generatedObserver) PrintSummary(w io.Writer) {
 	if len(records) == 0 {
 		return
 	}
-
-	fmt.Fprintln(w, "")
-	if droppedRecords > 0 {
-		fmt.Fprintf(w, "  (earlier trace records omitted; showing the most recent %d)\n", len(records))
-	}
-	fmt.Fprintln(w, "─── EXECUTION TRACE ───────────────────────────────────────────────────────────")
-	fmt.Fprintf(w, "  %-6s %-35s %10s   %s\n", "STATUS", "ACTION", "DURATION", "ERROR")
-
-	var total time.Duration
-	for _, record := range records {
-		status := "✓"
-		errText := "-"
+	summary := make([]Record, len(records))
+	for index, record := range records {
+		summary[index] = Record{Action: record.action, Duration: record.duration}
 		if record.failed {
-			status = "✗"
-			errText = "action failed"
+			summary[index].Err = errGeneratedTraceFailed
 		}
-		fmt.Fprintf(w, "  %-6s %-35s %10s   %s\n", status, record.action, FormatDuration(record.duration), errText)
-		total += record.duration
 	}
-
-	fmt.Fprintln(w, "───────────────────────────────────────────────────────────────────────────────")
-	fmt.Fprintf(w, "  %-6s %-35s %10s\n", "", "TOTAL", FormatDuration(total))
-	fmt.Fprintln(w, "")
+	writeObserverSummary(w, summary, droppedRecords)
 }

@@ -80,25 +80,7 @@ func RunGeneratedProgram(ctx context.Context, cfg GeneratedConfig, program Gener
 }
 
 func printRunGeneratedSuccess(ex Execution, stdout, verboseOutput io.Writer, verbosity int, verboseToStderr bool, observer *generatedObserver) {
-	if verbosity >= 1 {
-		if !ex.SuppressOutput {
-			if verboseToStderr {
-				fmt.Fprintln(stdout, formatOutput(ex.Output))
-			} else {
-				fmt.Fprintf(stdout, "✓ %v\n", ex.Output)
-			}
-		}
-		fmt.Fprintf(verboseOutput, "  compile: %s\n", FormatDuration(ex.CompileDuration))
-		fmt.Fprintf(verboseOutput, "  run:     %s\n", FormatDuration(ex.RunDuration))
-		fmt.Fprintf(verboseOutput, "  program: %s\n", FormatDuration(ex.ProgramBuildDuration))
-		if observer != nil {
-			observer.PrintSummary(verboseOutput)
-		}
-		return
-	}
-	if !ex.SuppressOutput {
-		fmt.Fprintln(stdout, formatOutput(ex.Output))
-	}
+	printRunSuccess(ex, stdout, verboseOutput, verbosity, verboseToStderr, true, observer)
 }
 
 func assertionsFromMeta(meta map[string]any) []string {

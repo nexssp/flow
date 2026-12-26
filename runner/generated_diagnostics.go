@@ -7,11 +7,9 @@ import (
 	"io"
 	"strings"
 
-	"github.com/nexssp/kernel/ai/dag"
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler/secret"
-	"github.com/nexssp/flow/internal/terminal"
 )
 
 // GeneratedPosition is the source location retained by generated actions. It is
@@ -198,27 +196,7 @@ func formatGeneratedErrorTrace(err error) string {
 }
 
 func reportRunGeneratedError(ex Execution, err error, stderr io.Writer, observer *generatedObserver, verbosity int) int {
-	if ex.Suspension != nil && errors.Is(err, dag.ErrSuspended) {
-		fmt.Fprintf(stderr, "Approval required: gate %s (role %s): %s\n", ex.Suspension.Gate, ex.Suspension.Role, ex.Suspension.Reason)
-		if !ex.Suspension.Persisted {
-			fmt.Fprintln(stderr, "Approval pause was not persisted; configure a suspension-capable journal to resume safely.")
-		}
-		return 3
-	}
-	if ex.Suspension != nil {
-		fmt.Fprintf(stderr, "Suspension persistence error: %v\n", err)
-		fmt.Fprintln(stderr, "Approval pause was not persisted; configure a suspension-capable journal to resume safely.")
-	}
-	useColor := terminal.IsTerminal(stderr)
-	heading := diagnosticPaint("✗ Pipeline Execution Failed", diagnosticANSIRed, useColor)
-	fmt.Fprintf(stderr, "\n%s\n\n  %s\n\n", heading, formatGeneratedErrorDetail(err))
-	if verbosity >= 1 {
-		if trace := formatGeneratedErrorTrace(err); trace != "" {
-			fmt.Fprintln(stderr, trace)
-		}
-		if observer != nil {
-			observer.PrintSummary(stderr)
-		}
-	}
-	return 1
+	return reportRunError(ex, err, stderr, observer, verbosity,
+		func(bool) string { return formatGeneratedErrorDetail(err) },
+		func() string { return formatGeneratedErrorTrace(err) })
 }

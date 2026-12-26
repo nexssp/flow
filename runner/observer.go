@@ -211,7 +211,10 @@ func (o *Observer) PrintSummary(w io.Writer) {
 	o.mu.Lock()
 	droppedRecords := o.droppedRecords
 	o.mu.Unlock()
+	writeObserverSummary(w, records, droppedRecords)
+}
 
+func writeObserverSummary(w io.Writer, records []Record, droppedRecords uint64) {
 	fmt.Fprintln(w, "")
 	if droppedRecords > 0 {
 		fmt.Fprintf(w, "  (earlier trace records omitted; showing the most recent %d)\n", len(records))

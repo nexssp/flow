@@ -3,13 +3,11 @@ package runner
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 
 	"github.com/nexssp/kernel/action"
-	"github.com/nexssp/kernel/ai/dag"
 	"github.com/nexssp/kernel/observe"
 	"github.com/nexssp/kernel/xctx"
 	"github.com/nexssp/kernel/xfile"
@@ -18,7 +16,6 @@ import (
 	"github.com/nexssp/flow/compiler/contracts"
 	"github.com/nexssp/flow/compiler/secret"
 	flowconsole "github.com/nexssp/flow/extensions/console"
-	"github.com/nexssp/flow/internal/terminal"
 )
 
 // Config bundles all compiler tables, capability resolvers, and
@@ -242,46 +239,13 @@ func installObserverForActionAssertions(cfg *Config, observer *Observer, output 
 }
 
 func printRunSourceSuccess(ex Execution, stdout, verboseOutput io.Writer, verbosity int, verboseToStderr bool, observer *Observer) {
-	if verbosity >= 1 {
-		if !ex.SuppressOutput {
-			if verboseToStderr {
-				fmt.Fprintln(stdout, formatOutput(ex.Output))
-			} else {
-				fmt.Fprintf(stdout, "✓ %v\n", ex.Output)
-			}
-		}
-		fmt.Fprintf(verboseOutput, "  compile: %s\n", FormatDuration(ex.CompileDuration))
-		fmt.Fprintf(verboseOutput, "  run:     %s\n", FormatDuration(ex.RunDuration))
-		observer.PrintSummary(verboseOutput)
-		return
-	}
-	if !ex.SuppressOutput {
-		fmt.Fprintln(stdout, formatOutput(ex.Output))
-	}
+	printRunSuccess(ex, stdout, verboseOutput, verbosity, verboseToStderr, false, observer)
 }
 
 func reportRunSourceError(ex Execution, err error, src, name string, stderr io.Writer, observer *Observer, verbosity int) int {
-	if ex.Suspension != nil && errors.Is(err, dag.ErrSuspended) {
-		fmt.Fprintf(stderr, "Approval required: gate %s (role %s): %s\n", ex.Suspension.Gate, ex.Suspension.Role, ex.Suspension.Reason)
-		if !ex.Suspension.Persisted {
-			fmt.Fprintln(stderr, "Approval pause was not persisted; configure a suspension-capable journal to resume safely.")
-		}
-		return 3
-	}
-	if ex.Suspension != nil {
-		fmt.Fprintf(stderr, "Suspension persistence error: %v\n", err)
-		fmt.Fprintln(stderr, "Approval pause was not persisted; configure a suspension-capable journal to resume safely.")
-	}
-	useColor := terminal.IsTerminal(stderr)
-	heading := diagnosticPaint("✗ Pipeline Execution Failed", diagnosticANSIRed, useColor)
-	fmt.Fprintf(stderr, "\n%s\n\n  %s\n\n", heading, FormatErrorDetail(err, src, name, useColor))
-	if verbosity >= 1 {
-		if trace := FormatErrorTrace(err); trace != "" {
-			fmt.Fprintln(stderr, trace)
-		}
-		observer.PrintSummary(stderr)
-	}
-	return 1
+	return reportRunError(ex, err, stderr, observer, verbosity,
+		func(useColor bool) string { return FormatErrorDetail(err, src, name, useColor) },
+		func() string { return FormatErrorTrace(err) })
 }
 
 func configureRunSourceJournal(cfg *Config, journalDir string, stderr io.Writer) (journal *FileJournal, exitCode int) {

@@ -884,11 +884,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
-	"os/signal"
-	"strings"
-	"syscall"
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/runner"
@@ -936,78 +932,26 @@ func main() {
 	durability, runArgs, err := runner.ParseDurabilityOptions(os.Args[1:])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "run options: %v\n", err)
-			os.Exit(2)
-		}
-		approvalToken, runArgs, err := runner.ParseApprovalOption(runArgs)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "run options: %v\n", err)
-			os.Exit(2)
-		}
-		payload := map[string]any{}
-		var flags []string
-		opts := runner.Opts{ApprovalToken: approvalToken}
-		showBanner := true
-		for i := 0; i < len(runArgs); i++ {
-			arg := runArgs[i]
-			switch {
-			case arg == "--assert":
-				if i+1 >= len(runArgs) || strings.HasPrefix(runArgs[i+1], "--") {
-					fmt.Fprintln(os.Stderr, "run options: --assert requires an expression")
-					os.Exit(2)
-				}
-				i++
-				opts.Asserts = append(opts.Asserts, runArgs[i])
-				flags = append(flags, arg, runArgs[i])
-			case strings.HasPrefix(arg, "--assert="):
-				expression := strings.TrimPrefix(arg, "--assert=")
-				if strings.TrimSpace(expression) == "" {
-					fmt.Fprintln(os.Stderr, "run options: --assert requires an expression")
-					os.Exit(2)
-				}
-				opts.Asserts = append(opts.Asserts, expression)
-				flags = append(flags, arg)
-			case arg == "--info" || arg == "-info":
-				opts.Info = true
-				showBanner = false
-				flags = append(flags, arg)
-		case arg == "info" && i == 0:
-			if embeddedDeclaresCLICommand(sourceFiles, arg) {
-				flags = append(flags, arg)
-			} else {
-					opts.Info = true
-					showBanner = false
-				}
-			case arg == "--json":
-				showBanner = false
-				flags = append(flags, arg)
-			case arg == "--suppress-output":
-				opts.Stdout = io.Discard
-				showBanner = false
-			case strings.HasPrefix(arg, "{"):
-				if err := json.Unmarshal([]byte(arg), &payload); err != nil {
-					fmt.Fprintf(os.Stderr, "invalid JSON payload: %v\n", err)
-					os.Exit(2)
-				}
-			default:
-				if isSeparatedFlag(arg) && !isStandaloneSwitch(arg) {
-					if i+1 < len(runArgs) {
-						next := runArgs[i+1]
-						if !isStandaloneSwitch(next) && !(isSwitchLike(next) && !isNegativeNumber(next)) {
-							i++
-							flags = append(flags, arg+"="+next)
-							continue
-						}
-					}
-					// A bare flag may be a boolean schema input; leave its
-					// interpretation to the workflow CLI.
-					flags = append(flags, arg)
-					continue
-				}
-				flags = append(flags, arg)
-			}
-		}
-	if showBanner {
-		fmt.Fprintf(os.Stderr, "nexssflow %s (built %s)\n", Version, BuiltAt)
+		os.Exit(2)
+	}
+	approvalToken, runArgs, err := runner.ParseApprovalOption(runArgs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "run options: %v\n", err)
+		os.Exit(2)
+	}
+	parsed, err := runner.ParseRunOptions(runArgs, runner.RunOptionsSource, func(command string) bool {
+		return embeddedDeclaresCLICommand(sourceFiles, command)
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	payload := parsed.Payload
+	flags := parsed.Flags
+	opts := parsed.Opts
+	opts.ApprovalToken = approvalToken
+	if parsed.ShowBanner {
+		runner.PrintRunBanner(os.Stderr, Version, BuiltAt)
 	}
 
 	bundles := []compiler.Bundle{
@@ -1066,12 +1010,11 @@ func main() {
 			os.Exit(2)
 		}
 
-		opts.Verbosity = countVerbosity(flags)
 		opts.VerboseToStderr = true
 		opts.JournalDir = durability.JournalDir
 		opts.ExecutionID = durability.ExecutionID
 		cfg.CompileOpts = append(cfg.CompileOpts, compiler.WithCLIArgs(flags))
-		 ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		 ctx, stop := runner.SignalContext()
 		 ctx = compiler.WithSourceLoader(ctx,sourceFiles)
 		 exitCode := runner.RunSource(ctx, cfg, embedded, sourceName, payload, opts)
 		 stop()
@@ -1082,74 +1025,8 @@ func main() {
 	 os.Exit(exitCode)
 }
 
-func countVerbosity(flags []string) int {
-	n := 0
-	for _, f := range flags {
-		if f == "--verbose" {
-			n++
-			continue
-		}
-		if strings.HasPrefix(f, "-") && !strings.HasPrefix(f, "--") {
-			vCount := strings.Count(f, "v")
-			if vCount > 0 && vCount == len(f)-1 {
-				n += vCount
-			}
-		}
-	}
-	return n
-}
-
 func embeddedDeclaresCLICommand(sources compiler.SourceMap, command string) bool {
 	return compiler.SourceDeclaresCLICommand(sources, command)
-}
-
-// Keep separated-value forwarding aligned with transport/tcli/binder.go.
-// The standalone executable groups argv but leaves flag interpretation to the workflow.
-func isSeparatedFlag(arg string) bool {
-	if strings.Contains(arg, "=") || arg == "-" {
-		return false
-	}
-	if strings.HasPrefix(arg, "--") {
-		return len(arg) > 2
-	}
-	return len(arg) > 1 && strings.HasPrefix(arg, "-") && (arg[1] < '0' || arg[1] > '9')
-}
-
-func isStandaloneSwitch(arg string) bool {
-	switch arg {
-	case "--assert", "--info", "-info", "--json", "--suppress-output",
-		"--verbose", "--help", "-h", "--flow-help", "--flow-banner",
-		"--journal-dir", "--execution-id", "--approval":
-		return true
-	default:
-		return isVerbosityFlag(arg)
-	}
-}
-
-func isVerbosityFlag(arg string) bool {
-	if len(arg) < 2 || arg[0] != '-' || arg[1] != 'v' {
-		return false
-	}
-	for _, char := range arg[1:] {
-		if char != 'v' {
-			return false
-		}
-	}
-	return true
-}
-
-func isSwitchLike(arg string) bool {
-	return len(arg) > 1 && strings.HasPrefix(arg, "-")
-}
-
-func isNegativeNumber(arg string) bool {
-	if len(arg) < 2 || arg[0] != '-' {
-		return false
-	}
-	if arg[1] == '.' {
-		return true
-	}
-	return arg[1] >= '0' && arg[1] <= '9'
 }
 		`)
 	return b.String()
@@ -1164,13 +1041,8 @@ func buildGeneratedMain(usedBundles []nativeBundleInfo, imports []bundleImport, 
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"os"
-	"os/signal"
-	"strings"
-	"syscall"
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/runner"
@@ -1212,54 +1084,19 @@ func run() (exitCode int) {
 		fmt.Fprintf(os.Stderr, "run options: %v\n", err)
 		return 2
 	}
-
-	payload := map[string]any{}
-	opts := runner.Opts{}
-	showBanner := true
-	for i := 0; i < len(runArgs); i++ {
-		arg := runArgs[i]
-		switch {
-		case arg == "--assert" || strings.HasPrefix(arg, "--assert="):
-			fmt.Fprintln(os.Stderr, "❌ run: generated programs do not include Flow assertion evaluators; rebuild without --precompiled")
-			return 2
-		case arg == "--approval" || strings.HasPrefix(arg, "--approval="):
-			fmt.Fprintln(os.Stderr, "❌ run: --approval is unavailable in precompiled executables because @approval declarations are not supported; rebuild without --precompiled")
-			return 2
-		case arg == "--info" || arg == "-info" || (arg == "info" && i == 0):
-			opts.Info = true
-			showBanner = false
-		case arg == "--help" || arg == "-h" || arg == "--flow-help":
-			printGeneratedHelp()
-			return 0
-		case arg == "--json":
-			showBanner = false
-		case arg == "--flow-banner":
-			showBanner = true
-		case arg == "--suppress-output":
-			opts.Stdout = io.Discard
-			showBanner = false
-		case arg == "--verbose":
-			opts.Verbosity++
-		case generatedVerbosityFlag(arg) > 0:
-			opts.Verbosity += generatedVerbosityFlag(arg)
-		case arg == "--preserve-stdin":
-			fmt.Fprintln(os.Stderr, "run options: --preserve-stdin is unavailable in precompiled executables; pass workflow input as a JSON object")
-			return 2
-		case strings.HasPrefix(arg, "{"):
-			if err := json.Unmarshal([]byte(arg), &payload); err != nil {
-				fmt.Fprintf(os.Stderr, "invalid JSON payload: %v\n", err)
-				return 2
-			}
-		case strings.HasPrefix(arg, "-") && !generatedNegativeNumber(arg):
-			fmt.Fprintf(os.Stderr, "run options: flag %q is unsupported by the precompiled runtime; Flow @flag declarations are not included; pass input as a JSON object or rebuild without --precompiled\n", arg)
-			return 2
-		default:
-			fmt.Fprintf(os.Stderr, "run options: positional argument %q is unsupported by the precompiled runtime; pass input as a JSON object or rebuild without --precompiled\n", arg)
-			return 2
-		}
+	parsed, err := runner.ParseRunOptions(runArgs, runner.RunOptionsGenerated, nil)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
 	}
-	if showBanner {
-		fmt.Fprintf(os.Stderr, "nexssflow %s (built %s)\n", Version, BuiltAt)
+	if parsed.Help {
+		printGeneratedHelp()
+		return 0
+	}
+	payload := parsed.Payload
+	opts := parsed.Opts
+	if parsed.ShowBanner {
+		runner.PrintRunBanner(os.Stderr, Version, BuiltAt)
 	}
 
 	bundles := []compiler.RuntimeBundle{
@@ -1294,7 +1131,7 @@ func run() (exitCode int) {
 	opts.JournalDir = durability.JournalDir
 	opts.ExecutionID = durability.ExecutionID
 	opts.VerboseToStderr = true
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := runner.SignalContext()
 	defer stop()
 	generatedProgram, programErr := buildGeneratedProgram(cfg)
 	if programErr != nil {
@@ -1309,25 +1146,6 @@ func printGeneratedHelp() {
 	fmt.Fprintln(os.Stdout, "Usage: [options] [JSON-object]")
 	fmt.Fprintln(os.Stdout, "Options: --info, --json, --suppress-output, --journal-dir, --execution-id, -v/-vv/-vvv, --help, --version")
 	fmt.Fprintln(os.Stdout, "Workflow-specific flags, positional values, and stdin transport are not included in this build.")
-}
-
-func generatedVerbosityFlag(arg string) int {
-	if len(arg) < 2 || arg[0] != '-' || arg[1] != 'v' {
-		return 0
-	}
-	for _, char := range arg[1:] {
-		if char != 'v' {
-			return 0
-		}
-	}
-	return len(arg) - 1
-}
-
-func generatedNegativeNumber(arg string) bool {
-	if len(arg) < 2 || arg[0] != '-' {
-		return false
-	}
-	return arg[1] == '.' || (arg[1] >= '0' && arg[1] <= '9')
 }
 `)
 	formatted, err := format.Source([]byte(source.String()))
