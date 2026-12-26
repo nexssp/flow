@@ -256,7 +256,9 @@ func stageBuildDirWithProgram(
 	flowDir := filepath.Dir(nflowPath)
 	goworkPath := findGoWork(flowDir)
 	ctx = compiler.WithSourceLoader(ctx, buildSourceLoader{root: flowDir})
-	allRequirements, sourceBundles, cleanupSources, err := buildStandaloneSourceGraph(ctx, nflowPath, reqs, driverRoot, driverVersion, goworkPath, flowDir)
+	sourceSnapshot := newBuildSourceSnapshot(flowDir)
+	graphCtx := compiler.WithPreprocessObserver(ctx, sourceSnapshot.observe)
+	allRequirements, sourceBundles, cleanupSources, err := buildStandaloneSourceGraph(graphCtx, nflowPath, reqs, driverRoot, driverVersion, goworkPath, flowDir)
 	if err != nil {
 		return "", fmt.Errorf("source graph: %w", err)
 	}
@@ -268,10 +270,25 @@ func stageBuildDirWithProgram(
 			}
 		}
 	}()
+	if sourceSnapshot.err != nil {
+		return "", fmt.Errorf("source graph: %w", sourceSnapshot.err)
+	}
+	rootSourceName, err := relativeBuildSourceName(flowDir, nflowPath)
+	if err != nil {
+		return "", fmt.Errorf("source graph: root source name: %w", err)
+	}
+	if graphRoot, exists := sourceSnapshot.files[rootSourceName]; !exists || graphRoot != string(src) {
+		return "", fmt.Errorf("build source changed during build: %s", rootSourceName)
+	}
 	resolvedReqs, err := resolveRequirementPackagesWithContext(ctx, allRequirements, driverRoot, driverVersion, goworkPath, flowDir)
 	if err != nil {
 		return "", err
 	}
+	packageSourceSnapshot := make(map[string]string, len(sourceSnapshot.files))
+	for name, content := range sourceSnapshot.files {
+		packageSourceSnapshot[name] = content
+	}
+	packageSourceSnapshot[rootSourceName] = rewriteEmbeddedRequires(string(src), flowDir, resolvedReqs)
 	external := filterExternalRequires(resolvedReqs)
 	buildDir, err := os.MkdirTemp("", "nflow-build-*")
 	if err != nil {
@@ -285,7 +302,7 @@ func stageBuildDirWithProgram(
 			}
 		}
 	}()
-	if err := stageBuildArtifacts(ctx, buildDir, nflowPath, src, resolvedReqs, sourceBundles, external, driverRoot, driverVersion, goworkPath, flowDir, opts, generated); err != nil {
+	if err := stageBuildArtifacts(ctx, buildDir, nflowPath, src, resolvedReqs, sourceBundles, external, driverRoot, driverVersion, goworkPath, flowDir, opts, generated, packageSourceSnapshot); err != nil {
 		return "", err
 	}
 	cleanupErr := cleanupSources()
@@ -320,6 +337,7 @@ func stageBuildArtifacts(
 	driverRoot, driverVersion, goworkPath, flowDir string,
 	opts buildOptions,
 	generated *generatedKernelProgram,
+	expectedSourceSnapshot map[string]string,
 ) error {
 	imports, err := prepareBundleImports(buildDir, external)
 	if err != nil {
@@ -331,7 +349,7 @@ func stageBuildArtifacts(
 	}
 	defer buildRoot.Close()
 	embeddedSource := rewriteEmbeddedRequires(string(src), flowDir, resolvedReqs)
-	sources, sourceFiles, err := packageBuildSources(ctx, nflowPath, embeddedSource, resolvedReqs, sourceBundles)
+	sources, sourceFiles, err := packageBuildSourcesWithSnapshot(ctx, nflowPath, embeddedSource, resolvedReqs, expectedSourceSnapshot, sourceBundles)
 	if err != nil {
 		return fmt.Errorf("source graph: %w", err)
 	}

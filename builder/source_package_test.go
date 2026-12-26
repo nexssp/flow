@@ -64,6 +64,34 @@ func TestBuildStandaloneIncludesWithoutOriginalSources(t *testing.T) {
 	ktest.RequireStringContains(t, string(output), `"value":"two  spaces"`)
 }
 
+func TestPackagedSourcesRejectChangesAfterSourceGraphDiscovery(t *testing.T) {
+	root := t.TempDir()
+	flow := filepath.Join(root, "main.nflow")
+	child := filepath.Join(root, "parts", "child.nflow")
+	source := "@include parts/child.nflow\n"
+	writeSourceGraphFixture(t, flow, source)
+	writeSourceGraphFixture(t, child, "child.marker\n")
+
+	collector := newBuildSourceSnapshot(root)
+	graphCtx := compiler.WithSourceLoader(t.Context(), buildSourceLoader{root: root})
+	graphCtx = compiler.WithPreprocessObserver(graphCtx, collector.observe)
+	if _, err := buildSourcesFrom(graphCtx, flow, source); err != nil {
+		t.Fatalf("discover source graph: %v", err)
+	}
+	if collector.err != nil {
+		t.Fatalf("capture source graph: %v", collector.err)
+	}
+	if len(collector.files) != 2 {
+		t.Fatalf("captured source files = %#v, want root and included child", collector.files)
+	}
+
+	writeSourceGraphFixture(t, child, "child.changed\n")
+	_, _, err := packageBuildSourcesWithSnapshot(t.Context(), flow, source, nil, collector.files)
+	if err == nil || !strings.Contains(err.Error(), "build source changed during build: parts/child.nflow") {
+		t.Fatalf("packageBuildSourcesWithSnapshot error = %v, want source-change conflict for included child", err)
+	}
+}
+
 func TestPackagedSourcesRewriteAbsoluteIncludesToRelativePaths(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

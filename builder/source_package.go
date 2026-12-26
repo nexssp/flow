@@ -23,7 +23,12 @@ var errOutsideBuildRoot = errors.New("outside the build root")
 // The generated binary installs a SourceMap, so no packaged reference can fall
 // back to a source file that happens to exist on the runtime machine.
 func packageBuildSources(ctx context.Context, path, source string, requirements []require.Requirement, sourceBundles ...[]compiler.Bundle) (inventory []compiler.BuildSource, snapshots map[string]string, err error) {
+	return packageBuildSourcesWithSnapshot(ctx, path, source, requirements, nil, sourceBundles...)
+}
+
+func packageBuildSourcesWithSnapshot(ctx context.Context, path, source string, requirements []require.Requirement, expectedSourceSnapshot map[string]string, sourceBundles ...[]compiler.Bundle) (inventory []compiler.BuildSource, snapshots map[string]string, err error) {
 	files := make(map[string]string)
+	seenSourceFiles := make(map[string]bool)
 	var snapshotErr error
 	root, err := filepath.Abs(filepath.Dir(path))
 	if err != nil {
@@ -41,6 +46,18 @@ func packageBuildSources(ctx context.Context, path, source string, requirements 
 		if nameErr != nil {
 			snapshotErr = xerr.Conflict("build source path cannot be made relative: " + nameErr.Error())
 			return
+		}
+		if expectedSourceSnapshot != nil {
+			expected, exists := expectedSourceSnapshot[name]
+			if !exists {
+				snapshotErr = xerr.Conflict("build source graph changed during build: unexpected source in package pass: " + name)
+				return
+			}
+			if event.Original != expected {
+				snapshotErr = xerr.Conflict("build source changed during build: " + name)
+				return
+			}
+			seenSourceFiles[name] = true
 		}
 		rewrittenSource, includeErr := rewriteAbsoluteIncludePaths(event.Original, root, event.Metadata)
 		if includeErr != nil {
@@ -61,7 +78,45 @@ func packageBuildSources(ctx context.Context, path, source string, requirements 
 	if snapshotErr != nil {
 		return nil, nil, snapshotErr
 	}
+	if expectedSourceSnapshot != nil {
+		names := make([]string, 0, len(expectedSourceSnapshot))
+		for name := range expectedSourceSnapshot {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if !seenSourceFiles[name] {
+				return nil, nil, xerr.Conflict("build source graph changed during build: source missing from package pass: " + name)
+			}
+		}
+	}
 	return sources, files, nil
+}
+
+type buildSourceSnapshot struct {
+	root  string
+	files map[string]string
+	err   error
+}
+
+func newBuildSourceSnapshot(root string) *buildSourceSnapshot {
+	return &buildSourceSnapshot{root: root, files: make(map[string]string)}
+}
+
+func (snapshot *buildSourceSnapshot) observe(event compiler.PreprocessEvent) {
+	if snapshot.err != nil || strings.HasPrefix(event.File, "bundle://") {
+		return
+	}
+	name, err := relativeBuildSourceName(snapshot.root, event.File)
+	if err != nil {
+		snapshot.err = xerr.Conflict("build source path cannot be snapshotted: " + err.Error())
+		return
+	}
+	if previous, exists := snapshot.files[name]; exists && previous != event.Original {
+		snapshot.err = xerr.Conflict("build source changed during discovery: " + name)
+		return
+	}
+	snapshot.files[name] = event.Original
 }
 
 type buildSourceLoader struct {
