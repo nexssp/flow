@@ -344,3 +344,13 @@ func captureLintOutput(t *testing.T, run func() int) (capturedStdout, capturedSt
 	}
 	return string(stdout), string(stderr), code
 }
+
+func TestRunLintCompileTimeConstLoadWithLocalSchema(t *testing.T) {
+	flowPath := filepath.Join("..", "spec", "05_all_features_examples", "10_compile_time.nflow")
+	stdout, stderr, code := captureLintOutput(t, func() int {
+		return runLint([]string{flowPath})
+	})
+	if code != 0 {
+		t.Fatalf("lint rejected schema-aware const.load fixture with code=%d; stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}

@@ -1252,6 +1252,17 @@ func generatedSchemaDescriptorExpression(schema schemaruntime.Schema) (expressio
 		if err != nil {
 			return "", false, false, err
 		}
+		nestedExpression := "nil"
+		if field.Nested != nil {
+			var nestedMath, nestedTime bool
+			nestedExpression, nestedMath, nestedTime, err = generatedSchemaDescriptorExpression(*field.Nested)
+			if err != nil {
+				return "", false, false, fmt.Errorf("field %q nested schema: %w", field.Name, err)
+			}
+			nestedExpression = "&" + nestedExpression
+			needsMath = needsMath || nestedMath
+			needsTime = needsTime || nestedTime
+		}
 		defaultExpression := "nil"
 		if field.HasDefault {
 			var usesMath bool
@@ -1262,8 +1273,8 @@ func generatedSchemaDescriptorExpression(schema schemaruntime.Schema) (expressio
 			needsMath = needsMath || usesMath
 			needsTime = needsTime || field.Kind == schemaruntime.KindDuration
 		}
-		fmt.Fprintf(&source, "{Name:%s,JSONName:%s,Kind:%s,Required:%t,Validate:%s,HasDefault:%t,Default:%s},",
-			strconv.Quote(field.Name), strconv.Quote(field.JSONName), kind, field.Required,
+		fmt.Fprintf(&source, "{Name:%s,JSONName:%s,Kind:%s,Slice:%t,Nested:%s,Required:%t,Validate:%s,HasDefault:%t,Default:%s},",
+			strconv.Quote(field.Name), strconv.Quote(field.JSONName), kind, field.Slice, nestedExpression, field.Required,
 			strconv.Quote(field.Validate), field.HasDefault, defaultExpression)
 	}
 	source.WriteString("}}")
@@ -1282,6 +1293,8 @@ func generatedSchemaKindExpression(kind schemaruntime.Kind) (string, error) {
 		return "schemaruntime.KindAny", nil
 	case schemaruntime.KindDuration:
 		return "schemaruntime.KindDuration", nil
+	case schemaruntime.KindObject:
+		return "schemaruntime.KindObject", nil
 	default:
 		return "", fmt.Errorf("unknown generated schema kind %d", kind)
 	}

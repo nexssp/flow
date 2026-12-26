@@ -230,67 +230,86 @@ func ApplyDefaultsAndValidate(ctx context.Context, schema Schema, payload any) (
 // represented exactly without parser or reflection metadata in a generated
 // program. Unsupported features return an error at the field declaration.
 func RuntimeSchemaForGenerated(schema Schema) (schemaruntime.Schema, error) {
-	runtimeSchema, unsupportedIndex, reason, err := schemaRuntimeDescriptor(schema)
+	runtimeSchema, unsupportedField, reason, err := schemaRuntimeDescriptor(schema)
 	if err != nil {
-		field := schema.Fields[unsupportedIndex]
-		return schemaruntime.Schema{}, compiler.SourceError(field.Position, "precompiled build cannot lower @schema default for field %q: %v", field.Name, err)
+		return schemaruntime.Schema{}, compiler.SourceError(unsupportedField.Position, "precompiled build cannot lower @schema default for field %q: %v", unsupportedField.Name, err)
 	}
-	if unsupportedIndex >= 0 {
-		field := schema.Fields[unsupportedIndex]
-		return schemaruntime.Schema{}, compiler.SourceError(field.Position, "precompiled build does not support @schema field %q of type %q: %s", field.Name, field.Type, reason)
+	if unsupportedField != nil {
+		return schemaruntime.Schema{}, compiler.SourceError(unsupportedField.Position, "precompiled build does not support @schema field %q of type %q: %s", unsupportedField.Name, unsupportedField.Type, reason)
 	}
-	for index := range schema.Fields {
-		field := &schema.Fields[index]
-		if field.HasTypedDefault {
+	if field, reason := unsupportedGeneratedSchemaMetadata(schema); field != nil {
+		if reason == "typed-default" {
 			return schemaruntime.Schema{}, compiler.SourceError(field.Position, "precompiled build does not support typed @schema defaults for field %q", field.Name)
 		}
-		tags := make([]string, 0, len(field.Tags))
-		for tag := range field.Tags {
-			tags = append(tags, tag)
-		}
-		slices.Sort(tags)
-		for _, tag := range tags {
-			if tag != "json" && tag != "default" && tag != "validate" {
-				return schemaruntime.Schema{}, compiler.SourceError(field.Position, "precompiled build does not support @schema tag %q on field %q", tag, field.Name)
-			}
-		}
+		return schemaruntime.Schema{}, compiler.SourceError(field.Position, "precompiled build does not support @schema tag %q on field %q", strings.TrimPrefix(reason, "tag:"), field.Name)
 	}
 	return runtimeSchema, nil
 }
 
 func runtimeSchemaForSource(schema Schema) (schemaruntime.Schema, bool) {
-	runtimeSchema, unsupportedIndex, _, err := schemaRuntimeDescriptor(schema)
-	return runtimeSchema, unsupportedIndex < 0 && err == nil
+	runtimeSchema, unsupportedField, _, err := schemaRuntimeDescriptor(schema)
+	return runtimeSchema, unsupportedField == nil && err == nil
 }
 
-func schemaRuntimeDescriptor(schema Schema) (runtimeSchema schemaruntime.Schema, unsupportedIndex int, reason string, err error) {
+func schemaRuntimeDescriptor(schema Schema) (runtimeSchema schemaruntime.Schema, unsupportedField *Field, reason string, err error) {
 	runtimeSchema = schemaruntime.Schema{Name: schema.Name, Fields: make([]schemaruntime.Field, 0, len(schema.Fields))}
 	for index := range schema.Fields {
 		field := &schema.Fields[index]
 		kind, reason, supported := schemaRuntimeKind(field)
 		if !supported {
-			return schemaruntime.Schema{}, index, reason, nil
+			return schemaruntime.Schema{}, field, reason, nil
+		}
+		var nested *schemaruntime.Schema
+		if field.NestedSchema != nil {
+			nestedSchema, unsupported, nestedReason, nestedErr := schemaRuntimeDescriptor(*field.NestedSchema)
+			if nestedErr != nil {
+				return schemaruntime.Schema{}, unsupported, nestedReason, nestedErr
+			}
+			if unsupported != nil {
+				return schemaruntime.Schema{}, unsupported, nestedReason, nil
+			}
+			nested = &nestedSchema
 		}
 		defaultValue, hasDefault, err := fieldDefaultValue(*field)
 		if err != nil {
-			return schemaruntime.Schema{}, index, "", err
+			return schemaruntime.Schema{}, field, "", err
 		}
 		runtimeSchema.Fields = append(runtimeSchema.Fields, schemaruntime.Field{
 			Name:       field.Name,
 			JSONName:   field.JSONName,
 			Kind:       kind,
+			Slice:      field.Slice,
+			Nested:     nested,
 			Required:   field.Required,
 			Validate:   field.Tags["validate"],
 			HasDefault: hasDefault,
 			Default:    defaultValue,
 		})
 	}
-	return runtimeSchema, -1, "", nil
+	return runtimeSchema, nil, "", nil
 }
 
 func schemaRuntimeKind(field *Field) (schemaruntime.Kind, string, bool) {
-	if field.Pointer || field.Slice || field.Map || field.Embed != "" || field.EnumType != "" || len(field.EnumValues) > 0 || field.NestedSchema != nil {
-		return 0, "pointers, collections, embedded fields, enums, and nested schemas are not in the generated subset", false
+	if field.Pointer || field.Map || field.Embed != "" || field.EnumType != "" || len(field.EnumValues) > 0 {
+		return 0, "pointers, collections, maps, embedded fields, and enums are not in the generated subset", false
+	}
+	if field.Slice {
+		if hasPointerSliceElement(field.Type) {
+			return 0, "pointer-element slices are not in the generated subset", false
+		}
+		if field.NestedSchema == nil {
+			return 0, "pointers, collections, and scalar slices other than non-pointer local nested-schema slices are not in the generated subset", false
+		}
+		if hasQualifiedNestedSchemaType(field) {
+			return 0, "cross-module nested schema references are not in the generated subset", false
+		}
+		return schemaruntime.KindObject, "", true
+	}
+	if field.NestedSchema != nil {
+		if hasQualifiedNestedSchemaType(field) {
+			return 0, "cross-module nested schema references are not in the generated subset", false
+		}
+		return schemaruntime.KindObject, "", true
 	}
 	switch field.Kind {
 	case KindString:
@@ -309,6 +328,51 @@ func schemaRuntimeKind(field *Field) (schemaruntime.Kind, string, bool) {
 		}
 	}
 	return 0, "only built-in string, integer, float, bool, duration, any, and interface{} fields are supported", false
+}
+
+func hasPointerSliceElement(typeName string) bool {
+	typeName = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(typeName), "*"))
+	if !strings.HasPrefix(typeName, "[]") {
+		return false
+	}
+	return strings.HasPrefix(strings.TrimSpace(typeName[2:]), "*")
+}
+
+func hasQualifiedNestedSchemaType(field *Field) bool {
+	for _, typeName := range []string{field.ElemType, field.Type} {
+		typeName = strings.TrimSpace(typeName)
+		typeName = strings.TrimPrefix(typeName, "[]")
+		typeName = strings.TrimPrefix(typeName, "*")
+		if strings.Contains(typeName, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func unsupportedGeneratedSchemaMetadata(schema Schema) (unsupportedField *Field, unsupportedTag string) {
+	for index := range schema.Fields {
+		field := &schema.Fields[index]
+		if field.HasTypedDefault {
+			return field, "typed-default"
+		}
+		tags := make([]string, 0, len(field.Tags))
+		for tag := range field.Tags {
+			tags = append(tags, tag)
+		}
+		slices.Sort(tags)
+		for _, tag := range tags {
+			if tag != "json" && tag != "default" && tag != "validate" {
+				return field, "tag:" + tag
+			}
+		}
+		if field.NestedSchema != nil {
+			if nested, reason := unsupportedGeneratedSchemaMetadata(*field.NestedSchema); nested != nil {
+				return nested, reason
+			}
+		}
+	}
+	return nil, ""
 }
 
 // validateNestedFields recursively checks fields whose type names an earlier

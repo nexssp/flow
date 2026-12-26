@@ -12,6 +12,7 @@ import (
 
 	"github.com/nexssp/kernel/xtest/ktest"
 
+	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/native"
 	"github.com/nexssp/flow/runner"
 )
@@ -126,28 +127,9 @@ func TestSelftest_EmbeddedNFlowFixturesCompile(t *testing.T) {
 					continue
 				}
 				directory := t.TempDir()
-				file := filepath.Join(directory, filepath.FromSlash(relativeSource))
-				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-					t.Errorf("create fixture directory for %s: %v", feature.Source, err)
+				file := stageSelfTestFeature(t, directory, bundle.ID, feature)
+				if file == "" {
 					continue
-				}
-				if err := os.WriteFile(file, []byte(feature.DSL), 0o600); err != nil {
-					t.Errorf("write fixture %s: %v", feature.Source, err)
-					continue
-				}
-				for name, content := range feature.Files {
-					if !fs.ValidPath(name) {
-						t.Errorf("fixture %s has invalid sidecar path %q", feature.Source, name)
-						continue
-					}
-					target := filepath.Join(filepath.Dir(file), filepath.FromSlash(name))
-					if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-						t.Errorf("create sidecar directory for %s: %v", feature.Source, err)
-						continue
-					}
-					if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
-						t.Errorf("write sidecar %s for %s: %v", name, feature.Source, err)
-					}
 				}
 				_, compileErr := runner.Compile(t.Context(), cfg, feature.DSL, file)
 				if feature.ExpectCompileError != "" {
@@ -172,4 +154,94 @@ func TestSelftest_EmbeddedNFlowFixturesCompile(t *testing.T) {
 	if compiled == 0 {
 		t.Fatal("no embedded .nflow fixtures were compiled")
 	}
+}
+
+func TestSelftest_EmbeddedGoActionMultiHopDiagnosticHasSourcePosition(t *testing.T) {
+	const sourcePath = "goactions/nflows/multihop_schema_type_rejects.nflow"
+	bundles := native.SelftestBundles()
+	var feature compiler.SelfTestFeature
+	found := false
+	for _, bundle := range bundles {
+		if bundle.ID != "goactions" {
+			continue
+		}
+		for _, section := range bundle.AllSelfTests() {
+			for index := range section.Features {
+				if section.Features[index].Source == sourcePath {
+					feature = section.Features[index]
+					found = true
+					break
+				}
+			}
+			if found {
+				break
+			}
+		}
+		if found {
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("selftest fixture %s was not discovered", sourcePath)
+	}
+	if feature.ExpectCompileError == "" {
+		t.Fatalf("selftest fixture %s has no expected compile error", sourcePath)
+	}
+	cfg, err := runner.BuildConfig(bundles)
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	file := stageSelfTestFeature(t, t.TempDir(), "goactions", feature)
+	if file == "" {
+		t.Fatal("failed to stage multi-hop selftest fixture")
+	}
+	_, err = runner.Compile(t.Context(), cfg, feature.DSL, file)
+	if err == nil || !strings.Contains(err.Error(), feature.ExpectCompileError) {
+		t.Fatalf("compile error = %v, want diagnostic containing %q", err, feature.ExpectCompileError)
+	}
+	position, ok := compiler.PositionOf(err)
+	line := "func InspectProfile(ctx context.Context, input relay.memory.Profile) (relay.memory.Profile, error) {"
+	wantColumn := strings.Index(line, "relay.memory.Profile") + 1
+	if !ok || filepath.Base(position.File) != filepath.Base(sourcePath) || position.Line != 7 || position.Col != wantColumn {
+		t.Fatalf("multi-hop error position = %#v (found %t), want %s:7:%d; error: %v", position, ok, filepath.Base(sourcePath), wantColumn, err)
+	}
+}
+
+func stageSelfTestFeature(t *testing.T, directory, bundleID string, feature compiler.SelfTestFeature) string {
+	t.Helper()
+	prefix := bundleID + "/"
+	relativeSource, ok := strings.CutPrefix(feature.Source, prefix)
+	if !ok || !fs.ValidPath(relativeSource) {
+		t.Errorf("fixture %s has invalid source path for bundle %q", feature.Source, bundleID)
+		return ""
+	}
+	file := filepath.Join(directory, filepath.FromSlash(relativeSource))
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Errorf("create fixture directory for %s: %v", feature.Source, err)
+		return ""
+	}
+	if err := os.WriteFile(file, []byte(feature.DSL), 0o600); err != nil {
+		t.Errorf("write fixture %s: %v", feature.Source, err)
+		return ""
+	}
+	for name, content := range feature.Files {
+		if !fs.ValidPath(name) {
+			t.Errorf("fixture %s has invalid sidecar path %q", feature.Source, name)
+			continue
+		}
+		targetRoot := filepath.Dir(file)
+		if includedPath, included := strings.CutPrefix(name, prefix); included {
+			name = includedPath
+			targetRoot = directory
+		}
+		target := filepath.Join(targetRoot, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			t.Errorf("create sidecar directory for %s: %v", name, err)
+			continue
+		}
+		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+			t.Errorf("write sidecar %s for %s: %v", name, feature.Source, err)
+		}
+	}
+	return file
 }

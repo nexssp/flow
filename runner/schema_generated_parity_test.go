@@ -174,6 +174,129 @@ func TestGeneratedSchemaValidationMatchesSourceExecution(t *testing.T) {
 	}
 }
 
+func TestGeneratedNestedSliceSchemaValidationMatchesSourceExecution(t *testing.T) {
+	source := "@require schema\n" +
+		"@schema InvoiceProduct {\n" +
+		"  Name! string `json:\"name\" default:\"standard\" validate:\"required\"`\n" +
+		"}\n" +
+		"@schema InvoiceLine {\n" +
+		"  SKU! string `json:\"sku\" validate:\"required\"`\n" +
+		"  Quantity uint16 `json:\"quantity\" default:\"1\" validate:\"gt=0\"`\n" +
+		"  Product! InvoiceProduct `json:\"product\"`\n" +
+		"}\n" +
+		"@schema Invoice {\n" +
+		"  InvoiceID! string `json:\"invoice_id\" validate:\"required\"`\n" +
+		"  Lines! []InvoiceLine `json:\"lines\" validate:\"min=1,dive,required\"`\n" +
+		"}\nInvoice.validate"
+	const sourceName = "nested-schema-parity.nflow"
+	sourceConfig, err := runner.BuildConfig(native.Bundles())
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	prepared, err := runner.Preflight(t.Context(), sourceConfig, source, sourceName)
+	if err != nil {
+		t.Fatalf("Preflight: %v", err)
+	}
+	compiled, err := runner.CompilePreparedForPrecompiledBuild(t.Context(), sourceConfig, prepared)
+	if err != nil {
+		t.Fatalf("CompilePreparedForPrecompiledBuild: %v", err)
+	}
+	if !compiled.PrecompiledKernelEligible() {
+		t.Fatal("nested invoice source did not pass precompiled compatibility validation")
+	}
+	schemas := flowschema.SchemasFromMap(compiled.Meta)
+	var descriptor schemaruntime.Schema
+	found := false
+	for _, declared := range schemas {
+		if declared.Name != "Invoice" {
+			continue
+		}
+		descriptor, err = flowschema.RuntimeSchemaForGenerated(declared)
+		if err != nil {
+			t.Fatalf("RuntimeSchemaForGenerated: %v", err)
+		}
+		found = true
+		break
+	}
+	if !found {
+		t.Fatalf("compiled metadata does not contain Invoice schema: %#v", schemas)
+	}
+	beforeAction, _, foundAction := strings.Cut(source, "Invoice.validate")
+	if !foundAction {
+		t.Fatal("nested-schema source is missing Invoice.validate")
+	}
+	actionLine := strings.Count(beforeAction, "\n") + 1
+	sourceIdentity, sourceHash := compiled.SourceIdentity()
+	generatedConfig, err := runner.BuildGeneratedConfig(nil)
+	if err != nil {
+		t.Fatalf("BuildGeneratedConfig: %v", err)
+	}
+	generated, err := runner.NewGeneratedProgram(sourceIdentity, sourceHash, map[string]any{}, runner.NewGeneratedBoundAction(
+		"Invoice.validate",
+		runner.GeneratedPosition{File: sourceName, Line: actionLine, Col: 1},
+		schemaruntime.NewValidateAction(descriptor),
+	), generatedConfig.PipelineWrappers...)
+	if err != nil {
+		t.Fatalf("NewGeneratedProgram: %v", err)
+	}
+
+	for _, test := range []struct {
+		name      string
+		payload   map[string]any
+		wantError bool
+	}{
+		{
+			name: "nested defaults appear in the normalized output",
+			payload: map[string]any{
+				"invoice_id": "INV-42",
+				"lines":      []any{map[string]any{"sku": "S-1", "product": map[string]any{}}},
+			},
+		},
+		{
+			name: "missing nested required field reports indexed path",
+			payload: map[string]any{
+				"invoice_id": "INV-42",
+				"lines":      []any{map[string]any{"product": map[string]any{}}},
+			},
+			wantError: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sourceResult, sourceErr := runner.Execute(t.Context(), sourceConfig, source, sourceName, test.payload)
+			generatedResult, generatedErr := runner.ExecuteGeneratedProgram(t.Context(), generatedConfig, generated, test.payload)
+			if test.wantError {
+				if sourceErr == nil || generatedErr == nil {
+					t.Fatalf("source error = %v, generated error = %v; both must fail", sourceErr, generatedErr)
+				}
+				if !strings.Contains(sourceErr.Error(), "lines[0]") || !strings.Contains(generatedErr.Error(), "lines[0]") || !strings.Contains(sourceErr.Error(), "sku") || !strings.Contains(generatedErr.Error(), "sku") {
+					t.Fatalf("nested diagnostic mismatch: source=%v generated=%v", sourceErr, generatedErr)
+				}
+				if sourceDetails, generatedDetails := schemaValidationDetails(sourceErr), schemaValidationDetails(generatedErr); !reflect.DeepEqual(sourceDetails, generatedDetails) {
+					t.Fatalf("source validation details = %#v, generated = %#v", sourceDetails, generatedDetails)
+				}
+				var positioned interface {
+					GeneratedPosition() runner.GeneratedPosition
+				}
+				if !errors.As(generatedErr, &positioned) {
+					t.Fatalf("generated validation error has no source position: %v", generatedErr)
+				}
+				if got, want := positioned.GeneratedPosition(), (runner.GeneratedPosition{File: sourceName, Line: actionLine, Col: 1}); got != want {
+					t.Fatalf("generated validation position = %#v, want %#v", got, want)
+				}
+				return
+			}
+			if sourceErr != nil || generatedErr != nil {
+				t.Fatalf("source error = %v, generated error = %v; neither should fail", sourceErr, generatedErr)
+			}
+			sourceJSON := normalizedJSONValue(t, sourceResult.Output)
+			generatedJSON := normalizedJSONValue(t, generatedResult.Output)
+			if !reflect.DeepEqual(sourceJSON, generatedJSON) {
+				t.Fatalf("source output = %#v, generated output = %#v", sourceJSON, generatedJSON)
+			}
+		})
+	}
+}
+
 func schemaValidationDetails(err error) xerr.ValidationDetails {
 	var appErr *xerr.AppError
 	if errors.As(err, &appErr) && appErr != nil {

@@ -271,6 +271,10 @@ func generateModule(meta map[string]any, sourceName, namespace, packageDir strin
 	if err != nil {
 		return Generated{}, err
 	}
+	err = validateModuleImportSchemaCollisions(schemas, localUsed, modulePackages)
+	if err != nil {
+		return Generated{}, err
+	}
 	schemaSource, err := generateSchemasForModuleWithImports(schemas, plan.schemaByName, localUsed, modulePackages)
 	if err != nil {
 		return Generated{}, err
@@ -338,6 +342,60 @@ func moduleSchemas(plan Plan, requiredLocalSchemas map[string]struct{}) ([]schem
 		}
 	}
 	return schemas, localUsed, nil
+}
+
+func validateModuleImportSchemaCollisions(schemas []schema.Schema, localSchemas map[string]struct{}, modulePackages map[string]string) error {
+	moduleImports := moduleImportsForSchemas(schemas, localSchemas, modulePackages)
+	if len(moduleImports) == 0 {
+		return nil
+	}
+
+	for _, declared := range schemas {
+		if _, local := localSchemas[declared.Name]; !local {
+			continue
+		}
+		for _, imported := range moduleImports {
+			if declared.Name == imported.Alias {
+				return compiler.SourceError(schemaPosition(declared),
+					"@go: generated include import alias %q conflicts with local @schema type %q; rename the schema or use a different @include AS alias",
+					imported.Alias, declared.Name)
+			}
+		}
+	}
+
+	generatedSchemaImports := schemaGenerationImports(schemas, localSchemas, nil)
+	fixedAliases := make(map[string]string, len(generatedSchemaImports))
+	for _, imported := range generatedSchemaImports {
+		fixedAliases[imported.Alias] = imported.Path
+	}
+	for _, imported := range moduleImports {
+		if importPath, exists := fixedAliases[imported.Alias]; exists {
+			position := schemaImportPositionForAlias(schemas, localSchemas, imported.Alias)
+			return compiler.SourceError(position,
+				"@go: include import alias %q conflicts with generated schema import %q; use a different @include AS alias",
+				imported.Alias, importPath)
+		}
+	}
+	return nil
+}
+
+func schemaImportPositionForAlias(schemas []schema.Schema, localSchemas map[string]struct{}, alias string) compiler.Position {
+	for _, declared := range schemas {
+		if _, local := localSchemas[declared.Name]; !local {
+			continue
+		}
+		for fieldIndex := range declared.Fields {
+			field := &declared.Fields[fieldIndex]
+			if field.Kind != schema.KindStruct {
+				continue
+			}
+			fieldAlias, _, qualified := strings.Cut(schemaTypeName(*field), ".")
+			if qualified && fieldAlias == alias {
+				return field.Position
+			}
+		}
+	}
+	return compiler.Position{}
 }
 
 func validateAction(source model.ActionSource, schemas map[string]schema.Schema) (ActionPlan, error) {
@@ -669,6 +727,11 @@ func validateActionSchema(declared schema.Schema, schemas map[string]schema.Sche
 			nested, exists := schemas[nestedName]
 			if !exists {
 				return compiler.SourceError(position, "@go: schema %s field %q references undeclared nested @schema type %q", declared.Name, field.Name, nestedName)
+			}
+			if includeNamespace, _, qualified := strings.Cut(nestedName, "."); qualified && !compiler.IsValidNamespaceQualifier(includeNamespace) {
+				return compiler.SourceError(position,
+					"@go: schema %s field %q references include namespace %q, which cannot be used as a Go import alias; give the @include an explicit Go-safe AS alias such as AS my_utils",
+					declared.Name, field.Name, includeNamespace)
 			}
 			if err := validateActionSchema(nested, schemas, visiting); err != nil {
 				return err
@@ -1038,6 +1101,9 @@ func moduleImportsForAction(action ActionPlan, modulePackages map[string]string)
 		}
 		ident, ok := selector.X.(*ast.Ident)
 		if ok {
+			if ident.Obj != nil {
+				return true
+			}
 			if _, exists := modulePackages[ident.Name]; exists {
 				used[ident.Name] = struct{}{}
 			}

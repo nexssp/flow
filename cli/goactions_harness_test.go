@@ -113,6 +113,42 @@ func TestGoActionSourceRunTypedFixtureAndFailures(t *testing.T) {
 	}
 }
 
+func TestGoActionInvoiceSourceRunHandlesNestedSliceDefaultsAndValidation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("source-mode Go-action invoice integration test; skipped in short mode")
+	}
+	goBin := requireTool(t, "go")
+	flowRoot := flowModuleRoot(t)
+	flowPath := filepath.Join(flowRoot, "extensions", "goactions", "nflows", "invoice.nflow")
+	cacheDir := filepath.Join(t.TempDir(), "harness-cache")
+	payload := `{"invoice_id":" INV-42 ","lines":[{"sku":"S-1","quantity":2,"unit_price_cents":125,"product":{"name":"premium"}},{"sku":"S-2","product":{}}]}`
+	stdout, stderr, err := runNflowWithHarnessCacheResult(t, goBin, flowRoot, cacheDir, "run", flowPath, payload, "--json")
+	if err != nil {
+		t.Fatalf("invoice source-run failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	var result map[string]any
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatalf("decode invoice source-run output %q: %v", stdout, err)
+	}
+	want := map[string]any{
+		"invoice_id": "INV-42",
+		"lines": []any{
+			map[string]any{"sku": "S-1", "quantity": float64(2), "unit_price_cents": float64(125), "product": map[string]any{"name": "premium"}},
+			map[string]any{"sku": "S-2", "quantity": float64(1), "unit_price_cents": float64(100), "product": map[string]any{"name": "standard"}},
+		},
+		"total_cents": float64(350),
+	}
+	if !reflect.DeepEqual(result, want) {
+		t.Fatalf("invoice source-run output = %#v, want %#v", result, want)
+	}
+
+	invalidPayload := `{"invoice_id":"INV-42","lines":[{"product":{}}]}`
+	_, stderr, err = runNflowWithHarnessCacheResult(t, goBin, flowRoot, cacheDir, "run", flowPath, invalidPayload, "--json")
+	if err == nil || !strings.Contains(stderr, "sku") {
+		t.Fatalf("invalid invoice source-run error = %v, stderr=%q; want actionable sku diagnostic", err, stderr)
+	}
+}
+
 func TestIncludedGoActionsExecuteThroughSourceRunHarness(t *testing.T) {
 	if testing.Short() {
 		t.Skip("included Go-action source-run integration test; skipped in short mode")

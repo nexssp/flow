@@ -1,0 +1,4 @@
+# @syntax-only
+@include "./includes/my-utils.nflow" AS my_utils
+
+my_utils.go.score

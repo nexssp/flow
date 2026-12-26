@@ -1,0 +1,16 @@
+# @expect-compile-error cannot be used as a Go import alias
+@include "./includes/my-utils.nflow"
+@schema Request {
+  Remote! my-utils.ScoreInput `json:"remote" validate:"required"`
+}
+@schema Response {
+  Length! int `json:"length" validate:"gte=0"`
+}
+@go action inspect
+import "context"
+func Inspect(ctx context.Context, input Request) (Response, error) {
+  return Response{Length: len(input.Remote.Text)}, nil
+}
+@end
+Request.validate
+  -> go.inspect

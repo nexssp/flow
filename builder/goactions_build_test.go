@@ -60,6 +60,26 @@ func TestGoActionGraphGeneratesIncludedSchemasAndHandlers(t *testing.T) {
 				"kernelaction.New(\"memory.go.score\"",
 			},
 		},
+		{
+			fixture: "included_hyphenated_source_alias.nflow",
+			files: []string{
+				"internal/goactions/modules/include_my_utils/action_001.go",
+				"internal/goactions/modules/include_my_utils/schemas_gen.go",
+			},
+			checks: []string{
+				"kernelaction.New(\"my_utils.go.score\"",
+			},
+		},
+		{
+			fixture: "included_shadowed_namespace.nflow",
+			files: []string{
+				"internal/goactions/modules/root/action_001.go",
+				"internal/goactions/modules/include_memory/action_001.go",
+			},
+			checks: []string{
+				"kernelaction.New(\"go.echo\"",
+			},
+		},
 	} {
 		t.Run(test.fixture, func(t *testing.T) {
 			flowPath := filepath.Join("..", "extensions", "goactions", "nflows", test.fixture)
@@ -222,6 +242,8 @@ func TestGoActionIncludedSourceGraphExecutesInNormalAndPrecompiledBuilds(t *test
 			}{
 				{fixture: "included_action.nflow", payload: `{"text":"hello"}`, want: []string{`"length"`, `5`}},
 				{fixture: "included_schema_root_handler.nflow", payload: `{"text":"hello"}`, want: []string{`"text"`, `"hello"`}},
+				{fixture: "included_hyphenated_source_alias.nflow", payload: `{"text":"hello"}`, want: []string{`"length"`, `5`}},
+				{fixture: "included_shadowed_namespace.nflow", payload: `{"value":"hello"}`, want: []string{`"value"`, `"hello"`}},
 			} {
 				t.Run(test.fixture, func(t *testing.T) {
 					flowPath := filepath.Join("..", "extensions", "goactions", "nflows", test.fixture)
@@ -239,6 +261,66 @@ func TestGoActionIncludedSourceGraphExecutesInNormalAndPrecompiledBuilds(t *test
 						}
 					}
 				})
+			}
+		})
+	}
+}
+
+func TestGoActionInvoiceBuildModesMatchForNestedSliceDefaultsAndValidation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping invoice Go-action build integration test in short mode")
+	}
+	source, err := os.ReadFile(filepath.Join("..", "extensions", "goactions", "nflows", "invoice.nflow"))
+	if err != nil {
+		t.Fatalf("read invoice Go-action fixture: %v", err)
+	}
+	validPayload := `{"invoice_id":" INV-42 ","lines":[{"sku":"S-1","quantity":2,"unit_price_cents":125,"product":{"name":"premium"}},{"sku":"S-2","product":{}}]}`
+	invalidPayload := `{"invoice_id":"INV-42","lines":[{"product":{}}]}`
+	for _, mode := range []struct {
+		name        string
+		precompiled bool
+	}{{name: "normal"}, {name: "precompiled", precompiled: true}} {
+		t.Run(mode.name, func(t *testing.T) {
+			workDir := t.TempDir()
+			flowPath := writeGoActionTestSource(t, workDir, source)
+			binaryPath := ensureExeSuffix(filepath.Join(workDir, "go-action-invoice"))
+			buildGoActionTestBinary(t, flowPath, binaryPath, mode.precompiled)
+
+			run := func(payload string) (map[string]any, string, error) {
+				cmd := exec.CommandContext(t.Context(), binaryPath, "--json", payload)
+				var stdout, stderr bytes.Buffer
+				cmd.Stdout, cmd.Stderr = &stdout, &stderr
+				runErr := cmd.Run()
+				output := stdout.String() + stderr.String()
+				if runErr != nil {
+					return nil, output, runErr
+				}
+				var result map[string]any
+				if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+					return nil, output, err
+				}
+				return result, output, nil
+			}
+
+			result, output, err := run(validPayload)
+			if err != nil {
+				t.Fatalf("built invoice executable failed: %v\noutput:\n%s", err, output)
+			}
+			want := map[string]any{
+				"invoice_id": "INV-42",
+				"lines": []any{
+					map[string]any{"sku": "S-1", "quantity": float64(2), "unit_price_cents": float64(125), "product": map[string]any{"name": "premium"}},
+					map[string]any{"sku": "S-2", "quantity": float64(1), "unit_price_cents": float64(100), "product": map[string]any{"name": "standard"}},
+				},
+				"total_cents": float64(350),
+			}
+			if !reflect.DeepEqual(result, want) {
+				t.Fatalf("invoice executable output = %#v, want %#v", result, want)
+			}
+
+			_, output, err = run(invalidPayload)
+			if err == nil || !strings.Contains(output, "sku") {
+				t.Fatalf("invalid invoice executable error = %v, output=%q; want actionable sku diagnostic", err, output)
 			}
 		})
 	}
@@ -321,6 +403,57 @@ func TestGoActionRejectsMultiHopSchemaTypeAtSourcePosition(t *testing.T) {
 		if !ok || filepath.Base(position.File) != filepath.Base(flowPath) || position.Line != wantLine || position.Col != wantColumn {
 			t.Fatalf("multi-hop schema position = %#v (found %t), want %s:%d:%d; error: %v", position, ok, filepath.Base(flowPath), wantLine, wantColumn, err)
 		}
+	}
+}
+
+func TestGoActionIncludeSchemaAliasCollisionHasSourcePosition(t *testing.T) {
+	flowPath := filepath.Join("..", "extensions", "goactions", "nflows", "included_schema_alias_collision.nflow")
+	source, err := os.ReadFile(flowPath)
+	if err != nil {
+		t.Fatalf("read include/schema collision fixture: %v", err)
+	}
+	sources, err := buildSourcesFrom(t.Context(), flowPath, string(source))
+	if err != nil {
+		t.Fatalf("preprocess include/schema collision fixture: %v", err)
+	}
+	_, err = goActionsForRoot(sources, flowPath)
+	if err == nil || !strings.Contains(err.Error(), `include import alias "memory" conflicts with local @schema type "memory"`) {
+		t.Fatalf("Go-action graph error = %v, want actionable include/schema collision diagnostic", err)
+	}
+	position, ok := compiler.PositionOf(err)
+	if !ok || filepath.Base(position.File) != filepath.Base(flowPath) || position.Line != 4 {
+		t.Fatalf("include/schema collision position = %#v (found %t), want %s:4", position, ok, filepath.Base(flowPath))
+	}
+}
+
+func TestGoActionRejectsNonGoIncludeNamespaceOnlyWhenUsedAsSchemaImport(t *testing.T) {
+	for _, test := range []struct {
+		fixture   string
+		namespace string
+	}{
+		{fixture: "included_hyphenated_default_rejects.nflow", namespace: "my-utils"},
+		{fixture: "included_keyword_alias_rejects.nflow", namespace: "type"},
+	} {
+		t.Run(test.fixture, func(t *testing.T) {
+			flowPath := filepath.Join("..", "extensions", "goactions", "nflows", test.fixture)
+			source, err := os.ReadFile(flowPath)
+			if err != nil {
+				t.Fatalf("read include schema fixture: %v", err)
+			}
+			sources, err := buildSourcesFrom(t.Context(), flowPath, string(source))
+			if err != nil {
+				t.Fatalf("preprocess include schema fixture: %v", err)
+			}
+			_, err = goActionsForRoot(sources, flowPath)
+			wantMessage := `references include namespace "` + test.namespace + `", which cannot be used as a Go import alias`
+			if err == nil || !strings.Contains(err.Error(), wantMessage) || !strings.Contains(err.Error(), "AS my_utils") {
+				t.Fatalf("Go-action graph error = %v, want actionable Go-only namespace diagnostic", err)
+			}
+			position, ok := compiler.PositionOf(err)
+			if !ok || filepath.Base(position.File) != filepath.Base(flowPath) || position.Line != 4 {
+				t.Fatalf("include schema error position = %#v (found %t), want %s:4", position, ok, filepath.Base(flowPath))
+			}
+		})
 	}
 }
 

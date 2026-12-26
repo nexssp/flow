@@ -1,0 +1,54 @@
+# @syntax-only
+# Executed by source-run and builder integration tests, including precompiled builds.
+@schema InvoiceProduct {
+  Name! string `json:"name" default:"standard" validate:"required"`
+}
+
+@schema InvoiceLine {
+  SKU! string `json:"sku" validate:"required"`
+  Quantity uint16 `json:"quantity" default:"1" validate:"gt=0"`
+  UnitPriceCents int64 `json:"unit_price_cents" default:"100" validate:"gte=0"`
+  Product! InvoiceProduct `json:"product"`
+}
+
+@schema InvoiceRequest {
+  InvoiceID! string `json:"invoice_id" validate:"required"`
+  Lines! []InvoiceLine `json:"lines" validate:"min=1,dive,required"`
+}
+
+@schema InvoiceResponse {
+  InvoiceID! string `json:"invoice_id" validate:"required"`
+  Lines! []InvoiceLine `json:"lines" validate:"min=1,dive,required"`
+  TotalCents int64 `json:"total_cents" validate:"gte=0"`
+}
+
+@go action buildInvoice
+import (
+  "context"
+  "errors"
+  "math"
+  "strings"
+)
+
+func BuildInvoice(_ context.Context, input InvoiceRequest) (InvoiceResponse, error) {
+  var total int64
+  for _, line := range input.Lines {
+    quantity := int64(line.Quantity)
+    if quantity == 0 || line.UnitPriceCents > math.MaxInt64/quantity {
+      return InvoiceResponse{}, errors.New("buildInvoice: line total overflows int64")
+    }
+    lineTotal := line.UnitPriceCents * quantity
+    if total > math.MaxInt64-lineTotal {
+      return InvoiceResponse{}, errors.New("buildInvoice: invoice total overflows int64")
+    }
+    total += lineTotal
+  }
+  return InvoiceResponse{
+    InvoiceID: strings.TrimSpace(input.InvoiceID),
+    Lines: input.Lines,
+    TotalCents: total,
+  }, nil
+}
+@end
+
+InvoiceRequest.validate -> go.buildInvoice

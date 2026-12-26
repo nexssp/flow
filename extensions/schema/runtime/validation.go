@@ -1,6 +1,6 @@
 // Package runtime contains parser-free schema validation primitives used by
-// statically generated Flow programs. Its descriptors intentionally model only
-// scalar fields; the source schema extension retains the broader language.
+// statically generated Flow programs. Its descriptors model scalar fields and
+// explicitly linked nested schemas without requiring a Flow parser.
 package runtime
 
 import (
@@ -25,12 +25,15 @@ const (
 	KindBool
 	KindAny
 	KindDuration
+	KindObject
 )
 
 type Field struct {
 	Name       string
 	JSONName   string
 	Kind       Kind
+	Slice      bool
+	Nested     *Schema
 	Required   bool
 	Validate   string
 	HasDefault bool
@@ -70,6 +73,9 @@ func ApplyDefaultsAndValidate(ctx context.Context, schema Schema, payload any) (
 			continue
 		}
 		values[field.JSONName] = cloneDefault(field.Default)
+	}
+	if err := validateNestedFields(ctx, schema, values); err != nil {
+		return nil, err
 	}
 
 	var details xerr.ValidationDetails
@@ -126,6 +132,16 @@ func ApplyDefaultsAndValidate(ctx context.Context, schema Schema, payload any) (
 
 func checkFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 	detail := xerr.ValidationDetail{Field: field.JSONName}
+	if field.Slice {
+		reflected := reflect.ValueOf(value)
+		if !reflected.IsValid() || reflected.Kind() != reflect.Slice {
+			detail.Validation = "slice"
+			detail.Value = fmt.Sprintf("must be an array (got %s)", friendlyType(value))
+			return detail, true
+		}
+		return detail, false
+	}
+
 	switch field.Kind {
 	case KindString:
 		if _, ok := value.(string); !ok {
@@ -155,6 +171,12 @@ func checkFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 			detail.Value = fmt.Sprintf("must be a duration (got %s)", friendlyType(value))
 			return detail, true
 		}
+	case KindObject:
+		if _, ok := value.(map[string]any); !ok {
+			detail.Validation = "object"
+			detail.Value = fmt.Sprintf("must be an object (got %s)", friendlyType(value))
+			return detail, true
+		}
 	case KindAny:
 	default:
 		detail.Validation = "kind"
@@ -162,6 +184,71 @@ func checkFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 		return detail, true
 	}
 	return detail, false
+}
+
+func validateNestedFields(ctx context.Context, schema Schema, values map[string]any) error {
+	for _, field := range schema.Fields {
+		if field.Nested == nil {
+			continue
+		}
+		value, present := values[field.JSONName]
+		if !present {
+			continue
+		}
+		if field.Slice {
+			reflected := reflect.ValueOf(value)
+			if !reflected.IsValid() || reflected.Kind() != reflect.Slice {
+				continue
+			}
+			effective := make([]any, reflected.Len())
+			for index := range reflected.Len() {
+				item, err := nestedObject(ctx, schema, field, reflected.Index(index).Interface(), fmt.Sprintf("%s[%d]", field.JSONName, index))
+				if err != nil {
+					return err
+				}
+				effective[index] = item
+			}
+			values[field.JSONName] = preserveNestedSliceType(value, effective)
+			continue
+		}
+		if _, isObject := value.(map[string]any); !isObject {
+			continue
+		}
+		item, err := nestedObject(ctx, schema, field, value, field.JSONName)
+		if err != nil {
+			return err
+		}
+		values[field.JSONName] = item
+	}
+	return nil
+}
+
+func nestedObject(ctx context.Context, parent Schema, field Field, value any, path string) (map[string]any, error) {
+	object, ok := value.(map[string]any)
+	if !ok {
+		return nil, xerr.Validation(fmt.Sprintf("schema %s: field %q must be an object (got %s)", parent.Name, path, friendlyType(value)))
+	}
+	effective, err := ApplyDefaultsAndValidate(ctx, *field.Nested, object)
+	if err != nil {
+		return nil, fmt.Errorf("schema %s field %q: %w", parent.Name, path, err)
+	}
+	return effective, nil
+}
+
+func preserveNestedSliceType(original any, values []any) any {
+	reflected := reflect.ValueOf(original)
+	if !reflected.IsValid() || reflected.Kind() != reflect.Slice {
+		return values
+	}
+	result := reflect.MakeSlice(reflected.Type(), len(values), len(values))
+	for index, value := range values {
+		item := reflect.ValueOf(value)
+		if !item.IsValid() || !item.Type().AssignableTo(reflected.Type().Elem()) {
+			return values
+		}
+		result.Index(index).Set(item)
+	}
+	return result.Interface()
 }
 
 func friendlyType(value any) string {

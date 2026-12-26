@@ -30,7 +30,7 @@ func TestGenerateKernelProgramEmitsStaticSchemaValidator(t *testing.T) {
 	for _, want := range []string{
 		"runner.NewGeneratedBoundAction(\"Inputs.validate\"",
 		"schemaruntime.NewValidateAction(schemaruntime.Schema{",
-		"Name:\"Name\",JSONName:\"name\",Kind:schemaruntime.KindString,Required:true",
+		"Name:\"Name\",JSONName:\"name\",Kind:schemaruntime.KindString,Slice:false,Nested:nil,Required:true",
 		"Name:\"Timeout\",JSONName:\"timeout\",Kind:schemaruntime.KindDuration",
 		"Default:time.Duration(1500000000)",
 		"Default:uint8(5)",
@@ -61,6 +61,37 @@ func TestGenerateKernelProgramEmitsStaticSchemaValidator(t *testing.T) {
 	}
 	if strings.Contains(generated, "math.") && !strings.Contains(generated, "\"math\"") {
 		t.Fatalf("generated non-finite default expression is missing its math import:\n%s", generated)
+	}
+}
+
+func TestGenerateKernelProgramEmitsNestedSliceSchemaDescriptors(t *testing.T) {
+	const source = "@schema Product {\n" +
+		"  Name! string `json:\"name\" default:\"standard\" validate:\"required\"`\n" +
+		"}\n" +
+		"@schema InvoiceLine {\n" +
+		"  SKU! string `json:\"sku\" validate:\"required\"`\n" +
+		"  Product! Product `json:\"product\"`\n" +
+		"}\n" +
+		"@schema Invoice {\n" +
+		"  Lines! []InvoiceLine `json:\"lines\" validate:\"min=1,dive,required\"`\n" +
+		"}\nInvoice.validate"
+	compiled := compileCodegenSource(t, source)
+	program, err := generateKernelProgram(source, compiled, "invoice-codegen.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
+	}
+	for _, want := range []string{
+		"Name:\"Lines\",JSONName:\"lines\",Kind:schemaruntime.KindObject,Slice:true,Nested:&schemaruntime.Schema{Name:\"InvoiceLine\"",
+		"Name:\"Product\",JSONName:\"product\",Kind:schemaruntime.KindObject,Slice:false,Nested:&schemaruntime.Schema{Name:\"Product\"",
+		"Name:\"Name\",JSONName:\"name\",Kind:schemaruntime.KindString,Slice:false,Nested:nil",
+	} {
+		if !strings.Contains(program.graphSource, want) {
+			t.Errorf("generated schema graph lacks %q:\n%s", want, program.graphSource)
+		}
+	}
+	generated := generatedProgramSource(program, strings.Repeat("b", 64))
+	if _, err := parser.ParseFile(token.NewFileSet(), "invoice_generated.go", generated, parser.AllErrors); err != nil {
+		t.Fatalf("generated nested schema Go is not syntactically valid: %v\n%s", err, generated)
 	}
 }
 
@@ -107,6 +138,61 @@ func TestGenerateKernelProgramRejectsUnsupportedSchemaAtFieldPosition(t *testing
 	}
 	if !strings.Contains(err.Error(), "codegen.nflow:3:") {
 		t.Fatalf("unsupported schema diagnostic is not source-positioned: %v", err)
+	}
+}
+
+func TestRuntimeSchemaForGeneratedRejectsUnsupportedNestedSchemaShapes(t *testing.T) {
+	position := compiler.Position{File: "unsupported.nflow", Line: 4, Col: 3}
+	tests := []struct {
+		name   string
+		field  flowschema.Field
+		needle string
+	}{
+		{
+			name: "map",
+			field: flowschema.Field{
+				Name: "Attributes", JSONName: "attributes", Type: "map[string]string", Kind: flowschema.KindString,
+				Map: true, Position: position,
+			},
+			needle: "maps",
+		},
+		{
+			name: "pointer element slice",
+			field: flowschema.Field{
+				Name: "Lines", JSONName: "lines", Type: "[]*InvoiceLine", ElemType: "*InvoiceLine", Kind: flowschema.KindStruct,
+				Slice: true, Position: position,
+				NestedSchema: &flowschema.Schema{Name: "InvoiceLine"},
+			},
+			needle: "pointer-element slices",
+		},
+		{
+			name: "enum",
+			field: flowschema.Field{
+				Name: "Status", JSONName: "status", Type: "Status", Kind: flowschema.KindStruct,
+				EnumType: "Status", Position: position,
+			},
+			needle: "enums",
+		},
+		{
+			name: "cross-module nested schema",
+			field: flowschema.Field{
+				Name: "Line", JSONName: "line", Type: "billing.InvoiceLine", Kind: flowschema.KindStruct,
+				Position: position, NestedSchema: &flowschema.Schema{Name: "billing.InvoiceLine"},
+			},
+			needle: "cross-module nested schema references",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := flowschema.RuntimeSchemaForGenerated(flowschema.Schema{Name: "Invoice", Fields: []flowschema.Field{test.field}})
+			if err == nil || !strings.Contains(err.Error(), test.needle) {
+				t.Fatalf("RuntimeSchemaForGenerated error = %v, want diagnostic containing %q", err, test.needle)
+			}
+			got, ok := compiler.PositionOf(err)
+			if !ok || got != position {
+				t.Fatalf("unsupported shape position = %#v, found=%t; want %#v", got, ok, position)
+			}
+		})
 	}
 }
 

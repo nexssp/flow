@@ -1,0 +1,20 @@
+# @syntax-only
+@include "./includes/memory_actions.nflow" AS memory
+@schema Request {
+  Value! string `json:"value" validate:"required"`
+}
+@schema Response {
+  Value! string `json:"value" validate:"required"`
+}
+@go action echo
+import "context"
+func Echo(ctx context.Context, memory Request) (Response, error) {
+  _ = memory.Value
+  {
+    memory := Request{Value: memory.Value}
+    _ = memory.Value
+  }
+  return Response{Value: memory.Value}, nil
+}
+@end
+Request.validate -> go.echo

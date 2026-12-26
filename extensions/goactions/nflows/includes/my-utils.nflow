@@ -1,0 +1,15 @@
+# @syntax-only
+@schema ScoreInput {
+  Text! string `json:"text" validate:"required"`
+}
+
+@schema ScoreOutput {
+  Length! int `json:"length" validate:"gte=0"`
+}
+
+@go action score
+import "context"
+func Score(ctx context.Context, input ScoreInput) (ScoreOutput, error) {
+  return ScoreOutput{Length: len(input.Text)}, nil
+}
+@end

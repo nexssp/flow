@@ -1,0 +1,19 @@
+# @syntax-only
+@include "./includes/memory_actions.nflow" AS memory
+@schema memory {
+  Label! string `json:"label" validate:"required"`
+}
+@schema Request {
+  Remote! memory.ScoreInput `json:"remote" validate:"required"`
+  Local! memory `json:"local" validate:"required"`
+}
+@schema Response {
+  Length! int `json:"length" validate:"gte=0"`
+}
+@go action inspect
+import "context"
+func Inspect(ctx context.Context, input Request) (Response, error) {
+  return Response{Length: len(input.Remote.Text) + len(input.Local.Label)}, nil
+}
+@end
+Request.validate -> go.inspect

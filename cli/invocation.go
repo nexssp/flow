@@ -175,10 +175,10 @@ func (inv *invocation) requirementDiscoveryTable() (*compiler.DirectiveTable, er
 }
 
 // requirementDiscoveryDirective keeps the bootstrap pass focused on bundle
-// requirements. Includes and schema declarations are validated in the later
-// include-aware preflight, where imported schema metadata is available.
+// requirements. Includes, schema declarations, and schema-backed constants are
+// handled in the later preflight, where schema metadata is available.
 func requirementDiscoveryDirective(name string) bool {
-	return name != "include" && name != schemaext.Directive.Name && name != schemaext.EnumDirective.Name
+	return name != "include" && name != schemaext.Directive.Name && name != schemaext.EnumDirective.Name && name != "const.load"
 }
 
 func (inv *invocation) discoverRootRequirements(ctx context.Context, source, name string) ([]require.Requirement, error) {

@@ -133,29 +133,45 @@ func handleDirective(ctx context.Context, req compiler.DirectiveReq) (compiler.D
 	return compiler.DirectiveRes{Next: end + 1, BlankLines: blank}, nil
 }
 
+type localActionAlias struct {
+	action    action.AnyAction
+	canonical string
+	name      string
+	position  compiler.Position
+}
+
 func materialize(req compiler.MaterializeReq) error {
 	modules, err := codegen.ParseGraph(req.Meta, "")
 	if err != nil {
 		return err
 	}
-	hasActions := false
-	for index := range modules {
-		hasActions = hasActions || len(modules[index].Plan.Actions) > 0
-	}
-	if !hasActions {
+	if !modulesHaveGoActions(modules) {
 		return nil
 	}
-
 	moduleNamespace := compiler.SourceNamespaceFromContext(req.Ctx)
 	localAliasMounter, canMountLocalAliases := req.Resolver.(localActionAliasMounter)
-	type localAlias struct {
-		act       action.AnyAction
-		canonical string
-		name      string
-		position  compiler.Position
+	placeholders, aliases := pendingActionMounts(req, modules, moduleNamespace, canMountLocalAliases)
+	if err := mountPlaceholderLibraries(req.Resolver, placeholders); err != nil {
+		return err
 	}
-	var localAliases []localAlias
+	if err := mountLocalActionAliases(localAliasMounter, aliases); err != nil {
+		return err
+	}
+	return registerActionContracts(req, modules, moduleNamespace, canMountLocalAliases)
+}
+
+func modulesHaveGoActions(modules []codegen.ModulePlan) bool {
+	for index := range modules {
+		if len(modules[index].Plan.Actions) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func pendingActionMounts(req compiler.MaterializeReq, modules []codegen.ModulePlan, moduleNamespace string, canMountLocalAliases bool) (map[string][]action.AnyAction, []localActionAlias) {
 	placeholders := make(map[string][]action.AnyAction)
+	var aliases []localActionAlias
 	for moduleIndex := range modules {
 		module := &modules[moduleIndex]
 		for actionIndex := range module.Plan.Actions {
@@ -165,8 +181,8 @@ func materialize(req compiler.MaterializeReq) error {
 			if qualified != canonical {
 				if realAction, exists := req.Resolver.Action(qualified); exists {
 					if canMountLocalAliases {
-						localAliases = append(localAliases, localAlias{
-							act:       action.Dynamic(realAction).Name(canonical).Build(),
+						aliases = append(aliases, localActionAlias{
+							action:    action.Dynamic(realAction).Name(canonical).Build(),
 							canonical: canonical,
 							name:      declaration.Source.Name,
 							position:  declaration.Source.Position,
@@ -184,21 +200,33 @@ func materialize(req compiler.MaterializeReq) error {
 			}).Build())
 		}
 	}
+	return placeholders, aliases
+}
+
+func mountPlaceholderLibraries(resolver compiler.CapabilityResolver, placeholders map[string][]action.AnyAction) error {
 	libraryNames := make([]string, 0, len(placeholders))
 	for name := range placeholders {
 		libraryNames = append(libraryNames, name)
 	}
 	sort.Strings(libraryNames)
 	for _, name := range libraryNames {
-		if err := req.Resolver.Mount(action.Library{Name: name, Actions: placeholders[name]}); err != nil {
+		if err := resolver.Mount(action.Library{Name: name, Actions: placeholders[name]}); err != nil {
 			return xerr.Internal("@go action materialization failed", err)
 		}
 	}
-	for _, alias := range localAliases {
-		if err := localAliasMounter.MountLocalActionAlias(alias.act); err != nil {
+	return nil
+}
+
+func mountLocalActionAliases(mounter localActionAliasMounter, aliases []localActionAlias) error {
+	for _, alias := range aliases {
+		if err := mounter.MountLocalActionAlias(alias.action); err != nil {
 			return compiler.SourceError(alias.position, "@go action %q: mount local alias %q: %v", alias.name, alias.canonical, err)
 		}
 	}
+	return nil
+}
+
+func registerActionContracts(req compiler.MaterializeReq, modules []codegen.ModulePlan, moduleNamespace string, canMountLocalAliases bool) error {
 	registrar, ok := req.Resolver.(compiler.ContractRegistrar)
 	if !ok {
 		if compiler.StrictTypesFromContext(req.Ctx) {
