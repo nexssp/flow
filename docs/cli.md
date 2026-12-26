@@ -482,7 +482,9 @@ nested/embedded schemas, enums, secrets, durations, and schema pipeline boundary
 modifiers (`:schema`, `:request-schema`, `:response-schema`, `:in-schema`, and
 `:out-schema`). Each unsupported declaration fails the build at its field
 position; schema boundary modifiers fail at their pipeline declaration. These
-limits are intentional rather than silently ignored behavior.
+limits are intentional rather than silently ignored behavior. The generic
+`schema.validate` action is also rejected at build time; call `SchemaName.validate`
+for the static validation path.
 
 ### Static `@on_error` subset
 

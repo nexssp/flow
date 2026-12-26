@@ -517,6 +517,18 @@ func TestValidateGeneratedAtomCapabilityRejectsStreamOperatorsAndBoundaries(t *t
 	}
 }
 
+func TestGenerateKernelProgramRejectsSchemaValidateActionAtSourcePosition(t *testing.T) {
+	const source = "@require schema\n@schema Payload {\n  Name string `json:\"name\"`\n}\n{ name: \"Ada\" } -> schema.validate(name: \"Payload\")"
+	compiled := compileCodegenSource(t, source)
+	_, err := generateKernelProgram(source, compiled, "schema-validate.nflow")
+	if err == nil || !strings.Contains(err.Error(), "does not yet support the schema.validate action") || !strings.Contains(err.Error(), "<SchemaName>.validate") {
+		t.Fatalf("generateKernelProgram error = %v, want explicit schema.validate rejection with the static alternative", err)
+	}
+	if position, ok := compiler.PositionOf(err); !ok || position != (compiler.Position{File: "codegen.nflow", Line: 5, Col: 20}) {
+		t.Fatalf("schema.validate error position = %#v, found %t; want codegen.nflow:5:20", position, ok)
+	}
+}
+
 func TestGenerateKernelProgramRejectsExplicitProjectionRequirement(t *testing.T) {
 	const source = "@require projection\nruntime.noop"
 	compiled := compileCodegenSource(t, "runtime.noop")

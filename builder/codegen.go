@@ -1158,6 +1158,9 @@ func validateGeneratedAtom(atom *compiler.Atom) error {
 	if atom == nil || strings.TrimSpace(atom.Name) == "" {
 		return errors.New("precompiled build encountered an action with an empty name")
 	}
+	if atom.Name == "schema.validate" {
+		return errors.New("precompiled build does not yet support the schema.validate action; call <SchemaName>.validate instead; use nflow build without --precompiled")
+	}
 	if strings.HasPrefix(atom.Name, "pipeline.") {
 		return fmt.Errorf("precompiled build does not yet support Flow pipeline declarations such as %q; use nflow build without --precompiled", atom.Name)
 	}
