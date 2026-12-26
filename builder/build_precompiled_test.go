@@ -540,3 +540,42 @@ func TestRunBuildPrecompiledOptionalChainFixtureMatchesSourceExecution(t *testin
 		t.Fatalf("source and generated optional-chain outputs differ\nsource:    %#v\ngenerated: %#v", expected, actual)
 	}
 }
+
+func TestRunBuildPrecompiledCoalesceTreatsTypedNilAsAbsent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping precompiled typed-nil coalesce parity build in short mode")
+	}
+	fixturePath := filepath.Join("..", "extensions", "projection", "nflows", "precompiled_coalesce_typed_nil.nflow")
+	binaryPath := ensureExeSuffix(filepath.Join(t.TempDir(), "generated-coalesce-typed-nil"))
+	ctx := t.Context()
+	compile := func(ctx context.Context, source, name string) (runner.Compilation, error) {
+		cfg, err := runner.BuildConfig(native.Bundles())
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		prepared, err := runner.Preflight(ctx, cfg, source, name)
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		return runner.CompilePreparedForPrecompiledBuild(ctx, cfg, prepared)
+	}
+	if code := RunBuildWithCompiler(ctx, []string{fixturePath, "--precompiled", "--debug", "-o", binaryPath}, SourceRequires, compile); code != 0 {
+		t.Fatalf("precompiled typed-nil coalesce build returned %d", code)
+	}
+	stdout, err := exec.CommandContext(ctx, binaryPath, "--json").Output()
+	if err != nil {
+		t.Fatalf("run generated typed-nil coalesce binary: %v\nstdout:\n%s", err, stdout)
+	}
+	var actual map[string]any
+	if err := json.Unmarshal(stdout, &actual); err != nil {
+		t.Fatalf("decode generated typed-nil coalesce output: %v\nstdout:\n%s", err, stdout)
+	}
+	want := map[string]any{
+		"pointer": "pointer-fallback",
+		"slice":   "slice-fallback",
+		"map":     "map-fallback",
+	}
+	if !reflect.DeepEqual(actual, want) {
+		t.Fatalf("generated typed-nil coalesce output = %#v, want %#v", actual, want)
+	}
+}

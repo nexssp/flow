@@ -1,0 +1,25 @@
+@description "Precompiled nil coalescing treats typed nil values as absent"
+@require runtime
+@schema CoalesceInput {
+  Seed string `json:"seed"`
+}
+@schema CoalesceOutput {
+  Pointer any `json:"pointer"`
+  Slice any `json:"slice"`
+  Map any `json:"map"`
+}
+@go action typedNil
+import "context"
+
+func TypedNil(ctx context.Context, input CoalesceInput) (CoalesceOutput, error) {
+  var pointer *string
+  var slice []string
+  var mapping map[string]any
+  return CoalesceOutput{Pointer: pointer, Slice: slice, Map: mapping}, nil
+}
+@end
+{ seed: "value" } -> go.typedNil -> {
+  pointer: .pointer ?? "pointer-fallback",
+  slice: .slice ?? "slice-fallback",
+  map: .map ?? "map-fallback"
+}

@@ -507,7 +507,7 @@ func generatedProjectionLogicalBinaryCode(node *exprast.BinaryNode, left, enviro
 	case "or", "||":
 		body.WriteString("condition, err := runner.GeneratedProjectionCondition(left); if err != nil { return nil, err }; if condition { return true, nil };")
 	case "??":
-		body.WriteString("if left != nil { return left, nil };")
+		body.WriteString("if !runner.GeneratedProjectionIsNil(left) { return left, nil };")
 	}
 	rightCode, err := generatedProjectionNodeCodeWithFunctions(node.Right, environment, functions)
 	if err != nil {

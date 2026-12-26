@@ -92,3 +92,20 @@ func TestGeneratedProjectionCallNodeLowersDynamicTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestGeneratedProjectionCoalesceUsesNilAwareCheck(t *testing.T) {
+	tree, err := exprparser.Parse(`present ?? "fallback"`)
+	if err != nil {
+		t.Fatalf("parse expression: %v", err)
+	}
+	code, err := generatedProjectionNodeCode(tree.Node, "environment")
+	if err != nil {
+		t.Fatalf("lower expression: %v", err)
+	}
+	if !strings.Contains(code, "runner.GeneratedProjectionIsNil(left)") {
+		t.Fatalf("generated nil-coalescing does not use nil-aware check:\n%s", code)
+	}
+	if strings.Contains(code, "left != nil") {
+		t.Fatalf("generated nil-coalescing still uses interface-only nil comparison:\n%s", code)
+	}
+}
