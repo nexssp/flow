@@ -285,9 +285,12 @@ func TestGeneratedFactoryPreservesAllowedDirectiveMetadata(t *testing.T) {
 		"version":       "1.2.3",
 		"nflow_version": ">=0.133.0",
 		"require": []flowrequire.Requirement{{
-			Import:  "github.com/example/workflow",
-			Version: "v1.2.3",
-			Options: map[string]string{"z": "last", "a": "first"},
+			Import:           "github.com/example/workflow",
+			Version:          "v1.2.3",
+			LocalPath:        "/private/build/local/workflow",
+			ModuleRoot:       "/private/build/modules/workflow",
+			SourceModuleRoot: "/private/build/source/workflow",
+			Options:          map[string]string{"z": "last", "a": "first"},
 		}},
 	}
 	compiler.SetSourceLines(compiledMeta, []compiler.SourceLine{{Origins: []compiler.Position{{File: "/private/build/workflow.nflow", Line: 5, Col: 1}}}})
@@ -326,6 +329,11 @@ func TestGeneratedFactoryPreservesAllowedDirectiveMetadata(t *testing.T) {
 	}
 	if strings.Contains(generated, "/private/build/") {
 		t.Fatalf("generated source leaked the absolute build path:\n%s", generated)
+	}
+	for _, forbidden := range []string{`"LocalPath"`, `"ModuleRoot"`, `"SourceModuleRoot"`} {
+		if strings.Contains(generated, forbidden) {
+			t.Errorf("generated source retained requirement field %s:\n%s", forbidden, generated)
+		}
 	}
 }
 

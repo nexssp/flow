@@ -1651,10 +1651,9 @@ func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompi
 		source.WriteString("\tcompileMeta[\"require\"] = []map[string]any{\n")
 		for i := range meta.requirements {
 			requirement := &meta.requirements[i]
-			fmt.Fprintf(&source, "\t\t{\"Import\": %s, \"PackagePath\": %s, \"Alias\": %s, \"Version\": %s, \"ResolvedVersion\": %s, \"LocalPath\": %s, \"ModuleRoot\": %s, \"SourceModuleRoot\": %s, \"ModulePath\": %s, \"IsLoose\": %t, \"LooseID\": %s, \"Options\": %s},\n",
+			fmt.Fprintf(&source, "\t\t{\"Import\": %s, \"PackagePath\": %s, \"Alias\": %s, \"Version\": %s, \"ResolvedVersion\": %s, \"ModulePath\": %s, \"IsLoose\": %t, \"LooseID\": %s, \"Options\": %s},\n",
 				strconv.Quote(requirement.Import), strconv.Quote(requirement.PackagePath), strconv.Quote(requirement.Alias),
-				strconv.Quote(requirement.Version), strconv.Quote(requirement.ResolvedVersion), strconv.Quote(requirement.LocalPath),
-				strconv.Quote(requirement.ModuleRoot), strconv.Quote(requirement.SourceModuleRoot), strconv.Quote(requirement.ModulePath),
+				strconv.Quote(requirement.Version), strconv.Quote(requirement.ResolvedVersion), strconv.Quote(requirement.ModulePath),
 				requirement.IsLoose, strconv.Quote(requirement.LooseID), generatedStringMapLiteral(requirement.Options))
 		}
 		source.WriteString("\t}\n")
