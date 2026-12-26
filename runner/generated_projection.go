@@ -30,6 +30,17 @@ func NewGeneratedProjection(
 	bindings []GeneratedProjectionBinding,
 	evaluate func(map[string]any) (any, error),
 ) action.AnyAction {
+	return NewGeneratedProjectionWithFunctions(position, bindings, nil, evaluate)
+}
+
+// NewGeneratedProjectionWithFunctions evaluates direct Go emitted from a
+// projection AST and its source-local @func declarations.
+func NewGeneratedProjectionWithFunctions(
+	position GeneratedPosition,
+	bindings []GeneratedProjectionBinding,
+	functions map[string]GeneratedProjectionFunction,
+	evaluate func(map[string]any) (any, error),
+) action.AnyAction {
 	return action.New("projection.project", func(ctx context.Context, input any) (any, error) {
 		if evaluate == nil {
 			return nil, newGeneratedActionError(position, errors.New("generated projection has no evaluator"))
@@ -44,6 +55,9 @@ func NewGeneratedProjection(
 				return nil, newGeneratedActionError(position, fmt.Errorf("projection binding %q: %w", binding.Name, err))
 			}
 			environment[binding.Name] = value
+		}
+		if len(functions) > 0 {
+			environment[generatedProjectionFunctionsKey] = functions
 		}
 		value, err := evaluate(environment)
 		if err != nil {
@@ -145,6 +159,12 @@ func GeneratedProjectionMember(value, property any, optional bool) (any, error) 
 		return nil, errors.New("cannot read a member from nil")
 	}
 	reflected := reflect.ValueOf(value)
+	if name, ok := property.(string); ok && reflected.IsValid() {
+		method := reflected.MethodByName(name)
+		if method.IsValid() && method.CanInterface() {
+			return method.Interface(), nil
+		}
+	}
 	for reflected.Kind() == reflect.Interface || reflected.Kind() == reflect.Pointer {
 		if reflected.IsNil() {
 			if optional {

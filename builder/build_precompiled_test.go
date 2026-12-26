@@ -361,6 +361,62 @@ func TestRunBuildPrecompiledDynamicProjectionFixtureMatchesSourceExecution(t *te
 	}
 }
 
+func TestRunBuildPrecompiledSliceAndCallsFixtureMatchesSourceExecution(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping precompiled slice-and-calls parity build in short mode")
+	}
+	fixturePath := filepath.Join("..", "extensions", "projection", "nflows", "precompiled_slice_calls.nflow")
+	sourceBytes, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read slice-and-calls fixture %q: %v", fixturePath, err)
+	}
+	source := string(sourceBytes)
+	ctx := t.Context()
+	config, err := runner.BuildConfig(native.Bundles())
+	if err != nil {
+		t.Fatalf("runner.BuildConfig: %v", err)
+	}
+	sourceExecution, err := runner.Execute(ctx, config, source, fixturePath, map[string]any{})
+	if err != nil {
+		t.Fatalf("source execution: %v", err)
+	}
+	expectedJSON, err := json.Marshal(sourceExecution.Output)
+	if err != nil {
+		t.Fatalf("marshal source output: %v", err)
+	}
+	var expected any
+	if err := json.Unmarshal(expectedJSON, &expected); err != nil {
+		t.Fatalf("normalize source output: %v", err)
+	}
+
+	binaryPath := ensureExeSuffix(filepath.Join(t.TempDir(), "generated-slice-calls"))
+	compile := func(ctx context.Context, source, name string) (runner.Compilation, error) {
+		cfg, err := runner.BuildConfig(native.Bundles())
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		prepared, err := runner.Preflight(ctx, cfg, source, name)
+		if err != nil {
+			return runner.Compilation{}, err
+		}
+		return runner.CompilePreparedForPrecompiledBuild(ctx, cfg, prepared)
+	}
+	if code := RunBuildWithCompiler(ctx, []string{fixturePath, "--precompiled", "--debug", "-o", binaryPath}, SourceRequires, compile); code != 0 {
+		t.Fatalf("precompiled slice-and-calls build returned %d", code)
+	}
+	stdout, err := exec.CommandContext(ctx, binaryPath, "--json").Output()
+	if err != nil {
+		t.Fatalf("run generated slice-and-calls binary: %v\nstdout:\n%s", err, stdout)
+	}
+	var actual any
+	if err := json.Unmarshal(stdout, &actual); err != nil {
+		t.Fatalf("decode generated slice-and-calls output: %v\nstdout:\n%s", err, stdout)
+	}
+	if !reflect.DeepEqual(actual, expected) {
+		t.Fatalf("source and generated slice-and-calls outputs differ\nsource:    %#v\ngenerated: %#v", expected, actual)
+	}
+}
+
 func TestRunBuildPrecompiledInvoiceProjectionFixtureMatchesSourceExecution(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping precompiled invoice projection parity build in short mode")

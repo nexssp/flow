@@ -1,0 +1,18 @@
+@description "Precompiled slice and dynamic call coverage"
+@require runtime
+@func commerce.first(numbers []int64) int64 = numbers[0]
+@func commerce.suffix(value string) string = value + "!"
+@func commerce.label(value string) string = commerce.suffix(value)
+[10, 20, 30, 40] as numbers
+-> runtime.noop
+-> {
+  first_two: numbers[:2],
+  from_second: numbers[1:],
+  last_two: numbers[-2:],
+  before_last: numbers[:-1],
+  full: numbers[:],
+  first_value: commerce.first(numbers),
+  suffixed: commerce.suffix("Flow"),
+  labelled: commerce.label("Flow")
+}
+-> runtime.noop

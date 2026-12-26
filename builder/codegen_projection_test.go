@@ -5,6 +5,8 @@ import (
 	"go/token"
 	"strings"
 	"testing"
+
+	exprparser "github.com/expr-lang/expr/parser"
 )
 
 func TestGenerateKernelProgramLowersStaticProjectionLiteral(t *testing.T) {
@@ -46,5 +48,47 @@ func TestGenerateKernelProgramLowersDynamicProjectionAtSourcePosition(t *testing
 	}
 	if strings.Contains(generated, "expr-lang") || strings.Contains(generated, "extensions/projection") {
 		t.Fatalf("generated program retained expression parser/evaluator dependencies:\n%s", generated)
+	}
+}
+
+func TestGeneratedProjectionCallNodeLowersDynamicTargets(t *testing.T) {
+	tests := []struct {
+		name     string
+		source   string
+		contains []string
+	}{
+		{
+			name:   "function-valued identifier",
+			source: "handler(3)",
+			contains: []string{
+				"GeneratedProjectionCallNamedOrValue",
+				`"handler"`,
+			},
+		},
+		{
+			name:   "member method",
+			source: `record.transform("Flow")`,
+			contains: []string{
+				"GeneratedProjectionMember",
+				"GeneratedProjectionCall(callee, arguments)",
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			tree, err := exprparser.Parse(test.source)
+			if err != nil {
+				t.Fatalf("parse expression: %v", err)
+			}
+			code, err := generatedProjectionNodeCode(tree.Node, "environment")
+			if err != nil {
+				t.Fatalf("lower expression: %v", err)
+			}
+			for _, fragment := range test.contains {
+				if !strings.Contains(code, fragment) {
+					t.Errorf("generated call code omits %q:\n%s", fragment, code)
+				}
+			}
+		})
 	}
 }

@@ -73,6 +73,20 @@ func NewFunctionSet(definitions []FunctionDefinition) *FunctionSet {
 	return set
 }
 
+// Definitions returns a deep copy of the source-local functions for build-time
+// consumers that lower expressions without retaining this FunctionSet at runtime.
+func (s *FunctionSet) Definitions() []FunctionDefinition {
+	if s == nil {
+		return nil
+	}
+	definitions := make([]FunctionDefinition, len(s.definitions))
+	for index, definition := range s.definitions {
+		definitions[index] = definition
+		definitions[index].Parameters = slices.Clone(definition.Parameters)
+	}
+	return definitions
+}
+
 func functionContextName(definitions []FunctionDefinition) string {
 	name := "__nflow_execution_context__"
 	for {

@@ -283,6 +283,17 @@ func parseProjectionBody(p *compiler.Parser, closeIndex int, pos compiler.Positi
 	}, nil
 }
 
+// GeneratedProjectionSource returns the parser-prepared expression source and
+// position for a function-enabled projection. The builder can lower this form
+// directly when it has no embedded Flow-value bindings.
+func GeneratedProjectionSource(expression compiler.Expr) (raw string, position compiler.Position, hasBindings, ok bool) {
+	projection, ok := expression.(*composedProjection)
+	if !ok {
+		return "", compiler.Position{}, false, false
+	}
+	return projection.raw, projection.pos, len(projection.bindings) != 0, true
+}
+
 func remapProjectionSourceOffsets(previous, current string, sourceMap []int) []int {
 	if len(sourceMap) != len(previous) {
 		return nil

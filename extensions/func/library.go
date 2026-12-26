@@ -39,7 +39,8 @@ func Bundle(_ map[string]string) compiler.Bundle {
 			}
 			compiler.SetExpressionCompiler(meta, set)
 			return compiler.PreprocessContributions{
-				Primaries: []compiler.PrimaryExtension{projection.PrimaryWithFunctions(set)},
+				Primaries:                 []compiler.PrimaryExtension{projection.PrimaryWithFunctions(set)},
+				PrecompiledBareActionSafe: true,
 				CompileOpts: []compiler.CompileOption{
 					compiler.WithExpressionCompiler(set),
 					compiler.WithASTValidators(func(_ compiler.Expr, _ map[string]any) error {

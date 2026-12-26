@@ -94,7 +94,11 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	if err != nil {
 		return generatedKernelProgram{}, err
 	}
-	steps, needsSchemaRuntime, needsMath, needsTime, err := generatedPipelineSteps(compiled.AST, sourceName, schemas)
+	var functionSet *flowprojection.FunctionSet
+	if sourceFunctions, ok := compiler.ExpressionCompilerFromMeta(compiled.Meta).(*flowprojection.FunctionSet); ok {
+		functionSet = sourceFunctions
+	}
+	steps, needsSchemaRuntime, needsMath, needsTime, err := generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet)
 	if err != nil {
 		return generatedKernelProgram{}, err
 	}
@@ -265,7 +269,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 }
 
 func validateGeneratedDirectives(source, sourceName string) error {
-	allowed := map[string]struct{}{"require": {}, "version": {}, "description": {}, "nflow_version": {}, schemaExtensionName: {}, "on_error": {}, "symbols": {}, "include": {}, "go": {}, "end": {}}
+	allowed := map[string]struct{}{"require": {}, "version": {}, "description": {}, "nflow_version": {}, schemaExtensionName: {}, "on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}}
 	lexer := compiler.NewLexer(source)
 	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
 		if !generatedDirectiveToken(source, token) {
@@ -582,13 +586,19 @@ func validateGeneratedRequirements(meta map[string]any) error {
 	return nil
 }
 
-func generatedPipelineSteps(expr compiler.Expr, sourceName string, schemas map[string]schemaruntime.Schema) (generated []generatedKernelStep, includesSchemaRuntime, importsMath, importsTime bool, generationErr error) {
+func generatedPipelineSteps(expr compiler.Expr, sourceName string, schemas map[string]schemaruntime.Schema, functionSet *flowprojection.FunctionSet) (generated []generatedKernelStep, includesSchemaRuntime, importsMath, importsTime bool, generationErr error) {
 	nodes := flattenGeneratedPipe(expr)
 	if len(nodes) == 0 {
 		return nil, false, false, false, errors.New("precompiled build requires a top-level action pipeline")
 	}
 	steps := make([]generatedKernelStep, len(nodes))
-	state := generatedLoweringState{expressionNames: generatedExpressionBindingNames(expr)}
+	state := generatedLoweringState{
+		expressionNames: generatedExpressionBindingNames(expr),
+		functions:       make(map[string]flowprojection.FunctionDefinition),
+	}
+	for _, function := range functionSet.Definitions() {
+		state.functions[function.Name] = function
+	}
 	for i, node := range nodes {
 		actionExpr, err := generatedExpressionAction(node, sourceName, schemas, &state)
 		if err != nil {
@@ -626,6 +636,7 @@ type generatedLoweringState struct {
 	needsTime          bool
 	actionCount        int
 	expressionNames    map[string]struct{}
+	functions          map[string]flowprojection.FunctionDefinition
 }
 
 func generatedExpressionAction(
@@ -634,6 +645,12 @@ func generatedExpressionAction(
 	schemas map[string]schemaruntime.Schema,
 	state *generatedLoweringState,
 ) (string, error) {
+	if raw, position, hasBindings, ok := flowprojection.GeneratedProjectionSource(expr); ok {
+		if hasBindings {
+			return "", compiler.SourceError(position, "precompiled build does not yet support Flow values embedded in @func projections; use nflow build without --precompiled")
+		}
+		return generatedProjectionExpression(&compiler.ProjectionExpr{Raw: raw, Pos: position}, sourceName, state)
+	}
 	switch node := expr.(type) {
 	case *compiler.Atom:
 		return generatedAtomActionExpression(node, sourceName, schemas, state)
