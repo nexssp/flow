@@ -121,3 +121,22 @@ func TestBuildUsageReadsCanonicalModifierContributions(t *testing.T) {
 	ktest.RequireNoError(t, err)
 	ktest.RequireEqual(t, len(selected), 0)
 }
+
+func TestAnalyzeBuildUsageDoesNotTreatConfigDirectiveKeysAsModifiers(t *testing.T) {
+	bundles := []compiler.Bundle{
+		{ID: "config", Directives: []compiler.Directive{{Name: "config"}}},
+		{ID: "meta", Modifiers: []compiler.Modifier{{Name: "strict"}}},
+		{ID: "retry", Build: compiler.BuildExtension{Modifiers: []string{"timeout"}}},
+	}
+	for _, source := range []string{
+		"@config:strict=true\n@require runtime\nruntime.noop",
+		"@config {\n  strict: true\n  timeout: 5\n}\n@require runtime\nruntime.noop",
+	} {
+		selected, err := compiler.AnalyzeBuildUsage(bundles, []compiler.BuildUsage{{
+			Raw:        source,
+			Directives: []string{"config"},
+		}})
+		ktest.RequireNoError(t, err)
+		ktest.RequireEqual(t, selected, []string{"config"})
+	}
+}

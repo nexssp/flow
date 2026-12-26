@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/nexssp/kernel/xerr"
 )
@@ -38,7 +39,7 @@ func AnalyzeBuildUsage(bundles []Bundle, usages []BuildUsage) ([]string, error) 
 		names := make(map[string]bool)
 		types := make(map[TokenType]bool)
 		modifiers := make(map[string]bool)
-		collectBuildTokens(usage.Raw, names, types, modifiers)
+		collectBuildTokens(maskConfigDirectivesForBuildUsage(usage.Raw), names, types, modifiers)
 		collectBuildTokens(usage.Clean, names, types, modifiers)
 		for i := range bundles {
 			b := &bundles[i]
@@ -65,6 +66,34 @@ func AnalyzeBuildUsage(bundles []Bundle, usages []BuildUsage) ([]string, error) 
 		ids[i] = resolved[i].ID
 	}
 	return ids, nil
+}
+
+// maskConfigDirectivesForBuildUsage blanks @config and @config.load directives
+// before token collection. Their key: value syntax is not an atom modifier, so
+// keys such as strict or timeout must not select unrelated runtime bundles.
+func maskConfigDirectivesForBuildUsage(source string) string {
+	lines := strings.Split(source, "\n")
+	for index := 0; index < len(lines); index++ {
+		trimmed := strings.TrimSpace(lines[index])
+		if len(trimmed) == 0 || trimmed[0] != '@' {
+			continue
+		}
+		name := directiveName(trimmed)
+		if name != "config" && name != "config.load" {
+			continue
+		}
+		end := index
+		if strings.Contains(trimmed, "{") {
+			if _, next, err := ReadBlock(lines, index); err == nil {
+				end = next - 1
+			}
+		}
+		for blank := index; blank <= end && blank < len(lines); blank++ {
+			lines[blank] = ""
+		}
+		index = end
+	}
+	return strings.Join(lines, "\n")
 }
 
 func collectBuildTokens(source string, names map[string]bool, types map[TokenType]bool, modifiers map[string]bool) {
