@@ -21,6 +21,7 @@ import (
 	"github.com/nexssp/flow/compiler/contracts"
 	"github.com/nexssp/flow/compiler/secret"
 	flowevents "github.com/nexssp/flow/extensions/events"
+	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
 )
 
 var generatedJournalKey = xctx.NewKey[action.Journal]("flow.runner.generated-journal")
@@ -373,6 +374,63 @@ func NewGeneratedBinding(name string, position GeneratedPosition, inner action.A
 			return output, nil
 		}
 	}).Build()
+}
+
+// NewGeneratedFallback builds the `||` fallback operator from two generated
+// actions. Each arm gets an isolated child expression scope, matching source
+// compilation.
+func NewGeneratedFallback(position GeneratedPosition, primary, fallback action.AnyAction) action.AnyAction {
+	if primary == nil || fallback == nil {
+		return action.New("fallback", func(context.Context, any) (any, error) {
+			return nil, newGeneratedActionError(position, errors.New("generated fallback requires primary and fallback actions"))
+		}).Build()
+	}
+	primary = compiler.WithChildExpressionScopeAction(primary)
+	fallback = compiler.WithChildExpressionScopeAction(fallback)
+	return action.FirstSuccessAny("fallback", primary, fallback).Build()
+}
+
+// GeneratedErrorGuardCase is one statically lowered `? on_error` branch.
+type GeneratedErrorGuardCase struct {
+	Kind   xerr.Kind
+	Else   bool
+	Action action.AnyAction
+}
+
+// NewGeneratedErrorGuard builds the `? on_error { ... }` expression guard from
+// generated protected and recovery actions.
+func NewGeneratedErrorGuard(position GeneratedPosition, protected action.AnyAction, cases []GeneratedErrorGuardCase) action.AnyAction {
+	if protected == nil {
+		return action.New("on_error.guard", func(context.Context, any) (any, error) {
+			return nil, newGeneratedActionError(position, errors.New("on_error: missing protected expression"))
+		}).Tag("error", "recovery").Build()
+	}
+	loweredCases := append([]GeneratedErrorGuardCase(nil), cases...)
+	return action.CatchAny("on_error.guard", protected, func(ctx context.Context, request any, primaryErr error) (any, error) {
+		if terminalErr := onerruntime.TerminalRecoveryError(ctx, primaryErr); terminalErr != nil {
+			return nil, terminalErr
+		}
+		kind := xerr.From(primaryErr).Kind
+		var selected *GeneratedErrorGuardCase
+		for index := range loweredCases {
+			if loweredCases[index].Else || loweredCases[index].Kind == kind {
+				selected = &loweredCases[index]
+				break
+			}
+		}
+		if selected == nil {
+			return nil, primaryErr
+		}
+		if selected.Action == nil {
+			return nil, newGeneratedActionError(position, errors.New("on_error: recovery expression has no generated action"))
+		}
+		handlerInput := onerruntime.RecoveryActionEnvironment(request, primaryErr)
+		result, handlerErr := action.InvokeAny(ctx, selected.Action, handlerInput)
+		if handlerErr != nil {
+			return nil, fmt.Errorf("on_error recovery handler failed: %w", errors.Join(primaryErr, handlerErr))
+		}
+		return result, nil
+	}).Tag("error", "recovery").Build()
 }
 
 // GeneratedParallelBranch describes one statically generated Flow parallel

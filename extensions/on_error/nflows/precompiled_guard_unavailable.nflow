@@ -1,0 +1,5 @@
+@description "Precompiled ? on_error rejects a failed as-binding"
+@require on_error
+@require runtime
+runtime.fail ( kind: "Unavailable", message: "expected failure" ) as failed
+? on_error ({ recovered: true, value: failed })

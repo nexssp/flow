@@ -3,7 +3,6 @@ package on_error
 import (
 	"context"
 
-	compiler "github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/match"
 	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
 )
@@ -17,10 +16,7 @@ func recoveryEnvironment(ctx context.Context, input any, err error) map[string]a
 }
 
 func recoveryActionEnvironment(input any, err error) map[string]any {
-	env := compiler.BuildEnv(input)
-	env["input"] = input
-	env["error"] = onerruntime.ErrorMetadata(err)
-	return env
+	return onerruntime.RecoveryActionEnvironment(input, err)
 }
 
 func pipelineErrorEnvironment(ctx context.Context, input any, err error) map[string]any {

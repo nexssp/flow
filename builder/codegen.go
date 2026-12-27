@@ -813,6 +813,10 @@ func generatedExpressionAction(
 		return generatedValueActionExpression(node, sourceName, state)
 	case *compiler.BindingExpr:
 		return generatedBindingActionExpression(node, sourceName, schemas, state)
+	case *compiler.FallbackExpr:
+		return generatedFallbackActionExpression(node, sourceName, schemas, state)
+	case *flowonerror.ErrorGuardExpr:
+		return generatedErrorGuardActionExpression(node, sourceName, schemas, state)
 	case *compiler.PipeExpr:
 		return generatedPipeActionExpression(node, sourceName, schemas, state)
 	case *flowsyntax.IfExpr:
@@ -899,6 +903,40 @@ func generatedBindingActionExpression(node *compiler.BindingExpr, sourceName str
 		return "", err
 	}
 	return fmt.Sprintf("runner.NewGeneratedBinding(%s, %s, %s)", strconv.Quote(node.Name), generatedPosition(node.Pos, sourceName), inner), nil
+}
+
+func generatedFallbackActionExpression(node *compiler.FallbackExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	primary, err := generatedExpressionAction(node.L, sourceName, schemas, state)
+	if err != nil {
+		return "", err
+	}
+	fallback, err := generatedExpressionAction(node.R, sourceName, schemas, state)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("runner.NewGeneratedFallback(%s, %s, %s)", generatedPosition(node.Pos, sourceName), primary, fallback), nil
+}
+
+func generatedErrorGuardActionExpression(node *flowonerror.ErrorGuardExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	if node.Protected == nil {
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower an on_error guard without a protected expression; use nflow build without --precompiled")
+	}
+	protected, err := generatedExpressionAction(node.Protected, sourceName, schemas, state)
+	if err != nil {
+		return "", err
+	}
+	cases := make([]string, 0, len(node.Cases))
+	for _, current := range node.Cases {
+		if current.Body == nil {
+			return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower an on_error guard with an empty recovery expression; use nflow build without --precompiled")
+		}
+		body, err := generatedExpressionAction(current.Body, sourceName, schemas, state)
+		if err != nil {
+			return "", err
+		}
+		cases = append(cases, fmt.Sprintf("runner.GeneratedErrorGuardCase{Kind: %s, Else: %t, Action: %s}", strconv.Quote(string(current.Kind)), current.IsElse, body))
+	}
+	return fmt.Sprintf("runner.NewGeneratedErrorGuard(%s, %s, []runner.GeneratedErrorGuardCase{%s})", generatedPosition(node.Pos, sourceName), protected, strings.Join(cases, ", ")), nil
 }
 
 func generatedPipeActionExpression(node *compiler.PipeExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {

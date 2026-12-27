@@ -1,0 +1,8 @@
+@description "Precompiled ? on_error expression guard"
+@require on_error
+@require runtime
+runtime.fail ( kind: "Validation", message: "bad invoice" )
+? on_error {
+  xerr.KindValidation -> { recovered: true, kind: error.kind, message: error.message },
+  else -> error.reraise
+}

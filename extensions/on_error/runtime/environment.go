@@ -58,6 +58,16 @@ func PipelineErrorEnvironment(ctx context.Context, input any, err error) map[str
 	return merged
 }
 
+// RecoveryActionEnvironment builds the request passed to an @on_error guard's
+// recovery expression: the original request fields, the request as input, and
+// the recovered error metadata.
+func RecoveryActionEnvironment(input any, err error) map[string]any {
+	environment := compiler.BuildEnv(input)
+	environment["input"] = input
+	environment["error"] = ErrorMetadata(err)
+	return environment
+}
+
 // GeneratedConditionMatched applies @on_error's source matching rule to one
 // generated condition result: errors and non-boolean values do not match.
 func GeneratedConditionMatched(value any, err error) bool {

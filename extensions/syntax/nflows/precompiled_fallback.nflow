@@ -1,0 +1,4 @@
+@description "Precompiled fallback operator catches failure and runs alternative"
+@require runtime
+runtime.fail ( kind: "NotFound", message: "record missing" )
+|| { fallback: "default_fallback" }

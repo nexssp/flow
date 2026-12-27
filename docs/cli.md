@@ -439,6 +439,9 @@ branch still fails the build. A ternary may use either `condition ? then : else`
 or `condition ? then`; the two-arm form returns `nil` when its condition is false.
 `as` bindings preserve the binding wrapper for supported steps, while
 dynamic/reference-based action arguments remain outside this generated subset.
+The fallback operator `primary || fallback` is lowered as well: the fallback runs
+only when the primary fails, and each arm gets an isolated child expression
+scope matching source execution.
 
 ### Static `@schema` subset
 
@@ -527,6 +530,11 @@ that rule's source position instead of being evaluated at runtime. Exact
 `error.kind == ...` rules lower to typed kind/target values; other conditions
 lower to direct Go predicate functions. The generated runtime does not include
 the directive parser or expression VM.
+
+The postfix expression guard `expr ? on_error { xerr.KindTimeout -> ..., else -> ... }`
+and its short form `expr ? on_error target` are lowered as well. Each recovery arm
+is a generated action and receives the same error environment as source execution,
+including error metadata and the original request.
 
 ### File-local `@symbols` subset
 

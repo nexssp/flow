@@ -60,6 +60,11 @@ non-boolean values are treated as non-matches, matching source execution.
 Expression nodes or functions outside the generated subset fail at the
 offending rule's source position.
 
+The postfix expression guard form `expr ? on_error { xerr.KindTimeout -> ..., else -> ... }`
+and its short form `expr ? on_error target` are also supported in precompiled
+builds. Recovery arms are lowered as generated actions and receive the same error
+environment as source execution.
+
 ## Standard recovery actions
 
 The `on_error` extension ships four actions designed for these blocks:
