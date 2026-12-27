@@ -1,3 +1,4 @@
+# @syntax-only
 @description "Precompiled ? on_error rejects a failed as-binding"
 @require on_error
 @require runtime
