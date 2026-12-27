@@ -272,6 +272,63 @@ func generatedIfReferencedEnvironment(input any, referencedNames []string) map[s
 	return environment
 }
 
+// NewGeneratedInlineAssert builds the `assert(condition, message)` guard.
+// Condition and messageExpression are evaluated against the current request and
+// expression scope without compiling Flow or expr source at runtime.
+func NewGeneratedInlineAssert(
+	conditionSource string,
+	condition func(map[string]any) (any, error),
+	staticMessage string,
+	messageExpressionSource string,
+	messageExpression func(map[string]any) (any, error),
+) action.AnyAction {
+	return action.New("assert", func(runCtx context.Context, input any) (any, error) {
+		if !compiler.HasExpressionScope(runCtx) {
+			runCtx = compiler.WithExpressionScope(runCtx, input)
+		}
+		environment := compiler.MergeSymbolNamespaces(runCtx, compiler.BuildEnv(input))
+		var (
+			value   any
+			evalErr error
+		)
+		if condition == nil {
+			evalErr = errors.New("generated assert has no condition evaluator")
+		} else {
+			value, evalErr = condition(environment)
+		}
+		passed, ok := value.(bool)
+		if evalErr == nil && ok && passed {
+			return input, nil
+		}
+		var failure string
+		switch {
+		case evalErr != nil:
+			failure = fmt.Sprintf("condition %q could not be evaluated: %v", conditionSource, evalErr)
+		case !ok:
+			failure = fmt.Sprintf("condition %q returned %T, want bool", conditionSource, value)
+		default:
+			failure = fmt.Sprintf("condition %q evaluated false", conditionSource)
+		}
+		if staticMessage != "" {
+			return nil, xerr.Validation(staticMessage)
+		}
+		if messageExpression != nil {
+			messageValue, messageErr := messageExpression(environment)
+			if messageErr != nil {
+				return nil, xerr.Validation(fmt.Sprintf("assert: %s; message expression %q could not be evaluated: %v", failure, messageExpressionSource, messageErr), messageErr)
+			}
+			message, isString := messageValue.(string)
+			if !isString {
+				return nil, xerr.Validation(fmt.Sprintf("assert: %s; message expression %q returned %T, want string", failure, messageExpressionSource, messageValue))
+			}
+			if message != "" {
+				return nil, xerr.Validation(message)
+			}
+		}
+		return nil, xerr.Validation("assert: " + failure)
+	}).Tag("guard", "assert").Build()
+}
+
 func generatedIfMapReferencedEnvironment(values map[string]any, requested map[string]struct{}) map[string]any {
 	environment := make(map[string]any, len(requested)+1)
 	for name := range requested {

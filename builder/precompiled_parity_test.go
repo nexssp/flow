@@ -85,7 +85,7 @@ func TestPrecompiledSelftestLoweringParity(t *testing.T) {
 	t.Logf("source-ineligible selftest features (not counted): %d", len(sourceFailures))
 	logPrecompiledParityFailures(t, "not lowered", loweringFailures)
 	logPrecompiledParityFailures(t, "source-ineligible", sourceFailures)
-	const loweringParityFloor = 78
+	const loweringParityFloor = 138
 	if lowered < loweringParityFloor {
 		t.Fatalf("precompiled lowering parity regressed to %d features, below the baseline of %d", lowered, loweringParityFloor)
 	}

@@ -15,7 +15,7 @@ import (
 	"github.com/nexssp/flow/runner"
 )
 
-func buildPrecompiledAssertBinary(t *testing.T, fixtureName string) string {
+func buildPrecompiledFixtureBinary(t *testing.T, fixtureName string) string {
 	t.Helper()
 	fixturePath := filepath.Join("testdata", fixtureName)
 	binaryPath := ensureExeSuffix(filepath.Join(t.TempDir(), strings.TrimSuffix(fixtureName, ".nflow")))
@@ -41,7 +41,7 @@ func TestRunBuildPrecompiledAssertFixturePasses(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping precompiled assertion build in short mode")
 	}
-	binaryPath := buildPrecompiledAssertBinary(t, "precompiled_assert.nflow")
+	binaryPath := buildPrecompiledFixtureBinary(t, "precompiled_assert.nflow")
 	payload := `{"ok":true,"amount":3,"items":["a","b"]}`
 	cmd := exec.CommandContext(t.Context(), binaryPath, "--json", payload)
 	var stdout, stderr bytes.Buffer
@@ -80,7 +80,7 @@ func TestRunBuildPrecompiledAssertFixtureFailsWithExitCodeOne(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping precompiled assertion build in short mode")
 	}
-	binaryPath := buildPrecompiledAssertBinary(t, "precompiled_assert_failure.nflow")
+	binaryPath := buildPrecompiledFixtureBinary(t, "precompiled_assert_failure.nflow")
 	cmd := exec.CommandContext(t.Context(), binaryPath, "--json", `{"ok":false}`)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

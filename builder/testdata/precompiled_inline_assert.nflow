@@ -1,0 +1,3 @@
+@description "Precompiled inline assert"
+@require runtime
+assert(amount > 0, "amount must be positive") -> runtime.noop

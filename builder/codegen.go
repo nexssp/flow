@@ -847,9 +847,6 @@ func generatedPipelineSteps(expr compiler.Expr, sourceName string, schemas map[s
 		}
 		steps[i] = generatedKernelStep{name: generatedStepName(node), actionExpr: actionExpr}
 	}
-	if state.actionCount == 0 {
-		return nil, false, false, false, errors.New("precompiled build requires at least one action; literal pipeline values must feed an action; use nflow build without --precompiled")
-	}
 	return steps, state.needsSchemaRuntime, state.needsMath, state.needsTime, nil
 }
 
@@ -875,7 +872,6 @@ type generatedLoweringState struct {
 	needsSchemaRuntime bool
 	needsMath          bool
 	needsTime          bool
-	actionCount        int
 	expressionNames    map[string]struct{}
 	functions          map[string]flowprojection.FunctionDefinition
 	resolver           compiler.CapabilityResolver
@@ -908,6 +904,8 @@ func generatedExpressionAction(
 		return generatedFallbackActionExpression(node, sourceName, schemas, state)
 	case *flowonerror.ErrorGuardExpr:
 		return generatedErrorGuardActionExpression(node, sourceName, schemas, state)
+	case *compiler.AssertExpr:
+		return generatedInlineAssertActionExpression(node, sourceName, state)
 	case *compiler.PipeExpr:
 		return generatedPipeActionExpression(node, sourceName, schemas, state)
 	case *flowsyntax.IfExpr:
@@ -944,7 +942,6 @@ func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schem
 	state.needsSchemaRuntime = state.needsSchemaRuntime || isSchemaAction
 	state.needsMath = state.needsMath || usesMath || actionNeedsMath
 	state.needsTime = state.needsTime || actionNeedsTime || usesTime
-	state.actionCount++
 	return actionExpr, nil
 }
 
@@ -1028,6 +1025,23 @@ func generatedErrorGuardActionExpression(node *flowonerror.ErrorGuardExpr, sourc
 		cases = append(cases, fmt.Sprintf("runner.GeneratedErrorGuardCase{Kind: %s, Else: %t, Action: %s}", strconv.Quote(string(current.Kind)), current.IsElse, body))
 	}
 	return fmt.Sprintf("runner.NewGeneratedErrorGuard(%s, %s, []runner.GeneratedErrorGuardCase{%s})", generatedPosition(node.Pos, sourceName), protected, strings.Join(cases, ", ")), nil
+}
+
+func generatedInlineAssertActionExpression(node *compiler.AssertExpr, sourceName string, state *generatedLoweringState) (string, error) {
+	position := generatedExpressionPosition(node, sourceName)
+	condition, err := generatedAssertionExpressionCode(node.Condition, state.functions)
+	if err != nil {
+		return "", compiler.SourceError(position, "precompiled build cannot lower inline assert condition %q: %v; use nflow build without --precompiled", node.Condition, err)
+	}
+	messageExpression := "nil"
+	if node.MessageExpression != "" {
+		messageExpression, err = generatedAssertionExpressionCode(node.MessageExpression, state.functions)
+		if err != nil {
+			return "", compiler.SourceError(position, "precompiled build cannot lower inline assert message expression %q: %v; use nflow build without --precompiled", node.MessageExpression, err)
+		}
+	}
+	return fmt.Sprintf("runner.NewGeneratedInlineAssert(%s, %s, %s, %s, %s)",
+		strconv.Quote(node.Condition), condition, strconv.Quote(node.Message), strconv.Quote(node.MessageExpression), messageExpression), nil
 }
 
 func generatedPipeActionExpression(node *compiler.PipeExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {

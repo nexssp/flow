@@ -607,6 +607,11 @@ result fields, `duration_ms`, `actions`, local `@symbols`, and supported
 when an assertion fails. Ad-hoc `--assert=...` CLI expressions remain rejected
 in precompiled executables.
 
+Inline `assert(condition, message)` guards are also lowered to generated actions
+with source-mode condition evaluation, static or expression messages, and
+`Validation` errors on failure. A pipeline consisting only of a literal or
+projection value is supported and returns that generated value.
+
 Stream pipelines are outside the generated subset: stream sources (for example
 `fs.walk` and `io.stdin`), stream operators (`fs.filter`, `stream.*`, and the
 other registered operators in allowed runtime bundles), and the `collect` boundary
