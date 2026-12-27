@@ -647,12 +647,12 @@ positions rather than being flattened into a different scope.
 The builder rejects unresolved references and expressions, object spreads, dynamic
 direct input, unsupported modifiers, custom Flow pipeline declarations, unsupported
 source imports, flags, and other unsupported directives rather than silently
-omitting them. TCLI command routing is not retained. `@require` is
-supported only for requirements that resolve to an already registered in-process
-bundle. External local or remote modules are rejected before the precompiled
-compiler callback runs: they do not yet have parser-free generated runtime
-constructors. `@version`, `@description`, and the compile-time `@nflow_version`
-check are supported.
+omitting them. TCLI command routing is not retained. `@require` supports both
+in-process native bundles and external local or remote modules (including loose
+`./bundles/*` packages): external bundles are resolved through the cached
+harness during compilation and mounted in the generated binary through their
+runtime-only bundle subset. `@version`, `@description`, and the compile-time
+`@nflow_version` check are supported.
 
 Lowering coverage across the repository's self-test fixtures can be inspected with
 `task parity:precompiled` (or
@@ -690,14 +690,19 @@ The precompiled runtime bundle allowlist is currently `runtime`, `goactions`,
 `symbols`, and `hook`; compile-time-only requirements (including `syntax`,
 `projection`, `func`, `schema`, `require`, `description`, `flow_version`, `include`,
 `config`, `macros`, `assert`, `pipeline`, `modifiers_core`, `modifiers_meta`,
-`modifiers_auth`, `retry`, `constants`, `scope`, `match`, `loop`, `approval`, and
+`modifiers_auth`, `retry`, `constants`, `scope`, `match`, `loop`, `approval`, `embed`, and
 `pool`) are filtered from the generated runtime configuration. When a supported
 schema validator is used, the generated program links only
 `extensions/schema/runtime` for its static action. The `external` entry exposes
-Flow's built-in `external.exec` and `http.request` actions; external local or
-remote modules named through `@require` remain rejected. A generated-only
-`flow_precompiled` Go build tag selects `RuntimeBundle` registration for
-runner-linked packages. The generated binary integration test checks that their
+Flow's built-in `external.exec` and `http.request` actions. External local or
+remote `@require` modules and loose local packages are resolved during the
+compile stage through the cached harness, then mounted in the generated binary
+through `compiler.RuntimeBundleFromBundle`, which keeps only the runtime library,
+hooks, file resolvers, argument schemas, event specs, pipeline wrappers,
+services, and shutdowns while dropping compile-time directives, modifiers,
+primaries, operators, materializers, and fixtures. The `flow_precompiled` build
+tag is used only for native-only generated builds; external adapters are
+compiled with their normal build tags. The generated binary integration test checks that their
 full `Bundle` factories and embedded fixture roots are absent from its symbol
 table; runner tests exercise the mounted runtime actions, stream sources,
 operators, and expression-backed stream configuration. The `symbols` wrapper
