@@ -239,11 +239,19 @@ func installObserverForActionAssertions(cfg *Config, observer *Observer, output 
 }
 
 func printRunSourceSuccess(ex Execution, stdout, verboseOutput io.Writer, verbosity int, verboseToStderr bool, observer *Observer) {
-	printRunSuccess(ex, stdout, verboseOutput, verbosity, verboseToStderr, false, observer)
+	var summary runSummaryObserver
+	if observer != nil {
+		summary = observer
+	}
+	printRunSuccess(ex, stdout, verboseOutput, verbosity, verboseToStderr, false, summary)
 }
 
 func reportRunSourceError(ex Execution, err error, src, name string, stderr io.Writer, observer *Observer, verbosity int) int {
-	return reportRunError(ex, err, stderr, observer, verbosity,
+	var summary runSummaryObserver
+	if observer != nil {
+		summary = observer
+	}
+	return reportRunError(ex, err, stderr, summary, verbosity,
 		func(useColor bool) string { return FormatErrorDetail(err, src, name, useColor) },
 		func() string { return FormatErrorTrace(err) })
 }

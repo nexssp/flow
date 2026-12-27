@@ -85,15 +85,15 @@ func ParseRunOptions(args []string, mode RunOptionMode, cliCommandDeclared func(
 			options.ShowBanner = false
 		case mode == RunOptionsGenerated && arg == "--verbose":
 			options.Opts.Verbosity++
-		case mode == RunOptionsGenerated && generatedVerbosityFlag(arg) > 0:
-			options.Opts.Verbosity += generatedVerbosityFlag(arg)
+		case mode == RunOptionsGenerated && verbosityFlagCount(arg) > 0:
+			options.Opts.Verbosity += verbosityFlagCount(arg)
 		case mode == RunOptionsGenerated && arg == "--preserve-stdin":
 			return RunOptions{}, fmt.Errorf("run options: --preserve-stdin is unavailable in precompiled executables; pass workflow input as a JSON object")
 		case strings.HasPrefix(arg, "{"):
 			if err := json.Unmarshal([]byte(arg), &options.Payload); err != nil {
 				return RunOptions{}, fmt.Errorf("invalid JSON payload: %v", err)
 			}
-		case mode == RunOptionsGenerated && strings.HasPrefix(arg, "-") && !generatedNegativeNumber(arg):
+		case mode == RunOptionsGenerated && strings.HasPrefix(arg, "-") && !isNegativeNumber(arg):
 			return RunOptions{}, fmt.Errorf("run options: flag %q is unsupported by the precompiled runtime; Flow @flag declarations are not included; pass input as a JSON object or rebuild without --precompiled", arg)
 		case mode == RunOptionsGenerated:
 			return RunOptions{}, fmt.Errorf("run options: positional argument %q is unsupported by the precompiled runtime; pass input as a JSON object or rebuild without --precompiled", arg)
@@ -155,20 +155,8 @@ func isStandaloneSwitch(arg string) bool {
 		"--journal-dir", "--execution-id", "--approval":
 		return true
 	default:
-		return isVerbosityFlag(arg)
+		return verbosityFlagCount(arg) > 0
 	}
-}
-
-func isVerbosityFlag(arg string) bool {
-	if len(arg) < 2 || arg[0] != '-' || arg[1] != 'v' {
-		return false
-	}
-	for _, char := range arg[1:] {
-		if char != 'v' {
-			return false
-		}
-	}
-	return true
 }
 
 func isSwitchLike(arg string) bool {
@@ -185,7 +173,7 @@ func isNegativeNumber(arg string) bool {
 	return arg[1] >= '0' && arg[1] <= '9'
 }
 
-func generatedVerbosityFlag(arg string) int {
+func verbosityFlagCount(arg string) int {
 	if len(arg) < 2 || arg[0] != '-' || arg[1] != 'v' {
 		return 0
 	}
@@ -195,11 +183,4 @@ func generatedVerbosityFlag(arg string) int {
 		}
 	}
 	return len(arg) - 1
-}
-
-func generatedNegativeNumber(arg string) bool {
-	if len(arg) < 2 || arg[0] != '-' {
-		return false
-	}
-	return arg[1] == '.' || (arg[1] >= '0' && arg[1] <= '9')
 }

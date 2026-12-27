@@ -196,7 +196,11 @@ func formatGeneratedErrorTrace(err error) string {
 }
 
 func reportRunGeneratedError(ex Execution, err error, stderr io.Writer, observer *generatedObserver, verbosity int) int {
-	return reportRunError(ex, err, stderr, observer, verbosity,
+	var summary runSummaryObserver
+	if observer != nil {
+		summary = observer
+	}
+	return reportRunError(ex, err, stderr, summary, verbosity,
 		func(bool) string { return formatGeneratedErrorDetail(err) },
 		func() string { return formatGeneratedErrorTrace(err) })
 }

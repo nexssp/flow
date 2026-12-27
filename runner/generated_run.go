@@ -80,7 +80,11 @@ func RunGeneratedProgram(ctx context.Context, cfg GeneratedConfig, program Gener
 }
 
 func printRunGeneratedSuccess(ex Execution, stdout, verboseOutput io.Writer, verbosity int, verboseToStderr bool, observer *generatedObserver) {
-	printRunSuccess(ex, stdout, verboseOutput, verbosity, verboseToStderr, true, observer)
+	var summary runSummaryObserver
+	if observer != nil {
+		summary = observer
+	}
+	printRunSuccess(ex, stdout, verboseOutput, verbosity, verboseToStderr, true, summary)
 }
 
 func assertionsFromMeta(meta map[string]any) []string {
