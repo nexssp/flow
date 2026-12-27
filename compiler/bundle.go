@@ -476,6 +476,43 @@ func bundleFromRuntime(runtime RuntimeBundle) Bundle {
 	}
 }
 
+// RuntimeBundleFromBundle extracts the source-free runtime subset of a full
+// Bundle for generated executables that mount external bundles without a
+// native RuntimeBundle constructor. Compile-time contributions (directives,
+// modifiers, primaries, operators, materializers, advice, fixtures, and source
+// modules) are deliberately dropped so the generated binary cannot retain the
+// Flow parser through a bundle value.
+func RuntimeBundleFromBundle(b Bundle) RuntimeBundle {
+	runtime := RuntimeBundle{
+		ID:                   b.ID,
+		Alias:                b.Alias,
+		Libraries:            b.Libraries,
+		Hooks:                b.Hooks,
+		FileResolvers:        b.FileResolvers,
+		ArgSchemas:           make(map[string][]ArgFieldSpec, len(b.ArgSchemas)),
+		Shutdowns:            b.Shutdowns,
+		ServiceProviders:     b.ServiceProviders,
+		RequiredServices:     b.RequiredServices,
+		RequiredServiceTypes: b.RequiredServiceTypes,
+	}
+	for name, fields := range b.ArgSchemas {
+		runtime.ArgSchemas[mountedCapabilityName(name, b.Alias)] = slices.Clone(fields)
+	}
+	for _, event := range b.Events {
+		runtime.EventSpecs = append(runtime.EventSpecs, MountedEventSpec{
+			Name:        mountedCapabilityName(event.Name, b.Alias),
+			Subject:     event.Subject,
+			BundleID:    b.ID,
+			Description: event.Description,
+			PayloadType: event.PayloadType,
+		})
+	}
+	if b.WrapPipeline != nil {
+		runtime.PipelineWrappers = []PipelineWrapFunc{b.WrapPipeline}
+	}
+	return runtime
+}
+
 // LookupBundleForModule provides backward compatibility for unit tests.
 func LookupBundleForModule(target string) (BundleFactory, bool) {
 	if f, ok := Lookup(target); ok {
