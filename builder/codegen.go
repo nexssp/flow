@@ -897,6 +897,7 @@ type generatedPipelineDefinition struct {
 	Source        string
 	Modifiers     []string
 	Position      compiler.Position
+	HasSignature  bool
 }
 
 func generatedPipelinesFromMeta(meta map[string]any) map[string]generatedPipelineDefinition {
@@ -906,17 +907,23 @@ func generatedPipelinesFromMeta(meta map[string]any) map[string]generatedPipelin
 	}
 	modifiers, _ := meta["pipeline_modifiers"].(map[string][]string)
 	positions, _ := meta["pipeline_declaration_positions"].(map[string]compiler.Position)
+	signatures := make(map[string]struct{})
+	for _, signature := range compiler.PipelineSignaturesFromMap(meta) {
+		signatures[signature.Name] = struct{}{}
+	}
 	result := make(map[string]generatedPipelineDefinition, len(raw))
 	for name, body := range raw {
 		canonical := name
 		if !strings.Contains(canonical, ".") {
 			canonical = "pipeline." + canonical
 		}
+		_, hasSignature := signatures[canonical]
 		result[canonical] = generatedPipelineDefinition{
 			CanonicalName: canonical,
 			Source:        body,
 			Modifiers:     append([]string(nil), modifiers[name]...),
 			Position:      positions[name],
+			HasSignature:  hasSignature,
 		}
 	}
 	return result
@@ -979,6 +986,9 @@ func generatedPipelineCallActionExpression(
 	position := generatedExpressionPosition(node, sourceName)
 	if len(definition.Modifiers) != 0 {
 		return "", compiler.SourceError(position, "precompiled build does not yet support modifiers [%s] on @pipeline %q; use nflow build without --precompiled", strings.Join(definition.Modifiers, ", "), definition.CanonicalName)
+	}
+	if definition.HasSignature {
+		return "", compiler.SourceError(position, "precompiled build does not yet support typed @pipeline signatures on %q; use nflow build without --precompiled", definition.CanonicalName)
 	}
 	if node.DirectInput != nil || node.HasArgumentObject || len(node.Params) != 0 || len(node.ParamValues) != 0 || len(node.Args) != 0 || len(node.ArgSpreads) != 0 || len(node.Modifiers) != 0 || node.NamedPipelineArgs {
 		return "", compiler.SourceError(position, "precompiled build does not yet support arguments or modifiers [%s] on @pipeline call %q; use nflow build without --precompiled", strings.Join(node.Modifiers, ", "), definition.CanonicalName)
