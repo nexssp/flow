@@ -42,6 +42,7 @@ func NewGeneratedLoop(
 				return nil, runErr
 			}
 			environment := compiler.MergeSymbolNamespaces(runCtx, compiler.BuildEnv(output))
+			environment = MergeGeneratedCLIEnvironment(runCtx, environment)
 			value, evalErr := condition(environment)
 			if evalErr != nil {
 				return nil, xerr.Validation(fmt.Sprintf("loop [loop]: termination condition %q failed on turn %d", until, turn), evalErr)
@@ -74,6 +75,7 @@ func NewGeneratedLet(
 			execCtx = compiler.WithExpressionScope(execCtx, input)
 		}
 		environment := compiler.MergeSymbolNamespaces(execCtx, compiler.BuildEnv(input))
+		environment = MergeGeneratedCLIEnvironment(execCtx, environment)
 		resolved, evalErr := value(environment)
 		if evalErr != nil {
 			return nil, xerr.Validation(fmt.Sprintf("let: cannot evaluate binding %q", name), evalErr)

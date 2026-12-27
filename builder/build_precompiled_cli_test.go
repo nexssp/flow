@@ -249,6 +249,31 @@ func TestRunBuildPrecompiledConfigOverrideInProjection(t *testing.T) {
 	}
 }
 
+func TestRunBuildPrecompiledConfigOverrideInIfAndAssert(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping precompiled config CLI expression build in short mode")
+	}
+	const source = `@require runtime
+@config {
+  mode: "slow" :cli="mode"
+}
+assert(@config.mode == "fast", "expected fast mode") -> runtime.noop -> if (@config.mode == "fast") {
+  { branch: "fast" }
+} else {
+  { branch: "slow" }
+}
+`
+	binaryPath := buildDefaultForCLITest(t, source)
+	stdout, stderr, code := runCLITestBinary(t, binaryPath, "", "--json", "--mode=fast")
+	if code != 0 || strings.TrimSpace(stdout) != `{"branch":"fast"}` {
+		t.Fatalf("override if/assert code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	_, stderr, code = runCLITestBinary(t, binaryPath, "", "--json")
+	if code == 0 || !strings.Contains(stderr, "expected fast mode") {
+		t.Fatalf("default config if/assert code=%d stderr=%q", code, stderr)
+	}
+}
+
 func TestRunBuildPrecompiledFlagValuesAndQuotedFallback(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping precompiled flag fallback build in short mode")
@@ -274,11 +299,13 @@ func TestRunBuildPrecompiledFlagValuesAndQuotedFallback(t *testing.T) {
 	}
 }
 
-func TestRunBuildPrecompiledCLICommandMetadata(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping precompiled command metadata build in short mode")
-	}
-	const source = `@require runtime
+func TestGeneratedCLIValidationRejectsUndispatchedCommands(t *testing.T) {
+	for _, test := range []struct {
+		name, source, want string
+	}{
+		{
+			name: "multiple commands",
+			source: `@require runtime
 @pipeline hello
   :cli="hello|hi:Greet someone"
   runtime.noop
@@ -288,19 +315,53 @@ func TestRunBuildPrecompiledCLICommandMetadata(t *testing.T) {
   runtime.noop
 @end
 pipeline.hello
+`,
+			want: "does not support multiple :cli commands",
+		},
+		{
+			name: "command on non-root pipeline",
+			source: `@require runtime
+@pipeline hello
+  :cli="hello|hi:Greet someone"
+  runtime.noop
+@end
+runtime.noop
+`,
+			want: "cannot dispatch :cli command \"hello\"",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			compiled := compileCodegenSource(t, test.source)
+			if _, err := generateKernelProgram(test.source, compiled, "commands.nflow"); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("generateKernelProgram error = %v, want substring %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestRunBuildPrecompiledCLICommandMetadata(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping precompiled command metadata build in short mode")
+	}
+	const source = `@require runtime
+@pipeline version
+  :cli="version|--version:Show application version"
+  { command: "version" }
+@end
+pipeline.version
 `
 	binaryPath := buildDefaultForCLITest(t, source)
 	stdout, stderr, code := runCLITestBinary(t, binaryPath, "", "--help")
-	if code != 0 || !strings.Contains(stdout, "hello, hi") || !strings.Contains(stdout, "Greet someone") ||
-		!strings.Contains(stdout, "version, --version") {
+	if code != 0 || !strings.Contains(stdout, "version, --version") || !strings.Contains(stdout, "Show application version") {
 		t.Fatalf("command help code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	stdout, stderr, code = runCLITestBinary(t, binaryPath, "", "--json", "hi")
-	if code != 0 || strings.TrimSpace(stdout) != "{}" {
-		t.Fatalf("declared command invocation code=%d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-	stdout, stderr, code = runCLITestBinary(t, binaryPath, "", "version", "--json")
-	if code != 0 || strings.TrimSpace(stdout) != "{}" {
-		t.Fatalf("declared version command invocation code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	for _, args := range [][]string{
+		{"--json", "version"},
+		{"--json", "--version"},
+	} {
+		stdout, stderr, code = runCLITestBinary(t, binaryPath, "", args...)
+		if code != 0 || strings.TrimSpace(stdout) != `{"command":"version"}` {
+			t.Fatalf("declared command %v code=%d stdout=%q stderr=%q", args, code, stdout, stderr)
+		}
 	}
 }

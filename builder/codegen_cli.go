@@ -31,10 +31,12 @@ type generatedCLIFlag struct {
 }
 
 type generatedCLICommand struct {
-	Name        string
-	Aliases     []string
-	Description string
-	Default     bool
+	Name         string
+	Aliases      []string
+	Description  string
+	Default      bool
+	PipelineName string
+	Position     compiler.Position
 }
 
 type generatedCLIArgument struct {
@@ -261,14 +263,18 @@ func (program *generatedCLIProgram) collectCommands(pipelines map[string]generat
 					}
 				}
 				program.Commands = append(program.Commands, generatedCLICommand{
-					Name:        commandName,
-					Aliases:     aliases,
-					Description: strings.TrimSpace(description),
+					Name:         commandName,
+					Aliases:      aliases,
+					Description:  strings.TrimSpace(description),
+					PipelineName: name,
+					Position:     pipelines[name].Position,
 				})
 			case "cli-root":
 				program.Commands = append(program.Commands, generatedCLICommand{
-					Description: strings.TrimSpace(value),
-					Default:     true,
+					Description:  strings.TrimSpace(value),
+					Default:      true,
+					PipelineName: name,
+					Position:     pipelines[name].Position,
 				})
 			}
 		}
@@ -309,6 +315,31 @@ func (program *generatedCLIProgram) validate() error {
 				return fmt.Errorf("CLI command aliases conflict: %q is assigned to both %q and %q", alias, previous, command.Name)
 			}
 			commandOwners[alias] = command.Name
+		}
+	}
+	return nil
+}
+
+// validateCommandDispatch fails closed when declared :cli commands cannot be
+// dispatched by a precompiled executable. Generated binaries contain only the
+// top-level program graph, so multiple named commands or a command declared on
+// a non-root pipeline would otherwise execute the wrong workflow.
+func (program *generatedCLIProgram) validateCommandDispatch(rootPipeline string) error {
+	named := 0
+	for _, command := range program.Commands {
+		if command.Default {
+			continue
+		}
+		named++
+		if named > 1 {
+			return compiler.SourceError(command.Position,
+				"precompiled build does not support multiple :cli commands (including %q); declare one command on the top-level pipeline or use nflow build --embedded",
+				command.Name)
+		}
+		if rootPipeline == "" || (command.PipelineName != "" && command.PipelineName != rootPipeline) {
+			return compiler.SourceError(command.Position,
+				"precompiled build cannot dispatch :cli command %q to pipeline %q; declare the command on the top-level pipeline or use nflow build --embedded",
+				command.Name, command.PipelineName)
 		}
 	}
 	return nil

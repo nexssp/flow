@@ -186,6 +186,9 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	if err := cli.validate(); err != nil {
 		return generatedKernelProgram{}, compiler.SourceError(compiler.Position{File: sourceName}, "%v", err)
 	}
+	if err := cli.validateCommandDispatch(generatedRootPipelineName(compiled.AST, pipelines)); err != nil {
+		return generatedKernelProgram{}, err
+	}
 	return generatedKernelProgram{
 		graphSource:          emitGeneratedKernelProgram(steps, compileMeta),
 		atomNames:            atomNames,
@@ -2439,6 +2442,28 @@ func generatedExpressionPosition(expr compiler.Expr, sourceName string) compiler
 		position.File = sourceName
 	}
 	return position
+}
+
+func generatedRootPipelineName(expr compiler.Expr, pipelines map[string]generatedPipelineDefinition) string {
+	if expr == nil {
+		return ""
+	}
+	nodes := flattenGeneratedPipe(expr)
+	if len(nodes) != 1 {
+		return ""
+	}
+	atom, ok := nodes[0].(*compiler.Atom)
+	if !ok || atom == nil {
+		return ""
+	}
+	if _, exists := pipelines[atom.Name]; exists {
+		return atom.Name
+	}
+	canonical := "pipeline." + atom.Name
+	if _, exists := pipelines[canonical]; exists {
+		return canonical
+	}
+	return ""
 }
 
 func flattenGeneratedPipe(expr compiler.Expr) []compiler.Expr {

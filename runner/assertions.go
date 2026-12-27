@@ -302,6 +302,7 @@ func assertionEnvironment(ctx context.Context, result any, durationMS int64, act
 	if normalizedMap, ok := normalized.(map[string]any); ok {
 		maps.Copy(env, normalizedMap)
 	}
+	env = MergeGeneratedCLIEnvironment(ctx, env)
 	return compiler.MergeSymbolNamespaces(compiler.WithLocalSymbols(ctx, localSymbols), env)
 }
 

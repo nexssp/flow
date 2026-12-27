@@ -34,6 +34,7 @@ func NewGeneratedMatch(
 	}
 	return action.New("match.evaluate", func(execCtx context.Context, input any) (any, error) {
 		environment := compiler.MergeSymbolNamespaces(execCtx, compiler.BuildEnv(input))
+		environment = MergeGeneratedCLIEnvironment(execCtx, environment)
 		if subject != nil {
 			subjectValue, err := subject(environment)
 			if err != nil {

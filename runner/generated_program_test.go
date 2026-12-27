@@ -1,6 +1,7 @@
 package runner_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -349,6 +350,68 @@ type generatedTypedRequest struct {
 	Count   int            `json:"count"`
 	Values  []int          `json:"values"`
 	Options map[string]any `json:"options"`
+}
+
+func TestGeneratedCLIConfigPlaceholdersReachExpressionEnvironments(t *testing.T) {
+	placeholder := compiler.GeneratedConfigCLIIdentifier("mode")
+	ctx := runner.WithGeneratedCLIValues(t.Context(), runner.GeneratedCLIValues{
+		Flags:          map[string]string{"mode": "fast"},
+		ConfigDefaults: map[string]string{"mode": "slow"},
+	})
+	position := runner.GeneratedPosition{File: "config-cli.nflow", Line: 1, Col: 1}
+	check := func(label string) func(map[string]any) (any, error) {
+		return func(environment map[string]any) (any, error) {
+			if environment[placeholder] != "fast" {
+				return nil, fmt.Errorf("%s: CLI config placeholder = %#v, want %q", label, environment[placeholder], "fast")
+			}
+			return true, nil
+		}
+	}
+	thenBranch := action.New("test.then", func(_ context.Context, input any) (any, error) {
+		return input, nil
+	}).Build()
+
+	for _, test := range []struct {
+		name   string
+		action action.AnyAction
+	}{
+		{
+			name: "dynamic if",
+			action: runner.NewGeneratedDynamicIfReferencing(
+				check("if"), []string{placeholder}, position, thenBranch, nil,
+			),
+		},
+		{
+			name:   "inline assert",
+			action: runner.NewGeneratedInlineAssert("@config.mode", check("assert"), "", "", nil),
+		},
+		{
+			name: "match",
+			action: runner.NewGeneratedMatch(nil, []runner.GeneratedMatchCase{
+				{Condition: check("match"), Body: thenBranch},
+			}, position),
+		},
+		{
+			name:   "loop",
+			action: runner.NewGeneratedLoop("true", position, thenBranch, check("loop")),
+		},
+		{
+			name:   "let",
+			action: runner.NewGeneratedLet(position, "bound", check("let")),
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := action.InvokeAny(ctx, test.action, map[string]any{}); err != nil {
+				t.Fatalf("invoke %s: %v", test.name, err)
+			}
+		})
+	}
+
+	exitCode := runner.RunGeneratedAssertionsContext(ctx, &bytes.Buffer{}, nil, 0, nil, true,
+		[]runner.GeneratedAssertion{{Source: "@assert", Evaluate: check("@assert")}}, 0)
+	if exitCode != 0 {
+		t.Fatal("RunGeneratedAssertionsContext failed to see CLI config override")
+	}
 }
 
 func TestNewGeneratedProgramRejectsInvalidDescriptor(t *testing.T) {

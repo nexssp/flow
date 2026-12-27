@@ -171,6 +171,10 @@ func parseGeneratedRunOption(args []string, index int, options *RunOptions, bind
 			return index + len(args[index:]) - len(remaining) - 1, false, nil
 		}
 		options.Opts.ApprovalToken = token
+	case binder != nil && binder.DeclaresCommand(arg):
+		if bindErr := binder.BindArgument(arg); bindErr != nil {
+			return index, false, fmt.Errorf("run options: %w", bindErr)
+		}
 	case strings.HasPrefix(arg, "-") && !isNegativeNumber(arg):
 		if binder != nil {
 			return parseGeneratedWorkflowFlag(args, index, binder)

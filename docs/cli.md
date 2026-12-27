@@ -747,7 +747,11 @@ baked flags, commands, and positional arguments directly. Pipeline
 `:cli="command|alias:description"` and `:cli-root="description"` annotations
 are emitted as static command definitions; a declared command token is accepted
 by the generated binder (and a declared `version`/`--version` command suppresses
-the built-in version shortcut).
+the built-in version shortcut). A precompiled executable builds only its
+top-level program graph, so at most one named `:cli` command is supported, and
+it must be declared on the top-level pipeline; multiple named commands or a
+command on a non-root pipeline fail the build with a diagnostic (use
+`--embedded` for multi-command dispatch).
 
 Build options:
 

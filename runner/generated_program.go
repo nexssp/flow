@@ -330,6 +330,7 @@ func newGeneratedDynamicIf(condition func(map[string]any) (any, error), referenc
 		} else {
 			environment = generatedIfReferencedEnvironment(input, referencedNames)
 		}
+		environment = MergeGeneratedCLIEnvironment(execCtx, environment)
 		environment = compiler.MergeSymbolNamespaces(execCtx, environment)
 		value, err := condition(environment)
 		if err != nil {
@@ -387,6 +388,7 @@ func NewGeneratedInlineAssert(
 			runCtx = compiler.WithExpressionScope(runCtx, input)
 		}
 		environment := compiler.MergeSymbolNamespaces(runCtx, compiler.BuildEnv(input))
+		environment = MergeGeneratedCLIEnvironment(runCtx, environment)
 		var (
 			value   any
 			evalErr error

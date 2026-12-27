@@ -1,8 +1,10 @@
 package runner
 
 import (
+	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -95,6 +97,43 @@ func TestParseRunOptionsGeneratedMode(t *testing.T) {
 	approval, err = ParseRunOptions([]string{"--approval", "review", "--json"}, RunOptionsGenerated, nil)
 	if err != nil || approval.Opts.ApprovalToken != "review" || approval.ShowBanner {
 		t.Fatalf("generated --approval options = %#v, err %v; want token review and --json applied", approval, err)
+	}
+}
+
+type generatedCommandBinderStub struct {
+	commands  []string
+	arguments []string
+}
+
+func (b *generatedCommandBinderStub) LookupFlag(string) (canonical string, isBool, ok bool) {
+	return "", false, false
+}
+
+func (b *generatedCommandBinderStub) BindFlag(alias, _ string) error {
+	return fmt.Errorf("unexpected flag: -%s", alias)
+}
+
+func (b *generatedCommandBinderStub) BindArgument(value string) error {
+	b.arguments = append(b.arguments, value)
+	return nil
+}
+
+func (b *generatedCommandBinderStub) DeclaresCommand(command string) bool {
+	return slices.Contains(b.commands, command)
+}
+
+func (b *generatedCommandBinderStub) Finish() (GeneratedCLIValues, error) {
+	return GeneratedCLIValues{Arguments: b.arguments}, nil
+}
+
+func TestParseRunOptionsGeneratedBindsDashPrefixedCommand(t *testing.T) {
+	binder := &generatedCommandBinderStub{commands: []string{"version", "--version"}}
+	_, err := ParseRunOptionsWithCLI([]string{"--json", "--version"}, RunOptionsGenerated, nil, binder)
+	if err != nil {
+		t.Fatalf("ParseRunOptionsWithCLI: %v", err)
+	}
+	if !reflect.DeepEqual(binder.arguments, []string{"--version"}) {
+		t.Fatalf("bound arguments = %#v, want [--version]", binder.arguments)
 	}
 }
 
