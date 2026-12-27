@@ -2,6 +2,12 @@
 
 Use this reference when designing or reviewing an NFlow application, auditing an existing one, or moving it toward `nflow lint --types=strict`.
 
+## Hard rule: never weaken types
+
+- In `.nflow`, never use `any` in `@schema` fields, `@func` parameters/returns, or `@pipeline` signatures unless the test explicitly tests `any` behavior. Use concrete types (`string`, `int`, `int64`, `float64`, `bool`, `duration`, `secret`, `[]T`, or a named `@schema`).
+- In Go, never introduce `any` or untyped `map[string]any` parameters/fields in internal APIs when a concrete struct, typed slice/map, enum, or Go generic (`[T any]`) applies. Only Kernel boundaries (`action.AnyAction`, `action.Fn[any, any]`), JSON object maps, and `expr` AST evaluation returns may use `any`.
+- If a test or compiler check fails because of a type mismatch, fix the producer/consumer or add explicit coercion/validation. Never widen a schema or Go signature to `any` to make it compile.
+
 ## Treat contracts as part of the workflow
 
 - Put the request and response shape in `@schema` and name both in the `@pipeline` signature, for example `@pipeline save(req: !SaveInput): !SaveResult`. Use `()` for an explicit zero-input pipeline.

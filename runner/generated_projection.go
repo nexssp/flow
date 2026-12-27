@@ -18,6 +18,20 @@ import (
 	"github.com/nexssp/flow/compiler"
 )
 
+// GeneratedProjectionSpread merges projection spread sources in source order,
+// with later maps overriding earlier keys.
+func GeneratedProjectionSpread(values ...any) (map[string]any, error) {
+	out := make(map[string]any, len(values)*4)
+	for _, value := range values {
+		object, ok := value.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("projection: spread source must be an object (got %T)", value)
+		}
+		maps.Copy(out, object)
+	}
+	return out, nil
+}
+
 // GeneratedProjectionBinding is a statically compiled Flow value available to
 // a generated projection under its lexical name.
 type GeneratedProjectionBinding struct {
@@ -45,6 +59,20 @@ func NewGeneratedProjectionWithFunctions(
 	evaluate func(map[string]any) (any, error),
 	referencedBindings ...string,
 ) action.AnyAction {
+	return NewGeneratedProjectionWithFunctionsAndValues(position, bindings, functions, nil, evaluate, referencedBindings...)
+}
+
+// NewGeneratedProjectionWithFunctionsAndValues additionally installs lazily
+// invoked Flow value actions under the placeholder names left in the composed
+// projection source.
+func NewGeneratedProjectionWithFunctionsAndValues(
+	position GeneratedPosition,
+	bindings []GeneratedProjectionBinding,
+	functions map[string]GeneratedProjectionFunction,
+	flowValues map[string]action.AnyAction,
+	evaluate func(map[string]any) (any, error),
+	referencedBindings ...string,
+) action.AnyAction {
 	return action.New("projection.project", func(ctx context.Context, input any) (any, error) {
 		if evaluate == nil {
 			return nil, newGeneratedActionError(position, errors.New("generated projection has no evaluator"))
@@ -66,6 +94,15 @@ func NewGeneratedProjectionWithFunctions(
 		environment[generatedProjectionBudgetKey] = newGeneratedProjectionBudget(ctx)
 		if len(functions) > 0 {
 			environment[generatedProjectionFunctionsKey] = functions
+		}
+		for name, flowAction := range flowValues {
+			if flowAction == nil {
+				continue
+			}
+			captured := flowAction
+			environment[name] = func(_ context.Context, value any) (any, error) {
+				return action.InvokeAny(ctx, captured, value)
+			}
 		}
 		value, err := evaluate(environment)
 		if err != nil {

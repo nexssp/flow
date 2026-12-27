@@ -1,5 +1,4 @@
 @description "Precompiled @profile and @const.load"
-@require runtime
 @schema Settings {
   name! string
   count int `default:"2"`

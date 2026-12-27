@@ -144,3 +144,9 @@ Run relevant `task` targets and every affected `.nflow` example. A green unit su
 - Keep changes focused and document compatibility assumptions.
 - If a core or Kernel change appears necessary, first write a short RFC describing the missing contract, alternatives considered, and why an existing extension/adapter cannot solve it.
 - Update documentation and examples when public names, flags, contracts, or registration behavior changes.
+
+## 10. Strict type discipline (mandatory)
+
+- **NFlow (`.nflow`):** Do NOT use `any` in `@schema` fields, `@func` parameters/returns, or `@pipeline` signatures unless the test is explicitly testing `any` behavior. Use concrete types (`string`, `int`, `int64`, `float64`, `bool`, `duration`, `secret`, `[]T`, or a named `@schema`).
+- **Go:** Never introduce `any` or untyped `map[string]any` parameters/fields in internal Go APIs when a concrete struct, typed slice/map, enum, or Go generic (`[T any]`) applies. Only Kernel boundaries (`action.AnyAction`, `action.Fn[any, any]`), JSON object maps, and `expr` AST evaluation returns may use `any`.
+- **No silent type widening:** If a test or compiler check fails due to a type mismatch, fix the producer/consumer or add explicit coercion/validation—never weaken a schema or Go signature to `any` to make it compile.

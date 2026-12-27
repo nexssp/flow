@@ -64,7 +64,7 @@ func NewGeneratedActionWithInput(
 	position GeneratedPosition,
 	valueFactory func() any,
 ) action.AnyAction {
-	return newGeneratedAction(name, position, func(any, action.AnyAction) (any, error) {
+	return newGeneratedAction(name, position, func(context.Context, any, action.AnyAction) (any, error) {
 		if valueFactory == nil {
 			return nil, fmt.Errorf("generated action %q has no direct-input factory", name)
 		}
@@ -80,7 +80,7 @@ func NewGeneratedActionWithArguments(
 	position GeneratedPosition,
 	argumentsFactory func() map[string]any,
 ) action.AnyAction {
-	return newGeneratedAction(name, position, func(input any, resolved action.AnyAction) (any, error) {
+	return newGeneratedAction(name, position, func(_ context.Context, input any, resolved action.AnyAction) (any, error) {
 		if argumentsFactory == nil {
 			return nil, fmt.Errorf("generated action %q has no argument factory", name)
 		}
@@ -88,6 +88,54 @@ func NewGeneratedActionWithArguments(
 		request := compiler.MergeActionArguments(input, arguments, compiler.ActionInputIsolated(resolved))
 		return request, nil
 	})
+}
+
+// NewGeneratedActionWithDynamicArguments evaluates an action's argument map at
+// runtime and overlays it onto the current input using Flow's normal request
+// semantics. Input-isolated actions receive only the explicit arguments.
+func NewGeneratedActionWithDynamicArguments(
+	name string,
+	position GeneratedPosition,
+	argumentsFactory func(context.Context, any, action.AnyAction) (map[string]any, error),
+) action.AnyAction {
+	return newGeneratedAction(name, position, func(ctx context.Context, input any, resolved action.AnyAction) (any, error) {
+		if argumentsFactory == nil {
+			return nil, fmt.Errorf("generated action %q has no argument factory", name)
+		}
+		arguments, err := argumentsFactory(ctx, input, resolved)
+		if err != nil {
+			return nil, err
+		}
+		return compiler.MergeActionArguments(input, arguments, compiler.ActionInputIsolated(resolved)), nil
+	})
+}
+
+// NewGeneratedExplicitPayloadAction evaluates a pipeline call's argument map at
+// runtime and invokes target with that map as the complete request.
+func NewGeneratedExplicitPayloadAction(
+	target action.AnyAction,
+	position GeneratedPosition,
+	argumentsFactory func(context.Context, any, action.AnyAction) (map[string]any, error),
+) action.AnyAction {
+	if target == nil {
+		return action.New("generated.arguments", func(context.Context, any) (any, error) {
+			return nil, newGeneratedActionError(position, errors.New("generated explicit payload has no target"))
+		}).Build()
+	}
+	name := "generated.arguments"
+	if descriptor := target.Describe(); descriptor != nil && descriptor.Name != "" {
+		name = descriptor.Name
+	}
+	return action.New(name, func(ctx context.Context, input any) (any, error) {
+		if argumentsFactory == nil {
+			return nil, newGeneratedActionError(position, errors.New("generated explicit payload has no argument factory"))
+		}
+		arguments, err := argumentsFactory(ctx, input, target)
+		if err != nil {
+			return nil, newGeneratedActionError(position, err)
+		}
+		return action.InvokeAny(ctx, target, arguments)
+	}).Build()
 }
 
 // NewGeneratedLiteral creates a Kernel step that returns a fresh literal value
@@ -124,7 +172,7 @@ func NewGeneratedBoundAction(name string, position GeneratedPosition, bound acti
 func newGeneratedAction(
 	name string,
 	position GeneratedPosition,
-	requestFactory func(any, action.AnyAction) (any, error),
+	requestFactory func(context.Context, any, action.AnyAction) (any, error),
 ) action.AnyAction {
 	return action.New(name, func(ctx context.Context, input any) (any, error) {
 		resolver := contracts.ActionResolverFromContext(ctx)
@@ -141,7 +189,7 @@ func newGeneratedAction(
 		request := input
 		if requestFactory != nil {
 			var err error
-			request, err = requestFactory(input, resolved)
+			request, err = requestFactory(ctx, input, resolved)
 			if err != nil {
 				return nil, newGeneratedActionError(position, err)
 			}

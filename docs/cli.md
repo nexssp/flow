@@ -394,13 +394,16 @@ The supported top-level form is a sequence joined by `->` containing at least on
 registered action and, optionally, constant value steps. Its nested expressions
 may use the control-flow subset below. Scalar strings,
 booleans, nulls, finite numbers, and recursively literal arrays are supported as
-pipeline values. Actions may have named arguments whose values are literal
-strings, booleans, nulls, finite numbers, or recursively literal maps and
-arrays. Each literal value and argument container is materialized freshly for
-each execution. Ordinary named arguments overlay the current map input; a scalar
-input is placed under `__root__`. Actions that declare input isolation receive
-only their explicit arguments. Kernel's `action.InvokeAny` remains responsible
-for converting those request maps to the action's typed request.
+pipeline values. Actions may have named arguments whose values are literals or
+runtime expressions; nested objects and arrays may include object spreads, and
+action argument lists may include `...` spreads. Each argument container is
+materialized freshly for each execution. Ordinary named arguments overlay the
+current map input; a scalar input is placed under `__root__`. Actions that
+declare input isolation receive only their explicit arguments. Named
+`@pipeline` calls may pass an explicit request object (including a whole-value
+`.` reference), which is built at runtime and passed to the pipeline. Kernel's
+`action.InvokeAny` remains responsible for converting those request maps to the
+action's typed request.
 
 ### Control flow and compound expressions
 
@@ -439,8 +442,8 @@ with a source-positioned build error. Both `if` branches are lowered during the
 build, so an unsupported construct in an untaken branch still fails the build. A
 ternary may use either `condition ? then : else`
 or `condition ? then`; the two-arm form returns `nil` when its condition is false.
-`as` bindings preserve the binding wrapper for supported steps, while
-dynamic/reference-based action arguments remain outside this generated subset.
+`as` bindings preserve the binding wrapper for supported steps; action arguments
+and spreads support runtime expressions and references.
 The fallback operator `primary || fallback` is lowered as well: the fallback runs
 only when the primary fails, and each arm gets an isolated child expression
 scope matching source execution.
@@ -496,9 +499,8 @@ binds the named request parameter into the pipeline body. Prefix a request or
 response type with `!` to reject unknown fields at that boundary, and use
 `[]Type` / `![]Type` for array contracts. Output-only pipelines use `()` and
 declare only the response type. Request/response schemas outside the generated
-field subset, pipeline call arguments, modifiers, and the removed legacy
-boundary modifiers are rejected at build time with source-positioned
-diagnostics.
+field subset, direct-input pipeline calls, and the removed legacy boundary
+modifiers are rejected at build time with source-positioned diagnostics.
 
 ### Static `@on_error` subset
 
@@ -566,8 +568,8 @@ request types apply defaults and validate before the body, the request parameter
 is bound in the body scope, response types validate without defaults, `!`
 enforces per-boundary unknown-field rejection, and `[]Type` / `![]Type` select
 array contracts. Pipeline declaration/call modifiers and argument-bearing
-pipeline calls remain outside the generated subset until their dedicated
-lowering is added. Imported namespaced pipelines (such as
+pipeline calls are lowered to generated Kernel modifier and explicit-request
+actions. Imported namespaced pipelines (such as
 `module.pipeline.name`) are not yet lowered and are rejected at build time.
 
 Precompiled builds also lower the Kernel-owned action and pipeline modifiers from

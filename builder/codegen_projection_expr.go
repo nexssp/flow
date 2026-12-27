@@ -21,7 +21,11 @@ import (
 const generatedProjectionFilterBuiltin = "filter"
 
 func generatedProjectionExpression(node *compiler.ProjectionExpr, sourceName string, state *generatedLoweringState) (string, error) {
-	prepared, err := flowprojection.GeneratedExpressionSource(node.Raw, state.expressionNames)
+	return generatedProjectionExpressionWithValues(node, sourceName, state, nil)
+}
+
+func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sourceName string, state *generatedLoweringState, flowValues map[string]string) (string, error) {
+	prepared, err := flowprojection.GeneratedExpressionSource(node.Raw, state.expressionNames, state.pipelineInputNames)
 	if err != nil {
 		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot prepare projection expression: %v; use nflow build without --precompiled", err)
 	}
@@ -46,6 +50,21 @@ func generatedProjectionExpression(node *compiler.ProjectionExpr, sourceName str
 	var bindingArgs strings.Builder
 	for _, name := range referencedBindings {
 		fmt.Fprintf(&bindingArgs, ", %s", strconv.Quote(name))
+	}
+	if len(flowValues) != 0 {
+		names := make([]string, 0, len(flowValues))
+		for name := range flowValues {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		var literal strings.Builder
+		literal.WriteString("map[string]action.AnyAction{")
+		for _, name := range names {
+			fmt.Fprintf(&literal, "%s:%s,", strconv.Quote(name), flowValues[name])
+		}
+		literal.WriteString("}")
+		return fmt.Sprintf("runner.NewGeneratedProjectionWithFunctionsAndValues(%s, nil, %s, %s, func(environment map[string]any) (any, error) { return %s }%s)",
+			generatedPosition(node.Pos, sourceName), functions, literal.String(), code, bindingArgs.String()), nil
 	}
 	if constructor == "runner.NewGeneratedProjection" {
 		return fmt.Sprintf("%s(%s, nil, func(environment map[string]any) (any, error) { return %s }%s)", constructor, generatedPosition(node.Pos, sourceName), code, bindingArgs.String()), nil
@@ -379,6 +398,9 @@ func generatedProjectionSliceCode(node *exprast.SliceNode, environment string, f
 
 func generatedProjectionCallCode(node *exprast.CallNode, environment string, functions map[string]flowprojection.FunctionDefinition, prefix []exprast.Node) (string, error) {
 	arguments := append(append([]exprast.Node(nil), prefix...), node.Arguments...)
+	if identifier, ok := node.Callee.(*exprast.IdentifierNode); ok && identifier.Value == "__spread__" {
+		return generatedProjectionSpreadCallCode(arguments, environment, functions)
+	}
 	if identifier, ok := node.Callee.(*exprast.IdentifierNode); ok && generatedProjectionIsBuiltin(identifier.Value) {
 		return generatedProjectionBuiltinCode(identifier.Value, arguments, environment, functions)
 	}
@@ -405,6 +427,20 @@ func generatedProjectionCallCode(node *exprast.CallNode, environment string, fun
 	} else {
 		body.WriteString("return runner.GeneratedProjectionCall(callee, arguments)")
 	}
+	return "func() (any, error) { " + body.String() + " }()", nil
+}
+
+func generatedProjectionSpreadCallCode(arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
+	var body strings.Builder
+	fmt.Fprintf(&body, "arguments := make([]any, 0, %d);", len(arguments))
+	for index, argument := range arguments {
+		value, err := generatedProjectionNodeCodeWithFunctions(argument, environment, functions)
+		if err != nil {
+			return "", fmt.Errorf("spread argument %d: %w", index, err)
+		}
+		fmt.Fprintf(&body, "argument%d, err := %s; if err != nil { return nil, err }; arguments = append(arguments, argument%d);", index, value, index)
+	}
+	body.WriteString("return runner.GeneratedProjectionSpread(arguments...)")
 	return "func() (any, error) { " + body.String() + " }()", nil
 }
 

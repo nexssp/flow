@@ -1,5 +1,4 @@
 @description "Precompiled match and collection predicates"
-@require runtime
 @symbols tiers {
   high: "HIGH"
 }

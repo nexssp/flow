@@ -1,0 +1,60 @@
+package runner
+
+import (
+	"errors"
+	"maps"
+
+	"github.com/nexssp/kernel/xerr"
+
+	"github.com/nexssp/flow/internal/maputil"
+)
+
+// GeneratedValuePath resolves a whole-value reference (empty path) or a
+// map-scoped path against a generated action's current input.
+func GeneratedValuePath(input any, reference string) any {
+	if reference == "" {
+		return input
+	}
+	values, ok := input.(map[string]any)
+	if !ok {
+		return nil
+	}
+	value, _ := maputil.LookupPath(values, reference)
+	return value
+}
+
+// GeneratedValueMergeObject merges one nested object spread into target.
+func GeneratedValueMergeObject(target map[string]any, value any) error {
+	object, ok := generatedValueObject(value)
+	if !ok {
+		return errors.New("object spread must resolve to an object")
+	}
+	maps.Copy(target, object)
+	return nil
+}
+
+// GeneratedValueMergeArguments merges one top-level argument-map spread into
+// target.
+func GeneratedValueMergeArguments(target map[string]any, value any) error {
+	object, ok := generatedValueObject(value)
+	if !ok {
+		return xerr.Validation("argument-map spread must resolve to an object")
+	}
+	maps.Copy(target, object)
+	return nil
+}
+
+func generatedValueObject(value any) (map[string]any, bool) {
+	switch current := value.(type) {
+	case map[string]any:
+		return current, true
+	case map[string]string:
+		out := make(map[string]any, len(current))
+		for key, item := range current {
+			out[key] = item
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}

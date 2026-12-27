@@ -294,6 +294,27 @@ func GeneratedProjectionSource(expression compiler.Expr) (raw string, position c
 	return projection.raw, projection.pos, len(projection.bindings) != 0, true
 }
 
+// GeneratedProjectionBinding names one Flow value embedded in a composed
+// projection expression.
+type GeneratedProjectionBinding struct {
+	Name string
+	Node compiler.Expr
+}
+
+// GeneratedProjectionSourceBindings returns the ordered Flow values embedded
+// in a composed projection, matching the function names left in its raw source.
+func GeneratedProjectionSourceBindings(expression compiler.Expr) ([]GeneratedProjectionBinding, bool) {
+	projection, ok := expression.(*composedProjection)
+	if !ok {
+		return nil, false
+	}
+	bindings := make([]GeneratedProjectionBinding, len(projection.bindings))
+	for i, binding := range projection.bindings {
+		bindings[i] = GeneratedProjectionBinding{Name: binding.name, Node: binding.node}
+	}
+	return bindings, true
+}
+
 func remapProjectionSourceOffsets(previous, current string, sourceMap []int) []int {
 	if len(sourceMap) != len(previous) {
 		return nil

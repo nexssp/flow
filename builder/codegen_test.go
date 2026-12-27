@@ -366,18 +366,6 @@ func TestGenerateKernelProgramRejectsUnsupportedSyntax(t *testing.T) {
 		wantPos   compiler.Position
 	}{
 		{
-			name:      "reference-based action argument",
-			source:    `runtime.noop(value: .input)`,
-			wantError: "non-literal or reference-based arguments",
-			parseAST:  true,
-		},
-		{
-			name:      "bare action argument",
-			source:    `runtime.noop(value: options)`,
-			wantError: "non-literal or reference-based arguments",
-			parseAST:  true,
-		},
-		{
 			name:      "pipeline declaration",
 			source:    "pipeline.example",
 			wantError: "pipeline declarations",

@@ -1,0 +1,92 @@
+@description "Precompiled dynamic arguments, spreads, and pipeline call arguments"
+@schema LookupRequest {
+  search_text! string
+  region string `default:"eu" validate:"oneof=eu us"`
+}
+@schema RootRequest {
+  Current string `json:"current" default:"typed-default"`
+}
+@pipeline lookup(request: !LookupRequest)
+  {
+    query: .search_text,
+    region: .region
+  }
+@end
+@pipeline scoped
+  runtime.noop as person
+  -> {
+    binding_name: person.name,
+    original_name: input.name,
+    payload_name: input.payload.name,
+    name,
+  }
+@end
+@pipeline typed_projection(request: RootRequest)
+  { request: { task: "current" } }
+  -> assert(.request.task == "current" && request.current == "typed-default", "typed and current roots were mixed")
+  -> if (.request.task == "current" && request.current == "typed-default") {
+    { let prefix = "v1"; ... .request, request.current, version: prefix }
+  } else {
+    { task: "unexpected", current: "unexpected", version: "unexpected" }
+  }
+@end
+parallel {
+  dynamic_arguments: runtime.with(
+      arithmetic: .score + 1,
+      conditional: input.score > 3 ? "high" : "low",
+      from_input: input.name,
+      greeting: "Hello, " + .name,
+      length: len(.tags),
+      nested: {
+        double_score: .score * 2,
+        current_name: .name
+      },
+      values: [input.score + 2, .score + 3, .],
+      literal: "input.name"
+    ),
+  spreads: runtime.with(
+      ... .defaults,
+      ... .labels,
+      attempts: 3,
+      ready: .enabled
+    ),
+  pipeline_arguments: pipeline.lookup(search_text: "Julia", region: "us"),
+  scoped_arguments: pipeline.scoped ( name: .name, payload: . ),
+  typed_projection: { request: { original: "original" } } -> pipeline.typed_projection,
+  if_projection: { outer: true, inner: true } -> {
+    choice: if (.outer) {
+      if (.inner) { "nested-yes" } else { "nested-no" }
+    } else {
+      "outer-no"
+    }
+  }
+}
+@assert {
+  dynamic_arguments.arithmetic == 5
+  dynamic_arguments.conditional == "high"
+  dynamic_arguments.from_input == "Julia"
+  dynamic_arguments.greeting == "Hello, Julia"
+  dynamic_arguments.length == 1
+  dynamic_arguments.nested.double_score == 8
+  dynamic_arguments.nested.current_name == "Julia"
+  dynamic_arguments.values[0] == 6
+  dynamic_arguments.values[1] == 7
+  dynamic_arguments.values[2].name == "Julia"
+  dynamic_arguments.literal == "input.name"
+  spreads.name == "Julia"
+  spreads.attempts == 3
+  spreads.ready == true
+  spreads.team == "flow"
+  spreads.defaults.attempts == 2
+  spreads.labels.team == "flow"
+  pipeline_arguments.query == "Julia"
+  pipeline_arguments.region == "us"
+  scoped_arguments.binding_name == "Julia"
+  scoped_arguments.original_name == "Julia"
+  scoped_arguments.payload_name == "Julia"
+  scoped_arguments.name == "Julia"
+  typed_projection.task == "current"
+  typed_projection.current == "typed-default"
+  typed_projection.version == "v1"
+  if_projection.choice == "nested-yes"
+}

@@ -1,0 +1,228 @@
+package builder
+
+import (
+	"fmt"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/nexssp/flow/compiler"
+)
+
+func generatedAtomNeedsDynamicArguments(atom *compiler.Atom) bool {
+	if atom == nil {
+		return false
+	}
+	if len(atom.ArgSpreads) != 0 {
+		return true
+	}
+	for _, value := range atom.Args {
+		if !generatedStaticValueAllowed(value) {
+			return true
+		}
+	}
+	return false
+}
+
+func generatedAtomArgumentsNeedEnvironment(atom *compiler.Atom) bool {
+	if atom == nil {
+		return false
+	}
+	if slices.ContainsFunc(atom.ArgSpreads, generatedValueNeedsEnvironment) {
+		return true
+	}
+	for _, value := range atom.Args {
+		if generatedValueNeedsEnvironment(value) {
+			return true
+		}
+	}
+	return false
+}
+
+func generatedValueNeedsEnvironment(value *compiler.Value) bool {
+	if value == nil {
+		return false
+	}
+	switch value.Kind {
+	case compiler.ValueExpression:
+		return true
+	case compiler.ValueMap:
+		if slices.ContainsFunc(value.Spreads, generatedValueNeedsEnvironment) {
+			return true
+		}
+		for _, entry := range value.Map {
+			if generatedValueNeedsEnvironment(entry.Value) {
+				return true
+			}
+		}
+	case compiler.ValueSlice:
+		return slices.ContainsFunc(value.Slice, generatedValueNeedsEnvironment)
+	case compiler.ValueString, compiler.ValueBare, compiler.ValueNumber, compiler.ValueBool, compiler.ValueNull, compiler.ValueRef, compiler.ValueTyped:
+		return false
+	}
+	return false
+}
+
+func generatedDynamicArgumentsFactory(atom *compiler.Atom, sourceName string, state *generatedLoweringState) (string, error) {
+	state.needsContext = true
+	var source strings.Builder
+	source.WriteString("func(ctx context.Context, input any, resolved action.AnyAction) (map[string]any, error) {\n")
+	source.WriteString("\targuments := make(map[string]any)\n")
+	if generatedAtomArgumentsNeedEnvironment(atom) {
+		source.WriteString("\tenvironment := compiler.MergeSymbolNamespaces(ctx, compiler.BuildEnv(input))\n")
+	}
+	paramKeys := make([]string, 0, len(atom.Params))
+	for key := range atom.Params {
+		paramKeys = append(paramKeys, key)
+	}
+	sort.Strings(paramKeys)
+	for _, key := range paramKeys {
+		fmt.Fprintf(&source, "\targuments[%s] = %s\n", strconv.Quote(key), strconv.Quote(atom.Params[key]))
+	}
+	paramValueKeys := make([]string, 0, len(atom.ParamValues))
+	for key := range atom.ParamValues {
+		paramValueKeys = append(paramValueKeys, key)
+	}
+	sort.Strings(paramValueKeys)
+	for _, key := range paramValueKeys {
+		expression, usesMath, usesTime, err := generatedNativeValueExpression(atom.ParamValues[key])
+		if err != nil {
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower native argument %q: %v; use nflow build without --precompiled", key, err)
+		}
+		state.needsMath = state.needsMath || usesMath
+		state.needsTime = state.needsTime || usesTime
+		fmt.Fprintf(&source, "\targuments[%s] = %s\n", strconv.Quote(key), expression)
+	}
+	for index, spread := range atom.ArgSpreads {
+		expression, err := generatedDynamicValueExpression(spread, sourceName, state)
+		if err != nil {
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower argument spread %d for action %q: %v; use nflow build without --precompiled", index+1, atom.Name, err)
+		}
+		fmt.Fprintf(&source, "\tspread%d, err := %s\n", index, expression)
+		source.WriteString("\tif err != nil { return nil, err }\n")
+		fmt.Fprintf(&source, "\tif err := runner.GeneratedValueMergeArguments(arguments, spread%d); err != nil { return nil, err }\n", index)
+	}
+	argKeys := make([]string, 0, len(atom.Args))
+	for key := range atom.Args {
+		argKeys = append(argKeys, key)
+	}
+	sort.Strings(argKeys)
+	for index, key := range argKeys {
+		expression, err := generatedDynamicValueExpression(atom.Args[key], sourceName, state)
+		if err != nil {
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower argument %q for action %q: %v; use nflow build without --precompiled", key, atom.Name, err)
+		}
+		fmt.Fprintf(&source, "\targument%d, err := %s\n", index, expression)
+		source.WriteString("\tif err != nil { return nil, err }\n")
+		fmt.Fprintf(&source, "\targuments[%s] = argument%d\n", strconv.Quote(key), index)
+	}
+	source.WriteString("\treturn arguments, nil\n}")
+	return source.String(), nil
+}
+
+//nolint:gocyclo // Flat dispatch over the supported Flow value kinds.
+func generatedDynamicValueExpression(value *compiler.Value, sourceName string, state *generatedLoweringState) (string, error) {
+	if value == nil {
+		return "func() (any, error) { return nil, nil }()", nil
+	}
+	switch value.Kind {
+	case compiler.ValueString:
+		return fmt.Sprintf("func() (any, error) { return %s, nil }()", strconv.Quote(value.Str)), nil
+	case compiler.ValueNumber:
+		expression, err := generatedFloatExpression(value.Num)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("func() (any, error) { return %s, nil }()", expression), nil
+	case compiler.ValueBool:
+		return fmt.Sprintf("func() (any, error) { return %t, nil }()", value.Bool), nil
+	case compiler.ValueNull:
+		return "func() (any, error) { return nil, nil }()", nil
+	case compiler.ValueTyped:
+		expression, usesMath, usesTime, err := generatedNativeValueExpression(value.Typed)
+		if err != nil {
+			return "", err
+		}
+		state.needsMath = state.needsMath || usesMath
+		state.needsTime = state.needsTime || usesTime
+		return fmt.Sprintf("func() (any, error) { return %s, nil }()", expression), nil
+	case compiler.ValueBare:
+		if symbol, found := generatedResolveSymbolDeclaration(state.meta, value.Str); found {
+			expression, usesMath, usesTime, err := generatedNativeValueExpression(compiler.RuntimeSymbolValue(symbol))
+			if err != nil {
+				return "", fmt.Errorf("symbol %q: %w", value.Str, err)
+			}
+			state.needsMath = state.needsMath || usesMath
+			state.needsTime = state.needsTime || usesTime
+			return fmt.Sprintf("func() (any, error) { return %s, nil }()", expression), nil
+		}
+		return fmt.Sprintf("func() (any, error) { return %s, nil }()", strconv.Quote(value.Str)), nil
+	case compiler.ValueRef:
+		return fmt.Sprintf("func() (any, error) { return runner.GeneratedValuePath(input, %s), nil }()", strconv.Quote(value.Ref)), nil
+	case compiler.ValueExpression:
+		code, err := generatedAssertionExpressionCode(value.Expression, state.functions, state.pipelineInputNames)
+		if err != nil {
+			return "", fmt.Errorf("expression %q: %w", value.Expression, err)
+		}
+		return fmt.Sprintf("func() (any, error) { return (%s)(environment) }()", code), nil
+	case compiler.ValueMap:
+		return generatedDynamicMapExpression(value, sourceName, state)
+	case compiler.ValueSlice:
+		return generatedDynamicSliceExpression(value, sourceName, state)
+	default:
+		return "", fmt.Errorf("value kind %d is outside the supported generated subset", value.Kind)
+	}
+}
+
+func generatedDynamicMapExpression(value *compiler.Value, sourceName string, state *generatedLoweringState) (string, error) {
+	var source strings.Builder
+	source.WriteString("func() (any, error) {\n")
+	fmt.Fprintf(&source, "value := make(map[string]any, %d)\n", len(value.Map))
+	for index, spread := range value.Spreads {
+		expression, err := generatedDynamicValueExpression(spread, sourceName, state)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&source, "spread%d, err := %s\n", index, expression)
+		source.WriteString("if err != nil { return nil, err }\n")
+		fmt.Fprintf(&source, "if err := runner.GeneratedValueMergeObject(value, spread%d); err != nil { return nil, err }\n", index)
+	}
+	for index, entry := range value.Map {
+		expression, err := generatedDynamicValueExpression(entry.Value, sourceName, state)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&source, "entry%d, err := %s\n", index, expression)
+		source.WriteString("if err != nil { return nil, err }\n")
+		fmt.Fprintf(&source, "value[%s] = entry%d\n", strconv.Quote(entry.Key), index)
+	}
+	source.WriteString("return value, nil\n}()")
+	return source.String(), nil
+}
+
+func generatedDynamicSliceExpression(value *compiler.Value, sourceName string, state *generatedLoweringState) (string, error) {
+	var source strings.Builder
+	source.WriteString("func() (any, error) {\n")
+	fmt.Fprintf(&source, "value := make([]any, 0, %d)\n", len(value.Slice))
+	for index, item := range value.Slice {
+		expression, err := generatedDynamicValueExpression(item, sourceName, state)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&source, "item%d, err := %s\n", index, expression)
+		source.WriteString("if err != nil { return nil, err }\n")
+		fmt.Fprintf(&source, "value = append(value, item%d)\n", index)
+	}
+	source.WriteString("return value, nil\n}()")
+	return source.String(), nil
+}
+
+func generatedDynamicAtomActionExpression(atom *compiler.Atom, sourceName string, state *generatedLoweringState) (string, error) {
+	factory, err := generatedDynamicArgumentsFactory(atom, sourceName, state)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("runner.NewGeneratedActionWithDynamicArguments(%s, %s, %s)",
+		strconv.Quote(atom.Name), generatedPosition(atom.Pos, sourceName), factory), nil
+}
