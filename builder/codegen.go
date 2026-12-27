@@ -17,6 +17,7 @@ import (
 	exprast "github.com/expr-lang/expr/ast"
 	exprparser "github.com/expr-lang/expr/parser"
 	"github.com/nexssp/kernel/xerr"
+	"github.com/nexssp/kernel/xfile"
 
 	"github.com/nexssp/flow/compiler"
 	flowapproval "github.com/nexssp/flow/extensions/approval"
@@ -42,6 +43,7 @@ const (
 	descriptionExtensionName = "description"
 	scopeExtensionName       = "scope"
 	pipelineExtensionName    = "pipeline"
+	embedExtensionName       = "embed"
 )
 
 type generatedKernelProgram struct {
@@ -287,7 +289,7 @@ func validateGeneratedIncludedDirectives(source, sourceName string) error {
 			continue
 		}
 		switch fields[0] {
-		case "symbols", schemaExtensionName, "go", "macro", pipelineExtensionName, descriptionExtensionName, "func", "profile", "const", "const.load", "config.load", "enum", scopeExtensionName, generatedApprovalName, "pool", "include", "end":
+		case "symbols", schemaExtensionName, "go", "macro", pipelineExtensionName, descriptionExtensionName, "func", "profile", "const", "const.load", "config.load", "enum", scopeExtensionName, generatedApprovalName, embedExtensionName, "pool", "include", "end":
 			continue
 		}
 		position := generatedTokenPosition(source, sourceName, token)
@@ -338,7 +340,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 var generatedAllowedDirectiveNames = map[string]struct{}{
 	"require": {}, "version": {}, descriptionExtensionName: {}, "nflow_version": {}, schemaExtensionName: {},
 	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, generatedCLIKindConfig: {}, "config.load": {}, "macro": {}, "assert": {}, pipelineExtensionName: {}, "hook": {},
-	"profile": {}, "const": {}, "const.load": {}, "enum": {}, scopeExtensionName: {}, generatedApprovalName: {}, "pool": {},
+	"profile": {}, "const": {}, "const.load": {}, "enum": {}, scopeExtensionName: {}, generatedApprovalName: {}, embedExtensionName: {}, "pool": {},
 }
 
 func generatedDeclaredMacroNames(meta map[string]any) map[string]struct{} {
@@ -735,6 +737,12 @@ func generatedSymbolNamespacesExpression(namespaces map[string]compiler.SymbolNa
 }
 
 func generatedSymbolValueExpression(value any) (sourceExpr string, importsMath, importsTime bool, generationErr error) {
+	switch typed := value.(type) {
+	case map[string][]byte:
+		return generatedBytesMapExpression(typed), false, false, nil
+	case xfile.Ref:
+		return generatedFileReferenceExpression(typed), false, false, nil
+	}
 	if values, ok := value.(map[string]any); ok {
 		keys := make([]string, 0, len(values))
 		for key := range values {
@@ -3011,9 +3019,38 @@ func generatedNativeValueExpression(value any) (sourceExpr string, importsMath, 
 		return strconv.FormatBool(value), false, false, nil
 	case time.Duration:
 		return fmt.Sprintf("time.Duration(%d)", int64(value)), false, true, nil
+	case map[string][]byte:
+		return generatedBytesMapExpression(value), false, false, nil
+	case xfile.Ref:
+		return generatedFileReferenceExpression(value), false, false, nil
 	default:
-		return "", false, false, fmt.Errorf("native value type %T is outside the supported string, int, float64, bool, and duration subset", value)
+		return "", false, false, fmt.Errorf("native value type %T is outside the supported string, int, float64, bool, duration, embedded file, and embedded directory subset", value)
 	}
+}
+
+func generatedBytesMapExpression(values map[string][]byte) string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var source strings.Builder
+	source.WriteString("map[string][]byte{")
+	for _, key := range keys {
+		fmt.Fprintf(&source, "%s: []byte(%s),", strconv.Quote(key), strconv.Quote(string(values[key])))
+	}
+	source.WriteByte('}')
+	return source.String()
+}
+
+func generatedFileReferenceExpression(ref xfile.Ref) string {
+	return fmt.Sprintf("runner.GeneratedFileReference(%s, %s, %s, %s, %d)",
+		strconv.Quote(string(ref.Provider)),
+		strconv.Quote(string(ref.ID)),
+		strconv.Quote(string(ref.Version)),
+		strconv.Quote(string(ref.ExpectedDigest)),
+		int64(ref.ExpectedSize),
+	)
 }
 
 func generatedValueExpression(value *compiler.Value) (sourceExpr string, importsMath, importsTime bool, generationErr error) {

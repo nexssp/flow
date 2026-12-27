@@ -1,4 +1,4 @@
-package embed
+package embed_test
 
 import (
 	"crypto/sha256"
@@ -14,6 +14,7 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	descriptionext "github.com/nexssp/flow/extensions/description"
+	embedext "github.com/nexssp/flow/extensions/embed"
 	runtimeext "github.com/nexssp/flow/extensions/runtime"
 	"github.com/nexssp/flow/native"
 	"github.com/nexssp/flow/runner"
@@ -31,7 +32,7 @@ func TestHostRootNFlowFixtureCompilesWithoutExecution(t *testing.T) {
 	ktest.RequireNoError(t, err)
 	root := fstest.MapFS{"terms.txt": &fstest.MapFile{Data: terms}}
 
-	embedBundle, _ := BundleWithFileResolver(root, "test.static", 128)
+	embedBundle, _ := embedext.BundleWithFileResolver(root, "test.static", 128)
 	cfg, err := runner.BuildConfig([]compiler.Bundle{embedBundle, descriptionext.Bundle(nil), runtimeext.Bundle(nil)})
 	ktest.RequireNoError(t, err)
 	_, err = runner.Compile(t.Context(), cfg, string(source), "host_root.nflow")
@@ -47,7 +48,7 @@ func TestHostRootNFlowFixture(t *testing.T) {
 	ktest.RequireNoError(t, err)
 	root := fstest.MapFS{"terms.txt": &fstest.MapFile{Data: terms}}
 
-	embedBundle, _ := BundleWithFileResolver(root, "test.static", 128)
+	embedBundle, _ := embedext.BundleWithFileResolver(root, "test.static", 128)
 	cfg, err := runner.BuildConfig([]compiler.Bundle{embedBundle, descriptionext.Bundle(nil), runtimeext.Bundle(nil)})
 	ktest.RequireNoError(t, err)
 	compiled, err := runner.Compile(t.Context(), cfg, string(source), "host_root.nflow")
@@ -72,7 +73,7 @@ func TestEmbeddedTemplateNFlowFixture(t *testing.T) {
 	asset, err := fs.ReadFile(fixtures, "template_render--welcome.tmpl")
 	ktest.RequireNoError(t, err)
 
-	embedBundle, _ := BundleWithFileResolver(fstest.MapFS{
+	embedBundle, _ := embedext.BundleWithFileResolver(fstest.MapFS{
 		"welcome.tmpl": &fstest.MapFile{Data: asset},
 	}, "test.static", 128)
 	bundles := append(native.SelftestBundles(), embedBundle)
@@ -96,7 +97,7 @@ func TestDirectoryEmbedNFlowFixture(t *testing.T) {
 		"web/assets/app.js":  &fstest.MapFile{Data: []byte("console.log('ready')")},
 		"web/assets/app.css": &fstest.MapFile{Data: []byte("main { color: navy }")},
 	}
-	bundles := append(native.SelftestBundles(), NewBundle(root, "test.static", 1024))
+	bundles := append(native.SelftestBundles(), embedext.NewBundle(root, "test.static", 1024))
 	cfg, err := runner.BuildConfig(bundles)
 	ktest.RequireNoError(t, err)
 	compiled, err := runner.Compile(t.Context(), cfg, string(source), "directory_embed.nflow")

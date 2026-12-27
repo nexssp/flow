@@ -28,6 +28,7 @@ import (
 	"github.com/nexssp/flow/extensions/data"
 	"github.com/nexssp/flow/extensions/decide"
 	"github.com/nexssp/flow/extensions/description"
+	_ "github.com/nexssp/flow/extensions/embed" // Optional @require bundle; import registers its factory.
 	"github.com/nexssp/flow/extensions/events"
 	"github.com/nexssp/flow/extensions/external"
 	"github.com/nexssp/flow/extensions/flow_version"

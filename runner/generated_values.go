@@ -5,9 +5,22 @@ import (
 	"maps"
 
 	"github.com/nexssp/kernel/xerr"
+	"github.com/nexssp/kernel/xfile"
 
 	"github.com/nexssp/flow/internal/maputil"
 )
+
+// GeneratedFileReference constructs an xfile.Ref from static embed metadata
+// without pulling the Flow parser or the embed bundle into a generated binary.
+func GeneratedFileReference(provider, id, version, expectedDigest string, expectedSize int64) xfile.Ref {
+	return xfile.Ref{
+		Provider:       xfile.Provider(provider),
+		ID:             xfile.ID(id),
+		Version:        xfile.Version(version),
+		ExpectedSize:   xfile.ExpectedSize(expectedSize),
+		ExpectedDigest: xfile.ExpectedDigest(expectedDigest),
+	}
+}
 
 // GeneratedValuePath resolves a whole-value reference (empty path) or a
 // map-scoped path against a generated action's current input.
