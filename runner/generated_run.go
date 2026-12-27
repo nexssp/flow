@@ -61,7 +61,7 @@ func RunGeneratedProgram(ctx context.Context, cfg GeneratedConfig, program Gener
 
 	generatedAssertions := GeneratedAssertionsFromMeta(program.meta)
 	if len(opts.Asserts) != 0 {
-		fmt.Fprintln(stderr, "❌ run: generated programs do not include Flow assertion evaluators for --assert; rebuild without --precompiled or use nflow run")
+		fmt.Fprintln(stderr, "❌ run: generated programs do not include Flow assertion evaluators for --assert; rebuild with --embedded or use nflow run")
 		return 2
 	}
 

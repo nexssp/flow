@@ -58,16 +58,17 @@ var helpRegistry = map[string]helpText{
 		},
 	},
 	buildCommand: {
-		Summary: "Compile a .nflow file into a standalone executable; --precompiled generates source-free Go for a supported subset.",
-		Usage:   "nflow build <file.nflow> [-o <output>] [--debug] [--no-trimpath] [--all-bundles] [--precompiled]",
+		Summary: "Compile a .nflow file into a standalone executable; precompiled source-free Go is the default, and --embedded embeds the source for the full language.",
+		Usage:   "nflow build <file.nflow> [-o <output>] [--debug] [--no-trimpath] [--all-bundles] [--embedded] [--precompiled]",
 		Flags: `  -o, --output FILE   output binary (default: source filename)
 		  --debug, -d        keep debug symbols
 		  --no-trimpath      keep full source paths
 		  --all-bundles      link all native extensions
-		  --precompiled      generate a source-free executable for supported bare action pipelines; experimental`,
+		  --embedded          embed the .nflow source and compile at startup (full language, summary, runtime --assert)
+		  --precompiled      explicitly request the default source-free generated executable`,
 		Examples: []string{
 			`nflow build flows/client.nflow -o client.exe`,
-			`nflow build flows/simple.nflow --precompiled`,
+			`nflow build flows/simple.nflow --embedded`,
 		},
 	},
 	"list": {

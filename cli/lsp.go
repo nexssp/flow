@@ -959,7 +959,8 @@ func lspFileURIHostPath(host, name string) string {
 	if lspIsWindowsDrive(host) {
 		return filepath.FromSlash(host + "/" + strings.TrimLeft(name, "/"))
 	}
-	return filepath.Join(`\\`+host, filepath.FromSlash(name))
+	relative := strings.TrimLeft(filepath.FromSlash(name), `\`)
+	return `\\` + host + `\` + relative
 }
 
 func lspIsWindowsDrive(path string) bool {

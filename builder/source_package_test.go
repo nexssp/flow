@@ -53,7 +53,7 @@ func TestBuildStandaloneIncludesWithoutOriginalSources(t *testing.T) {
 	flow := filepath.Join(root, "main.nflow")
 	ktest.RequireNoError(t, os.CopyFS(root, os.DirFS("testdata/include-package")))
 	binary := filepath.Join(t.TempDir(), "included-flow"+exeSuffix())
-	ktest.RequireEqual(t, runBuild([]string{flow, "-o", binary}), 0)
+	ktest.RequireEqual(t, runBuild([]string{flow, "--embedded", "-o", binary}), 0)
 	ktest.RequireNoError(t, os.RemoveAll(root))
 	command := exec.CommandContext(t.Context(), binary, "--json")
 	command.Dir = t.TempDir()

@@ -128,6 +128,7 @@ func generatedProjectionEnvironment(ctx context.Context, input any, referencedBi
 	environment := make(map[string]any, len(root)+4)
 	environment[compiler.ExpressionRootName] = input
 	environment[compiler.ExpressionStateName] = input
+	environment = MergeGeneratedCLIEnvironment(ctx, environment)
 	for name, value := range root {
 		if name == compiler.ExpressionInputName || name == compiler.ExpressionRootName || name == compiler.ExpressionStateName {
 			continue

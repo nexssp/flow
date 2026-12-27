@@ -354,7 +354,7 @@ func runCompile(
 }
 
 func validateCompileAST(ctx context.Context, ast Expr, cfg *compileConfig, meta map[string]any, initialBindings map[string]TypeDescriptor) error {
-	if err := resolveConfigRefsInExpressions(ast, cfg.config); err != nil {
+	if err := resolveConfigRefsInExpressionsWithOptions(ast, cfg.config, cfg.configCLI, cfg.preserveCLIReferences); err != nil {
 		return err
 	}
 	if err := validateDeclarationReferencesWithContext(ctx, ast, cfg.argSchemas, cfg.declarationResolvers, meta, initialBindings); err != nil {
@@ -395,6 +395,9 @@ func applyConfigToCtx(ctx context.Context, cfg *compileConfig) context.Context {
 	ctx = withBundleSymbols(ctx, cfg.bundleSymbols)
 	if len(cfg.eventSpecs) > 0 {
 		ctx = eventSpecsContextKey.With(ctx, cfg.eventSpecs)
+	}
+	if cfg.preserveCLIReferences {
+		ctx = preserveCLIReferencesKey.With(ctx, true)
 	}
 	if len(cfg.config) == 0 && len(cfg.cliArgs) == 0 {
 		return ctx

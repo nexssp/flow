@@ -193,6 +193,22 @@ func TestResolveConfigRefsInModifier(t *testing.T) {
 	}
 }
 
+func TestWithConfigCLIOverridesConfigDefaults(t *testing.T) {
+	t.Parallel()
+	cfg := applyCompileOptions([]CompileOption{
+		WithCLIArgs([]string{"--greeting=hi", "-r=5", "--force"}),
+		WithConfigMap(map[string]string{"greeting": "hello", "retries": "3", "force": "false"}),
+		WithConfigCLI(map[string][]string{
+			"greeting": {"g", "greeting"},
+			"retries":  {"r", "retries"},
+			"force":    {"force"},
+		}),
+	})
+	ktest.RequireEqual(t, cfg.config["greeting"], "hi")
+	ktest.RequireEqual(t, cfg.config["retries"], "5")
+	ktest.RequireEqual(t, cfg.config["force"], "true")
+}
+
 func TestResolveConfigRefsInUnquotedValues(t *testing.T) {
 	t.Parallel()
 

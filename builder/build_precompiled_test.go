@@ -152,7 +152,7 @@ func TestRunBuildPrecompiledStandalone(t *testing.T) {
 		t.Fatalf("generated executable rejected --approval: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
 	}
 	stdout, stderr, err = run("--help")
-	if err != nil || !strings.Contains(stdout, "Workflow-specific flags, positional values, and stdin transport are not included") {
+	if err != nil || !strings.Contains(stdout, "Workflow-specific flags and positional values are not included") {
 		t.Fatalf("generated executable help did not describe the supported boundary: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
 	}
 	stdout, stderr, err = run("workflow-value")
@@ -438,7 +438,7 @@ func TestRunBuildPrecompiledInvoiceProjectionFixtureMatchesSourceExecution(t *te
 	}
 	workDir := t.TempDir()
 	sourceBinary := ensureExeSuffix(filepath.Join(workDir, "source-invoice-projection"))
-	if code := RunBuild(ctx, []string{flowPath, "--debug", "-o", sourceBinary}, SourceRequires); code != 0 {
+	if code := RunBuild(ctx, []string{flowPath, "--embedded", "--debug", "-o", sourceBinary}, SourceRequires); code != 0 {
 		t.Fatalf("source invoice build returned %d", code)
 	}
 	expectedJSON, err := exec.CommandContext(ctx, sourceBinary, "--json").Output()

@@ -979,6 +979,16 @@ func ExecuteGeneratedProgram(ctx context.Context, cfg GeneratedConfig, program G
 	}
 	ctx = generatedJournalKey.With(ctx, cfg.Journal)
 	ctx = generatedSchemaRootInputKey.With(ctx, payload)
+	if defaults, ok := program.meta["generated.config_cli_defaults"].(map[string]string); ok && len(defaults) != 0 {
+		values, hasValues := generatedCLIValuesKey.From(ctx)
+		if !hasValues {
+			values = GeneratedCLIValues{}
+		}
+		if len(values.ConfigDefaults) == 0 {
+			values.ConfigDefaults = defaults
+		}
+		ctx = generatedCLIValuesKey.With(ctx, values)
+	}
 
 	var runStartStats runtime.MemStats
 	if cfg.MeasureAllocs {

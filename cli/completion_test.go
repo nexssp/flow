@@ -75,8 +75,10 @@ func TestBuildCompletionIncludesPrecompiledOption(t *testing.T) {
 			if err := Completion(shell, &script); err != nil {
 				t.Fatalf("Completion(%q): %v", shell, err)
 			}
-			if !strings.Contains(script.String(), "--precompiled") {
-				t.Fatalf("completion script for %q does not advertise the build --precompiled option", shell)
+			for _, option := range []string{"--precompiled", "--embedded"} {
+				if !strings.Contains(script.String(), option) {
+					t.Fatalf("completion script for %q does not advertise the build %s option", shell, option)
+				}
 			}
 		})
 	}

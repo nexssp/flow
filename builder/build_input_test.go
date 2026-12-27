@@ -48,7 +48,7 @@ func Bundle(_ map[string]string) compiler.Bundle {
 	flowPath := filepath.Join(workDir, "input.nflow")
 	ktest.RequireNoError(t, os.WriteFile(flowPath, []byte("@require ./probe as probe\nprobe.mark\n"), 0o600))
 	binaryPath := filepath.Join(workDir, "input-flow"+exeSuffix())
-	ktest.RequireEqual(t, runBuild([]string{flowPath, "-o", binaryPath}), 0)
+	ktest.RequireEqual(t, runBuild([]string{flowPath, "--embedded", "-o", binaryPath}), 0)
 
 	cases := []struct {
 		name    string
@@ -121,7 +121,7 @@ func TestBuild_StandaloneFlagValueForms(t *testing.T) {
 	flowPath := filepath.Join(workDir, "flags.nflow")
 	ktest.RequireNoError(t, os.WriteFile(flowPath, []byte(`@flag.key`), 0o600))
 	binaryPath := filepath.Join(workDir, "flags-flow"+exeSuffix())
-	ktest.RequireEqual(t, runBuild([]string{flowPath, "-o", binaryPath}), 0)
+	ktest.RequireEqual(t, runBuild([]string{flowPath, "--embedded", "-o", binaryPath}), 0)
 
 	for _, tc := range []struct {
 		name       string
@@ -177,7 +177,7 @@ func TestBuild_StandaloneForwardsBareWorkflowFlag(t *testing.T) {
 	flowPath := filepath.Join(workDir, "bare-flag.nflow")
 	ktest.RequireNoError(t, os.WriteFile(flowPath, []byte(`"fallback"`), 0o600))
 	binaryPath := filepath.Join(workDir, "bare-flag-flow"+exeSuffix())
-	ktest.RequireEqual(t, runBuild([]string{flowPath, "-o", binaryPath}), 0)
+	ktest.RequireEqual(t, runBuild([]string{flowPath, "--embedded", "-o", binaryPath}), 0)
 
 	command := exec.CommandContext(t.Context(), binaryPath, "--no-mask")
 	var stdout, stderr bytes.Buffer

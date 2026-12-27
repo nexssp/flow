@@ -20,11 +20,13 @@ const (
 // RunOptions is the parsed CLI option set shared by source-embedded and
 // precompiled standalone executables.
 type RunOptions struct {
-	Opts       Opts
-	Payload    map[string]any
-	ShowBanner bool
-	Help       bool
-	Flags      []string
+	Opts          Opts
+	Payload       map[string]any
+	ShowBanner    bool
+	Help          bool
+	Flags         []string
+	PreserveStdin bool
+	GeneratedCLI  GeneratedCLIValues
 }
 
 // ParseRunOptions parses the run flags shared by source-embedded and generated
@@ -32,9 +34,31 @@ type RunOptions struct {
 // rejects unsupported flags instead. cliCommandDeclared is consulted only for
 // the source-mode leading "info" command.
 func ParseRunOptions(args []string, mode RunOptionMode, cliCommandDeclared func(string) bool) (RunOptions, error) {
+	return parseRunOptions(args, mode, cliCommandDeclared, nil)
+}
+
+// ParseRunOptionsWithCLI parses run options with a parser-free CLI binder for
+// precompiled executables. The binder receives workflow flags and positionals
+// after runner-owned switches are recognized, then validates required inputs
+// before execution. It is only used with RunOptionsGenerated.
+func ParseRunOptionsWithCLI(
+	args []string,
+	mode RunOptionMode,
+	cliCommandDeclared func(string) bool,
+	binder GeneratedCLIBinder,
+) (RunOptions, error) {
+	return parseRunOptions(args, mode, cliCommandDeclared, binder)
+}
+
+func parseRunOptions(
+	args []string,
+	mode RunOptionMode,
+	cliCommandDeclared func(string) bool,
+	binder GeneratedCLIBinder,
+) (RunOptions, error) {
 	options := RunOptions{Payload: map[string]any{}, ShowBanner: true}
 	for i := 0; i < len(args); i++ {
-		next, stop, err := parseRunOption(args, i, &options, mode, cliCommandDeclared)
+		next, stop, err := parseRunOption(args, i, &options, mode, cliCommandDeclared, binder)
 		if err != nil {
 			return RunOptions{}, err
 		}
@@ -46,11 +70,34 @@ func ParseRunOptions(args []string, mode RunOptionMode, cliCommandDeclared func(
 	if mode == RunOptionsSource {
 		options.Opts.Verbosity = countRunVerbosity(options.Flags)
 	}
+	if mode == RunOptionsGenerated && binder != nil && !options.Help && !options.Opts.Info {
+		values, err := binder.Finish()
+		if err != nil {
+			return RunOptions{}, fmt.Errorf("run options: %w", err)
+		}
+		options.GeneratedCLI = values
+	}
 	return options, nil
 }
 
-func parseRunOption(args []string, index int, options *RunOptions, mode RunOptionMode, cliCommandDeclared func(string) bool) (next int, stop bool, err error) {
+//nolint:gocyclo // Flat dispatch for runner-owned option switches.
+func parseRunOption(
+	args []string,
+	index int,
+	options *RunOptions,
+	mode RunOptionMode,
+	cliCommandDeclared func(string) bool,
+	binder GeneratedCLIBinder,
+) (next int, stop bool, err error) {
 	arg := args[index]
+	if mode == RunOptionsGenerated && binder != nil && arg == "--" {
+		for _, positional := range args[index+1:] {
+			if bindErr := binder.BindArgument(positional); bindErr != nil {
+				return index, false, fmt.Errorf("run options: %w", bindErr)
+			}
+		}
+		return len(args) - 1, false, nil
+	}
 	switch {
 	case arg == "--suppress-output":
 		options.Opts.Stdout = io.Discard
@@ -64,9 +111,14 @@ func parseRunOption(args []string, index int, options *RunOptions, mode RunOptio
 		}
 		return index, false, nil
 	case arg == "info" && index == 0:
-		if mode == RunOptionsSource && cliCommandDeclared != nil && cliCommandDeclared(arg) {
+		switch {
+		case mode == RunOptionsSource && cliCommandDeclared != nil && cliCommandDeclared(arg):
 			options.Flags = append(options.Flags, arg)
-		} else {
+		case mode == RunOptionsGenerated && binder != nil && binder.DeclaresCommand(arg):
+			if bindErr := binder.BindArgument(arg); bindErr != nil {
+				return index, false, fmt.Errorf("run options: %w", bindErr)
+			}
+		default:
 			options.Opts.Info = true
 			options.ShowBanner = false
 		}
@@ -84,16 +136,17 @@ func parseRunOption(args []string, index int, options *RunOptions, mode RunOptio
 		return index, false, nil
 	}
 	if mode == RunOptionsGenerated {
-		return parseGeneratedRunOption(args, index, options)
+		return parseGeneratedRunOption(args, index, options, binder)
 	}
 	return parseSourceRunOption(args, index, options)
 }
 
-func parseGeneratedRunOption(args []string, index int, options *RunOptions) (next int, stop bool, err error) {
+//nolint:gocyclo // Flat dispatch for generated-run option switches.
+func parseGeneratedRunOption(args []string, index int, options *RunOptions, binder GeneratedCLIBinder) (next int, stop bool, err error) {
 	arg := args[index]
 	switch {
 	case arg == "--assert" || strings.HasPrefix(arg, "--assert="):
-		return index, false, errors.New("❌ run: generated programs do not include Flow assertion evaluators; rebuild without --precompiled")
+		return index, false, errors.New("❌ run: generated programs do not include Flow assertion evaluators; rebuild with --embedded")
 	case arg == "--flow-banner":
 		options.ShowBanner = true
 	case arg == "--help" || arg == "-h" || arg == "--flow-help":
@@ -104,13 +157,88 @@ func parseGeneratedRunOption(args []string, index int, options *RunOptions) (nex
 	case verbosityFlagCount(arg) > 0:
 		options.Opts.Verbosity += verbosityFlagCount(arg)
 	case arg == "--preserve-stdin":
-		return index, false, errors.New("run options: --preserve-stdin is unavailable in precompiled executables; pass workflow input as a JSON object")
+		options.PreserveStdin = true
+	case arg == "--approval" || strings.HasPrefix(arg, "--approval="):
+		token, remaining, parseErr := ParseApprovalOption(args[index:])
+		if parseErr != nil {
+			return index, false, fmt.Errorf("run options: %w", parseErr)
+		}
+		if options.Opts.ApprovalToken != "" {
+			return index, false, errors.New("run options: --approval may be specified only once")
+		}
+		if len(remaining) != len(args[index:])-1 && options.Opts.ApprovalToken == "" {
+			options.Opts.ApprovalToken = token
+			return index + len(args[index:]) - len(remaining) - 1, false, nil
+		}
+		options.Opts.ApprovalToken = token
 	case strings.HasPrefix(arg, "-") && !isNegativeNumber(arg):
-		return index, false, fmt.Errorf("run options: flag %q is unsupported by the precompiled runtime; Flow @flag declarations are not included; pass input as a JSON object or rebuild without --precompiled", arg)
+		if binder != nil {
+			return parseGeneratedWorkflowFlag(args, index, binder)
+		}
+		return index, false, fmt.Errorf("run options: flag %q is unsupported by the precompiled runtime; Flow @flag declarations are not included; pass input as a JSON object or rebuild with --embedded", arg)
 	default:
-		return index, false, fmt.Errorf("run options: positional argument %q is unsupported by the precompiled runtime; pass input as a JSON object or rebuild without --precompiled", arg)
+		if binder != nil {
+			if bindErr := binder.BindArgument(arg); bindErr != nil {
+				return index, false, fmt.Errorf("run options: %w", bindErr)
+			}
+			return index, false, nil
+		}
+		return index, false, fmt.Errorf("run options: positional argument %q is unsupported by the precompiled runtime; pass input as a JSON object or rebuild with --embedded", arg)
 	}
 	return index, false, nil
+}
+
+func parseGeneratedWorkflowFlag(args []string, index int, binder GeneratedCLIBinder) (next int, stop bool, err error) {
+	arg := args[index]
+	key, value, hasEquals := splitGeneratedFlagToken(arg)
+	if key == "" {
+		return index, false, fmt.Errorf("run options: flag %q is unsupported by the precompiled runtime", arg)
+	}
+	_, isBool, known := binder.LookupFlag(key)
+	if !known {
+		return index, false, fmt.Errorf("run options: unknown flag: -%s", key)
+	}
+	if hasEquals {
+		if isBool && value == "" {
+			value = "true"
+		}
+		if bindErr := binder.BindFlag(key, value); bindErr != nil {
+			return index, false, fmt.Errorf("run options: %w", bindErr)
+		}
+		return index, false, nil
+	}
+	if isBool {
+		if index+1 < len(args) && (args[index+1] == "true" || args[index+1] == "false") {
+			if bindErr := binder.BindFlag(key, args[index+1]); bindErr != nil {
+				return index, false, fmt.Errorf("run options: %w", bindErr)
+			}
+			return index + 1, false, nil
+		}
+		if bindErr := binder.BindFlag(key, "true"); bindErr != nil {
+			return index, false, fmt.Errorf("run options: %w", bindErr)
+		}
+		return index, false, nil
+	}
+	if index+1 < len(args) && (!strings.HasPrefix(args[index+1], "-") || isNegativeNumber(args[index+1])) {
+		if bindErr := binder.BindFlag(key, args[index+1]); bindErr != nil {
+			return index, false, fmt.Errorf("run options: %w", bindErr)
+		}
+		return index + 1, false, nil
+	}
+	return index, false, fmt.Errorf("run options: flag -%s requires a value", key)
+}
+
+func splitGeneratedFlagToken(arg string) (key, value string, hasEquals bool) {
+	switch {
+	case strings.HasPrefix(arg, "--") && len(arg) > 2:
+		key, value, hasEquals = strings.Cut(arg[2:], "=")
+		return key, value, hasEquals
+	case strings.HasPrefix(arg, "-") && len(arg) > 1:
+		key, value, hasEquals = strings.Cut(arg[1:], "=")
+		return key, value, hasEquals
+	default:
+		return "", "", false
+	}
 }
 
 func parseSourceRunOption(args []string, index int, options *RunOptions) (next int, stop bool, err error) {
@@ -185,7 +313,7 @@ func isStandaloneSwitch(arg string) bool {
 	switch arg {
 	case "--assert", "--info", "-info", "--json", "--suppress-output",
 		"--verbose", "--help", "-h", "--flow-help", "--flow-banner",
-		"--journal-dir", "--execution-id", "--approval":
+		"--journal-dir", "--execution-id", "--approval", "--preserve-stdin":
 		return true
 	default:
 		return verbosityFlagCount(arg) > 0

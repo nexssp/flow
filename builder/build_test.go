@@ -70,7 +70,7 @@ func Bundle(opts map[string]string) compiler.Bundle {
 		binaryName += ".exe"
 	}
 	binaryPath := filepath.Join(workDir, binaryName)
-	if code := runBuild([]string{flowPath, "-o", binaryPath}); code != 0 {
+	if code := runBuild([]string{flowPath, "--embedded", "-o", binaryPath}); code != 0 {
 		t.Fatalf("nflow build returned %d", code)
 	}
 
@@ -276,7 +276,7 @@ func TestRunBuildRejectsLocalRequireFromBundleSourceModule(t *testing.T) {
 	previousStderr := os.Stderr
 	os.Stderr = stderr
 	t.Cleanup(func() { os.Stderr = previousStderr })
-	code := RunBuild(t.Context(), []string{flowPath, "-o", binaryPath}, func(context.Context, string) ([]require.Requirement, error) {
+	code := RunBuild(t.Context(), []string{flowPath, "--embedded", "-o", binaryPath}, func(context.Context, string) ([]require.Requirement, error) {
 		return []require.Requirement{requirement}, nil
 	})
 	os.Stderr = previousStderr
@@ -403,7 +403,7 @@ func Bundle(opts map[string]string) compiler.Bundle {
 	}
 
 	binaryPath := filepath.Join(workDir, "local-flow"+exeSuffix())
-	if code := runBuild([]string{flowPath, "-o", binaryPath}); code != 0 {
+	if code := runBuild([]string{flowPath, "--embedded", "-o", binaryPath}); code != 0 {
 		t.Fatalf("nflow build with a local nested package returned %d", code)
 	}
 	cmd := exec.CommandContext(t.Context(), binaryPath)

@@ -59,8 +59,18 @@ func forwardConfigToCompiler(meta map[string]any) compiler.PreprocessContributio
 	if len(cfg) == 0 {
 		return compiler.PreprocessContributions{}
 	}
+	cliFlags := make(map[string][]string)
+	for key, flag := range CLIFlagsFromMeta(meta) {
+		if len(flag.Aliases) != 0 {
+			cliFlags[key] = flag.Aliases
+		}
+	}
+	options := []compiler.CompileOption{compiler.WithConfigMap(cfg)}
+	if len(cliFlags) != 0 {
+		options = append(options, compiler.WithConfigCLI(cliFlags))
+	}
 	return compiler.PreprocessContributions{
-		CompileOpts: []compiler.CompileOption{compiler.WithConfigMap(cfg)},
+		CompileOpts: options,
 	}
 }
 

@@ -52,9 +52,9 @@ func RunBuild(ctx context.Context, args []string, sourceRequires func(context.Co
 	return RunBuildWithCompiler(ctx, args, sourceRequires, nil)
 }
 
-// RunBuildWithCompiler adds the build-time Flow compiler needed by the
-// opt-in --precompiled backend. The normal source-embedded build remains the
-// default and does not invoke this callback.
+// RunBuildWithCompiler adds the build-time Flow compiler needed by the default
+// precompiled backend. An explicit --embedded build does not invoke this
+// callback.
 func RunBuildWithCompiler(
 	ctx context.Context,
 	args []string,
@@ -96,7 +96,7 @@ func RunBuildWithCompiler(
 			return buildFail("precompiled requirements", validationErr)
 		}
 		if compile == nil {
-			return buildFail("compile", errors.New("--precompiled requires the Flow CLI compiler; use the nflow build command"))
+			return buildFail("compile", errors.New("precompiled build requires the Flow CLI compiler; use the nflow build command or pass --embedded"))
 		}
 		fmt.Fprintf(os.Stderr, "🧠 nflow: compiling Flow for Go generation\n")
 		compiled, compileErr := compile(ctx, string(src), nflowPath)
@@ -176,7 +176,7 @@ func validatePrecompiledRequirements(reqs []require.Requirement) error {
 		if require.IsRegisteredInProcessRequirement(*requirement) {
 			continue
 		}
-		return fmt.Errorf("precompiled build does not yet support external @require %q because external bundles have no parser-free runtime constructor; use nflow build without --precompiled", requirement.Import)
+		return fmt.Errorf("precompiled build does not yet support external @require %q because external bundles have no parser-free runtime constructor; use nflow build --embedded", requirement.Import)
 	}
 	return nil
 }
@@ -425,7 +425,7 @@ func buildStageMain(root *os.Root, sourceFiles map[string]string, generated *gen
 	if err != nil {
 		return "", err
 	}
-	mainSource, err = buildGeneratedMain(generatedBundles, imports, sourceName, hasGoActions)
+	mainSource, err = buildGeneratedMain(generatedBundles, imports, sourceName, hasGoActions, generated.cli)
 	if err != nil {
 		return "", fmt.Errorf("main.go: %w", err)
 	}
@@ -732,7 +732,11 @@ func buildOptionValue(args []string, index int) (string, bool) {
 	return args[index], true
 }
 
+//nolint:gocyclo // Flat parser for the documented build flags.
 func parseBuildArgs(args []string) (opts buildOptions, rc int) {
+	opts.precompiled = true
+	sawPrecompiled := false
+	sawEmbedded := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -761,7 +765,11 @@ func parseBuildArgs(args []string) (opts buildOptions, rc int) {
 		case a == "--all-bundles":
 			opts.allBundles = true
 		case a == "--precompiled":
+			sawPrecompiled = true
 			opts.precompiled = true
+		case a == "--embedded":
+			sawEmbedded = true
+			opts.precompiled = false
 
 		case a == flagHelp || a == flagHelpShort:
 			opts.help = true
@@ -775,20 +783,25 @@ func parseBuildArgs(args []string) (opts buildOptions, rc int) {
 			opts.positional = append(opts.positional, a)
 		}
 	}
+	if sawPrecompiled && sawEmbedded {
+		return opts, fatalf("build: --precompiled and --embedded are mutually exclusive")
+	}
 	return opts, 0
 }
 
-const buildHelpText = `Usage: nflow build <file.nflow> [-o <output>] [--debug] [--no-trimpath] [--all-bundles] [--precompiled]
+const buildHelpText = `Usage: nflow build <file.nflow> [-o <output>] [--debug] [--no-trimpath] [--all-bundles] [--embedded]
 
-Build a standalone executable with the workflow source embedded. The generated
-program includes Flow's compiler and runner and compiles the embedded workflow
-at startup. By default, the builder links only native bundles used by the
-workflow. Binary size varies with the workflow, bundles, target platform, and
+Build a standalone executable. Precompiled generation is the default: it
+emits Go for the supported Flow subset, excludes the .nflow source, and skips
+Flow parsing and compilation at startup. Unsupported syntax fails the build
+with a diagnostic. By default, the builder links only native bundles used by
+the workflow. Binary size varies with the workflow, bundles, target platform, and
 Go toolchain.
 
-The opt-in --precompiled mode generates Go for a deliberately limited subset
-of Flow pipelines. It excludes the .nflow source and skips Flow parsing and
-compilation at startup. Unsupported syntax fails the build with a diagnostic.
+Use --embedded to opt out and embed the workflow source instead. The embedded
+program includes Flow's compiler and runner and compiles the workflow at
+startup, which preserves the full language (including summary and ad-hoc
+--assert expressions).
 
 Flags:
   -o, --output <path>   Output binary path. Defaults to the source
@@ -805,10 +818,14 @@ Flags:
   --all-bundles         Link all native bundles, not only those selected for
                         the workflow.
 
-  --precompiled         Generate a source-free executable for supported bare
-                        action pipelines. Experimental; default build is unchanged.
+  --embedded            Embed the .nflow source and compile it at startup.
+                        Larger binary; supports the full language, summary,
+                        and runtime --assert evaluation.
 
-Release builds strip symbols (-s -w), use trimpath, and disable buildvcs
+  --precompiled         Explicitly request the default source-free generated
+                        build (kept for compatibility).
+
+Release builds use -trimpath, -ldflags="-s -w", and disable buildvcs
 metadata. Go's linker removes unreachable code.
 `
 
@@ -1032,9 +1049,13 @@ func embeddedDeclaresCLICommand(sources compiler.SourceMap, command string) bool
 	return b.String()
 }
 
-func buildGeneratedMain(usedBundles []nativeBundleInfo, imports []bundleImport, sourceName string, hasGoActions bool) (string, error) {
+func buildGeneratedMain(usedBundles []nativeBundleInfo, imports []bundleImport, sourceName string, hasGoActions bool, cliOptions ...generatedCLIProgram) (string, error) {
 	if len(imports) != 0 {
-		return "", errors.New("precompiled build does not yet support external bundles because they do not expose parser-free runtime constructors; use nflow build without --precompiled")
+		return "", errors.New("precompiled build does not yet support external bundles because they do not expose parser-free runtime constructors; use nflow build --embedded")
+	}
+	cli := generatedCLIProgram{}
+	if len(cliOptions) != 0 {
+		cli = cliOptions[0]
 	}
 	var source strings.Builder
 	source.WriteString(`package main
@@ -1053,6 +1074,9 @@ import (
 	if hasGoActions {
 		fmt.Fprintf(&source, "\tgoactionsgen %q\n", goactionscodegen.GeneratedImportPath)
 	}
+	if cli.needsBinder() {
+		fmt.Fprintf(&source, "\tgeneratedcli %q\n", "github.com/nexssp/flow/runner/generatedcli")
+	}
 	source.WriteString(`)
 
 `)
@@ -1063,7 +1087,11 @@ import (
 	BuiltAt = "unknown"
 )
 
-func main() {
+`)
+	if cli.needsBinder() {
+		fmt.Fprintf(&source, "var generatedCLI = %s\n\n", cli.goLiteral())
+	}
+	source.WriteString(`func main() {
 	os.Exit(run())
 }
 
@@ -1071,9 +1099,19 @@ func run() (exitCode int) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "version", "--version":
-			fmt.Printf("flow binary (version: %s, commit: %s, built at: %s)\n", Version, Commit, BuiltAt)
+`)
+	if len(cli.Commands) != 0 {
+		source.WriteString(`			if !generatedDeclaresCLICommand(os.Args[1]) {
+				fmt.Printf("flow binary (version: %s, commit: %s, built at: %s)\n", Version, Commit, BuiltAt)
+				return 0
+			}
+`)
+	} else {
+		source.WriteString(`			fmt.Printf("flow binary (version: %s, commit: %s, built at: %s)\n", Version, Commit, BuiltAt)
 			return 0
-		case "help", "--help", "-h", "--flow-help":
+`)
+	}
+	source.WriteString(`		case "help", "--help", "-h", "--flow-help":
 			printGeneratedHelp()
 			return 0
 		}
@@ -1089,8 +1127,20 @@ func run() (exitCode int) {
 		fmt.Fprintf(os.Stderr, "run options: %v\n", err)
 		return 2
 	}
-	parsed, err := runner.ParseRunOptions(runArgs, runner.RunOptionsGenerated, nil)
-	if err != nil {
+`)
+	if cli.needsBinder() {
+		source.WriteString(`	cliBinder, cliErr := generatedcli.New(generatedCLI)
+	if cliErr != nil {
+		fmt.Fprintf(os.Stderr, "run options: %v\n", cliErr)
+		return 2
+	}
+	parsed, err := runner.ParseRunOptionsWithCLI(runArgs, runner.RunOptionsGenerated, nil, cliBinder)
+`)
+	} else {
+		source.WriteString(`	parsed, err := runner.ParseRunOptions(runArgs, runner.RunOptionsGenerated, nil)
+`)
+	}
+	source.WriteString(`	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
@@ -1100,6 +1150,9 @@ func run() (exitCode int) {
 	}
 	payload := parsed.Payload
 	opts := parsed.Opts
+	if parsed.Opts.ApprovalToken != "" {
+		approvalToken = parsed.Opts.ApprovalToken
+	}
 	opts.ApprovalToken = approvalToken
 	if parsed.ShowBanner {
 		runner.PrintRunBanner(os.Stderr, Version, BuiltAt)
@@ -1139,7 +1192,12 @@ func run() (exitCode int) {
 	opts.VerboseToStderr = true
 	ctx, stop := runner.SignalContext()
 	defer stop()
-	generatedProgram, programErr := buildGeneratedProgram(cfg)
+`)
+	if cli.needsBinder() {
+		source.WriteString(`	ctx = runner.WithGeneratedCLIValues(ctx, parsed.GeneratedCLI)
+`)
+	}
+	source.WriteString(`	generatedProgram, programErr := buildGeneratedProgram(cfg)
 	if programErr != nil {
 		fmt.Fprintf(os.Stderr, "generated program: %v\n", programErr)
 		return 2
@@ -1148,12 +1206,35 @@ func run() (exitCode int) {
 }
 
 func printGeneratedHelp() {
-	fmt.Fprintf(os.Stdout, "Precompiled Flow program: %s\n", generatedSourceName)
-	fmt.Fprintln(os.Stdout, "Usage: [options] [JSON-object]")
-	fmt.Fprintln(os.Stdout, "Options: --info, --json, --suppress-output, --journal-dir, --execution-id, --approval, -v/-vv/-vvv, --help, --version")
-	fmt.Fprintln(os.Stdout, "Workflow-specific flags, positional values, and stdin transport are not included in this build.")
+`)
+	source.WriteString(`	lines := []string{
+`)
+	for _, line := range cli.helpLines(sourceName) {
+		fmt.Fprintf(&source, "\t\t%s,\n", strconv.Quote(line))
+	}
+	source.WriteString(`	}
+	for _, line := range lines {
+		fmt.Fprintln(os.Stdout, line)
+	}
 }
 `)
+	if len(cli.Commands) != 0 {
+		source.WriteString(`
+func generatedDeclaresCLICommand(command string) bool {
+	for _, declared := range generatedCLI.Commands {
+		if declared.Name == command {
+			return true
+		}
+		for _, alias := range declared.Aliases {
+			if alias == command {
+				return true
+			}
+		}
+	}
+	return false
+}
+`)
+	}
 	formatted, err := format.Source([]byte(source.String()))
 	if err != nil {
 		return "", fmt.Errorf("format generated main: %w", err)

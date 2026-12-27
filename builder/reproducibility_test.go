@@ -72,7 +72,7 @@ func TestBuildReproducibleWithSourceDateEpoch(t *testing.T) {
 	for i, builtAt := range []string{"first-cli-build", "second-cli-build"} {
 		BuiltAt = builtAt
 		binaryPath := filepath.Join(workDir, "repro-"+string(rune('1'+i))+exeSuffix())
-		if code := runBuild([]string{flowPath, "-o", binaryPath}); code != 0 {
+		if code := runBuild([]string{flowPath, "--embedded", "-o", binaryPath}); code != 0 {
 			t.Fatalf("standalone build %d returned %d", i+1, code)
 		}
 		binary, err := os.ReadFile(binaryPath)

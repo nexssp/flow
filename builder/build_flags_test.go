@@ -50,6 +50,20 @@ func TestParseBuildArgsPrecompiledFlag(t *testing.T) {
 	}
 }
 
+func TestParseBuildArgsDefaultsToPrecompiledAndSupportsEmbedded(t *testing.T) {
+	defaults, code := parseBuildArgs([]string{"workflow.nflow"})
+	if code != 0 || !defaults.precompiled {
+		t.Fatalf("parseBuildArgs default = %#v, code=%d; want precompiled true", defaults, code)
+	}
+	embedded, code := parseBuildArgs([]string{"workflow.nflow", "--embedded"})
+	if code != 0 || embedded.precompiled {
+		t.Fatalf("parseBuildArgs --embedded = %#v, code=%d; want precompiled false", embedded, code)
+	}
+	if _, code := parseBuildArgs([]string{"workflow.nflow", "--embedded", "--precompiled"}); code == 0 {
+		t.Fatal("parseBuildArgs accepted --embedded together with --precompiled")
+	}
+}
+
 func TestBuildArgsPreserveMetadataForDebugAndRelease(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -73,17 +87,26 @@ func TestBuildArgsPreserveMetadataForDebugAndRelease(t *testing.T) {
 			if gotStripped := strings.Contains(ldflags, "-s -w"); gotStripped != wantStripped {
 				t.Fatalf("%s linker flags contain symbol stripping = %t, want %t: %q", test.name, gotStripped, wantStripped, ldflags)
 			}
+			if !strings.Contains(joined, "-trimpath") {
+				t.Fatalf("%s build args omitted -trimpath: %v", test.name, args)
+			}
+			if !test.opts.debug && !strings.Contains(ldflags, "-s -w") {
+				t.Fatalf("release linker flags omitted -s -w: %q", ldflags)
+			}
 		})
 	}
 }
 
 func TestBuildHelpDescribesStandaloneContentsAndVariableSize(t *testing.T) {
 	for _, want := range []string{
+		"Precompiled generation is the default",
+		"Use --embedded to opt out",
 		"includes Flow's compiler and runner",
-		"compiles the embedded workflow",
+		"compiles the workflow at",
 		"Binary size varies with the workflow, bundles, target platform, and",
 		"Link all native bundles, not only those selected for",
-		"source-free executable for supported bare",
+		"source-free generated",
+		`-ldflags="-s -w"`,
 	} {
 		if !strings.Contains(buildHelpText, want) {
 			t.Errorf("build help is missing %q", want)

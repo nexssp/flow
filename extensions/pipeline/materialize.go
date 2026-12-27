@@ -175,6 +175,16 @@ func materializePipelines(req compiler.MaterializeReq, definitions []pipelineDef
 func materializePipelineWithSchemas(req compiler.MaterializeReq, definition *pipelineDefinition, pending map[string]struct{}, schemaMap map[string]schemaext.Schema, contractCache map[pipelineContractKey]compiler.TypeDescriptor) (retry bool, err error) {
 	canonicalName := pipelineActionName(definition.name)
 	modifiers := resolvePipelineModifierValues(req.Meta, definition.modifiers, definition.quoted)
+	if compiler.PreservesCLIReferences(req.Ctx) {
+		filtered := make([]compiler.ModifierValue, 0, len(modifiers))
+		for _, modifier := range modifiers {
+			if name := compiler.ModifierName(modifier.Raw); name == "cli" || name == "cli-root" {
+				continue
+			}
+			filtered = append(filtered, modifier)
+		}
+		modifiers = filtered
+	}
 	modifierRaws := make([]string, len(modifiers))
 	for i, modifier := range modifiers {
 		modifierRaws[i] = modifier.Raw

@@ -70,7 +70,7 @@ func generatedDynamicArgumentsFactory(atom *compiler.Atom, sourceName string, st
 	source.WriteString("func(ctx context.Context, input any, resolved action.AnyAction) (map[string]any, error) {\n")
 	source.WriteString("\targuments := make(map[string]any)\n")
 	if generatedAtomArgumentsNeedEnvironment(atom) {
-		source.WriteString("\tenvironment := compiler.MergeSymbolNamespaces(ctx, compiler.BuildEnv(input))\n")
+		source.WriteString("\tenvironment := runner.MergeGeneratedCLIEnvironment(ctx, compiler.MergeSymbolNamespaces(ctx, compiler.BuildEnv(input)))\n")
 	}
 	paramKeys := make([]string, 0, len(atom.Params))
 	for key := range atom.Params {
@@ -88,7 +88,7 @@ func generatedDynamicArgumentsFactory(atom *compiler.Atom, sourceName string, st
 	for _, key := range paramValueKeys {
 		expression, usesMath, usesTime, err := generatedNativeValueExpression(atom.ParamValues[key])
 		if err != nil {
-			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower native argument %q: %v; use nflow build without --precompiled", key, err)
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower native argument %q: %v; use nflow build --embedded", key, err)
 		}
 		state.needsMath = state.needsMath || usesMath
 		state.needsTime = state.needsTime || usesTime
@@ -97,7 +97,7 @@ func generatedDynamicArgumentsFactory(atom *compiler.Atom, sourceName string, st
 	for index, spread := range atom.ArgSpreads {
 		expression, err := generatedDynamicValueExpression(spread, sourceName, state)
 		if err != nil {
-			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower argument spread %d for action %q: %v; use nflow build without --precompiled", index+1, atom.Name, err)
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower argument spread %d for action %q: %v; use nflow build --embedded", index+1, atom.Name, err)
 		}
 		fmt.Fprintf(&source, "\tspread%d, err := %s\n", index, expression)
 		source.WriteString("\tif err != nil { return nil, err }\n")
@@ -111,7 +111,7 @@ func generatedDynamicArgumentsFactory(atom *compiler.Atom, sourceName string, st
 	for index, key := range argKeys {
 		expression, err := generatedDynamicValueExpression(atom.Args[key], sourceName, state)
 		if err != nil {
-			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower argument %q for action %q: %v; use nflow build without --precompiled", key, atom.Name, err)
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower argument %q for action %q: %v; use nflow build --embedded", key, atom.Name, err)
 		}
 		fmt.Fprintf(&source, "\targument%d, err := %s\n", index, expression)
 		source.WriteString("\tif err != nil { return nil, err }\n")
@@ -126,6 +126,11 @@ func generatedDynamicArgumentsFactory(atom *compiler.Atom, sourceName string, st
 func generatedDynamicValueExpression(value *compiler.Value, sourceName string, state *generatedLoweringState) (string, error) {
 	if value == nil {
 		return "func() (any, error) { return nil, nil }()", nil
+	}
+	if value.Kind == compiler.ValueString {
+		if reference, ok := generatedCLIReferenceFromString(value.Str); ok {
+			return fmt.Sprintf("func() (any, error) { return %s, nil }()", state.cliReferenceExpression(reference)), nil
+		}
 	}
 	switch value.Kind {
 	case compiler.ValueString:
@@ -160,6 +165,9 @@ func generatedDynamicValueExpression(value *compiler.Value, sourceName string, s
 		}
 		return fmt.Sprintf("func() (any, error) { return %s, nil }()", strconv.Quote(value.Str)), nil
 	case compiler.ValueRef:
+		if reference, ok := generatedCLIReferenceFromRef(value.Ref); ok {
+			return fmt.Sprintf("func() (any, error) { return %s, nil }()", state.cliReferenceExpression(reference)), nil
+		}
 		return fmt.Sprintf("func() (any, error) { return runner.GeneratedValuePath(input, %s), nil }()", strconv.Quote(value.Ref)), nil
 	case compiler.ValueExpression:
 		code, err := generatedAssertionExpressionCode(value.Expression, state.functions, state.pipelineInputNames)
@@ -237,7 +245,7 @@ func generatedRuntimeValueFactory(value *compiler.Value, sourceName string, stat
 	var source strings.Builder
 	source.WriteString("func(ctx context.Context, input any) (any, error) {\n")
 	if generatedValueNeedsEnvironment(value) {
-		source.WriteString("environment := compiler.MergeSymbolNamespaces(ctx, compiler.BuildEnv(input))\n")
+		source.WriteString("environment := runner.MergeGeneratedCLIEnvironment(ctx, compiler.MergeSymbolNamespaces(ctx, compiler.BuildEnv(input)))\n")
 	}
 	fmt.Fprintf(&source, "return %s\n}", expression)
 	return source.String(), nil
@@ -257,7 +265,7 @@ func generatedStreamParamsFactory(atom *compiler.Atom, sourceName string, state 
 	for _, key := range modifierKeys {
 		expression, usesMath, usesTime, err := generatedNativeValueExpression(modifiers[key])
 		if err != nil {
-			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream option %q on %q: %v; use nflow build without --precompiled", key, atom.Name, err)
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream option %q on %q: %v; use nflow build --embedded", key, atom.Name, err)
 		}
 		state.needsMath = state.needsMath || usesMath
 		state.needsTime = state.needsTime || usesTime
@@ -282,14 +290,14 @@ func generatedStreamParamsFactory(atom *compiler.Atom, sourceName string, state 
 	for _, key := range paramValueKeys {
 		expression, usesMath, usesTime, err := generatedNativeValueExpression(atom.ParamValues[key])
 		if err != nil {
-			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream parameter %q on %q: %v; use nflow build without --precompiled", key, atom.Name, err)
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream parameter %q on %q: %v; use nflow build --embedded", key, atom.Name, err)
 		}
 		state.needsMath = state.needsMath || usesMath
 		state.needsTime = state.needsTime || usesTime
 		fmt.Fprintf(&source, "\tparams[%s] = %s\n", strconv.Quote(key), expression)
 	}
 	if generatedAtomArgumentsNeedEnvironment(atom) {
-		source.WriteString("\tenvironment := compiler.MergeSymbolNamespaces(ctx, compiler.BuildEnv(input))\n")
+		source.WriteString("\tenvironment := runner.MergeGeneratedCLIEnvironment(ctx, compiler.MergeSymbolNamespaces(ctx, compiler.BuildEnv(input)))\n")
 	}
 	argKeys := make([]string, 0, len(atom.Args))
 	for key := range atom.Args {
@@ -299,7 +307,7 @@ func generatedStreamParamsFactory(atom *compiler.Atom, sourceName string, state 
 	for index, key := range argKeys {
 		expression, err := generatedDynamicValueExpression(atom.Args[key], sourceName, state)
 		if err != nil {
-			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream argument %q on %q: %v; use nflow build without --precompiled", key, atom.Name, err)
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream argument %q on %q: %v; use nflow build --embedded", key, atom.Name, err)
 		}
 		fmt.Fprintf(&source, "\tif _, exists := params[%s]; !exists {\n", strconv.Quote(key))
 		fmt.Fprintf(&source, "\t\targument%d, err := %s\n", index, expression)
@@ -309,7 +317,7 @@ func generatedStreamParamsFactory(atom *compiler.Atom, sourceName string, state 
 	for index, spread := range atom.ArgSpreads {
 		expression, err := generatedDynamicValueExpression(spread, sourceName, state)
 		if err != nil {
-			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream spread %d on %q: %v; use nflow build without --precompiled", index+1, atom.Name, err)
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream spread %d on %q: %v; use nflow build --embedded", index+1, atom.Name, err)
 		}
 		fmt.Fprintf(&source, "\tspread%d, err := %s\n", index, expression)
 		source.WriteString("\tif err != nil { return nil, err }\n")

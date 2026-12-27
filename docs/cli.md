@@ -368,25 +368,31 @@ nflow build -o /tmp/my-flow flow.nflow
 /tmp/my-flow
 ```
 
-`build` produces a self-contained binary that embeds the `.nflow`
-source and any `@require` modules. The binary runs the flow when
-launched and accepts JSON-object payloads plus the core runtime options
-below. Successful run output is clean JSON; unlike the regular CLI, the
+`build` produces a self-contained binary. Precompiled source-free generation is
+the default: it emits Go for the supported Flow subset, builds a static Kernel
+action graph, and does not embed the `.nflow` text or parse and compile Flow
+source when the executable starts. The binary runs the flow when launched and
+accepts JSON-object payloads, static workflow flags, and the core runtime
+options below. Successful run output is clean JSON; unlike the regular CLI, the
 standalone binary does not render a terminal-specific pretty view.
 
-The generated program includes Flow's compiler and runner and compiles the
-embedded source at startup. By default, the builder links only native bundles
-used by the workflow; `--all-bundles` includes the full native set. Binary size
-varies with the workflow, bundles, target platform, and Go toolchain.
+Use `--embedded` to opt out and embed the `.nflow` source (and any `@require`
+modules) instead. The embedded program includes Flow's compiler and runner and
+compiles the embedded source at startup, preserving the full language,
+including `summary` and ad-hoc runtime `--assert` expressions. By default, the
+builder links only native bundles used by the workflow; `--all-bundles`
+includes the full native set. Binary size varies with the workflow, bundles,
+target platform, and Go toolchain. `nflow run`, `nflow test`, and
+`nflow self test` continue to use the interpreter directly.
 
-### Experimental source-free generated builds
+### Source-free generated builds (default)
 
-For a deliberately limited language subset, `--precompiled` emits Go that builds
-a static Kernel action graph. It does not embed the `.nflow` text or parse and
-compile Flow source when the executable starts:
+The default (and explicitly accepted `--precompiled`) mode supports a
+deliberately limited language subset and emits Go that builds a static Kernel
+action graph:
 
 ```sh
-nflow build docs/examples/precompiled-literals.nflow --precompiled -o ./bin/precompiled-literals
+nflow build docs/examples/precompiled-literals.nflow -o ./bin/precompiled-literals
 ./bin/precompiled-literals --json
 ```
 
@@ -710,10 +716,9 @@ full fixture filesystems and source-only metadata for `@require` resolution. The
 generated graph is assembled from Go and reused across executions; action
 capabilities still use the normal per-execution resolver and runner lifecycle.
 This removes runtime Flow parsing and compiler-based graph reconstruction for
-the supported subset, but does not establish that every compile-time code path is
-removed or claim zero runtime allocation, full compiler removal, broad language
-coverage, or production readiness. The default source-embedded build remains
-unchanged.
+the supported subset. Source-embedded builds remain available with
+`--embedded` when the full language, `summary`, or ad-hoc runtime `--assert`
+expressions are required.
 
 Precompiled executable options and boundaries:
 
@@ -724,15 +729,25 @@ Precompiled executable options and boundaries:
 | `--info` or first argument `info` | Print the generated program's retained description and action names without running it. No TCLI routing occurs. |
 | `-v`, `-vv`, `-vvv`, `--verbose` | Print timings and a payload-free execution trace. |
 | `--journal-dir DIR`, `--execution-id ID` | Use the runner's durable journal and resume identity behavior. |
+| `--approval TOKEN` or `--approval=TOKEN` | Grant named `@approval` gates, or all gates with `all`. |
 | `--help`, `-h`, `help`; `--version`, `version` | Print generated-runtime help or binary metadata. These are built-in commands, not workflow routes. |
 | `--assert=EXPR` or `--assert EXPR` | Rejected: generated builds do not include Flow assertion evaluators. |
-| `--preserve-stdin` | Rejected: precompiled executables do not read stdin as workflow input. Pass a JSON-object payload instead. |
-| Workflow flags or positional values | Rejected with distinct diagnostics; `@flag` values and `@arg.N` are not compiled into this subset. |
+| `--preserve-stdin` | Accepted. Generated executables do not consume stdin as workflow input, so piped input remains available to actions or transports such as `io.stdin`. |
+| Workflow flags | Declared statically from `@flag.NAME` references and `@config` fields carrying `:cli="alias,..."` metadata. Definitions are emitted as Go structs; argv is bound without a Flow parser using transport/tcli rules (`--flag=value`, `--flag value`, `-alias value`, booleans, repeats, and `--`). |
+| Positional values | Accepted when the workflow references `@arg.N`; missing required arguments and unexpected extra positionals are rejected. |
+| Unknown flags | Rejected with `unknown flag: -NAME`; the CLI binder package is linked only when the workflow declares `@flag`, `@arg`, or `:cli` metadata. |
 
-Input is supplied as a JSON object argument. Unsupported flags, positional
-arguments, stdin transport, assertion evaluation, approval declarations, and
-application-specific help/info/version routes must use the source-embedded build
-or `nflow run`. The generated help output lists this boundary directly.
+Input is supplied as a JSON object argument, static workflow flags, and
+declared positional arguments. `@flag.*`, `@arg.N`, and `@config.*` values
+remain strings. A `@config` field with `:cli` aliases uses its declared default
+unless a matching flag overrides it at run time. Assertion evaluation and
+application-specific features outside the generated subset require
+`--embedded` or `nflow run`. The generated help output lists the statically
+baked flags, commands, and positional arguments directly. Pipeline
+`:cli="command|alias:description"` and `:cli-root="description"` annotations
+are emitted as static command definitions; a declared command token is accepted
+by the generated binder (and a declared `version`/`--version` command suppresses
+the built-in version shortcut).
 
 Build options:
 
@@ -742,15 +757,16 @@ Build options:
 | `--debug`, `-d` | Keep debug symbols. |
 | `--no-trimpath` | Keep full source paths in the built executable. |
 | `--all-bundles` | Link all native bundles, not only those selected for the workflow. |
-| `--precompiled` | Experimental source-free Go generation for the supported subset above; applies the generated-only runtime registration tag. |
+| `--embedded` | Opt out of precompiled generation and embed the `.nflow` source instead. Supports the full language, `summary`, and ad-hoc runtime `--assert`. |
+| `--precompiled` | Explicitly select the default source-free Go generation for the supported subset above; applies the generated-only runtime registration tag. |
 
 Build flags may precede or follow the input path. `--output FILE` and
 `--output=FILE` are also accepted; an empty or missing output value is an
 error. The output must not refer to the source workflow, including via a
 symlink or hard link.
 The default build runs `go build -mod=mod` in a temporary directory containing
-the embedded source and a generated `main.go`; `--precompiled` stages generated
-Go instead of the `.nflow` source. Go resolves modules during this build;
+generated Go and a generated `main.go`; `--embedded` stages the embedded source
+instead of the generated program. Go resolves modules during this build;
 dependency-resolution errors stop it. It defaults to the host platform; for
 cross-compilation, set `GOOS` and `GOARCH` when invoking `nflow build`.
 The temporary build directory is removed when the command returns.

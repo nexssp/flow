@@ -19,15 +19,15 @@ func precompiledRuntimeBundles(bundles []nativeBundleInfo, allBundles bool) ([]n
 	runtimeBundles := make([]nativeBundleInfo, 0, len(bundles))
 	for _, bundle := range bundles {
 		switch bundle.id {
-		case "syntax", "projection", "func", schemaExtensionName, "require", descriptionExtensionName, "flow_version", "include", "config", "macros", "assert", pipelineExtensionName,
+		case "syntax", "projection", "func", schemaExtensionName, "require", descriptionExtensionName, "flow_version", "include", generatedCLIKindConfig, "macros", "assert", pipelineExtensionName,
 			"modifiers_core", "modifiers_meta", "modifiers_auth", "retry", "constants", scopeExtensionName, "match", "loop", "approval", "pool":
 			continue
 		case "summary":
-			return nil, fmt.Errorf("precompiled build does not support bundle %q because it parses Flow source at runtime; remove @require summary or use nflow build without --precompiled", bundle.id)
+			return nil, fmt.Errorf("precompiled build does not support bundle %q because it parses Flow source at runtime; remove @require summary or use nflow build --embedded", bundle.id)
 		case "runtime", "goactions", "progress", "console", "fs", "external", "io", "stream_ops", "on_error", "symbols", "hook":
 			runtimeBundles = append(runtimeBundles, bundle)
 		default:
-			return nil, fmt.Errorf("precompiled build does not yet support bundle %q because it has no parser-free runtime constructor; use nflow build without --precompiled", bundle.id)
+			return nil, fmt.Errorf("precompiled build does not yet support bundle %q because it has no parser-free runtime constructor; use nflow build --embedded", bundle.id)
 		}
 	}
 	return runtimeBundles, nil

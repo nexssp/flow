@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -581,6 +582,11 @@ func TestGoActionTypedShapesNormalBuildAndFailures(t *testing.T) {
 	item := `{"sku":"Widget","quantity":1,"unit_price_cents":9007199254740991}`
 	accumulatedItems := strings.TrimSuffix(strings.Repeat(item+",", 1025), ",")
 	accumulatedOverflowPayload := `{"name":"Ada","address":{"city":"Gdansk"},"items":[` + accumulatedItems + `],"status":"ready"}`
+	if runtime.GOOS == "windows" {
+		// Windows caps a process command line at 32K characters. Use the same
+		// accumulated-overflow path with two safe-integer line items on Windows.
+		accumulatedOverflowPayload = `{"name":"Ada","address":{"city":"Gdansk"},"items":[{"sku":"Widget","quantity":65535,"unit_price_cents":140737488355328},{"sku":"Widget","quantity":1,"unit_price_cents":140737488355328}],"status":"ready"}`
+	}
 	failures := []struct {
 		name, payload, wantError string
 	}{
@@ -730,6 +736,7 @@ func buildGoActionTestBinary(t *testing.T, flowPath, binaryPath string, precompi
 	t.Helper()
 	args := []string{flowPath, "-o", binaryPath}
 	if !precompiled {
+		args = append(args, "--embedded")
 		if code := runBuild(args); code != 0 {
 			t.Fatalf("nflow build returned %d", code)
 		}

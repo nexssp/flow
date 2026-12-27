@@ -905,7 +905,7 @@ func (v *ValueExpr) Build(ctx context.Context, bCtx *BuildContext) (action.AnyAc
 		return nil, xerr.Validation("value expression is empty")
 	}
 	cfg, cliArgs := compileConfigFromCtx(ctx)
-	resolveConfigRefsInValue(cfg, cliArgs, v.Value)
+	resolveConfigRefsInValueWithMode(cfg, cliArgs, v.Value, preservesCLIReferences(ctx))
 	resolveSymbolsInValue(ctx, v.Value)
 	if err := compileArgumentValue(v.Value, v.Pos, bCtx); err != nil {
 		return nil, err
@@ -1119,18 +1119,27 @@ func (a *AssertExpr) Build(_ context.Context, bCtx *BuildContext) (action.AnyAct
 
 func resolveConfigRefsInAtom(ctx context.Context, a *Atom) {
 	cfg, cliArgs := compileConfigFromCtx(ctx)
-	resolveConfigRefsInValue(cfg, cliArgs, a.DirectInput)
+	preserve := preservesCLIReferences(ctx)
+	resolveConfigRefsInValueWithMode(cfg, cliArgs, a.DirectInput, preserve)
 	for key, value := range a.Params {
+		if preserve && isPreservedCLIReference(value) {
+			continue
+		}
 		resolved := resolveConfigString(cfg, cliArgs, value)
 		a.Params[key] = resolved
 	}
 	for _, value := range a.Args {
-		resolveConfigRefsInValue(cfg, cliArgs, value)
+		resolveConfigRefsInValueWithMode(cfg, cliArgs, value, preserve)
 	}
 	for _, value := range a.ArgSpreads {
-		resolveConfigRefsInValue(cfg, cliArgs, value)
+		resolveConfigRefsInValueWithMode(cfg, cliArgs, value, preserve)
 	}
 	for i, raw := range a.Modifiers {
+		if preserve {
+			if eq := strings.IndexByte(raw, '='); eq > 0 && isPreservedCLIReference(raw[eq+1:]) {
+				continue
+			}
+		}
 		a.Modifiers[i] = resolveConfigRefsInModifier(cfg, cliArgs, raw)
 		if i < len(a.ModifierValues) {
 			a.ModifierValues[i].Raw = a.Modifiers[i]
@@ -1288,11 +1297,18 @@ func resolveConfigString(cfg map[string]string, cliArgs []string, value string) 
 }
 
 func resolveConfigRefsInValue(cfg map[string]string, cliArgs []string, value *Value) {
+	resolveConfigRefsInValueWithMode(cfg, cliArgs, value, false)
+}
+
+func resolveConfigRefsInValueWithMode(cfg map[string]string, cliArgs []string, value *Value, preserveCLI bool) {
 	if value == nil {
 		return
 	}
 	switch value.Kind {
 	case ValueString:
+		if preserveCLI && isPreservedCLIReference(value.Str) {
+			return
+		}
 		// Raw configuration and CLI references remain text, including quoted references.
 		if !value.preserveString {
 			value.preserveString = strings.HasPrefix(value.Str, "@config.") ||
@@ -1302,6 +1318,9 @@ func resolveConfigRefsInValue(cfg map[string]string, cliArgs []string, value *Va
 	case ValueRef:
 		if strings.HasPrefix(value.Ref, "config.") ||
 			strings.HasPrefix(value.Ref, "flag.") || strings.HasPrefix(value.Ref, "arg.") {
+			if preserveCLI {
+				return
+			}
 			value.preserveString = true
 			value.Kind = ValueString
 			value.Str = resolveConfigString(cfg, cliArgs, "@"+value.Ref)
@@ -1309,17 +1328,23 @@ func resolveConfigRefsInValue(cfg map[string]string, cliArgs []string, value *Va
 		}
 	case ValueMap:
 		for _, spread := range value.Spreads {
-			resolveConfigRefsInValue(cfg, cliArgs, spread)
+			resolveConfigRefsInValueWithMode(cfg, cliArgs, spread, preserveCLI)
 		}
 		for i := range value.Map {
-			resolveConfigRefsInValue(cfg, cliArgs, value.Map[i].Value)
+			resolveConfigRefsInValueWithMode(cfg, cliArgs, value.Map[i].Value, preserveCLI)
 		}
 	case ValueSlice:
 		for _, item := range value.Slice {
-			resolveConfigRefsInValue(cfg, cliArgs, item)
+			resolveConfigRefsInValueWithMode(cfg, cliArgs, item, preserveCLI)
 		}
 	case ValueNumber, ValueBool, ValueNull, ValueBare, ValueTyped, ValueExpression:
 	}
+}
+
+func isPreservedCLIReference(value string) bool {
+	return strings.HasPrefix(value, "@config.") ||
+		strings.HasPrefix(value, "@flag.") ||
+		strings.HasPrefix(value, "@arg.")
 }
 
 func buildPayload(ctx context.Context, in any, a *Atom) (map[string]any, error) {

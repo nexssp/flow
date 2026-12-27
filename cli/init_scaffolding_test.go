@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -138,7 +139,13 @@ func TestInit_BundleRejectsInvalidPackageIdentifier(t *testing.T) {
 
 func TestInit_BundleQuotesActionIDFromWorkingDirectory(t *testing.T) {
 	parent := t.TempDir()
-	workingDir := filepath.Join(parent, `project"; func injected() {}`)
+	directoryName := `project"; func injected() {}`
+	if runtime.GOOS == "windows" {
+		// Windows filenames cannot contain double quotes. Exercise the generated
+		// Go quoting through the renderer, and use a valid path for the CLI run.
+		directoryName = `project; func injected() {}`
+	}
+	workingDir := filepath.Join(parent, directoryName)
 	if err := os.Mkdir(workingDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -153,5 +160,11 @@ func TestInit_BundleQuotesActionIDFromWorkingDirectory(t *testing.T) {
 	}
 	if _, err := parser.ParseFile(token.NewFileSet(), "library.go", source, parser.AllErrors); err != nil {
 		t.Fatalf("scaffold generated invalid Go: %v\n%s", err, source)
+	}
+	if runtime.GOOS == "windows" {
+		source = []byte(bundleScaffoldSource("nexssflow", `project"; func injected() {}`))
+		if _, err := parser.ParseFile(token.NewFileSet(), "library.go", source, parser.AllErrors); err != nil {
+			t.Fatalf("scaffold renderer generated invalid Go for a quoted action ID: %v\n%s", err, source)
+		}
 	}
 }

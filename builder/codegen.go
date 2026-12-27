@@ -59,6 +59,7 @@ type generatedKernelProgram struct {
 	schemaRegistrySource string
 	needsApproval        bool
 	needsEach            bool
+	cli                  generatedCLIProgram
 	goActions            goactionscodegen.Generated
 }
 
@@ -88,6 +89,7 @@ type generatedCompileMetadata struct {
 	hasHooks        bool
 	assertions      []generatedAssertion
 	approvals       []flowapproval.Declaration
+	configCLI       map[string]string
 }
 
 type generatedAssertion struct {
@@ -148,8 +150,11 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	for _, schema := range flowschema.VisibleSchemasFromMeta(compiled.Meta) {
 		pipelineSchemas[schema.Name] = schema
 	}
+	cli := generatedCLIProgram{}
+	cli.collectConfigFlags(compiled.Meta)
+	cli.collectCommands(pipelines)
 	if compiled.AST != nil {
-		steps, needs, err = generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet, compiled.Resolver, pipelines, pipelineSchemas, compiled.Meta, compiled.CompileFragment)
+		steps, needs, err = generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet, compiled.Resolver, pipelines, pipelineSchemas, compiled.Meta, compiled.CompileFragment, &cli)
 		if err != nil {
 			return generatedKernelProgram{}, err
 		}
@@ -165,6 +170,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	compileMeta.assertions = assertions
 	compileMeta.symbolsExpr = symbolMetadata.expression
 	compileMeta.hasSymbols = len(symbolMetadata.namespaces) != 0
+	compileMeta.configCLI = cli.configDefaults()
 	goActions, err := goactionscodegen.GenerateGraph(compiled.Meta, sourceName)
 	if err != nil {
 		return generatedKernelProgram{}, err
@@ -192,6 +198,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 		schemaRegistrySource: schemaRegistrySource,
 		needsApproval:        len(compileMeta.approvals) > 0,
 		needsEach:            needs.each,
+		cli:                  cli,
 		goActions:            goActions,
 	}, nil
 }
@@ -217,18 +224,18 @@ func validateGeneratedBuildFeatures(source, sourceName string, meta map[string]a
 		if count == 0 && len(imports) != 0 {
 			position = imports[0].Position
 		}
-		return generatedSymbolMetadata{}, compiler.SourceError(position, "precompiled build @include directives do not match prepared source modules (found %d directives and %d prepared modules); use nflow build without --precompiled", count, len(imports))
+		return generatedSymbolMetadata{}, compiler.SourceError(position, "precompiled build @include directives do not match prepared source modules (found %d directives and %d prepared modules); use nflow build --embedded", count, len(imports))
 	}
 	if err := validateGeneratedSourceImports(imports); err != nil {
 		return generatedSymbolMetadata{}, err
 	}
 	if err := generatedLocalSymbols(meta); err != nil {
-		return generatedSymbolMetadata{}, compiler.SourceError(generatedDirectivePosition(source, sourceName, "symbols"), "precompiled build cannot preserve @symbols metadata: %v; use nflow build without --precompiled", err)
+		return generatedSymbolMetadata{}, compiler.SourceError(generatedDirectivePosition(source, sourceName, "symbols"), "precompiled build cannot preserve @symbols metadata: %v; use nflow build --embedded", err)
 	}
 	namespaces := compiler.SymbolsFromMeta(meta)
 	expression, needsMath, needsTime, err := generatedSymbolNamespacesExpression(namespaces)
 	if err != nil {
-		return generatedSymbolMetadata{}, compiler.SourceError(generatedDirectivePosition(source, sourceName, "symbols"), "precompiled build cannot lower @symbols: %v; use nflow build without --precompiled", err)
+		return generatedSymbolMetadata{}, compiler.SourceError(generatedDirectivePosition(source, sourceName, "symbols"), "precompiled build cannot lower @symbols: %v; use nflow build --embedded", err)
 	}
 	if err := validateGeneratedRequirements(meta); err != nil {
 		return generatedSymbolMetadata{}, err
@@ -240,11 +247,11 @@ func validateGeneratedSourceImports(imports []compiler.SourceImport) error {
 	for _, imported := range imports {
 		position := imported.Position
 		if imported.Source == nil {
-			return compiler.SourceError(position, "precompiled build cannot preserve @include metadata without its prepared child source; use nflow build without --precompiled")
+			return compiler.SourceError(position, "precompiled build cannot preserve @include metadata without its prepared child source; use nflow build --embedded")
 		}
 		child := imported.Source
 		if strings.HasPrefix(child.SourceName(), "bundle://") {
-			return compiler.SourceError(position, "precompiled build supports only local filesystem @include child modules; bundle-qualified source modules are not supported; use nflow build without --precompiled")
+			return compiler.SourceError(position, "precompiled build supports only local filesystem @include child modules; bundle-qualified source modules are not supported; use nflow build --embedded")
 		}
 		childText := child.SourceText()
 		if err := validateGeneratedIncludedDirectives(childText, child.SourceName()); err != nil {
@@ -252,13 +259,13 @@ func validateGeneratedSourceImports(imports []compiler.SourceImport) error {
 		}
 		if err := generatedLocalSymbols(child.MetadataReadOnly()); err != nil {
 			childPosition := generatedDirectivePosition(childText, child.SourceName(), "symbols")
-			return compiler.SourceError(childPosition, "precompiled build cannot preserve included @symbols metadata: %v; use nflow build without --precompiled", err)
+			return compiler.SourceError(childPosition, "precompiled build cannot preserve included @symbols metadata: %v; use nflow build --embedded", err)
 		}
 		clean := child.CleanSource()
 		token := compiler.NewLexer(clean).Next()
 		if token.Type != compiler.TokEOF {
 			childPosition := generatedTokenPosition(clean, child.SourceName(), token)
-			return compiler.SourceError(childPosition, "precompiled build supports declaration-only local @include child modules containing @symbols, @schema, and @go declarations; executable child Flow bodies are unsupported; use nflow build without --precompiled")
+			return compiler.SourceError(childPosition, "precompiled build supports declaration-only local @include child modules containing @symbols, @schema, and @go declarations; executable child Flow bodies are unsupported; use nflow build --embedded")
 		}
 		if err := validateGeneratedSourceImports(compiler.SourceImports(child.MetadataReadOnly())); err != nil {
 			return err
@@ -278,7 +285,7 @@ func validateGeneratedIncludedDirectives(source, sourceName string) error {
 			continue
 		}
 		position := generatedTokenPosition(source, sourceName, token)
-		return compiler.SourceError(position, "precompiled build only supports @symbols, @schema, and @go declarations in local @include child modules; @%s is unsupported there; use nflow build without --precompiled", fields[0])
+		return compiler.SourceError(position, "precompiled build only supports @symbols, @schema, and @go declarations in local @include child modules; @%s is unsupported there; use nflow build --embedded", fields[0])
 	}
 	return nil
 }
@@ -324,7 +331,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 
 var generatedAllowedDirectiveNames = map[string]struct{}{
 	"require": {}, "version": {}, descriptionExtensionName: {}, "nflow_version": {}, schemaExtensionName: {},
-	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}, "config.load": {}, "macro": {}, "assert": {}, pipelineExtensionName: {}, "hook": {},
+	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, generatedCLIKindConfig: {}, "config.load": {}, "macro": {}, "assert": {}, pipelineExtensionName: {}, "hook": {},
 	"profile": {}, "const": {}, "const.load": {}, "enum": {}, scopeExtensionName: {}, "approval": {}, "pool": {},
 }
 
@@ -352,7 +359,7 @@ func validateGeneratedDirectiveTokens(source, sourceName string, tokens []compil
 			if _, isMacro := macroNames[directive]; isMacro {
 				continue
 			}
-			return compiler.SourceError(generatedDirectivePositionInTokens(source, sourceName, tokens, directive), "precompiled build does not yet support @%s directives; use nflow build without --precompiled", directive)
+			return compiler.SourceError(generatedDirectivePositionInTokens(source, sourceName, tokens, directive), "precompiled build does not yet support @%s directives; use nflow build --embedded", directive)
 		}
 	}
 	return nil
@@ -498,7 +505,7 @@ func generatedAssertionsFromMeta(meta map[string]any, source, sourceName string,
 		}
 		code, err := generatedAssertionExpressionCode(expression, functions)
 		if err != nil {
-			return nil, compiler.SourceError(position, "precompiled build cannot lower @assert %q: %v; use nflow build without --precompiled", expression, err)
+			return nil, compiler.SourceError(position, "precompiled build cannot lower @assert %q: %v; use nflow build --embedded", expression, err)
 		}
 		result[index] = generatedAssertion{
 			Source:            expression,
@@ -625,12 +632,17 @@ func validateGeneratedOnError(source, sourceName string, meta map[string]any) er
 	if position.File == "" || position.Line <= 0 {
 		position = generatedDirectivePosition(source, sourceName, "on_error")
 	}
-	return compiler.SourceError(position, "%v; use nflow build without --precompiled", err)
+	return compiler.SourceError(position, "%v; use nflow build --embedded", err)
 }
 
 func generatedDirectiveToken(source string, token compiler.Token) bool {
 	if token.Type != compiler.TokAtPrompt || token.Offset < 0 || token.Offset > len(source) {
 		return false
+	}
+	for _, prefix := range []string{"flag.", "arg.", "config."} {
+		if strings.HasPrefix(strings.TrimSpace(token.Lit), prefix) {
+			return false
+		}
 	}
 	lineStart := strings.LastIndex(source[:token.Offset], "\n") + 1
 	return strings.TrimSpace(source[lineStart:token.Offset]) == ""
@@ -751,7 +763,7 @@ func generatedSymbolDeclarationExpression(value any) (sourceExpr string, imports
 		return "", false, false, fmt.Errorf("value type %T is outside the supported string and typed-scalar subset", value)
 	}
 	switch typed.Type {
-	case "string":
+	case generatedCLITypeString:
 		if _, ok := typed.Value.(string); !ok {
 			return "", false, false, fmt.Errorf("declared string has native value type %T", typed.Value)
 		}
@@ -759,7 +771,7 @@ func generatedSymbolDeclarationExpression(value any) (sourceExpr string, imports
 		if _, ok := typed.Value.(int); !ok {
 			return "", false, false, fmt.Errorf("declared int has native value type %T", typed.Value)
 		}
-	case "float64":
+	case generatedCLITypeFloat64:
 		if _, ok := typed.Value.(float64); !ok {
 			return "", false, false, fmt.Errorf("declared float64 has native value type %T", typed.Value)
 		}
@@ -848,7 +860,7 @@ func validateGeneratedRequirements(meta map[string]any) error {
 		requirement := &requirements[i]
 		for _, target := range []string{requirement.Import, requirement.PackagePath} {
 			if target == "projection" || strings.HasSuffix(target, "/extensions/projection") {
-				return fmt.Errorf("precompiled build does not yet support explicit @require %q because the projection runtime has no parser-free constructor; use nflow build without --precompiled", target)
+				return fmt.Errorf("precompiled build does not yet support explicit @require %q because the projection runtime has no parser-free constructor; use nflow build --embedded", target)
 			}
 		}
 	}
@@ -865,6 +877,7 @@ func generatedPipelineSteps(
 	pipelineSchemas map[string]flowschema.Schema,
 	meta map[string]any,
 	compileFragment func(source, name, inputBinding string) (compiler.Expr, error),
+	cli *generatedCLIProgram,
 ) (generated []generatedKernelStep, needs generatedPipelineNeeds, generationErr error) {
 	nodes := flattenGeneratedPipe(expr)
 	if len(nodes) == 0 {
@@ -880,6 +893,7 @@ func generatedPipelineSteps(
 		meta:            meta,
 		pipelineStack:   make(map[string]struct{}),
 		compileFragment: compileFragment,
+		cli:             cli,
 	}
 	for _, function := range functionSet.Definitions() {
 		state.functions[function.Name] = function
@@ -953,6 +967,7 @@ type generatedLoweringState struct {
 	inheritedModifiers  []generatedModifierInstruction
 	pipelineInputNames  map[string]struct{}
 	pipelineNamespace   string
+	cli                 *generatedCLIProgram
 }
 
 type generatedPipelineDefinition struct {
@@ -1039,10 +1054,14 @@ func generatedModifierInstructionsForAtom(atom *compiler.Atom, meta map[string]a
 }
 
 func generatedModifierInstructionsForPipeline(definition generatedPipelineDefinition, meta map[string]any) ([]generatedModifierInstruction, error) {
-	values := make([]compiler.ModifierValue, len(definition.Modifiers))
+	values := make([]compiler.ModifierValue, 0, len(definition.Modifiers))
 	for i, raw := range definition.Modifiers {
+		name := compiler.ModifierName(raw)
+		if name == "cli" || name == "cli-root" {
+			continue
+		}
 		quoted := i < len(definition.Quoted) && definition.Quoted[i]
-		values[i] = compiler.ModifierValue{Raw: raw, Quoted: quoted}
+		values = append(values, compiler.ModifierValue{Raw: raw, Quoted: quoted})
 	}
 	return generatedModifierInstructionsFromValues(values, meta)
 }
@@ -1184,7 +1203,7 @@ func generatedParseModifierInstruction(name, raw string) (generatedModifierInstr
 			return instruction, fmt.Errorf("modifier :%s: flag does not take a value, got %q", name, raw)
 		}
 	default:
-		return instruction, fmt.Errorf("precompiled build does not yet support modifier :%s; use nflow build without --precompiled", name)
+		return instruction, fmt.Errorf("precompiled build does not yet support modifier :%s; use nflow build --embedded", name)
 	}
 	return instruction, nil
 }
@@ -1273,7 +1292,7 @@ func generatedExpressionAction(
 		if hasBindings {
 			bindings, found := flowprojection.GeneratedProjectionSourceBindings(expr)
 			if !found {
-				return "", compiler.SourceError(position, "precompiled build cannot inspect embedded Flow values in @func projections; use nflow build without --precompiled")
+				return "", compiler.SourceError(position, "precompiled build cannot inspect embedded Flow values in @func projections; use nflow build --embedded")
 			}
 			flowValues = make(map[string]string, len(bindings))
 			for _, binding := range bindings {
@@ -1317,7 +1336,7 @@ func generatedExpressionAction(
 		}
 		modifiers, err := generatedModifierInstructionsFromValues(values, state.meta)
 		if err != nil {
-			return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower modifiers: %v; use nflow build without --precompiled", err)
+			return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower modifiers: %v; use nflow build --embedded", err)
 		}
 		if len(modifiers) == 0 {
 			return inner, nil
@@ -1356,7 +1375,7 @@ func generatedExpressionAction(
 	case *flowsyntax.NamedParallelExpr:
 		return generatedNamedParallelActionExpression(node, sourceName, schemas, state)
 	default:
-		return "", compiler.SourceError(generatedExpressionPosition(expr, sourceName), "precompiled build does not yet support Flow expression node %T; use nflow build without --precompiled", expr)
+		return "", compiler.SourceError(generatedExpressionPosition(expr, sourceName), "precompiled build does not yet support Flow expression node %T; use nflow build --embedded", expr)
 	}
 }
 
@@ -1370,16 +1389,16 @@ func generatedPipelineCallActionExpression(
 ) (string, error) {
 	position := generatedExpressionPosition(node, sourceName)
 	if node.DirectInput != nil {
-		return "", compiler.SourceError(position, "precompiled build does not yet support direct input on @pipeline call %q; use nflow build without --precompiled", definition.CanonicalName)
+		return "", compiler.SourceError(position, "precompiled build does not yet support direct input on @pipeline call %q; use nflow build --embedded", definition.CanonicalName)
 	}
 	hasExplicitArguments := node.HasArgumentObject || len(node.Params) != 0 || len(node.ParamValues) != 0 || len(node.Args) != 0 || len(node.ArgSpreads) != 0 || node.NamedPipelineArgs
 	callModifiers, err := generatedModifierInstructionsForAtom(node, state.meta)
 	if err != nil {
-		return "", compiler.SourceError(position, "precompiled build cannot lower modifiers on @pipeline call %q: %v; use nflow build without --precompiled", definition.CanonicalName, err)
+		return "", compiler.SourceError(position, "precompiled build cannot lower modifiers on @pipeline call %q: %v; use nflow build --embedded", definition.CanonicalName, err)
 	}
 	pipelineModifiers, err := generatedModifierInstructionsForPipeline(definition, state.meta)
 	if err != nil {
-		return "", compiler.SourceError(position, "precompiled build cannot lower modifiers on @pipeline %q: %v; use nflow build without --precompiled", definition.CanonicalName, err)
+		return "", compiler.SourceError(position, "precompiled build cannot lower modifiers on @pipeline %q: %v; use nflow build --embedded", definition.CanonicalName, err)
 	}
 	var inheritedModifiers, wrapperModifiers []generatedModifierInstruction
 	for _, modifier := range pipelineModifiers {
@@ -1390,10 +1409,10 @@ func generatedPipelineCallActionExpression(
 		}
 	}
 	if _, visiting := state.pipelineStack[definition.CanonicalName]; visiting {
-		return "", compiler.SourceError(position, "precompiled build cannot lower recursive @pipeline %q; use nflow build without --precompiled", definition.CanonicalName)
+		return "", compiler.SourceError(position, "precompiled build cannot lower recursive @pipeline %q; use nflow build --embedded", definition.CanonicalName)
 	}
 	if state.compileFragment == nil {
-		return "", compiler.SourceError(position, "precompiled build cannot compile @pipeline %q without a fragment compiler; use nflow build without --precompiled", definition.CanonicalName)
+		return "", compiler.SourceError(position, "precompiled build cannot compile @pipeline %q without a fragment compiler; use nflow build --embedded", definition.CanonicalName)
 	}
 	fragmentSource := definition.Source
 	if definition.Namespace != "" {
@@ -1401,7 +1420,7 @@ func generatedPipelineCallActionExpression(
 	}
 	bodyAST, err := state.compileFragment(fragmentSource, definition.CanonicalName, definition.Signature.InputName)
 	if err != nil {
-		return "", compiler.SourceError(position, "precompiled build cannot compile @pipeline %q: %v; use nflow build without --precompiled", definition.CanonicalName, err)
+		return "", compiler.SourceError(position, "precompiled build cannot compile @pipeline %q: %v; use nflow build --embedded", definition.CanonicalName, err)
 	}
 	state.pipelineStack[definition.CanonicalName] = struct{}{}
 	defer delete(state.pipelineStack, definition.CanonicalName)
@@ -1696,7 +1715,7 @@ func isGeneratedSchemaScalarTypeName(name string) bool {
 func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
 	localModifiers, err := generatedModifierInstructionsForAtom(node, state.meta)
 	if err != nil {
-		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower modifiers on action %q: %v; use nflow build without --precompiled", node.Name, err)
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower modifiers on action %q: %v; use nflow build --embedded", node.Name, err)
 	}
 	modifiers := generatedMergeModifierInstructions(state.inheritedModifiers, localModifiers)
 	if err = validateGeneratedAtom(node); err != nil {
@@ -1775,7 +1794,7 @@ func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schem
 func generatedLiteralActionExpression(node *compiler.LiteralExpr, sourceName string) (string, error) {
 	value, err := generatedLiteralExpression(node.Val)
 	if err != nil {
-		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower pipeline literal: %v; use nflow build without --precompiled", err)
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower pipeline literal: %v; use nflow build --embedded", err)
 	}
 	return fmt.Sprintf("runner.NewGeneratedLiteral(%s, func() any { return %s })", generatedPosition(node.Pos, sourceName), value), nil
 }
@@ -1784,13 +1803,13 @@ func generatedValueActionExpression(node *compiler.ValueExpr, sourceName string,
 	if !generatedStaticValueAllowed(node.Value) {
 		factory, err := generatedRuntimeValueFactory(node.Value, sourceName, state)
 		if err != nil {
-			return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower pipeline value: %v; use nflow build without --precompiled", err)
+			return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower pipeline value: %v; use nflow build --embedded", err)
 		}
 		return fmt.Sprintf("runner.NewGeneratedValue(%s, %s)", generatedPosition(node.Pos, sourceName), factory), nil
 	}
 	value, usesMath, usesTime, err := generatedValueExpression(node.Value)
 	if err != nil {
-		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower pipeline value: %v; use nflow build without --precompiled", err)
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower pipeline value: %v; use nflow build --embedded", err)
 	}
 	state.needsMath = state.needsMath || usesMath
 	state.needsTime = state.needsTime || usesTime
@@ -1800,6 +1819,9 @@ func generatedValueActionExpression(node *compiler.ValueExpr, sourceName string,
 func generatedProjectionActionExpression(node *compiler.ProjectionExpr, sourceName string, state *generatedLoweringState) (string, error) {
 	position := generatedExpressionPosition(node, sourceName)
 	value, ok := flowprojection.StaticLiteralProjectionValue(node.Raw, node.Pos)
+	if strings.Contains(node.Raw, "__flow_cli_config_") {
+		ok = false
+	}
 	if !ok {
 		action, err := generatedProjectionExpression(node, sourceName, state)
 		if err != nil {
@@ -1809,7 +1831,7 @@ func generatedProjectionActionExpression(node *compiler.ProjectionExpr, sourceNa
 	}
 	expression, usesMath, usesTime, err := generatedValueExpression(value)
 	if err != nil {
-		return "", compiler.SourceError(position, "precompiled build cannot lower static projection: %v; use nflow build without --precompiled", err)
+		return "", compiler.SourceError(position, "precompiled build cannot lower static projection: %v; use nflow build --embedded", err)
 	}
 	state.needsMath = state.needsMath || usesMath
 	state.needsTime = state.needsTime || usesTime
@@ -1818,7 +1840,7 @@ func generatedProjectionActionExpression(node *compiler.ProjectionExpr, sourceNa
 
 func generatedBindingActionExpression(node *compiler.BindingExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
 	if node.Inner == nil {
-		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower an empty pipeline binding; use nflow build without --precompiled")
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower an empty pipeline binding; use nflow build --embedded")
 	}
 	inner, err := generatedExpressionAction(node.Inner, sourceName, schemas, state)
 	if err != nil {
@@ -1841,7 +1863,7 @@ func generatedFallbackActionExpression(node *compiler.FallbackExpr, sourceName s
 
 func generatedErrorGuardActionExpression(node *flowonerror.ErrorGuardExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
 	if node.Protected == nil {
-		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower an on_error guard without a protected expression; use nflow build without --precompiled")
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower an on_error guard without a protected expression; use nflow build --embedded")
 	}
 	protected, err := generatedExpressionAction(node.Protected, sourceName, schemas, state)
 	if err != nil {
@@ -1850,7 +1872,7 @@ func generatedErrorGuardActionExpression(node *flowonerror.ErrorGuardExpr, sourc
 	cases := make([]string, 0, len(node.Cases))
 	for _, current := range node.Cases {
 		if current.Body == nil {
-			return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower an on_error guard with an empty recovery expression; use nflow build without --precompiled")
+			return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower an on_error guard with an empty recovery expression; use nflow build --embedded")
 		}
 		body, err := generatedExpressionAction(current.Body, sourceName, schemas, state)
 		if err != nil {
@@ -1865,13 +1887,13 @@ func generatedInlineAssertActionExpression(node *compiler.AssertExpr, sourceName
 	position := generatedExpressionPosition(node, sourceName)
 	condition, err := generatedAssertionExpressionCode(node.Condition, state.functions, state.pipelineInputNames)
 	if err != nil {
-		return "", compiler.SourceError(position, "precompiled build cannot lower inline assert condition %q: %v; use nflow build without --precompiled", node.Condition, err)
+		return "", compiler.SourceError(position, "precompiled build cannot lower inline assert condition %q: %v; use nflow build --embedded", node.Condition, err)
 	}
 	messageExpression := "nil"
 	if node.MessageExpression != "" {
 		messageExpression, err = generatedAssertionExpressionCode(node.MessageExpression, state.functions, state.pipelineInputNames)
 		if err != nil {
-			return "", compiler.SourceError(position, "precompiled build cannot lower inline assert message expression %q: %v; use nflow build without --precompiled", node.MessageExpression, err)
+			return "", compiler.SourceError(position, "precompiled build cannot lower inline assert message expression %q: %v; use nflow build --embedded", node.MessageExpression, err)
 		}
 	}
 	return fmt.Sprintf("runner.NewGeneratedInlineAssert(%s, %s, %s, %s, %s)",
@@ -1881,7 +1903,7 @@ func generatedInlineAssertActionExpression(node *compiler.AssertExpr, sourceName
 func generatedPipeActionExpression(node *compiler.PipeExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
 	nodes := flattenGeneratedPipe(node)
 	if len(nodes) == 0 {
-		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower an empty nested pipeline; use nflow build without --precompiled")
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower an empty nested pipeline; use nflow build --embedded")
 	}
 	if streamExpression, ok, err := generatedStreamPipeExpression(nodes, sourceName, schemas, state); ok || err != nil {
 		return streamExpression, err
@@ -1930,7 +1952,7 @@ func generatedStreamPipeExpression(nodes []compiler.Expr, sourceName string, sch
 		return "", false, nil
 	}
 	if boundaryIndex == 0 {
-		return "", true, compiler.SourceError(generatedExpressionPosition(nodes[0], sourceName), "boundary %s cannot appear at the start of a pipeline; use nflow build without --precompiled", boundary.Name)
+		return "", true, compiler.SourceError(generatedExpressionPosition(nodes[0], sourceName), "boundary %s cannot appear at the start of a pipeline; use nflow build --embedded", boundary.Name)
 	}
 	leftNodes := nodes[:boundaryIndex]
 	var rightNodes []compiler.Expr
@@ -1939,7 +1961,7 @@ func generatedStreamPipeExpression(nodes []compiler.Expr, sourceName string, sch
 	}
 	for _, child := range leftNodes {
 		if _, ok := child.(*compiler.Atom); !ok {
-			return "", true, compiler.SourceError(generatedExpressionPosition(child, sourceName), "precompiled build cannot lower stream source or operator node %T; use nflow build without --precompiled", child)
+			return "", true, compiler.SourceError(generatedExpressionPosition(child, sourceName), "precompiled build cannot lower stream source or operator node %T; use nflow build --embedded", child)
 		}
 	}
 	for _, child := range rightNodes {
@@ -1951,7 +1973,7 @@ func generatedStreamPipeExpression(nodes []compiler.Expr, sourceName string, sch
 	}
 	sourceAtom, ok := leftNodes[0].(*compiler.Atom)
 	if !ok {
-		return "", true, compiler.SourceError(generatedExpressionPosition(leftNodes[0], sourceName), "stream segment must begin with an atom; use nflow build without --precompiled")
+		return "", true, compiler.SourceError(generatedExpressionPosition(leftNodes[0], sourceName), "stream segment must begin with an atom; use nflow build --embedded")
 	}
 	sourceParams, err := generatedStreamParamsFactory(sourceAtom, sourceName, state)
 	if err != nil {
@@ -1961,7 +1983,7 @@ func generatedStreamPipeExpression(nodes []compiler.Expr, sourceName string, sch
 	for _, child := range leftNodes[1:] {
 		atom, ok := child.(*compiler.Atom)
 		if !ok {
-			return "", true, compiler.SourceError(generatedExpressionPosition(child, sourceName), "stream operator must be an atom; use nflow build without --precompiled")
+			return "", true, compiler.SourceError(generatedExpressionPosition(child, sourceName), "stream operator must be an atom; use nflow build --embedded")
 		}
 		params, err := generatedStreamParamsFactory(atom, sourceName, state)
 		if err != nil {
@@ -1989,7 +2011,7 @@ func generatedMatchActionExpression(node *flowmatch.Expr, sourceName string, sch
 	if node.Subject != "" {
 		code, err := generatedMatchExpressionCode(node.Subject, state)
 		if err != nil {
-			return "", compiler.SourceError(position, "precompiled build cannot lower match subject %q: %v; use nflow build without --precompiled", node.Subject, err)
+			return "", compiler.SourceError(position, "precompiled build cannot lower match subject %q: %v; use nflow build --embedded", node.Subject, err)
 		}
 		subjectExpression = code
 	}
@@ -2007,7 +2029,7 @@ func generatedMatchActionExpression(node *flowmatch.Expr, sourceName string, sch
 		conditionSource := generatedMatchConditionSource(node.Subject, current.Condition)
 		condition, err := generatedMatchExpressionCode(conditionSource, state)
 		if err != nil {
-			return "", compiler.SourceError(position, "precompiled build cannot lower match case %d condition %q: %v; use nflow build without --precompiled", index+1, current.Condition, err)
+			return "", compiler.SourceError(position, "precompiled build cannot lower match case %d condition %q: %v; use nflow build --embedded", index+1, current.Condition, err)
 		}
 		fmt.Fprintf(&cases, "runner.GeneratedMatchCase{Condition:%s,Body:%s},", condition, body)
 	}
@@ -2038,7 +2060,7 @@ func generatedMatchCaseBodyExpression(body compiler.Expr, sourceName string, sch
 			value := compiler.RuntimeSymbolValue(symbol)
 			expression, usesMath, usesTime, err := generatedNativeValueExpression(value)
 			if err != nil {
-				return "", compiler.SourceError(generatedExpressionPosition(atom, sourceName), "precompiled build cannot lower match symbol %q: %v; use nflow build without --precompiled", atom.Name, err)
+				return "", compiler.SourceError(generatedExpressionPosition(atom, sourceName), "precompiled build cannot lower match symbol %q: %v; use nflow build --embedded", atom.Name, err)
 			}
 			state.needsMath = state.needsMath || usesMath
 			state.needsTime = state.needsTime || usesTime
@@ -2060,7 +2082,7 @@ func generatedMatchSymbolAtom(atom *compiler.Atom) bool {
 func generatedLoopActionExpression(node *compiler.LoopExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
 	position := generatedExpressionPosition(node, sourceName)
 	if node.Body == nil {
-		return "", compiler.SourceError(position, "precompiled build cannot lower a loop without a body; use nflow build without --precompiled")
+		return "", compiler.SourceError(position, "precompiled build cannot lower a loop without a body; use nflow build --embedded")
 	}
 	body, err := generatedExpressionAction(node.Body, sourceName, schemas, state)
 	if err != nil {
@@ -2068,7 +2090,7 @@ func generatedLoopActionExpression(node *compiler.LoopExpr, sourceName string, s
 	}
 	condition, err := generatedMatchExpressionCode(node.Until, state)
 	if err != nil {
-		return "", compiler.SourceError(position, "precompiled build cannot lower loop condition %q: %v; use nflow build without --precompiled", node.Until, err)
+		return "", compiler.SourceError(position, "precompiled build cannot lower loop condition %q: %v; use nflow build --embedded", node.Until, err)
 	}
 	return fmt.Sprintf("runner.NewGeneratedLoop(%s, %s, %s, %s)",
 		strconv.Quote(node.Until), generatedPosition(node.Pos, sourceName), body, condition), nil
@@ -2077,7 +2099,7 @@ func generatedLoopActionExpression(node *compiler.LoopExpr, sourceName string, s
 func generatedEachActionExpression(node *flowloop.EachExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
 	position := generatedExpressionPosition(node, sourceName)
 	if node.Body == nil {
-		return "", compiler.SourceError(position, "precompiled build cannot lower an each block without a body; use nflow build without --precompiled")
+		return "", compiler.SourceError(position, "precompiled build cannot lower an each block without a body; use nflow build --embedded")
 	}
 	body, err := generatedExpressionAction(node.Body, sourceName, schemas, state)
 	if err != nil {
@@ -2091,7 +2113,7 @@ func generatedLetActionExpression(node *flowsyntax.LetExpr, sourceName string, s
 	position := generatedExpressionPosition(node, sourceName)
 	value, err := generatedMatchExpressionCode(node.Value, state)
 	if err != nil {
-		return "", compiler.SourceError(position, "precompiled build cannot lower let binding %q = %q: %v; use nflow build without --precompiled", node.Name, node.Value, err)
+		return "", compiler.SourceError(position, "precompiled build cannot lower let binding %q = %q: %v; use nflow build --embedded", node.Name, node.Value, err)
 	}
 	return fmt.Sprintf("runner.NewGeneratedLet(%s, %s, %s)",
 		generatedPosition(node.Pos, sourceName), strconv.Quote(node.Name), value), nil
@@ -2101,7 +2123,7 @@ func generatedRaceActionExpression(node *flowsyntax.RaceExpr, sourceName string,
 	position := generatedExpressionPosition(node, sourceName)
 	children := node.Children()
 	if len(children) == 0 {
-		return "", compiler.SourceError(position, "precompiled build cannot lower an empty race; use nflow build without --precompiled")
+		return "", compiler.SourceError(position, "precompiled build cannot lower an empty race; use nflow build --embedded")
 	}
 	arguments := make([]string, 0, len(children)+1)
 	arguments = append(arguments, generatedPosition(node.Pos, sourceName))
@@ -2121,7 +2143,7 @@ func generatedIfActionExpression(node *flowsyntax.IfExpr, sourceName string, sch
 		return "", err
 	}
 	if node.Then == nil {
-		return "", compiler.SourceError(generatedIfConditionPosition(node, sourceName), "precompiled build cannot lower an if expression without a then branch; use nflow build without --precompiled")
+		return "", compiler.SourceError(generatedIfConditionPosition(node, sourceName), "precompiled build cannot lower an if expression without a then branch; use nflow build --embedded")
 	}
 	thenBranch, err := generatedExpressionAction(node.Then, sourceName, schemas, state)
 	if err != nil {
@@ -2147,7 +2169,7 @@ func generatedIfActionExpression(node *flowsyntax.IfExpr, sourceName string, sch
 
 func generatedConditionalActionExpression(node *compiler.ConditionalExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
 	if node.Cond == nil || node.Then == nil {
-		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower a conditional without a condition and then branch; use nflow build without --precompiled")
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower a conditional without a condition and then branch; use nflow build --embedded")
 	}
 	condition, err := generatedExpressionAction(node.Cond, sourceName, schemas, state)
 	if err != nil {
@@ -2186,13 +2208,13 @@ func generatedNamedParallelActionExpression(node *flowsyntax.NamedParallelExpr, 
 	children := node.Children()
 	labels := node.DescribeActionGraph().ChildLabels
 	if len(children) == 0 || len(children) != len(labels) {
-		return "", compiler.SourceError(compiler.Position{File: sourceName}, "precompiled build cannot lower named parallel with missing or inconsistent branch labels; use nflow build without --precompiled")
+		return "", compiler.SourceError(compiler.Position{File: sourceName}, "precompiled build cannot lower named parallel with missing or inconsistent branch labels; use nflow build --embedded")
 	}
 	var source strings.Builder
 	source.WriteString("runner.NewGeneratedNamedParallel([]runner.GeneratedNamedParallelBranch{")
 	for index, branch := range children {
 		if strings.TrimSpace(labels[index]) == "" {
-			return "", compiler.SourceError(compiler.Position{File: sourceName}, "precompiled build cannot lower named parallel with an empty branch label; use nflow build without --precompiled")
+			return "", compiler.SourceError(compiler.Position{File: sourceName}, "precompiled build cannot lower named parallel with an empty branch label; use nflow build --embedded")
 		}
 		branchAction, err := generatedExpressionAction(branch, sourceName, schemas, state)
 		if err != nil {
@@ -2207,7 +2229,7 @@ func generatedNamedParallelActionExpression(node *flowsyntax.NamedParallelExpr, 
 func generatedIfConditionCode(node *flowsyntax.IfExpr, sourceName string, functions map[string]flowprojection.FunctionDefinition) (conditionCode string, referencedNames []string, staticCondition *bool, err error) {
 	position := generatedIfConditionPosition(node, sourceName)
 	if node == nil {
-		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower a nil if expression; use nflow build without --precompiled")
+		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower a nil if expression; use nflow build --embedded")
 	}
 	conditionSource, err := compiler.RewriteInterpolatedStrings(compiler.StripExprComments(node.Condition))
 	if err != nil {
@@ -2215,7 +2237,7 @@ func generatedIfConditionCode(node *flowsyntax.IfExpr, sourceName string, functi
 	}
 	tree, err := exprparser.Parse(compiler.PreprocessDotsForCurrentPayload(conditionSource))
 	if err != nil {
-		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower this if condition: %v; use nflow build without --precompiled", err)
+		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower this if condition: %v; use nflow build --embedded", err)
 	}
 	if literal, ok := tree.Node.(*exprast.BoolNode); ok {
 		condition := literal.Value
@@ -2223,13 +2245,13 @@ func generatedIfConditionCode(node *flowsyntax.IfExpr, sourceName string, functi
 	}
 	valueCode, err := generatedProjectionNodeCodeWithFunctions(tree.Node, "env", functions)
 	if err != nil {
-		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower this if condition: %v; use nflow build without --precompiled", err)
+		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower this if condition: %v; use nflow build --embedded", err)
 	}
 	conditionExpression := fmt.Sprintf("func(env map[string]any) (any, error) { return %s }", valueCode)
 	if generatedProjectionUsesFunction(tree.Node, functions) {
 		functionsCode, err := generatedProjectionFunctionsCode(functions)
 		if err != nil {
-			return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower @func declarations used by this if condition: %v; use nflow build without --precompiled", err)
+			return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower @func declarations used by this if condition: %v; use nflow build --embedded", err)
 		}
 		conditionExpression = fmt.Sprintf("func(env map[string]any) (any, error) { runner.GeneratedProjectionSetFunctions(env, %s); return %s }", functionsCode, valueCode)
 	}
@@ -2429,6 +2451,9 @@ func generatedStaticValueAllowed(value *compiler.Value) bool {
 	}
 	switch value.Kind {
 	case compiler.ValueString, compiler.ValueNumber, compiler.ValueBool, compiler.ValueNull:
+		if value.Kind == compiler.ValueString && generatedIsCLIOrConfigReference(value.Str) {
+			return false
+		}
 		return true
 	case compiler.ValueTyped:
 		_, _, _, err := generatedNativeValueExpression(value.Typed)
@@ -2442,6 +2467,10 @@ func generatedStaticValueAllowed(value *compiler.Value) bool {
 	default:
 		return false
 	}
+}
+
+func generatedIsCLIOrConfigReference(value string) bool {
+	return strings.HasPrefix(value, "@flag.") || strings.HasPrefix(value, "@arg.") || strings.HasPrefix(value, "@config.")
 }
 
 func generatedStaticMapAllowed(value *compiler.Value) bool {
@@ -2470,14 +2499,14 @@ func validateGeneratedAtom(atom *compiler.Atom) error {
 		return errors.New("precompiled build encountered an action with an empty name")
 	}
 	if strings.HasPrefix(atom.Name, "pipeline.") {
-		return fmt.Errorf("precompiled build does not yet support Flow pipeline declarations such as %q; use nflow build without --precompiled", atom.Name)
+		return fmt.Errorf("precompiled build does not yet support Flow pipeline declarations such as %q; use nflow build --embedded", atom.Name)
 	}
 	if strings.HasPrefix(atom.Name, "projection.") {
-		return fmt.Errorf("precompiled build does not yet support projection runtime actions such as %q; use nflow build without --precompiled", atom.Name)
+		return fmt.Errorf("precompiled build does not yet support projection runtime actions such as %q; use nflow build --embedded", atom.Name)
 	}
 	unsupported := generatedAtomUnsupportedFeatures(atom)
 	if len(unsupported) != 0 {
-		return fmt.Errorf("precompiled build cannot generate action %q with %s; use nflow build without --precompiled", atom.Name, strings.Join(unsupported, ", "))
+		return fmt.Errorf("precompiled build cannot generate action %q with %s; use nflow build --embedded", atom.Name, strings.Join(unsupported, ", "))
 	}
 	return nil
 }
@@ -2535,7 +2564,7 @@ func generatedActionExpression(atom *compiler.Atom, sourceName string) (expressi
 	if atom.DirectInput != nil {
 		value, usesMath, usesTime, err := generatedValueExpression(atom.DirectInput)
 		if err != nil {
-			return "", false, false, fmt.Errorf("precompiled build cannot lower direct input for action %q: %w; use nflow build without --precompiled", atom.Name, err)
+			return "", false, false, fmt.Errorf("precompiled build cannot lower direct input for action %q: %w; use nflow build --embedded", atom.Name, err)
 		}
 		return fmt.Sprintf("runner.NewGeneratedActionWithInput(%s, %s, func() any { return %s })", name, position, value), usesMath, usesTime, nil
 	}
@@ -2574,7 +2603,7 @@ func generatedActionExpression(atom *compiler.Atom, sourceName string) (expressi
 	for _, key := range keys {
 		value, usesMath, usesTime, err := generatedNativeValueExpression(atom.ParamValues[key])
 		if err != nil {
-			return "", false, false, fmt.Errorf("precompiled build cannot lower native symbol parameter %q for action %q: %w; use nflow build without --precompiled", key, atom.Name, err)
+			return "", false, false, fmt.Errorf("precompiled build cannot lower native symbol parameter %q for action %q: %w; use nflow build --embedded", key, atom.Name, err)
 		}
 		fmt.Fprintf(&factory, "request[%s] = %s\n", strconv.Quote(key), value)
 		needsMath = needsMath || usesMath
@@ -2588,7 +2617,7 @@ func generatedActionExpression(atom *compiler.Atom, sourceName string) (expressi
 	for _, key := range keys {
 		value, usesMath, usesTime, err := generatedValueExpression(atom.Args[key])
 		if err != nil {
-			return "", false, false, fmt.Errorf("precompiled build cannot lower argument %q for action %q: %w; use nflow build without --precompiled", key, atom.Name, err)
+			return "", false, false, fmt.Errorf("precompiled build cannot lower argument %q for action %q: %w; use nflow build --embedded", key, atom.Name, err)
 		}
 		fmt.Fprintf(&factory, "request[%s] = %s\n", strconv.Quote(key), value)
 		needsMath = needsMath || usesMath
@@ -2635,7 +2664,7 @@ func generatedSchemaActionExpression(atom *compiler.Atom, sourceName string, sch
 		return "", false, false, false, nil
 	}
 	if atom.DirectInput != nil || len(atom.Args) != 0 || len(atom.Params) != 0 || len(atom.ParamValues) != 0 {
-		return "", true, false, false, compiler.SourceError(atom.Pos, "precompiled build does not support direct input or arguments on schema validation action %q; use nflow build without --precompiled", atom.Name)
+		return "", true, false, false, compiler.SourceError(atom.Pos, "precompiled build does not support direct input or arguments on schema validation action %q; use nflow build --embedded", atom.Name)
 	}
 	descriptor, usesMath, usesTime, err := generatedSchemaDescriptorExpression(schema)
 	if err != nil {
@@ -3039,6 +3068,18 @@ func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompi
 	} else if meta.strict {
 		source.WriteString("\tcompileMeta[\"config\"] = map[string]string{\"strict\": \"true\"}\n")
 	}
+	if len(meta.configCLI) > 0 {
+		keys := make([]string, 0, len(meta.configCLI))
+		for key := range meta.configCLI {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		source.WriteString("\tcompileMeta[\"generated.config_cli_defaults\"] = map[string]string{\n")
+		for _, key := range keys {
+			fmt.Fprintf(&source, "\t\t%s: %s,\n", strconv.Quote(key), strconv.Quote(meta.configCLI[key]))
+		}
+		source.WriteString("\t}\n")
+	}
 	if meta.hasDescription {
 		fmt.Fprintf(&source, "\tcompileMeta[\"description\"] = %s\n", strconv.Quote(meta.description))
 	}
@@ -3161,7 +3202,7 @@ func generatedCompileMetadataFrom(meta map[string]any, sourceName string) (gener
 		}
 		text, ok := value.(string)
 		if !ok {
-			return generatedCompileMetadata{}, fmt.Errorf("precompiled build cannot preserve %q metadata of type %T; use nflow build without --precompiled", field.key, value)
+			return generatedCompileMetadata{}, fmt.Errorf("precompiled build cannot preserve %q metadata of type %T; use nflow build --embedded", field.key, value)
 		}
 		*field.dst = text
 		*field.found = true
@@ -3169,7 +3210,7 @@ func generatedCompileMetadataFrom(meta map[string]any, sourceName string) (gener
 	if value, exists := meta["require"]; exists {
 		requirements, ok := value.([]flowrequire.Requirement)
 		if !ok {
-			return generatedCompileMetadata{}, fmt.Errorf("precompiled build cannot preserve @require metadata of type %T; use nflow build without --precompiled", value)
+			return generatedCompileMetadata{}, fmt.Errorf("precompiled build cannot preserve @require metadata of type %T; use nflow build --embedded", value)
 		}
 		out.hasRequirements = true
 		out.requirements = make([]flowrequire.Requirement, len(requirements))
@@ -3196,7 +3237,7 @@ func generatedCompileMetadataFrom(meta map[string]any, sourceName string) (gener
 	if value, exists := meta["hooks"]; exists && value != nil {
 		hooks, ok := value.([]string)
 		if !ok {
-			return generatedCompileMetadata{}, fmt.Errorf("precompiled build cannot preserve @hook metadata of type %T; use nflow build without --precompiled", value)
+			return generatedCompileMetadata{}, fmt.Errorf("precompiled build cannot preserve @hook metadata of type %T; use nflow build --embedded", value)
 		}
 		out.hasHooks = len(hooks) != 0
 		out.hooks = append([]string(nil), hooks...)

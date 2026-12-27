@@ -750,7 +750,7 @@ func TestHarness_BareTargetUsesNestedRemoteModuleForRunAndBuild(t *testing.T) {
 	}
 
 	binaryPath := filepath.Join(workDir, "nested-flow"+exeSuffix())
-	if code := runBuild([]string{flowPath, "-o", binaryPath}); code != 0 {
+	if code := runBuild([]string{flowPath, "--embedded", "-o", binaryPath}); code != 0 {
 		t.Fatalf("nflow build with nested module from local proxy returned %d", code)
 	}
 	cmd := exec.CommandContext(t.Context(), binaryPath)
@@ -819,7 +819,7 @@ func TestHarness_ExplicitVariantUsesGoPackageProviderForRunAndBuild(t *testing.T
 	}
 
 	binaryPath := filepath.Join(workDir, "variant-flow"+exeSuffix())
-	if code := runBuild([]string{flowPath, "-o", binaryPath}); code != 0 {
+	if code := runBuild([]string{flowPath, "--embedded", "-o", binaryPath}); code != 0 {
 		t.Fatalf("nflow build with explicit variant package returned %d", code)
 	}
 	cmd := exec.CommandContext(t.Context(), binaryPath)

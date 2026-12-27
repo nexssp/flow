@@ -48,7 +48,7 @@ func TestRunBuildPrecompiledStreamFixtureMatchesSourceExecution(t *testing.T) {
 	}
 
 	sourceBinary := ensureExeSuffix(filepath.Join(t.TempDir(), "source-stream"))
-	if code := RunBuild(ctx, []string{fixturePath, "--debug", "-o", sourceBinary}, SourceRequires); code != 0 {
+	if code := RunBuild(ctx, []string{fixturePath, "--embedded", "--debug", "-o", sourceBinary}, SourceRequires); code != 0 {
 		t.Fatalf("source stream build returned %d", code)
 	}
 	sourceOutput := runBinary(sourceBinary)

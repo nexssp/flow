@@ -45,6 +45,7 @@ type compileConfig struct {
 	scopeInheritors                []ScopeInheritFunc
 	declarationResolvers           map[string]DeclarationResolver
 	config                         map[string]string
+	configCLI                      map[string][]string
 	cliArgs                        []string
 	argSchemas                     map[string][]ArgFieldSpec
 	eventSpecs                     []MountedEventSpec
@@ -55,6 +56,7 @@ type compileConfig struct {
 	actionIntrospection            bool
 	typeMode                       string
 	typeModeErr                    error
+	preserveCLIReferences          bool
 }
 
 type CompileOption func(*compileConfig)
@@ -266,6 +268,80 @@ func WithConfigMap(cfg map[string]string) CompileOption {
 			c.config = cfg
 		}
 	}
+}
+
+// WithConfigCLI records the `:cli` aliases attached to @config keys. When
+// CLI args are present, matching flags override the declared config defaults.
+// Later occurrences of an alias win, matching transport/tcli's last-value rule.
+func WithConfigCLI(flags map[string][]string) CompileOption {
+	return func(c *compileConfig) {
+		if len(flags) == 0 {
+			return
+		}
+		c.configCLI = flags
+		if len(c.cliArgs) == 0 {
+			return
+		}
+		if c.config == nil {
+			c.config = make(map[string]string)
+		} else {
+			copied := make(map[string]string, len(c.config))
+			maps.Copy(copied, c.config)
+			c.config = copied
+		}
+		for key, aliases := range flags {
+			candidates := append([]string{key}, aliases...)
+			for _, arg := range c.cliArgs {
+				for _, alias := range candidates {
+					if alias == "" {
+						continue
+					}
+					if arg == "--"+alias || arg == "-"+alias {
+						if defaultValue := c.config[key]; defaultValue == "true" || defaultValue == "false" {
+							c.config[key] = "true"
+						}
+						continue
+					}
+					if value, ok := strings.CutPrefix(arg, "--"+alias+"="); ok {
+						c.config[key] = value
+						continue
+					}
+					if value, ok := strings.CutPrefix(arg, "-"+alias+"="); ok {
+						c.config[key] = value
+					}
+				}
+			}
+		}
+	}
+}
+
+// WithPreservedCLIReferences keeps @config, @flag, and @arg values in the
+// parsed AST instead of resolving them while building the source action.
+// Precompiled builds use it to lower those references against their static
+// configuration and generated CLI surface.
+func WithPreservedCLIReferences() CompileOption {
+	return func(c *compileConfig) {
+		c.preserveCLIReferences = true
+	}
+}
+
+var preserveCLIReferencesKey = xctx.NewKey[bool]("flow.compile.preserve-cli-references")
+
+func preservesCLIReferences(ctx context.Context) bool {
+	preserved, _ := preserveCLIReferencesKey.From(ctx)
+	return preserved
+}
+
+// WithPreservedCLIReferencesContext marks a compile context whose AST must keep
+// @config, @flag, and @arg references for generated lowering.
+func WithPreservedCLIReferencesContext(ctx context.Context) context.Context {
+	return preserveCLIReferencesKey.With(ctx, true)
+}
+
+// PreservesCLIReferences reports whether the compile context preserves CLI and
+// config references for generated lowering.
+func PreservesCLIReferences(ctx context.Context) bool {
+	return ctx != nil && preservesCLIReferences(ctx)
 }
 
 // WithCLIArgs carries the raw command-line flags into the compile

@@ -54,7 +54,7 @@ _nflow() {
     op="${COMP_WORDS[2]}"
     case "$sub" in
         run) flags="-v -vv -vvv --assert= --approval= --journal-dir= --execution-id= --preserve-stdin --suppress-output --types=" ;;
-        build) flags="-o --output= --debug -d --no-trimpath --all-bundles --precompiled" ;;
+        build) flags="-o --output= --debug -d --no-trimpath --all-bundles --embedded --precompiled" ;;
         lint) flags="--source-root --types=" ;;
         fmt) flags="--write --check --stdin --source-root" ;;
         completion) flags="bash zsh pwsh powershell" ;;
@@ -182,7 +182,8 @@ _nflow() {
                 '-o:output file:_files' '--output=:output file:_files' \
                 '--debug[keep debug symbols]' '-d[keep debug symbols]' \
                 '--no-trimpath[keep full source paths]' '--all-bundles[link all native extensions]' \
-                '--precompiled[generate a source-free executable]'
+                '--embedded[embed the .nflow source and compile at startup]' \
+                '--precompiled[explicitly request the default source-free generated executable]'
             ;;
         info|explain|expand)
             _arguments '1:flow file:_files -g "*.nflow"'
@@ -348,7 +349,7 @@ Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
 
     $flags = switch ($sub) {
         'run'   { @('-v', '-vv', '-vvv', '--assert=', '--approval=', '--journal-dir=', '--execution-id=', '--preserve-stdin', '--suppress-output', '--types=') }
-        'build' { @('-o', '--output=', '--debug', '-d', '--no-trimpath', '--all-bundles', '--precompiled') }
+        'build' { @('-o', '--output=', '--debug', '-d', '--no-trimpath', '--all-bundles', '--embedded', '--precompiled') }
         'lint' { @('--source-root', '--types=') }
         'fmt' { @('--write', '--check', '--stdin', '--source-root') }
         'cache' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'clean') { @('--harness', '--toolchains', '--all') } else { @() } }

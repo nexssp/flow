@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"encoding/hex"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,11 +38,16 @@ func validateConfigRefs(ast Expr, cfg map[string]string, cliArgs []string) error
 // resolveConfigRefsInExpressions substitutes @config.KEY references in
 // expression source before extension validation, type analysis, or building.
 func resolveConfigRefsInExpressions(ast Expr, cfg map[string]string) error {
+	return resolveConfigRefsInExpressionsWithOptions(ast, cfg, nil, false)
+}
+
+func resolveConfigRefsInExpressionsWithOptions(ast Expr, cfg map[string]string, cliKeys map[string][]string, preserveCLI bool) error {
 	if ast == nil {
 		return nil
 	}
+	options := configSubstitution{config: cfg, cliKeys: cliKeys, preserveCLI: preserveCLI}
 	rewrite := func(source string, pos Position) (string, error) {
-		return substituteConfigRefsInExpression(source, pos, cfg)
+		return substituteConfigRefsInExpressionWithOptions(source, pos, options, false)
 	}
 	var firstErr error
 	walkExpr(ast, func(node Expr) {
@@ -72,7 +78,7 @@ func resolveConfigRefsInExpressions(ast Expr, cfg map[string]string) error {
 				}
 			}
 		case *ProjectionExpr:
-			current.Raw, firstErr = substituteConfigRefsInProjectionExpression(current.Raw, current.Pos, cfg)
+			current.Raw, firstErr = substituteConfigRefsInExpressionWithOptions(current.Raw, current.Pos, options, true)
 		case *LoopExpr:
 			current.Until, firstErr = rewrite(current.Until, current.Pos)
 		case *AssertExpr:
@@ -128,15 +134,44 @@ func resolveConfigExpressionValue(value *Value, pos Position, rewrite func(strin
 	return nil
 }
 
+// GeneratedConfigCLIIdentifier is the parser-safe identifier substituted for a
+// @config reference whose value is overridable from the generated CLI. The
+// generated program populates it in its expression environment at run time.
+func GeneratedConfigCLIIdentifier(key string) string {
+	return "__flow_cli_config_" + hex.EncodeToString([]byte(key)) + "__"
+}
+
+// IsGeneratedConfigCLIIdentifier reports whether value is a placeholder emitted
+// by GeneratedConfigCLIIdentifier.
+func IsGeneratedConfigCLIIdentifier(value string) bool {
+	return strings.HasPrefix(value, "__flow_cli_config_") && strings.HasSuffix(value, "__")
+}
+
+type configSubstitution struct {
+	config      map[string]string
+	cliKeys     map[string][]string
+	preserveCLI bool
+}
+
+func (substitution configSubstitution) value(key string) (string, bool) {
+	value, ok := substitution.config[key]
+	if !ok {
+		return "", false
+	}
+	if substitution.preserveCLI {
+		if _, isCLI := substitution.cliKeys[key]; isCLI {
+			return strconv.Quote(GeneratedConfigCLIIdentifier(key)), true
+		}
+	}
+	return strconv.Quote(value), true
+}
+
+//nolint:unparam // Kept as the positional test helper; production uses WithOptions directly.
 func substituteConfigRefsInExpression(source string, pos Position, cfg map[string]string) (string, error) {
-	return substituteConfigRefsInExpressionWithProjectionComments(source, pos, cfg, false)
+	return substituteConfigRefsInExpressionWithOptions(source, pos, configSubstitution{config: cfg}, false)
 }
 
-func substituteConfigRefsInProjectionExpression(source string, pos Position, cfg map[string]string) (string, error) {
-	return substituteConfigRefsInExpressionWithProjectionComments(source, pos, cfg, true)
-}
-
-func substituteConfigRefsInExpressionWithProjectionComments(source string, pos Position, cfg map[string]string, skipProjectionComments bool) (string, error) {
+func substituteConfigRefsInExpressionWithOptions(source string, pos Position, substitution configSubstitution, skipProjectionComments bool) (string, error) {
 	if !strings.Contains(source, "@config.") {
 		return source, nil
 	}
@@ -147,7 +182,7 @@ func substituteConfigRefsInExpressionWithProjectionComments(source string, pos P
 		if source[i] == '"' || source[i] == '\'' || source[i] == '`' {
 			end := configExpressionStringEnd(source, i)
 			if source[i] != '`' && end > i+1 {
-				if replacement, ok, err := substituteQuotedConfigReference(source[i:end], pos, cfg); err != nil {
+				if replacement, ok, err := substituteQuotedConfigReference(source[i:end], pos, substitution); err != nil {
 					return "", err
 				} else if ok {
 					out.WriteString(replacement)
@@ -164,7 +199,7 @@ func substituteConfigRefsInExpressionWithProjectionComments(source string, pos P
 			i = end
 			continue
 		}
-		if replacement, next, matched, err := resolveConfigReferenceAt(source, i, pos, cfg); err != nil {
+		if replacement, next, matched, err := resolveConfigReferenceAt(source, i, pos, substitution); err != nil {
 			return "", err
 		} else if matched {
 			out.WriteString(replacement)
@@ -208,7 +243,7 @@ func configExpressionCommentEnd(source string, start, parenDepth int, skipProjec
 	return start, false
 }
 
-func resolveConfigReferenceAt(source string, index int, pos Position, cfg map[string]string) (replacement string, next int, matched bool, err error) {
+func resolveConfigReferenceAt(source string, index int, pos Position, substitution configSubstitution) (replacement string, next int, matched bool, err error) {
 	if !strings.HasPrefix(source[index:], "@config.") {
 		return "", index, false, nil
 	}
@@ -218,15 +253,15 @@ func resolveConfigReferenceAt(source string, index int, pos Position, cfg map[st
 		return "", index, false, nil
 	}
 	key := source[start:end]
-	value, ok := cfg[key]
+	value, ok := substitution.value(key)
 	if !ok {
 		return "", index, false, SourceError(pos,
-			"expression: unknown @config.%s (declared: %s)", key, declaredConfigKeys(cfg))
+			"expression: unknown @config.%s (declared: %s)", key, declaredConfigKeys(substitution.config))
 	}
-	return strconv.Quote(value), end, true, nil
+	return value, end, true, nil
 }
 
-func substituteQuotedConfigReference(literal string, pos Position, cfg map[string]string) (replacement string, matched bool, err error) {
+func substituteQuotedConfigReference(literal string, pos Position, substitution configSubstitution) (replacement string, matched bool, err error) {
 	if len(literal) < 2 {
 		return "", false, nil
 	}
@@ -241,12 +276,12 @@ func substituteQuotedConfigReference(literal string, pos Position, cfg map[strin
 		return "", false, nil
 	}
 	key := content[keyStart:keyEnd]
-	value, ok := cfg[key]
+	value, ok := substitution.value(key)
 	if !ok {
 		return "", false, SourceError(pos,
-			"expression: unknown @config.%s (declared: %s)", key, declaredConfigKeys(cfg))
+			"expression: unknown @config.%s (declared: %s)", key, declaredConfigKeys(substitution.config))
 	}
-	return strconv.Quote(value), true, nil
+	return value, true, nil
 }
 
 func configExpressionStringEnd(source string, start int) int {
@@ -311,6 +346,9 @@ func validateAllConfigRefs(ast Expr, cfg map[string]string) error {
 }
 
 func validateAllFlagAndArgRefs(ast Expr, cliArgs []string) error {
+	if cliArgs == nil {
+		return nil
+	}
 	knownFlags := make(map[string]struct{})
 	bareFlags := make(map[string]struct{})
 	var positional []string

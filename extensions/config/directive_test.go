@@ -35,6 +35,13 @@ func TestConfig_SingleLine(t *testing.T) {
 	ktest.RequireEqual(t, cfg["strict"], "true")
 }
 
+func TestParseConfigLineHelper(t *testing.T) {
+	t.Parallel()
+	cfg := map[string]string{}
+	ktest.RequireNoError(t, parseConfigLine(`retries: 3 :cli="r,retries"`, cfg))
+	ktest.RequireEqual(t, cfg["retries"], "3")
+}
+
 func TestConfig_QuotedValue(t *testing.T) {
 	t.Parallel()
 	cfg := runConfig(t, `@config:key="value"`)
@@ -68,6 +75,26 @@ func TestConfig_BlockStripsInlineModifiers(t *testing.T) {
 		`}`,
 	)
 	ktest.RequireEqual(t, cfg["retries"], "3")
+}
+
+func TestConfig_PreservesCLIFlagAndDescriptionMetadata(t *testing.T) {
+	t.Parallel()
+	out := map[string]any{}
+	lines := []string{
+		`@config {`,
+		`  retries: 3 :cli="r,retries" :desc="Max attempts"`,
+		`  timeout: "500ms" :cli="t"`,
+		`}`,
+	}
+	for next := 0; next < len(lines); {
+		res, err := handleConfig(context.Background(), compiler.DirectiveReq{Lines: lines, I: next, Out: out, File: "<test>"})
+		ktest.RequireNoError(t, err)
+		next = res.Next
+	}
+	flags := CLIFlagsFromMeta(out)
+	ktest.RequireEqual(t, flags["retries"].Aliases, []string{"r", "retries"})
+	ktest.RequireEqual(t, flags["retries"].Usage, "Max attempts")
+	ktest.RequireEqual(t, flags["timeout"].Aliases, []string{"t"})
 }
 
 func TestConfig_Accumulates(t *testing.T) {

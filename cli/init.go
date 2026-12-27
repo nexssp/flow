@@ -221,7 +221,18 @@ func scaffoldBundle(targetDir string) int {
 		}
 	}
 
-	content := fmt.Sprintf(`package %s
+	content := bundleScaffoldSource(pkgName, idName)
+
+	if err := os.WriteFile(targetFile, []byte(content), 0o600); err != nil {
+		return fatalf("init --bundle: write %s: %v", targetFile, err)
+	}
+
+	fmt.Printf("✓ nflow: created extension bundle in %s\n", targetFile)
+	return 0
+}
+
+func bundleScaffoldSource(pkgName, idName string) string {
+	return fmt.Sprintf(`package %s
 
 import (
 	"context"
@@ -255,11 +266,4 @@ func Bundle(opts map[string]string) compiler.Bundle {
 	}
 }
 	`, pkgName, idName, idName+".run")
-
-	if err := os.WriteFile(targetFile, []byte(content), 0o600); err != nil {
-		return fatalf("init --bundle: write %s: %v", targetFile, err)
-	}
-
-	fmt.Printf("✓ nflow: created extension bundle in %s\n", targetFile)
-	return 0
 }

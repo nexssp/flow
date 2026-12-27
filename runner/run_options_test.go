@@ -84,6 +84,18 @@ func TestParseRunOptionsGeneratedMode(t *testing.T) {
 	if err != nil || !help.Help {
 		t.Fatalf("generated help options = %#v, err %v; want Help true", help, err)
 	}
+	preserve, err := ParseRunOptions([]string{"--preserve-stdin"}, RunOptionsGenerated, nil)
+	if err != nil || !preserve.PreserveStdin {
+		t.Fatalf("generated --preserve-stdin options = %#v, err %v; want PreserveStdin true", preserve, err)
+	}
+	approval, err := ParseRunOptions([]string{"--approval=review"}, RunOptionsGenerated, nil)
+	if err != nil || approval.Opts.ApprovalToken != "review" {
+		t.Fatalf("generated --approval= options = %#v, err %v; want token review", approval, err)
+	}
+	approval, err = ParseRunOptions([]string{"--approval", "review", "--json"}, RunOptionsGenerated, nil)
+	if err != nil || approval.Opts.ApprovalToken != "review" || approval.ShowBanner {
+		t.Fatalf("generated --approval options = %#v, err %v; want token review and --json applied", approval, err)
+	}
 }
 
 func TestParseRunOptionsGeneratedModeRejectsUnsupportedInputs(t *testing.T) {
@@ -93,7 +105,6 @@ func TestParseRunOptionsGeneratedModeRejectsUnsupportedInputs(t *testing.T) {
 	}{
 		{args: []string{"--assert=true"}, want: "do not include Flow assertion evaluators"},
 		{args: []string{"--assert", "x"}, want: "do not include Flow assertion evaluators"},
-		{args: []string{"--preserve-stdin"}, want: "--preserve-stdin is unavailable"},
 		{args: []string{"--unknown"}, want: `flag "--unknown" is unsupported`},
 		{args: []string{"positional"}, want: `positional argument "positional" is unsupported`},
 		{args: []string{"{not-json"}, want: "invalid JSON payload"},

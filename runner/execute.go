@@ -206,6 +206,8 @@ func CompilePreparedForPrecompiledBuild(ctx context.Context, cfg Config, prepare
 	if err := compiler.ValidateGeneratedBareActionOptions(cfg.CompileOpts, prepared.Contributions()); err != nil {
 		return Compilation{}, newCompileDiagnosticError(ctx, err)
 	}
+	ctx = compiler.WithPreservedCLIReferencesContext(ctx)
+	cfg.CompileOpts = append(append([]compiler.CompileOption(nil), cfg.CompileOpts...), compiler.WithPreservedCLIReferences())
 	compiled, err := compilePrepared(ctx, cfg, prepared)
 	if err != nil {
 		return compiled, newCompileDiagnosticError(ctx, err)

@@ -20,6 +20,8 @@ import (
 // generated-projection subset dispatch below.
 const generatedProjectionFilterBuiltin = "filter"
 
+const generatedProjectionStringBuiltin = "string"
+
 func generatedProjectionExpression(node *compiler.ProjectionExpr, sourceName string, state *generatedLoweringState) (string, error) {
 	return generatedProjectionExpressionWithValues(node, sourceName, state, nil)
 }
@@ -27,20 +29,20 @@ func generatedProjectionExpression(node *compiler.ProjectionExpr, sourceName str
 func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sourceName string, state *generatedLoweringState, flowValues map[string]string) (string, error) {
 	prepared, err := flowprojection.GeneratedExpressionSource(node.Raw, state.expressionNames, state.pipelineInputNames)
 	if err != nil {
-		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot prepare projection expression: %v; use nflow build without --precompiled", err)
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot prepare projection expression: %v; use nflow build --embedded", err)
 	}
 	tree, err := exprparser.Parse(prepared)
 	if err != nil {
-		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot parse projection expression: %v; use nflow build without --precompiled", err)
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot parse projection expression: %v; use nflow build --embedded", err)
 	}
 	code, err := generatedProjectionNodeCodeWithFunctions(tree.Node, "environment", state.functions)
 	if err != nil {
 		position := generatedExpressionPosition(node, sourceName)
-		return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build without --precompiled", err)
+		return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", err)
 	}
 	functions, err := generatedProjectionFunctionsCode(state.functions)
 	if err != nil {
-		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower @func declarations: %v; use nflow build without --precompiled", err)
+		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower @func declarations: %v; use nflow build --embedded", err)
 	}
 	constructor := "runner.NewGeneratedProjection"
 	if functions != "nil" {
@@ -139,6 +141,9 @@ func generatedProjectionLeafCode(node exprast.Node, environment string, function
 	wrap := generatedProjectionWrap
 	switch current := node.(type) {
 	case *exprast.StringNode:
+		if compiler.IsGeneratedConfigCLIIdentifier(current.Value) {
+			return wrap("return runner.GeneratedProjectionLookup(" + environment + ", " + strconv.Quote(current.Value) + "), nil"), true, nil
+		}
 		return wrap("return " + strconv.Quote(current.Value) + ", nil"), true, nil
 	case *exprast.IntegerNode:
 		return wrap("return int64(" + strconv.FormatInt(int64(current.Value), 10) + "), nil"), true, nil
@@ -622,7 +627,7 @@ func generatedProjectionUnchargedBuiltinCode(name string, arguments []exprast.No
 	switch name {
 	case "len", "sum":
 		return generatedProjectionSingleArgumentBuiltin(name, arguments, environment, functions)
-	case "string":
+	case generatedProjectionStringBuiltin:
 		if len(arguments) != 1 {
 			return "", errors.New("string expects one argument")
 		}
