@@ -48,7 +48,7 @@ func TestSecretCaptureHookScrubsLibraryExecution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildConfig: %v", err)
 	}
-	source := "@schema Request {\n  APIKey secret `json:\"api_key\"`\n}\n@pipeline handle\n  :request-schema=Request\n  test.consume_secret(api_key: .api_key)\n@end\npipeline.handle\n"
+	source := "@schema Request {\n  APIKey secret `json:\"api_key\"`\n}\n@pipeline handle(request: Request)\n  test.consume_secret(api_key: .api_key)\n@end\npipeline.handle\n"
 	execution, err := Execute(t.Context(), cfg, source, "library-secret-capture.nflow", map[string]any{"api_key": token})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)

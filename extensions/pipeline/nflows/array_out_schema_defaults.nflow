@@ -1,10 +1,9 @@
 # @expect-compile-error response schemas must not declare defaults
-@description "spec: out-schema array rejects response defaults with its authored selector"
+@description "spec: typed array response rejects response defaults with its authored selector"
 @schema Item {
   name! string
   role! string `default:"guest"`
 }
-@pipeline items
-  :out-schema=[]Item
+@pipeline items(): []Item
   noop
 @end

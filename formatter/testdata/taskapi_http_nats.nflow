@@ -30,8 +30,7 @@
 @end
 
 # This is a KV upsert: repeating an ID replaces the previous task.
-@pipeline create_task
-  :schema=CreateTask
+@pipeline create_task(request: CreateTask)
   :route="POST /tasks"
   :nats_request="tasks.create"
 
@@ -42,8 +41,7 @@
   -> taskstore.kv.set ( key: .key, value: .value )
 @end
 
-@pipeline get_task
-  :schema=GetTask
+@pipeline get_task(request: GetTask)
   :route="POST /tasks/get"
   :nats_request="tasks.get"
 

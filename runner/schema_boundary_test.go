@@ -40,8 +40,7 @@ func TestExecutePreparedPipelineSchemaBoundary(t *testing.T) {
   Labels []string ` + "`json:\"labels\" validate:\"dive,required\"`" + `
 }
 
-@pipeline handle
-  :request-schema=Request
+@pipeline handle(request: Request)
   test.capture
 @end
 `
@@ -125,8 +124,7 @@ func TestExecutePipelineCallRequestSchemaAppliesDefaultsBeforeBody(t *testing.T)
   Depth int ` + "`json:\"depth\" default:\"1\" validate:\"gte=1\"`" + `
 }
 
-@pipeline handle
-  :request-schema=Request
+@pipeline handle(request: Request)
   test.capture
 @end
 
@@ -176,8 +174,7 @@ func TestExecutePipelineRequestSchemaRequiredFieldMarker(t *testing.T) {
   Labels! []string ` + "`json:\"labels\" validate:\"min=1,max=15,dive,required\"`" + `
   Note string ` + "`json:\"note\" validate:\"min=1\"`" + `
 }
-@pipeline handle
-  :request-schema=Request
+@pipeline handle(request: Request)
   test.capture
 @end
 `

@@ -86,10 +86,10 @@ func TestSourceRequirementResolutionRetainsFullBundleMetadata(t *testing.T) {
 				t.Errorf("runtime source bundle lost runtime.call argument metadata: %#v", fields)
 			}
 		case schema.ID:
-			if len(bundle.Libraries) != 1 || len(bundle.Directives) != 2 || len(bundle.Modifiers) != 5 ||
-				bundle.OnPreprocess == nil || bundle.InheritScope == nil || bundle.Materialize == nil ||
+			if len(bundle.Libraries) != 1 || len(bundle.Directives) != 2 || len(bundle.Modifiers) != 0 ||
+				bundle.InheritScope == nil || bundle.Materialize == nil ||
 				bundle.DeclarationResolvers[schema.DeclarationKind] == nil || bundle.WrapPipeline == nil {
-				t.Error("schema source bundle lost its directives, modifiers, declaration/materialization, scope, preprocessing, or pipeline wrapper contributions")
+				t.Error("schema source bundle lost its directives, declaration/materialization, scope, or pipeline wrapper contributions")
 			}
 		case on_error.ID:
 			if len(bundle.Libraries) != 1 || len(bundle.Directives) != 1 || bundle.Directives[0].Name != "on_error" ||

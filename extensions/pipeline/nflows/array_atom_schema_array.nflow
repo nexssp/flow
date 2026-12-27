@@ -1,7 +1,0 @@
-# @expect-compile-error unknown schema
-@description "spec: atom-level :schema array syntax is not a pipeline boundary selector"
-@schema Item {
-  name string
-}
-{ name: "Ada" }
-  -> noop :schema=[]Item

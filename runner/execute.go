@@ -48,7 +48,7 @@ type Compilation struct {
 	sourceName          string
 	sourceHash          string
 	precompiledEligible bool
-	compileFragment     func(source, name string) (compiler.Expr, error)
+	compileFragment     func(source, name, inputBinding string) (compiler.Expr, error)
 }
 
 type executionProgram struct {
@@ -71,11 +71,11 @@ func (c Compilation) PrecompiledKernelEligible() bool { return c.precompiledElig
 
 // CompileFragment compiles a Flow fragment, such as a @pipeline body, with
 // this compilation's compiler options, metadata, and bundled primaries.
-func (c Compilation) CompileFragment(source, name string) (compiler.Expr, error) {
+func (c Compilation) CompileFragment(source, name, inputBinding string) (compiler.Expr, error) {
 	if c.compileFragment == nil {
 		return nil, errors.New("runner: compilation does not support compiling Flow fragments")
 	}
-	return c.compileFragment(source, name)
+	return c.compileFragment(source, name, inputBinding)
 }
 
 func topLevelDurableStep(journal action.Journal, meta map[string]any, sourceName, entryName string) (string, bool) {
@@ -528,18 +528,28 @@ func compileSourceWithCache(ctx context.Context, cfg Config, prepared *compiler.
 	return compiled, nil
 }
 
-func newCompilationFragmentCompiler(ctx context.Context, cfg Config, resolver compiler.CapabilityResolver, meta map[string]any, topContribs compiler.PreprocessContributions) func(source, name string) (compiler.Expr, error) {
-	return func(fragmentSource, fragmentName string) (compiler.Expr, error) {
+func newCompilationFragmentCompiler(ctx context.Context, cfg Config, resolver compiler.CapabilityResolver, meta map[string]any, topContribs compiler.PreprocessContributions) func(source, name, inputBinding string) (compiler.Expr, error) {
+	return func(fragmentSource, fragmentName, inputBinding string) (compiler.Expr, error) {
 		fragmentOpts := append([]compiler.CompileOption(nil), cfg.CompileOpts...)
 		fragmentOpts = append(fragmentOpts, topContribs.CompileOpts...)
+		var bindings map[string]compiler.TypeDescriptor
+		var pipelineInputBindings map[string]struct{}
+		if inputBinding != "" {
+			bindings = map[string]compiler.TypeDescriptor{
+				inputBinding: {RuntimeInput: true},
+			}
+			pipelineInputBindings = map[string]struct{}{inputBinding: {}}
+		}
 		res, err := compiler.CompileAction(
 			resolver, cfg.Directives, cfg.Modifiers,
 			cfg.Operators, cfg.Primaries, fragmentOpts...,
 		).Do(ctx, compiler.CompileReq{
-			Source:             fragmentSource,
-			Name:               fragmentName,
-			InheritedPrimaries: topContribs.Primaries,
-			InheritedMeta:      meta,
+			Source:                            fragmentSource,
+			Name:                              fragmentName,
+			InheritedPrimaries:                topContribs.Primaries,
+			InheritedMeta:                     meta,
+			TypeAnalysisBindings:              bindings,
+			TypeAnalysisPipelineInputBindings: pipelineInputBindings,
 		})
 		if err != nil {
 			return nil, err

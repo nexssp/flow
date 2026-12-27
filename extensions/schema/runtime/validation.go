@@ -206,6 +206,33 @@ func CheckFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 	return detail, false
 }
 
+// ValidateScalarValue validates one scalar array item using the same type
+// vocabulary as schema field declarations.
+func ValidateScalarValue(typeName string, value any) error {
+	var kind Kind
+	switch typeName {
+	case "string":
+		kind = KindString
+	case "int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64",
+		"float32", "float64":
+		kind = KindNumber
+	case "bool":
+		kind = KindBool
+	case "duration", "time.Duration":
+		kind = KindDuration
+	case "any", "interface{}":
+		kind = KindAny
+	default:
+		return xerr.BadRequest(fmt.Sprintf("schema: unsupported scalar type %q", typeName))
+	}
+	field := Field{JSONName: "item", Kind: kind}
+	if detail, bad := CheckFieldKind(field, value); bad {
+		return xerr.Validation("schema array item " + detail.Value)
+	}
+	return nil
+}
+
 // ValidateNestedFields walks schema fields that reference nested schemas and
 // validates present values. The caller supplies field metadata and the
 // recursive validator so source and generated schema types share the walk.

@@ -153,20 +153,16 @@ func TestPipelineBoundariesUseQualifiedSchemasFromIncludedModule(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := `@include "./memory_types.nflow" AS memory
-@pipeline memory_search
-  :in-schema=!memory.ChatTurn
+@pipeline memory_search(request: !memory.ChatTurn)
   runtime.noop
 @end
-@pipeline memory_put
-  :request-schema=memory.ChatTurn
+@pipeline memory_put(request: memory.ChatTurn)
   runtime.noop
 @end
-@pipeline memory_response
-  :out-schema=memory.ChatTurn
+@pipeline memory_response(): memory.ChatTurn
   runtime.noop
 @end
-@pipeline memory_response_invalid
-  :out-schema=memory.ChatTurn
+@pipeline memory_response_invalid(): memory.ChatTurn
   { role: "user" }
 @end
 @pipeline memory_validate
@@ -216,8 +212,7 @@ pipeline.memory_search
 	}
 
 	unqualified := `@include "./memory_types.nflow" AS memory
-@pipeline invalid
-  :request-schema=ChatTurn
+@pipeline invalid(request: ChatTurn)
   runtime.noop
 @end
 pipeline.invalid
@@ -226,37 +221,28 @@ pipeline.invalid
 	if err == nil || !strings.Contains(err.Error(), "unknown schema") {
 		t.Fatalf("unqualified imported schema error = %v, want unknown schema", err)
 	}
-
-	conflicting := `@include "./memory_types.nflow" AS memory
-@pipeline invalid
-  :request-schema=memory.ChatTurn
-  :in-schema=memory.ChatTurn
-  runtime.noop
-@end
-pipeline.invalid
-`
-	_, err = runner.Compile(t.Context(), cfg, conflicting, rootFile)
-	if err == nil || !strings.Contains(err.Error(), "cannot combine") {
-		t.Fatalf("mixed request-schema/in-schema error = %v, want duplicate spelling diagnostic", err)
-	}
 }
 
-func TestPipelineRejectsMixingResponseSchemaAliases(t *testing.T) {
+func TestPipelineRejectsRemovedSchemaBoundaryModifiers(t *testing.T) {
 	t.Parallel()
 	cfg := pipelineTestConfig(t)
-	source := `@schema Response {
+	for _, modifier := range []string{"schema=Request", "in-schema=Request", "out-schema=Request", "request-schema=Request", "response-schema=Request"} {
+		t.Run(modifier, func(t *testing.T) {
+			t.Parallel()
+			source := `@schema Request {
   Value string ` + "`json:\"value\"`" + `
 }
 @pipeline invalid
-  :response-schema=Response
-  :out-schema=Response
+  :` + modifier + `
   runtime.noop
 @end
 pipeline.invalid
 `
-	_, err := runner.Compile(t.Context(), cfg, source, "mixed-response-schema-aliases.nflow")
-	if err == nil || !strings.Contains(err.Error(), "cannot combine") {
-		t.Fatalf("mixed response-schema/out-schema error = %v, want alias conflict diagnostic", err)
+			_, err := runner.Compile(t.Context(), cfg, source, "removed-boundary-modifier.nflow")
+			if err == nil || !strings.Contains(err.Error(), "boundary modifiers were removed") || !strings.Contains(err.Error(), ":"+modifier[:strings.IndexByte(modifier, '=')]) {
+				t.Fatalf("Compile() error = %v, want removed boundary modifier diagnostic for %q", err, modifier)
+			}
+		})
 	}
 }
 

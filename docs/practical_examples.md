@@ -499,8 +499,7 @@ pipeline.create_order ( customer_id: .customer_id, items: .items )
   CustomerID string `json:"customer_id" validate:"required"`
 }
 
-@pipeline get_customer
-  :request-schema=CustomerRequest
+@pipeline get_customer(request: CustomerRequest)
   customers.get ( id: .customer_id )
 @end
 ```
@@ -517,29 +516,23 @@ pipeline.create_order ( customer_id: .customer_id, items: .items )
   Status string `json:"status" validate:"required"`
 }
 
-@pipeline create_order
-  :request-schema=OrderRequest
-  :response-schema=OrderResponse
+@pipeline create_order(request: OrderRequest): OrderResponse
   orders.create
 @end
 ```
 
-### Use schema aliases
+### Use an output-only schema contract
 
 ```exs
-@pipeline create_order
-  :in-schema=OrderRequest
-  :out-schema=OrderResponse
-  orders.create
+@pipeline health(): HealthResponse
+  health.check
 @end
 ```
 
 ### Use strict boundaries
 
 ```exs
-@pipeline create_order
-  :request-schema=!OrderRequest
-  :response-schema=!OrderResponse
+@pipeline create_order(request: !OrderRequest): !OrderResponse
   orders.create
 @end
 ```
@@ -1178,9 +1171,7 @@ http.request :timeout=5s :retry=3 :rate_limit=100 :circuit_breaker="payments" ( 
   :retry=2
   :idempotent
 
-@pipeline create_order
-  :request-schema=!OrderRequest
-  :response-schema=!OrderResponse
+@pipeline create_order(request: !OrderRequest): !OrderResponse
   :profile=reliable
   orders.create
   -> inventory.reserve

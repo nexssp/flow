@@ -5,4 +5,4 @@
 }
 @assert: name == "Maksymilian"
 { name: "Maksymilian" }
-  -> noop :schema=TestUser
+  -> TestUser.validate

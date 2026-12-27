@@ -1,9 +1,8 @@
-@description "spec: :schema applies the same schema to request and response boundaries"
+@description "spec: typed signature applies the same schema to request and response boundaries"
 @schema SharedMessage {
   name! string
 }
-@pipeline echo
-  :schema=SharedMessage
+@pipeline echo(request: SharedMessage): SharedMessage
   { name: .name }
 @end
 { name: "same contract" }

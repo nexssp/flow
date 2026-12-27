@@ -1,9 +1,8 @@
-@description "spec: out-schema=[]Item validates each response array item"
+@description "spec: typed []Item response validates each response array item"
 @schema Item {
   name! string
 }
-@pipeline items
-  :out-schema=[]Item
+@pipeline items(): []Item
   {value: [{ name: "Ada" }]}
     -> pick(field: "value")
 @end

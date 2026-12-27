@@ -219,8 +219,7 @@ func TestExecuteReturnsSanitizedDiagnosticAfterScrubberClear(t *testing.T) {
 	source := `@schema Request {
   APIKey secret ` + "`json:\"api_key\"`" + `
 }
-@pipeline handle
-  :request-schema=Request
+@pipeline handle(request: Request)
   test.consume_secret(api_key: .api_key)
 @end
 pipeline.handle

@@ -27,8 +27,7 @@
 @macro assert_valid_batch() {
   assert(.batch_id != nil && len(.readings) > 0, "batch needs an ID and readings")
 }
-@pipeline validate_and_stage
-  :request-schema=TelemetryBatch
+@pipeline validate_and_stage(request: TelemetryBatch)
   :profile=hardened_resilience
   @assert_valid_batch()
   -> {

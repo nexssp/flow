@@ -11,10 +11,12 @@ import (
 const pipelineSignaturesMetaKey = "pipeline_signatures"
 
 type pipelineSignature struct {
-	inputName string
-	input     *schemaSelection
-	output    *schemaSelection
-	explicit  bool
+	inputName  string
+	input      *schemaSelection
+	output     *schemaSelection
+	explicit   bool
+	inputSpan  compiler.SourceSpan
+	outputSpan compiler.SourceSpan
 }
 
 // parsePipelineDeclarationHeader extracts the optional signature and delegates
@@ -76,6 +78,7 @@ func parsePipelineSignature(req compiler.DirectiveReq, line string, nameEnd int)
 	signature := pipelineSignature{inputName: inputName, explicit: true}
 	if hasInput {
 		signature.input = &input
+		signature.inputSpan = signatureTypeSpan(req, line, nameEnd+1, closeParen, input.name)
 	}
 	signatureEnd := closeParen + 1
 	output, outputEnd, err := parsePipelineOutput(req, line, signatureEnd)
@@ -84,9 +87,22 @@ func parsePipelineSignature(req compiler.DirectiveReq, line string, nameEnd int)
 	}
 	if output != nil {
 		signature.output = output
+		signature.outputSpan = signatureTypeSpan(req, line, signatureEnd, outputEnd, output.name)
 		signatureEnd = outputEnd
 	}
 	return signature, signatureEnd, nil
+}
+
+func signatureTypeSpan(req compiler.DirectiveReq, line string, start, end int, schemaName string) compiler.SourceSpan {
+	if start < 0 || end > len(line) || start >= end || schemaName == "" {
+		return compiler.SourceSpan{}
+	}
+	offset := strings.Index(line[start:end], schemaName)
+	if offset < 0 {
+		return compiler.SourceSpan{}
+	}
+	nameStart := req.Offset(req.I, start+offset)
+	return compiler.SourceSpan{Start: nameStart, End: nameStart + len(schemaName)}
 }
 
 func parsePipelineInput(req compiler.DirectiveReq, raw string, column int) (parameterName string, selection schemaSelection, hasInput bool, err error) {

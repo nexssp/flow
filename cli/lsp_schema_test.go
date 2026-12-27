@@ -26,8 +26,7 @@ func TestLanguageServerSchemaHoverDefinitionAndReferences(t *testing.T) {
 		"  Shared\n" +
 		"  Name string `json:\"name\" default:\"guest\"`\n" +
 		"}\n" +
-		"@pipeline submit\n" +
-		"  :request-schema=!Request\n" +
+		"@pipeline submit(request: !Request)\n" +
 		"  runtime.noop\n" +
 		"@end\n"
 
@@ -100,10 +99,10 @@ func TestLanguageServerSchemaHoverDefinitionAndReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(locations) != 2 {
-		t.Fatalf("Request references = %#v, want declaration and modifier use", locations)
+		t.Fatalf("Request references = %#v, want declaration and signature use", locations)
 	}
 	if locations[0].Range.Start != lspPositionForByteOffset(source, declarationOffset) || locations[1].Range.Start != lspPositionForByteOffset(source, requestOffset) {
-		t.Fatalf("Request reference ranges = %#v, want declaration and modifier positions", locations)
+		t.Fatalf("Request reference ranges = %#v, want declaration and signature positions", locations)
 	}
 
 	sharedOffset := strings.Index(source, "Shared\n")
@@ -236,7 +235,7 @@ func TestLanguageServerSchemaLookupDoesNotCrossOpenDocuments(t *testing.T) {
 	}
 	mainURI := "file:///tmp/schema-workspace/main.nflow"
 	sharedURI := "file:///tmp/schema-workspace/shared.nflow"
-	mainSource := "@pipeline submit\n  :request-schema=!Shared\n  runtime.noop\n@end\n"
+	mainSource := "@pipeline submit(request: !Shared)\n  runtime.noop\n@end\n"
 	sharedSource := "@schema Shared {\n  ID string `json:\"id\"`\n}\n"
 	server := newFlowLanguageServer(context.Background(), inv)
 	server.initialized = true
@@ -295,7 +294,7 @@ func TestLanguageServerSchemaLookupDoesNotLeakFromIncludedSource(t *testing.T) {
 	if err := os.WriteFile(childPath, []byte(childSource), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mainSource := "@include \"shared.nflow\" AS shared\n@pipeline submit\n  :request-schema=Imported\n  runtime.noop\n@end\n"
+	mainSource := "@include \"shared.nflow\" AS shared\n@pipeline submit(request: Imported)\n  runtime.noop\n@end\n"
 	mainURI := (&url.URL{Scheme: "file", Path: filepath.ToSlash(rootPath)}).String()
 	inv, err := newNativeInvocation(nil, nil)
 	if err != nil {
@@ -347,8 +346,7 @@ func TestLanguageServerCompletesSchemaModifiersAndRequestFieldsWithinImportScope
 	}
 	mainSource := "@include \"shared.nflow\" AS shared\n" +
 		"@schema LocalInput {\n  Name string `json:\"name\"`\n  Count int\n}\n" +
-		"@pipeline greet\n" +
-		"  :request-schema=LocalInput\n" +
+		"@pipeline greet(request: LocalInput)\n" +
 		"  { message: .name }\n" +
 		"@end\n"
 	mainURI := (&url.URL{Scheme: "file", Path: filepath.ToSlash(rootPath)}).String()
@@ -394,7 +392,7 @@ func TestLanguageServerCompletesSchemaModifiersAndRequestFieldsWithinImportScope
 			return item{}, false
 		}
 
-		modifierStart := strings.Index(mainSource, "=LocalInput") + 1
+		modifierStart := strings.LastIndex(mainSource, "LocalInput")
 		modifierCursor := modifierStart + len("Loc")
 		modifierItems := completionItems(modifierCursor)
 		modifierItem, found := findItem(modifierItems, "LocalInput")
@@ -435,11 +433,8 @@ func TestLanguageServerCompletesSchemaModifiersAndRequestFieldsWithinImportScope
 func TestLanguageServerSchemaDiagnosticsAndQuickFixes(t *testing.T) {
 	uri := "file:///tmp/schema-quick-fix.nflow"
 	source := "@schema Request {\n  ID string\n}\n" +
-		"@pipeline submit\n  :request-schema=Requset\n  runtime.noop\n@end\n" +
-		"@pipeline legacy\n  :schema=Request\n  runtime.noop\n@end\n" +
-		"runtime.noop:schema=Request\n" +
-		"@pipeline incomplete\n  :request-schema=!\n  runtime.noop\n@end\n" +
-		"@pipeline malformed\n  :request-schema=123\n  runtime.noop\n@end\n"
+		"@pipeline submit(request: Requset)\n  runtime.noop\n@end\n" +
+		"@pipeline valid(request: Request): Request\n  runtime.noop\n@end\n"
 	server := newFlowLanguageServer(context.Background(), nil)
 	server.initialized = true
 	server.documents[uri] = source
@@ -449,7 +444,6 @@ func TestLanguageServerSchemaDiagnosticsAndQuickFixes(t *testing.T) {
 
 	issues := server.schemaIssues(uri, source)
 	unknownOffset := strings.Index(source, "Requset")
-	missingOffset := strings.Index(source, ":request-schema=!") + len(":request-schema=!")
 	byCode := make(map[string]lspSchemaIssue)
 	for _, issue := range issues {
 		byCode[issue.diagnostic.Code] = issue
@@ -464,19 +458,8 @@ func TestLanguageServerSchemaDiagnosticsAndQuickFixes(t *testing.T) {
 	if !strings.Contains(unknown.diagnostic.Message, `did you mean "Request"?`) || unknown.fixText != "Request" {
 		t.Fatalf("unknown schema issue = %#v, want a unique Request suggestion", unknown)
 	}
-	if _, ok := byCode["schema.deprecated-modifier"]; ok {
-		t.Fatal("supported pipeline :schema alias produced a deprecation diagnostic")
-	}
-	if _, ok := byCode["schema.missing-name"]; !ok {
-		t.Fatalf("schema issues = %#v, want diagnostic for empty strict reference", issues)
-	}
-	if _, ok := byCode["schema.invalid-reference"]; !ok {
-		t.Fatalf("schema issues = %#v, want diagnostic for malformed numeric reference", issues)
-	}
-	for _, issue := range issues {
-		if issue.diagnostic.Range.Start == lspPositionForByteOffset(source, strings.Index(source, "runtime.noop:schema=Request")+len("runtime.noop")) && issue.diagnostic.Code == "schema.deprecated-modifier" {
-			t.Fatal("valid :schema action modifier was incorrectly marked deprecated")
-		}
+	if len(issues) != 1 {
+		t.Fatalf("schema issues = %#v, want only the unresolved signature schema", issues)
 	}
 
 	unknownActions := requestSchemaCodeActions(t, server, &output, uri, source, unknownOffset, unknownOffset+len("Requset"))
@@ -486,20 +469,16 @@ func TestLanguageServerSchemaDiagnosticsAndQuickFixes(t *testing.T) {
 	if got, want := unknownActions[0].Edit.Changes[uri][0].Range, lspRangeForByteOffsets(source, unknownOffset, unknownOffset+len("Requset")); got != want {
 		t.Fatalf("unknown-name quick-fix range = %#v, want %#v", got, want)
 	}
-	missingActions := requestSchemaCodeActions(t, server, &output, uri, source, missingOffset, missingOffset)
-	if len(missingActions) != 0 {
-		t.Fatalf("empty schema reference quick fixes = %#v, want none rather than an unsafe guess", missingActions)
-	}
 	if _, found := lspClosestSchemaName("Abc", []string{"Abd", "Abx"}); found {
 		t.Fatal("ambiguous closest schema name produced an unsafe suggestion")
 	}
 
 	plainURI := "file:///tmp/schema-no-local-declarations.nflow"
-	plainSource := "runtime.noop:schema=ExternalType\n"
+	plainSource := "@pipeline plain(request: ExternalType)\n  runtime.noop\n@end\n"
 	plainServer := newFlowLanguageServer(context.Background(), nil)
 	plainServer.documents[plainURI] = plainSource
-	if plainIssues := plainServer.schemaIssues(plainURI, plainSource); len(plainIssues) != 0 {
-		t.Fatalf("generic :schema tag without local declarations produced false diagnostics: %#v", plainIssues)
+	if plainIssues := plainServer.schemaIssues(plainURI, plainSource); len(plainIssues) != 1 || plainIssues[0].diagnostic.Code != "schema.unknown-name" {
+		t.Fatalf("signature reference without local declarations = %#v, want one unresolved-name diagnostic", plainIssues)
 	}
 }
 
@@ -510,7 +489,7 @@ func TestLanguageServerPublishesSchemaDiagnosticsOnOpen(t *testing.T) {
 	}
 	uri := "file:///tmp/schema-diagnostic-publication.nflow"
 	source := "@schema Request {\n  ID string\n}\n" +
-		"@pipeline submit\n  :request-schema=Requset\n  runtime.noop\n@end\n"
+		"@pipeline submit(request: Requset)\n  runtime.noop\n@end\n"
 	var output bytes.Buffer
 	err = inv.host.Run(t.Context(), func(ctx context.Context) error {
 		server := newFlowLanguageServer(ctx, inv)
@@ -598,11 +577,11 @@ func TestLanguageServerSchemaRenameStaysWithinSourceScope(t *testing.T) {
 	secondPath := filepath.Join(dir, "second.nflow")
 	mainSource := "@schema Shared { Root string }\n" +
 		"@include \"first.nflow\" AS first\n" +
-		"@pipeline submit\n  :request-schema=Shared\n  runtime.noop:schema=Shared\n@end\n" +
+		"@pipeline submit(request: Shared): Shared\n  runtime.noop\n@end\n" +
 		"# Shared in a comment must stay unchanged\n"
 	firstSource := "@include \"second.nflow\" AS nested\n"
 	secondSource := "@schema Shared {\n  ID string `json:\"Shared\"`\n}\n"
-	peerSource := "runtime.noop:schema=Shared\n"
+	peerSource := "@pipeline other(request: Shared)\n  runtime.noop\n@end\n"
 	if err := os.WriteFile(firstPath, []byte(firstSource), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -687,7 +666,7 @@ func TestLanguageServerSchemaRenameRefusesUnsafeSymbolsAndNames(t *testing.T) {
 
 	t.Run("unresolved target collision", func(t *testing.T) {
 		uri := "file:///tmp/schema-rename-unresolved-target.nflow"
-		source := "@schema Alpha {\n}\nruntime.noop:schema=Future\n"
+		source := "@schema Alpha {\n}\n@pipeline use(request: Future)\n  runtime.noop\n@end\n"
 		server := newFlowLanguageServer(context.Background(), nil)
 		server.initialized = true
 		server.documents[uri] = source

@@ -7,8 +7,7 @@
   tool ToolPayload
   name string
 }
-@pipeline ambiguous_binding
-  :in-schema=!Request
+@pipeline ambiguous_binding(request: !Request)
   noop as tool
   -> { value: tool.name }
 @end

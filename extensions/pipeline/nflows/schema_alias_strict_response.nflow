@@ -1,10 +1,9 @@
-@description "spec: strict :out-schema rejects unknown fields at the response boundary"
+@description "spec: strict typed response rejects unknown fields at the response boundary"
 @schema ChatTurn {
   role!    string
   content! string
 }
-@pipeline strict_output
-  :out-schema=!ChatTurn
+@pipeline strict_output(): !ChatTurn
   { role: .role, content: .content, unexpected: true }
 @end
 @pipeline response_rejected

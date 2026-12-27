@@ -1,8 +1,6 @@
-@description "spec: source-imported qualified schemas resolve through strict :in-schema and :out-schema aliases"
+@description "spec: source-imported qualified schemas resolve through strict typed request and response boundaries"
 @include ./types.nflow AS memory
-@pipeline validate_memory
-  :in-schema=!memory.ChatTurn
-  :out-schema=memory.ChatTurn
+@pipeline validate_memory(request: !memory.ChatTurn): memory.ChatTurn
   noop
 @end
 { role: "assistant", content: "symbols and schemas" }

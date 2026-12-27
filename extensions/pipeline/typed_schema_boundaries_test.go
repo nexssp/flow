@@ -58,14 +58,14 @@ func TestPipelineInSchemaSeedsTypedBodyAnalysis(t *testing.T) {
 	}{
 		{
 			name: "valid field through an identity binding",
-			pipeline: "@pipeline typed :in-schema=!Request\n" +
+			pipeline: "@pipeline typed(req: !Request)\n" +
 				"  noop as request\n" +
 				"  -> { value: request.task }\n" +
 				"@end\n",
 		},
 		{
 			name: "used bare name collides even when both paths are valid",
-			pipeline: "@pipeline typed :in-schema=!Request\n" +
+			pipeline: "@pipeline typed(req: !Request)\n" +
 				"  noop as tool\n" +
 				"  -> { value: tool.name }\n" +
 				"@end\n",
@@ -73,14 +73,14 @@ func TestPipelineInSchemaSeedsTypedBodyAnalysis(t *testing.T) {
 		},
 		{
 			name: "explicit current-input field access",
-			pipeline: "@pipeline typed :in-schema=!Request\n" +
+			pipeline: "@pipeline typed(req: !Request)\n" +
 				"  noop as tool\n" +
 				"  -> { value: .tool.name }\n" +
 				"@end\n",
 		},
 		{
 			name: "unused name overlap is allowed",
-			pipeline: "@pipeline typed :in-schema=!Request\n" +
+			pipeline: "@pipeline typed(req: !Request)\n" +
 				"  noop as tool\n" +
 				"  -> { value: \"unchanged\" }\n" +
 				"@end\n",

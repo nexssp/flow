@@ -54,9 +54,7 @@ func TestPipelineRequestResponseSchemaContract(t *testing.T) {
   Message  string ` + "`json:\"message\" validate:\"required\"`" + `
   Optional string ` + "`json:\"optional\"`" + `
 }
-@pipeline handle
-  :request-schema=Request
-  :response-schema=Response
+@pipeline handle(request: Request): Response
   test.contract
 @end
 `
@@ -138,20 +136,19 @@ func TestPipelineResponseSchemaDefaultsRejectedBeforeExecution(t *testing.T) {
 
 	for _, testCase := range []struct {
 		name       string
-		modifier   string
+		signature  string
 		defaultTag string
 	}{
-		{name: "empty response tag", modifier: ":response-schema=Response", defaultTag: `default:""`},
-		{name: "nonempty response tag", modifier: ":response-schema=Response", defaultTag: `default:"response-default"`},
-		{name: "empty shared tag", modifier: ":schema=Response", defaultTag: `default:""`},
-		{name: "nonempty shared tag", modifier: ":schema=Response", defaultTag: `default:"response-default"`},
+		{name: "empty response tag", signature: "@pipeline handle(): Response", defaultTag: `default:""`},
+		{name: "nonempty response tag", signature: "@pipeline handle(): Response", defaultTag: `default:"response-default"`},
+		{name: "empty shared tag", signature: "@pipeline handle(request: Response): Response", defaultTag: `default:""`},
+		{name: "nonempty shared tag", signature: "@pipeline handle(request: Response): Response", defaultTag: `default:"response-default"`},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			source := `@schema Response {
   Name string ` + "`json:\"name\" " + testCase.defaultTag + "`" + `
 }
-@pipeline handle
-  ` + testCase.modifier + `
+` + testCase.signature + `
   test.response_default_guard
 @end
 `
@@ -201,12 +198,10 @@ func TestPipelineSchemaStrictnessIsPerBoundary(t *testing.T) {
 @schema Response {
   Message string ` + "`json:\"message\" validate:\"required\"`" + `
 }
-@pipeline strict_request
-  :request-schema=!Request
+@pipeline strict_request(request: !Request)
   test.strict_contract
 @end
-@pipeline strict_response
-  :response-schema=!Response
+@pipeline strict_response(): !Response
   test.strict_contract
 @end
 `
@@ -275,8 +270,7 @@ func TestPipelineSchemaSharedAliasValidatesBothBoundaries(t *testing.T) {
 	source := `@schema Shared {
 	  Name string ` + "`json:\"name\" validate:\"required\"`" + `
 }
-@pipeline handle
-	  :schema=Shared
+@pipeline handle(request: Shared): Shared
 	  test.shared_schema
 @end
 `
@@ -341,8 +335,7 @@ func TestPipelineResponseOnlySchemaPreservesNilRequest(t *testing.T) {
 	source := `@schema HealthResponse {
 	  Status string ` + "`json:\"status\" validate:\"required\"`" + `
 }
-@pipeline health
-	  :response-schema=HealthResponse
+@pipeline health(): HealthResponse
 	  test.bodyless_get
 @end
 `
@@ -415,12 +408,10 @@ func TestPipelineResponseSchemaPreservesTypedResultAndChecksJSONFields(t *testin
   Message string  ` + "`json:\"message\" validate:\"required\"`" + `
   Meta    Details ` + "`json:\"details\"`" + `
 }
-@pipeline permissive
-  :response-schema=Response
+@pipeline permissive(): Response
   test.typed_response
 @end
-@pipeline strict
-  :response-schema=!Response
+@pipeline strict(): !Response
   test.typed_response
 @end
 `

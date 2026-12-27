@@ -14,8 +14,8 @@ import (
 	"github.com/nexssp/flow/extensions/require"
 )
 
-func TestFmtWriteAcceptsSharedPipelineSchemaAlias(t *testing.T) {
-	original := []byte("@schema TaskRequest {\n  Name string `json:\"name\"`\n}\n\n@pipeline create_task:schema=TaskRequest\n  runtime.noop\n@end\n")
+func TestFmtWriteAcceptsTypedPipelineSignature(t *testing.T) {
+	original := []byte("@schema TaskRequest {\n  Name string `json:\"name\"`\n}\n\n@pipeline create_task(request: TaskRequest)\n  runtime.noop\n@end\n")
 	path := filepath.Join(t.TempDir(), "shared-schema.nflow")
 	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
@@ -34,14 +34,14 @@ func TestFmtWriteAcceptsSharedPipelineSchemaAlias(t *testing.T) {
 		return runFmt(ctx, inv, []string{"--write", path})
 	})
 	if code != 0 {
-		t.Fatal("fmt --write rejected a valid shared :schema modifier")
+		t.Fatal("fmt --write rejected a valid typed @pipeline signature")
 	}
 	after, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("ReadFile after fmt --write: %v", err)
 	}
-	if !bytes.Contains(after, []byte(":schema=TaskRequest")) {
-		t.Fatalf("fmt --write removed the shared schema alias: %q", after)
+	if !bytes.Contains(after, []byte("@pipeline create_task(request: TaskRequest)")) {
+		t.Fatalf("fmt --write removed the typed pipeline signature: %q", after)
 	}
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(path)

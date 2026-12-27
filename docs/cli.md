@@ -484,12 +484,21 @@ The static path accepts only plain `Name.validate` calls with the current input
 object. It rejects validation-action arguments and direct-input overrides, extra
 field tags, typed/symbol-backed defaults, pointers, slices, maps, structs,
 nested/embedded schemas, enums, secrets, durations, and schema pipeline boundary
-modifiers (`:schema`, `:request-schema`, `:response-schema`, `:in-schema`, and
-`:out-schema`). Each unsupported declaration fails the build at its field
-position; schema boundary modifiers fail at their pipeline declaration. These
-limits are intentional rather than silently ignored behavior. The generic
-`schema.validate` action is also rejected at build time; call `SchemaName.validate`
-for the static validation path.
+modifiers. Each unsupported declaration fails the build at its field position.
+These limits are intentional rather than silently ignored behavior. The generic
+`schema.validate` action is also rejected at build time; call
+`SchemaName.validate` for the static validation path.
+
+Typed `@pipeline` signatures use the same generated schema subset. A declaration
+such as `@pipeline handle(request: Request): Response` lowers request
+defaulting/validation and response validation into the generated program, and
+binds the named request parameter into the pipeline body. Prefix a request or
+response type with `!` to reject unknown fields at that boundary, and use
+`[]Type` / `![]Type` for array contracts. Output-only pipelines use `()` and
+declare only the response type. Request/response schemas outside the generated
+field subset, pipeline call arguments, modifiers, and the removed legacy
+boundary modifiers are rejected at build time with source-positioned
+diagnostics.
 
 ### Static `@on_error` subset
 
@@ -552,10 +561,14 @@ Precompiled builds lower `@pipeline` declarations into their generated Kernel
 calls. A pipeline call runs in a fresh expression scope whose `input` is the
 pipeline call input, matching source materialization; nested pipeline calls are
 lowered recursively and recursive cycles are rejected with a source-positioned
-error. Plain pipeline calls without arguments or modifiers are supported.
-Pipeline declaration/call modifiers, typed pipeline signatures, and argument
-objects remain outside the generated subset until their dedicated lowering is
-added.
+error. Typed `@pipeline` signatures are lowered for the generated schema subset:
+request types apply defaults and validate before the body, the request parameter
+is bound in the body scope, response types validate without defaults, `!`
+enforces per-boundary unknown-field rejection, and `[]Type` / `![]Type` select
+array contracts. Pipeline declaration/call modifiers and argument-bearing
+pipeline calls remain outside the generated subset until their dedicated
+lowering is added. Imported namespaced pipelines (such as
+`module.pipeline.name`) are not yet lowered and are rejected at build time.
 
 ### File-local `@symbols` subset
 
@@ -631,7 +644,7 @@ Ordinary actions from the same bundles remain supported.
 
 The precompiled runtime bundle allowlist is currently `runtime`, `progress`,
 `console`, `fs`, built-in `external`, `io`, `stream_ops`, `on_error`, and `symbols`;
-compile-time-only requirements (including `schema`) are filtered from the
+compile-time-only requirements (including `schema` and `pipeline`) are filtered from the
 generated runtime configuration. When a supported schema validator is used, the
 generated program links only `extensions/schema/runtime` for its static action. The
 `external` entry exposes Flow's built-in `external.exec` and `http.request`
@@ -739,7 +752,7 @@ bundle declares one. It accepts the same `--flow` flag.
 `nflow show example` documents the JSON syntax for source-defined request
 samples. Add `:example='{"account_id":"acct-demo"}'` to an action or pipeline
 declaration, then use `nflow explain flow.nflow` to see the sample with the
-source. Typed action requests and pipeline `:request-schema` examples are
+source. Typed action requests and typed `@pipeline` signature examples are
 validated during compilation; the sample is metadata, not a runtime payload,
 and applying it does not execute the action.
 

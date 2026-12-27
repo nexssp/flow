@@ -50,8 +50,7 @@ func Bundle(_ map[string]string) compiler.Bundle {
 					DSL: `@schema Response {
 						  Value string ` + "`json:\"value\" default:\"\"`" + `
 						}
-						@pipeline invalid
-						  :response-schema=Response
+						@pipeline invalid(): Response
 						  runtime.noop
 						@end
 						`,

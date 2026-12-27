@@ -1,9 +1,8 @@
-@description "spec: shared schema=[]Item validates both input and output arrays"
+@description "spec: typed []Item request and response validate both arrays"
 @schema Item {
   name! string
 }
-@pipeline echo
-  :schema=[]Item
+@pipeline echo(request: []Item): []Item
   noop
 @end
 {value: [{ name: "Ada" }, { name: "Lin" }]}

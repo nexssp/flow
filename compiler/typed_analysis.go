@@ -880,10 +880,10 @@ func validateStrictPipelineBoundary(ctx TypeAnalysisContext, atom *Atom, contrac
 			contract.Name, strings.TrimPrefix(contract.Name, "pipeline."))
 	}
 	if contract.UntypedInput {
-		return SourceError(position, "strict type mode: %s has an untyped request boundary; declare a request schema with :request-schema=... or a typed pipeline signature", contract.Name)
+		return SourceError(position, "strict type mode: %s has an untyped request boundary; declare a request type in the @pipeline signature", contract.Name)
 	}
 	if contract.UntypedOutput {
-		return SourceError(position, "strict type mode: %s has an untyped response boundary; declare a response schema with :response-schema=... or a typed pipeline signature", contract.Name)
+		return SourceError(position, "strict type mode: %s has an untyped response boundary; declare a response type in the @pipeline signature", contract.Name)
 	}
 	return nil
 }

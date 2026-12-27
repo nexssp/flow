@@ -1,6 +1,5 @@
-@description "spec: shared schema=[]string validates request and response scalar arrays"
-@pipeline words
-  :schema=[]string
+@description "spec: typed []string request and response validate scalar arrays"
+@pipeline words(request: []string): []string
   noop
 @end
 {value: ["first", "second"]}

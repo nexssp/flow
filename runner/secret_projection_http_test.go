@@ -29,8 +29,7 @@ func TestProjectionPassesSchemaSecretToHTTPAuthorization(t *testing.T) {
 	source := `@schema ApiRequest {
   APIKey! secret ` + "`json:\"api_key\"`" + `
 }
-@pipeline call_api
-  :request-schema=ApiRequest
+@pipeline call_api(request: ApiRequest)
   { token: .api_key }
   -> http.request(url: "` + server.URL + `", authorization: .token)
 @end

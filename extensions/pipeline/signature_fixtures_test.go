@@ -22,10 +22,6 @@ func TestPipelineSignatureFixturesExecute(t *testing.T) {
 		{name: "signature_input_only.nflow", input: map[string]any{"name": "Lin"}, want: map[string]any{"name": "Lin"}},
 		{name: "signature_output_only.nflow", want: map[string]any{"name": "created"}},
 		{name: "signature_untyped_legacy.nflow", input: map[string]any{"name": "legacy", "extra": true}, want: map[string]any{"name": "legacy", "extra": true}},
-		{name: "signature_compatible_legacy.nflow", input: map[string]any{"name": "dual"}, want: map[string]any{"name": "dual"}},
-		{name: "signature_duplicate_legacy_identical.nflow", input: map[string]any{"name": "repeat"}, want: map[string]any{"name": "repeat"}},
-		{name: "signature_profile_local_override.nflow", want: map[string]any{"name": "Ada"}},
-		{name: "signature_local_profile_override.nflow", want: map[string]any{"name": "Lin"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source, err := fs.ReadFile(fixtures, "nflows/"+tc.name)
@@ -52,10 +48,6 @@ func TestPipelineSignatureConflictFixturesFailCompilation(t *testing.T) {
 		wantFile string
 		line     int
 	}{
-		{name: "signature_conflicting_input_schema.nflow", want: "conflicting input contract declarations", line: 8},
-		{name: "signature_conflicting_input_strictness.nflow", want: "conflicting input contract declarations", line: 5},
-		{name: "signature_conflicting_output_strictness.nflow", want: "conflicting output contract declarations", line: 5},
-		{name: "signature_duplicate_legacy_conflict.nflow", want: "conflicting duplicate :request-schema declarations", line: 8},
 		{name: "signature_duplicate_input_binding.nflow", want: `duplicate pipeline binding "order_req"`, wantFile: "pipeline.typed", line: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

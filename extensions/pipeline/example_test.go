@@ -36,10 +36,6 @@ func TestPipelineExampleValidatedAgainstRequestSchema(t *testing.T) {
 				}).Build()
 				return compiler.NewModifierTable(modifiers_meta.Modifiers()...).ApplyAll(act, mods)
 			}
-			selection := "Request"
-			if tc.strict {
-				selection = "!" + selection
-			}
 			req := compiler.MaterializeReq{
 				Ctx: context.Background(),
 				Meta: map[string]any{
@@ -58,9 +54,14 @@ func TestPipelineExampleValidatedAgainstRequestSchema(t *testing.T) {
 				name:   "lookup",
 				source: "noop",
 				modifiers: []string{
-					"request-schema=" + selection,
 					"example=" + tc.example,
 				},
+			}
+			selection := schemaSelection{name: "Request", strict: tc.strict, modifierName: "request-schema"}
+			definition.signature = pipelineSignature{
+				inputName: "request",
+				input:     &selection,
+				explicit:  true,
 			}
 			_, err = materializePipeline(req, &definition, map[string]struct{}{})
 			if tc.wantError != "" {

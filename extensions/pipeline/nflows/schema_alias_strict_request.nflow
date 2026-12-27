@@ -1,10 +1,9 @@
-@description "spec: strict :in-schema rejects unknown fields at the request boundary"
+@description "spec: strict typed request rejects unknown fields at the request boundary"
 @schema ChatTurn {
   role!    string
   content! string
 }
-@pipeline strict_input
-  :in-schema=!ChatTurn
+@pipeline strict_input(request: !ChatTurn)
   noop
 @end
 @pipeline request_rejected

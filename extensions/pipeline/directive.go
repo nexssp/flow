@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	compiler "github.com/nexssp/flow/compiler"
@@ -110,6 +109,7 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 		}
 		signatures[name] = signature
 		req.RecordPipelineSignature(sourcePipelineSignature(canonical, signature))
+		recordPipelineSignatureReferences(req, signature)
 	}
 
 	if len(applied) > 0 {
@@ -150,6 +150,23 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 	return compiler.DirectiveRes{Next: next}, nil
 }
 
+func recordPipelineSignatureReferences(req compiler.DirectiveReq, signature pipelineSignature) {
+	if signature.input != nil && signature.inputSpan.End > signature.inputSpan.Start {
+		req.RecordReference(compiler.SourceReference{
+			Kind: "schema", Name: signature.input.name, Modifier: "request-schema",
+			Span: signature.inputSpan, NameSpan: signature.inputSpan, ModifierSpan: signature.inputSpan,
+			HasName: true, Valid: true,
+		})
+	}
+	if signature.output != nil && signature.outputSpan.End > signature.outputSpan.Start {
+		req.RecordReference(compiler.SourceReference{
+			Kind: "schema", Name: signature.output.name, Modifier: "response-schema",
+			Span: signature.outputSpan, NameSpan: signature.outputSpan, ModifierSpan: signature.outputSpan,
+			HasName: true, Valid: true,
+		})
+	}
+}
+
 func sourcePipelineSignature(name string, signature pipelineSignature) compiler.PipelineSignature {
 	recorded := compiler.PipelineSignature{Name: name, InputName: signature.inputName}
 	if signature.input != nil {
@@ -184,13 +201,13 @@ func expandProfiles(mods []string, quoted []bool, meta map[string]any, pos compi
 	index := make(map[string]int)
 	add := func(raw string, src compiler.ModifierSource, isQuoted bool) error {
 		n := compiler.ModifierName(raw)
+		if err := rejectRemovedSchemaBoundaryModifier(pos, pipelineName, n); err != nil {
+			return err
+		}
 		if i, ok := index[n]; ok {
 			previous := expanded[i]
 			previousIsLocal := previous.Source.Kind == ID
 			currentIsLocal := src.Kind == ID
-			if isSchemaSelectionModifier(n) && previous.Raw != raw && previousIsLocal && currentIsLocal {
-				return fmt.Errorf("conflicting duplicate :%s declarations %q and %q", n, previous.Raw, raw)
-			}
 			if currentIsLocal || !previousIsLocal {
 				expanded[i] = AppliedModifier{Raw: raw, Source: src, Quoted: isQuoted}
 			}
@@ -230,6 +247,16 @@ func expandProfiles(mods []string, quoted []bool, meta map[string]any, pos compi
 		}
 	}
 	return expanded, nil
+}
+
+func rejectRemovedSchemaBoundaryModifier(position compiler.Position, pipelineName, modifierName string) error {
+	switch modifierName {
+	case "schema", "in-schema", "out-schema", "request-schema", "response-schema":
+		return compiler.SourceError(position,
+			"@pipeline %q: :%s boundary modifiers were removed; declare request and response types in the @pipeline signature (for example @pipeline %s(request: Input): Output) or use <Schema>.validate for inline steps",
+			pipelineName, modifierName, pipelineName)
+	}
+	return nil
 }
 
 func quotedAt(quoted []bool, index int) bool {

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/nexssp/flow/native"
@@ -26,7 +27,7 @@ func TestRunBuildPrecompiledPipelineFixtureMatchesSourceExecution(t *testing.T) 
 	if err != nil {
 		t.Fatalf("runner.BuildConfig: %v", err)
 	}
-	sourceExecution, err := runner.Execute(ctx, config, string(fixture), fixturePath, map[string]any{})
+	sourceExecution, err := runner.Execute(ctx, config, string(fixture), fixturePath, map[string]any{"value": 3})
 	if err != nil {
 		t.Fatalf("source execution: %v", err)
 	}
@@ -38,13 +39,13 @@ func TestRunBuildPrecompiledPipelineFixtureMatchesSourceExecution(t *testing.T) 
 	if err := json.Unmarshal(expectedJSON, &expected); err != nil {
 		t.Fatalf("normalize source output: %v", err)
 	}
-	want := map[string]any{"value": float64(7)}
+	want := map[string]any{"value": float64(7), "label": "computed"}
 	if !reflect.DeepEqual(expected, want) {
 		t.Fatalf("source pipeline output = %#v, want %#v", expected, want)
 	}
 
 	binaryPath := buildPrecompiledFixtureBinary(t, "precompiled_pipeline.nflow")
-	stdout, err := exec.CommandContext(ctx, binaryPath, "--json").Output()
+	stdout, err := exec.CommandContext(ctx, binaryPath, "--json", `{"value":3}`).Output()
 	if err != nil {
 		t.Fatalf("run generated pipeline binary: %v\nstdout:\n%s", err, stdout)
 	}
@@ -54,5 +55,12 @@ func TestRunBuildPrecompiledPipelineFixtureMatchesSourceExecution(t *testing.T) 
 	}
 	if !reflect.DeepEqual(actual, expected) {
 		t.Fatalf("source and generated pipeline outputs differ\nsource:    %#v\ngenerated: %#v", expected, actual)
+	}
+	invalidOutput, invalidErr := exec.CommandContext(ctx, binaryPath, "--json", `{"value":"not-an-int"}`).CombinedOutput()
+	if invalidErr == nil {
+		t.Fatalf("generated pipeline accepted an invalid request: %s", invalidOutput)
+	}
+	if !strings.Contains(string(invalidOutput), "schema ValueInput") {
+		t.Fatalf("generated pipeline invalid request error = %q, want ValueInput validation failure", invalidOutput)
 	}
 }

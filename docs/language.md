@@ -506,7 +506,7 @@ Named pipeline arguments can be provided at the call site. The argument values a
   Request map[string]any `json:"request" validate:"required"`
   Region  string          `json:"region" validate:"required"`
 }
-@pipeline lookup :request-schema=!LookupRequest
+@pipeline lookup(request: !LookupRequest)
   { query: .request.search_text, region: .region }
 @end
 
@@ -514,7 +514,10 @@ Named pipeline arguments can be provided at the call site. The argument values a
 -> pipeline.lookup(request: ., region: "eu")
 ```
 
-The pipeline's `:request-schema` validates that constructed object. Generic action calls retain their existing merge behavior, and the object-to-pipeline form `{ ... } -> pipeline.NAME` remains supported; executable examples are in [`extensions/pipeline/nflows/`](../extensions/pipeline/nflows/).
+The pipeline's typed request contract validates that constructed object. Generic
+action calls retain their existing merge behavior, and the object-to-pipeline
+form `{ ... } -> pipeline.NAME` remains supported; executable examples are in
+[`extensions/pipeline/nflows/`](../extensions/pipeline/nflows/).
 
 Header modifiers may be written on the declaration line or on continuation lines indented farther than the directive, containing only modifiers. Blank lines and whole-line `#` or `//` comments may separate header modifiers. The first other significant line permanently begins the body (even a macro invocation); trivia after the last modifier belongs to the body. Same-line syntax remains valid, and line breaks are not rewritten. For example:
 ```nflow

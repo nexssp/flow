@@ -176,27 +176,14 @@ func (s *flowLanguageServer) schemaCompletions(uri, source string, position lspP
 		return nil
 	}
 	entry := s.schemaCacheEntry(uri, source)
+	if valueStart, valueEnd, prefix, inSignature := lspSchemaSignatureCompletionRange(source, entry.sourceIndex, offset); inSignature {
+		return s.schemaNameCompletionItems(uri, source, valueStart, valueEnd, prefix)
+	}
+	if valueStart, valueEnd, prefix, inSignature := lspPipelineSignatureTypeCompletionRange(source, offset); inSignature {
+		return s.schemaNameCompletionItems(uri, source, valueStart, valueEnd, prefix)
+	}
 	if valueStart, valueEnd, prefix, inModifier := lspSchemaModifierCompletionRange(source, entry.sourceIndex, offset); inModifier {
-		workspace := s.schemaWorkspace(uri)
-		names := make([]string, 0)
-		for i := range workspace {
-			for name := range workspace[i].index.declarations {
-				if strings.HasPrefix(name, prefix) {
-					names = append(names, name)
-				}
-			}
-		}
-		sort.Strings(names)
-		items := make([]map[string]any, 0, len(names))
-		previous := ""
-		for _, name := range names {
-			if name == previous {
-				continue
-			}
-			previous = name
-			items = append(items, lspSchemaCompletionItem(name, "NFlow schema", 7, name, source, valueStart, valueEnd))
-		}
-		return items
+		return s.schemaNameCompletionItems(uri, source, valueStart, valueEnd, prefix)
 	}
 
 	fieldStart, fieldEnd, prefix, inFieldAccess := lspSchemaFieldCompletionRange(source, entry.sourceIndex, offset)
@@ -236,6 +223,117 @@ func (s *flowLanguageServer) schemaCompletions(uri, source string, position lspP
 	return items
 }
 
+func (s *flowLanguageServer) schemaNameCompletionItems(uri, source string, valueStart, valueEnd int, prefix string) []map[string]any {
+	workspace := s.schemaWorkspace(uri)
+	names := make([]string, 0)
+	for i := range workspace {
+		for name := range workspace[i].index.declarations {
+			if strings.HasPrefix(name, prefix) {
+				names = append(names, name)
+			}
+		}
+	}
+	sort.Strings(names)
+	items := make([]map[string]any, 0, len(names))
+	previous := ""
+	for _, name := range names {
+		if name == previous {
+			continue
+		}
+		previous = name
+		items = append(items, lspSchemaCompletionItem(name, "NFlow schema", 7, name, source, valueStart, valueEnd))
+	}
+	return items
+}
+
+func lspSchemaSignatureCompletionRange(source string, index compiler.SourceIndex, cursor int) (start, end int, prefix string, ok bool) {
+	if cursor < 0 || cursor > len(source) {
+		return 0, 0, "", false
+	}
+	for _, reference := range index.References {
+		if reference.Kind != lspSourceKindSchema || reference.Name == "" || reference.NameSpan.End <= reference.NameSpan.Start {
+			continue
+		}
+		if reference.Modifier != "request-schema" && reference.Modifier != "response-schema" {
+			continue
+		}
+		if cursor < reference.NameSpan.Start || cursor > reference.NameSpan.End {
+			continue
+		}
+		return reference.NameSpan.Start, reference.NameSpan.End, source[reference.NameSpan.Start:cursor], true
+	}
+	return 0, 0, "", false
+}
+
+func lspPipelineSignatureTypeCompletionRange(source string, cursor int) (start, end int, prefix string, ok bool) {
+	if cursor < 0 || cursor > len(source) {
+		return 0, 0, "", false
+	}
+	lineStart := strings.LastIndexByte(source[:cursor], '\n') + 1
+	lineEnd := strings.IndexByte(source[cursor:], '\n')
+	if lineEnd < 0 {
+		lineEnd = len(source)
+	} else {
+		lineEnd += cursor
+	}
+	line := source[lineStart:lineEnd]
+	relativeCursor := cursor - lineStart
+	typeStart, ok := lspPipelineSignatureTypeStart(line, relativeCursor)
+	if !ok {
+		return 0, 0, "", false
+	}
+	nameStart := typeStart
+	for nameStart < len(line) && (line[nameStart] == '!' || line[nameStart] == '[' || line[nameStart] == ']') {
+		nameStart++
+	}
+	if nameStart > relativeCursor {
+		return 0, 0, "", false
+	}
+	nameEnd := relativeCursor
+	for nameEnd < len(line) && isLSPIdentifierByte(line[nameEnd]) {
+		nameEnd++
+	}
+	for index := nameStart; index < relativeCursor; index++ {
+		if !isLSPIdentifierByte(line[index]) {
+			return 0, 0, "", false
+		}
+	}
+	return lineStart + nameStart, lineStart + nameEnd, line[nameStart:relativeCursor], true
+}
+
+func lspPipelineSignatureTypeStart(line string, relativeCursor int) (int, bool) {
+	trimmed := strings.TrimLeft(line, " \t")
+	if !strings.HasPrefix(trimmed, "@pipeline") {
+		return 0, false
+	}
+	at := len(line) - len(trimmed)
+	openRelative := strings.IndexByte(line[at:], '(')
+	if openRelative < 0 {
+		return 0, false
+	}
+	open := at + openRelative
+	closeRelative := strings.IndexByte(line[open:], ')')
+	colonStart := open
+	colonEnd := relativeCursor
+	if closeRelative >= 0 && relativeCursor > open+closeRelative {
+		closeIndex := open + closeRelative
+		colonStart = closeIndex
+	}
+	colonRelative := strings.IndexByte(line[colonStart:colonEnd], ':')
+	if colonRelative < 0 {
+		return 0, false
+	}
+	typeStart := colonStart + colonRelative + 1
+	for typeStart < len(line) && (line[typeStart] == ' ' || line[typeStart] == '\t') {
+		typeStart++
+	}
+	return typeStart, true
+}
+
+func isLSPIdentifierByte(c byte) bool {
+	return c == '_' || c == '.' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
 func lspSchemaModifierCompletionRange(source string, index compiler.SourceIndex, cursor int) (start, end int, prefix string, ok bool) {
 	if cursor < 0 || cursor > len(source) {
 		return 0, 0, "", false
@@ -260,7 +358,7 @@ func lspSchemaModifierCompletionRange(source string, index compiler.SourceIndex,
 }
 
 func lspIsSchemaModifier(modifier string) bool {
-	return modifier == "request-schema" || modifier == "response-schema" || modifier == lspSourceKindSchema
+	return modifier == lspSourceKindSchema
 }
 
 func lspSchemaModifierValueRange(source string, tokens []compiler.SourceToken, equalsIndex, cursor int) (start, end int, ok bool) {

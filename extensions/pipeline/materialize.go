@@ -179,7 +179,7 @@ func materializePipelineWithSchemas(req compiler.MaterializeReq, definition *pip
 	for i, modifier := range modifiers {
 		modifierRaws[i] = modifier.Raw
 	}
-	resolvedSchemas, err := resolvePipelineSchemasWithMap(schemaMap, definition.name, modifierRaws, definition.signature)
+	resolvedSchemas, err := resolvePipelineSchemasWithMap(schemaMap, definition.name, definition.signature)
 	if err != nil {
 		if definition.pos.Line > 0 {
 			return false, compiler.SourceError(definition.pos, "%w", err)
@@ -188,7 +188,7 @@ func materializePipelineWithSchemas(req compiler.MaterializeReq, definition *pip
 	}
 	requestSelection := resolvedSchemas.requestSelection
 	responseSelection := resolvedSchemas.responseSelection
-	compileMods := resolvedSchemas.compileModifiers
+	compileMods := modifierRaws
 	requestSchema := resolvedSchemas.requestSchema
 	responseSchema := resolvedSchemas.responseSchema
 	if definition.signature.inputName != "" {
@@ -201,12 +201,7 @@ func materializePipelineWithSchemas(req compiler.MaterializeReq, definition *pip
 		}
 	}
 
-	compileValues := make([]compiler.ModifierValue, 0, len(compileMods))
-	for _, modifier := range modifiers {
-		if !isSchemaSelectionModifier(compiler.ModifierName(modifier.Raw)) {
-			compileValues = append(compileValues, modifier)
-		}
-	}
+	compileValues := append([]compiler.ModifierValue(nil), modifiers...)
 	analysisInput := cachedPipelineContractDescriptor(contractCache, requestSchema, requestSelection, true)
 	var analysisBindings map[string]compiler.TypeDescriptor
 	if definition.signature.inputName != "" {
@@ -320,7 +315,6 @@ func cachedPipelineContractDescriptor(cache map[pipelineContractKey]compiler.Typ
 type pipelineSchemaSelections struct {
 	requestSelection  schemaSelection
 	responseSelection schemaSelection
-	compileModifiers  []string
 	requestSchema     *schemaBoundaryContract
 	responseSchema    *schemaBoundaryContract
 }
@@ -330,29 +324,20 @@ type schemaBoundaryContract struct {
 	itemType string
 }
 
-func resolvePipelineSchemasWithMap(schemaMap map[string]schemaext.Schema, pipelineName string, modifierRaws []string, signature pipelineSignature) (pipelineSchemaSelections, error) {
+func resolvePipelineSchemasWithMap(schemaMap map[string]schemaext.Schema, pipelineName string, signature pipelineSignature) (pipelineSchemaSelections, error) {
 	return resolvePipelineSchemasLookup(func(name string) (schemaext.Schema, bool) {
 		schema, ok := schemaMap[name]
 		return schema, ok
-	}, pipelineName, modifierRaws, signature)
+	}, pipelineName, signature)
 }
 
-func resolvePipelineSchemasLookup(lookup func(string) (schemaext.Schema, bool), pipelineName string, modifierRaws []string, signature pipelineSignature) (pipelineSchemaSelections, error) {
-	requestSelection, responseSelection, compileMods, err := splitSchemaModifiers(pipelineName, modifierRaws)
-	if err != nil {
-		return pipelineSchemaSelections{}, err
-	}
+func resolvePipelineSchemasLookup(lookup func(string) (schemaext.Schema, bool), pipelineName string, signature pipelineSignature) (pipelineSchemaSelections, error) {
+	var requestSelection, responseSelection schemaSelection
 	if signature.input != nil {
-		requestSelection, err = mergeSignatureSelection(pipelineName, "input", requestSelection, *signature.input)
-		if err != nil {
-			return pipelineSchemaSelections{}, err
-		}
+		requestSelection = *signature.input
 	}
 	if signature.output != nil {
-		responseSelection, err = mergeSignatureSelection(pipelineName, "output", responseSelection, *signature.output)
-		if err != nil {
-			return pipelineSchemaSelections{}, err
-		}
+		responseSelection = *signature.output
 	}
 	requestSchema, hasRequest, err := selectedBoundarySchemaLookup(lookup, pipelineName, requestSelection, requestSelection.modifierName, false)
 	if err != nil {
@@ -362,9 +347,7 @@ func resolvePipelineSchemasLookup(lookup func(string) (schemaext.Schema, bool), 
 	if err != nil {
 		return pipelineSchemaSelections{}, err
 	}
-	resolved := pipelineSchemaSelections{
-		requestSelection: requestSelection, responseSelection: responseSelection, compileModifiers: compileMods,
-	}
+	resolved := pipelineSchemaSelections{requestSelection: requestSelection, responseSelection: responseSelection}
 	if hasRequest {
 		resolved.requestSchema = &requestSchema
 	}
@@ -372,16 +355,6 @@ func resolvePipelineSchemasLookup(lookup func(string) (schemaext.Schema, bool), 
 		resolved.responseSchema = &responseSchema
 	}
 	return resolved, nil
-}
-
-func mergeSignatureSelection(pipelineName, boundary string, legacy, signature schemaSelection) (schemaSelection, error) {
-	if legacy.name == "" {
-		return signature, nil
-	}
-	if legacy.name == signature.name && legacy.strict == signature.strict && legacy.array == signature.array {
-		return legacy, nil
-	}
-	return schemaSelection{}, fmt.Errorf("@pipeline %q: conflicting %s contract declarations: signature %q and legacy modifier %q", pipelineName, boundary, signature.value(), legacy.value())
 }
 
 func withPipelineInputBinding(inner action.AnyAction, name string) action.AnyAction {
@@ -435,7 +408,7 @@ func resolvePipelineModifierValues(meta map[string]any, modifiers []string, quot
 			continue
 		}
 		name, value, hasValue := strings.Cut(raw, "=")
-		if !hasValue || isSchemaSelectionModifier(name) {
+		if !hasValue {
 			continue
 		}
 		if symbol, ok := compiler.ResolveSymbolDeclaration(meta, value); ok {
@@ -448,12 +421,6 @@ func resolvePipelineModifierValues(meta map[string]any, modifiers []string, quot
 		}
 	}
 	return resolved
-}
-
-func isSchemaSelectionModifier(name string) bool {
-	return name == schemaext.SchemaModifierName || name == schemaext.RequestSchemaModifierName ||
-		name == schemaext.ResponseSchemaModifierName || name == schemaext.InSchemaModifierName ||
-		name == schemaext.OutSchemaModifierName
 }
 
 func selectedBoundarySchemaLookup(lookup func(string) (schemaext.Schema, bool), pipelineName string, selection schemaSelection, modifierName string, rejectDefaults bool) (schemaBoundaryContract, bool, error) {
@@ -498,10 +465,10 @@ func rejectResponseSchemaFields(pipelineName string, responseSchema schemaext.Sc
 	for i := range responseSchema.Fields {
 		field := responseSchema.Fields[i]
 		if _, hasDefault := field.Tags["default"]; hasDefault {
-			return fmt.Errorf("@pipeline %q: :%s=%s: field %q declares a default; response schemas must not declare defaults", pipelineName, selection.modifierName, selection.value(), field.JSONName)
+			return fmt.Errorf("@pipeline %q: response type %s: field %q declares a default; response schemas must not declare defaults", pipelineName, selection.value(), field.JSONName)
 		}
 		if field.Kind == schemaext.KindSecret || strings.TrimSpace(strings.TrimPrefix(field.Type, "*")) == "secret" || strings.TrimSpace(field.ElemType) == "secret" {
-			return fmt.Errorf("@pipeline %q: :%s=%s: field %q is secret; response schemas must not declare secret fields", pipelineName, selection.modifierName, selection.value(), field.JSONName)
+			return fmt.Errorf("@pipeline %q: response type %s: field %q is secret; response schemas must not declare secret fields", pipelineName, selection.value(), field.JSONName)
 		}
 		if field.NestedSchema != nil {
 			if err := rejectResponseSchemaFields(pipelineName, *field.NestedSchema, selection, visiting); err != nil {
@@ -547,84 +514,6 @@ func (selection schemaSelection) value() string {
 		return "!" + selection.selector()
 	}
 	return selection.selector()
-}
-
-func splitSchemaModifiers(pipelineName string, modifiers []string) (request, response schemaSelection, compileModifiers []string, err error) {
-	compileModifiers = make([]string, 0, len(modifiers))
-	requestSpelling, responseSpelling := "", ""
-	var shared schemaSelection
-	hasShared := false
-	for _, raw := range modifiers {
-		modifierName := compiler.ModifierName(raw)
-		if modifierName == schemaext.SchemaModifierName {
-			selection, parseErr := parseSchemaSelection(pipelineName, modifierName, raw)
-			if parseErr != nil {
-				return schemaSelection{}, schemaSelection{}, nil, parseErr
-			}
-			if hasShared && shared != selection {
-				return schemaSelection{}, schemaSelection{}, nil, fmt.Errorf("@pipeline %q: conflicting :schema selections %q and %q", pipelineName, shared.selector(), selection.selector())
-			}
-			shared, hasShared = selection, true
-			continue
-		}
-		isRequest := modifierName == schemaext.RequestSchemaModifierName || modifierName == schemaext.InSchemaModifierName
-		isResponse := modifierName == schemaext.ResponseSchemaModifierName || modifierName == schemaext.OutSchemaModifierName
-		if !isRequest && !isResponse {
-			compileModifiers = append(compileModifiers, raw)
-			continue
-		}
-
-		selection, parseErr := parseSchemaSelection(pipelineName, modifierName, raw)
-		if parseErr != nil {
-			return schemaSelection{}, schemaSelection{}, nil, parseErr
-		}
-
-		target := &request
-		spelling := &requestSpelling
-		if isResponse {
-			target = &response
-			spelling = &responseSpelling
-		}
-		if *spelling != "" && *spelling != modifierName {
-			return schemaSelection{}, schemaSelection{}, nil, fmt.Errorf("@pipeline %q: cannot combine :%s and :%s for the same schema boundary", pipelineName, *spelling, modifierName)
-		}
-		if target.name != "" && *target != selection {
-			return schemaSelection{}, schemaSelection{}, nil, fmt.Errorf("@pipeline %q: conflicting %s schema selections %q and %q", pipelineName, modifierName, target.selector(), selection.selector())
-		}
-		*target = selection
-		*spelling = modifierName
-	}
-	if hasShared {
-		if request.name != "" || response.name != "" {
-			return schemaSelection{}, schemaSelection{}, nil, fmt.Errorf("@pipeline %q: :schema cannot be combined with boundary-specific schema modifiers", pipelineName)
-		}
-		request, response = shared, shared
-	}
-	return request, response, compileModifiers, nil
-}
-
-func parseSchemaSelection(pipelineName, modifierName, raw string) (schemaSelection, error) {
-	_, selected, hasValue := strings.Cut(raw, "=")
-	if !hasValue || selected == "" {
-		return schemaSelection{}, fmt.Errorf("@pipeline %q: :%s requires a name (use :%s=Name)", pipelineName, modifierName, modifierName)
-	}
-	selection := schemaSelection{modifierName: modifierName}
-	if strings.HasPrefix(selected, "!") {
-		selection.strict = true
-		selected = strings.TrimPrefix(selected, "!")
-	}
-	if selected == "" {
-		return schemaSelection{}, fmt.Errorf("@pipeline %q: :%s requires a schema name after the strictness marker", pipelineName, modifierName)
-	}
-	if itemType, isArray := strings.CutPrefix(selected, "[]"); isArray {
-		selected = itemType
-		if selected == "" || strings.HasPrefix(selected, "[]") {
-			return schemaSelection{}, fmt.Errorf("@pipeline %q: :%s requires one array item type", pipelineName, modifierName)
-		}
-		selection.array = true
-	}
-	selection.name = selected
-	return selection, nil
 }
 
 func wrapWithSchemaBoundary(

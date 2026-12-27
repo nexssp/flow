@@ -1,9 +1,8 @@
-@description "spec: strict in-schema array alias rejects undeclared item fields"
+@description "spec: strict typed array request rejects undeclared item fields"
 @schema Item {
   name! string
 }
-@pipeline items
-  :in-schema=![]Item
+@pipeline items(request: ![]Item)
   noop
 @end
 {value: [{ name: "Ada", extra: true }]}

@@ -21,8 +21,8 @@ func TestPipelineArraySchemaDefaultErrorFixtures(t *testing.T) {
 		fixture  string
 		selector string
 	}{
-		{fixture: "nflows/array_schema_shared_defaults.nflow", selector: ":schema=[]Item"},
-		{fixture: "nflows/array_out_schema_defaults.nflow", selector: ":out-schema=[]Item"},
+		{fixture: "nflows/array_schema_shared_defaults.nflow", selector: "response type []Item"},
+		{fixture: "nflows/array_out_schema_defaults.nflow", selector: "response type []Item"},
 	} {
 		t.Run(testCase.fixture, func(t *testing.T) {
 			t.Parallel()
@@ -39,34 +39,6 @@ func TestPipelineArraySchemaDefaultErrorFixtures(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), "response schemas must not declare defaults") {
 				t.Errorf("error = %v, want response-default diagnostic", err)
-			}
-		})
-	}
-}
-
-func TestAtomSchemaBoundarySelectorsRejectPipelineSyntax(t *testing.T) {
-	t.Parallel()
-	cfg := pipelineTestConfig(t)
-	for _, testCase := range []struct {
-		fixture  string
-		selector string
-	}{
-		{fixture: "nflows/array_atom_schema_strict.nflow", selector: ":schema=!Item"},
-		{fixture: "nflows/array_atom_schema_array.nflow", selector: ":schema=[]Item"},
-		{fixture: "nflows/array_atom_request_schema_array.nflow", selector: ":request-schema=[]Item"},
-	} {
-		t.Run(testCase.fixture, func(t *testing.T) {
-			t.Parallel()
-			source, err := fs.ReadFile(pipelineext.Bundle(nil).Fixtures, testCase.fixture)
-			if err != nil {
-				t.Fatalf("read fixture %q: %v", testCase.fixture, err)
-			}
-			_, err = runner.Execute(t.Context(), cfg, string(source), testCase.fixture, nil)
-			if err == nil {
-				t.Fatalf("execute fixture %q: expected atom-level schema diagnostic", testCase.fixture)
-			}
-			if !strings.Contains(err.Error(), testCase.selector) || !strings.Contains(err.Error(), "unknown schema") {
-				t.Errorf("error = %v, want atom-level unknown-schema diagnostic for %q", err, testCase.selector)
 			}
 		})
 	}
@@ -91,7 +63,7 @@ func TestResponseArraySchemaPreservesTypedOutput(t *testing.T) {
 		t.Fatalf("build config: %v", err)
 	}
 	source := "@schema Item {\n  Name string `json:\"name\" validate:\"required\"`\n}\n" +
-		"@pipeline items :response-schema=[]Item\n  test.items\n@end\npipeline.items\n"
+		"@pipeline items(): []Item\n  test.items\n@end\npipeline.items\n"
 	result, err := runner.Execute(t.Context(), cfg, source, "typed-array-response.nflow", nil)
 	if err != nil {
 		t.Fatalf("execute typed array response: %v", err)
@@ -124,7 +96,7 @@ func TestRequestArraySchemaReturnsDefaultedMaps(t *testing.T) {
 		t.Fatalf("build config: %v", err)
 	}
 	source := "@schema Item {\n  Name string `json:\"name\" validate:\"required\"`\n  Role string `json:\"role\" default:\"guest\" validate:\"required\"`\n}\n" +
-		"@pipeline items :request-schema=[]Item\n  runtime.noop\n@end\ntest.request_items -> pipeline.items\n"
+		"@pipeline items(request: []Item)\n  runtime.noop\n@end\ntest.request_items -> pipeline.items\n"
 	result, err := runner.Execute(t.Context(), cfg, source, "typed-array-request.nflow", nil)
 	if err != nil {
 		t.Fatalf("execute typed array request: %v", err)

@@ -226,7 +226,7 @@ func schemaModifierReferences(tokens []SourceToken) []SourceReference {
 			continue
 		}
 		modifier := tokens[i+1].Text
-		if modifier != "schema" && modifier != "request-schema" && modifier != "response-schema" {
+		if modifier != "schema" {
 			continue
 		}
 		if i+2 >= len(tokens) || tokens[i+2].Type != TokEquals {

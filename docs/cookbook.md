@@ -247,8 +247,7 @@ greet
 A pipeline can receive a complete named request:
 
 ```nflow
-@pipeline greet
-  :request-schema=Greeting
+@pipeline greet(request: Greeting)
   { message: .name }
 @end
 
@@ -375,29 +374,25 @@ Only the registered `@nflow_version` spelling is valid in the current source.
   Depth int `json:"depth" default:"1" validate:"gte=1"`
 }
 
-@pipeline handle
-  :request-schema=Request
+@pipeline handle(request: Request)
   debug
 @end
 ```
 
-The shorter boundary aliases are also supported:
+Declare both request and response contracts in the same signature:
 
 ```nflow
-@pipeline handle
-  :in-schema=Request
-  :out-schema=Response
+@pipeline handle(request: Request): Response
   debug
 @end
 ```
 
-Pipeline headers also accept `:schema=NAME` to apply one schema at both request
-and response boundaries; use it only for shared shapes without defaults.
-Choose `:request-schema` and `:response-schema` when the shapes differ or when
-only one boundary should be validated. For a bodyless GET, use only
-`:response-schema=NAME` to preserve the nil request. At the atom level,
-`:schema=NAME` remains metadata; use `NAME.validate` for an explicit
-mid-pipeline validation step.
+Prefix a type with `!` to reject unknown fields at that boundary, and use
+`[]Type` or `![]Type` for array contracts. For a bodyless GET, use `()` for the
+absent request and declare only the response type, as in
+`@pipeline health(): HealthResponse`. For an explicit mid-pipeline validation
+step, call `NAME.validate`; `@const.load ... :schema=Settings` remains supported
+for compile-time JSON constants.
 
 Schemas validate supported scalar, slice, map, pointer, and nested struct-shaped values at the relevant pipeline/action boundary. Schema tags are parsed by the Flow schema extension.
 

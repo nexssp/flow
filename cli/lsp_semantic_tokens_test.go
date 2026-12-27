@@ -54,10 +54,10 @@ func TestLanguageServerSemanticTokens(t *testing.T) {
 		"  ID string\n" +
 		"}\n" +
 		"@schema Shared { Value string }\n" +
-		"@pipeline submit\n" +
-		"  \"😀\" :request-schema=!Request # :response-schema=Ghost\n" +
-		"  \"inside :schema=Ghost\"\n" +
-		"@end\n"
+		"@pipeline submit(request: !Request)\n" +
+		"  runtime.noop\n" +
+		"@end\n" +
+		"@const.load \"😀 settings\" as settings :schema=Request\n"
 	server.documents[uri] = source
 	server.documentVersion[uri] = 1
 
@@ -94,6 +94,7 @@ func TestLanguageServerSemanticTokens(t *testing.T) {
 		semanticTokenAt(source, strings.Index(source, "@pipeline submit"), "@pipeline", lspSemanticTokenKeyword, 0),
 		semanticTokenAt(source, strings.Index(source, "submit"), "submit", lspSemanticTokenFunction, lspSemanticTokenDeclaration),
 		semanticTokenAt(source, strings.Index(source, "!Request")+1, "Request", lspSemanticTokenClass, 0),
+		semanticTokenAt(source, strings.LastIndex(source, "Request"), "Request", lspSemanticTokenClass, 0),
 	}
 	got := decodeLSPTestSemanticTokens(t, result.Data)
 	if len(got) != len(want) {
@@ -108,8 +109,8 @@ func TestLanguageServerSemanticTokens(t *testing.T) {
 	// The reference follows a supplementary Unicode character on its line. Its
 	// LSP character position must count UTF-16 code units, not UTF-8 bytes.
 	requestReference := want[len(want)-1]
-	if requestReference.start.Character != lspPositionForByteOffset(source, strings.Index(source, "!Request")+1).Character {
-		t.Fatalf("UTF-16 reference position = %#v, want character %d", requestReference.start, lspPositionForByteOffset(source, strings.Index(source, "!Request")+1).Character)
+	if requestReference.start.Character != lspPositionForByteOffset(source, strings.LastIndex(source, "Request")).Character {
+		t.Fatalf("UTF-16 reference position = %#v, want character %d", requestReference.start, lspPositionForByteOffset(source, strings.LastIndex(source, "Request")).Character)
 	}
 }
 

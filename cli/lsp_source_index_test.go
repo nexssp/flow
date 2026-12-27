@@ -13,7 +13,7 @@ import (
 func TestLSPSourceIndexUsesDirectiveParserSpans(t *testing.T) {
 	source := "@schema Base { ID string }\n" +
 		"@schema Request {\n  Base\n}\n" +
-		"@pipeline submit\n  :request-schema=!Request\n  runtime.noop\n@end\n"
+		"@pipeline submit(request: !Request)\n  runtime.noop\n@end\n"
 	index := lspSourceIndexFromText(source)
 
 	declarations := make(map[string]compiler.SourceDeclaration)

@@ -9,8 +9,7 @@ validation rules, and optional defaults:
   Format    string `json:"format"     default:"markdown"`
 }
 
-@pipeline pack
-  :request-schema=PackInput
+@pipeline pack(request: PackInput)
   srcpack.pack
 @end
 
@@ -23,17 +22,15 @@ accepts a present empty string, zero, or `false` unless an additional validation
 rule rejects that value. Validation tags remain available for constraints such
 as `email`, `min`, `oneof`, and `dive,required`.
 
-The `:request-schema=PackInput` pipeline-header modifier applies the schema at
-every request boundary, before the pipeline's first action. This works for a
-programmatic call to the compiled `pipeline.pack` action as well as for a
-pipeline invoked by a Flow or CLI listener. The NFlow schema tags remain the
-single source of defaults and validation rules; callers do not need a separate
-defaulting step. A `:response-schema=PackOutput` modifier validates the result
-after the pipeline body without applying defaults. Response schemas must not
-declare any `default` tag; the compiler reports a clear error before execution
-if one is present, even when its value is empty.
+The typed request type in `@pipeline pack(request: PackInput)` applies the
+schema at every request boundary, before the pipeline's first action. This
+works for a programmatic call to the compiled `pipeline.pack` action as well as
+for a pipeline invoked by a Flow or CLI listener. The NFlow schema tags remain
+the single source of defaults and validation rules; callers do not need a
+separate defaulting step.
 
-New declarations can put those contracts in the pipeline signature:
+A response type validates the result after the pipeline body without applying
+defaults:
 
 ```nflow
 @pipeline create_order(order_req: !CreateRequest): !CreateResponse
@@ -46,23 +43,24 @@ that name is an immutable lexical binding to the validated request value,
 including defaults. It is an ordinary expression in projections and action
 arguments, so `name: order_req.name` and `{ name: order_req.name }` need no
 wrapper parentheses. Parentheses are only for grouping compound expressions.
-`input` remains the original invocation payload, and `.`
-remains the current pipeline value. Omit the input type with `()` when only an
-output contract is declared, as in `@pipeline status(): StatusResponse`. An
-input-only signature can omit the result type, and the existing `@pipeline
-NAME` form remains valid when no signature contract is needed. Types name a
-declared schema (or an array selector such as `[]CreateRequest`). Prefix a type
-with `!` to keep the existing strictness behavior: only that boundary rejects
-unknown fields. The request name does not change the single-object pipeline
-call or how Flow steps are connected; `->` remains the dataflow operator. A
-body-level `as` binding in the same pipeline scope cannot reuse the request
-parameter name.
+`input` remains the original invocation payload, and `.` remains the current
+pipeline value. Omit the input type with `()` when only an output contract is
+declared, as in `@pipeline status(): StatusResponse`. An input-only signature
+can omit the result type, and the existing `@pipeline NAME` form remains valid
+when no request/response contract is needed. Types name a declared schema (or
+an array selector such as `[]CreateRequest`). Prefix a type with `!` to make
+only that boundary reject unknown fields. The request name does not change the
+single-object pipeline call or how Flow steps are connected; `->` remains the
+dataflow operator. A body-level `as` binding in the same pipeline scope cannot
+reuse the request parameter name.
 
-During migration, `:request-schema=...` and `:response-schema=...` remain
-supported. A signature and a legacy modifier may declare the same boundary
-together only when both the schema selector and strictness agree; conflicting
-declarations fail compilation rather than choosing one silently. Existing
-modifier-only pipelines therefore need no immediate rewrite.
+Response schemas must not declare any `default` tag; the compiler reports a
+clear error before execution if one is present, even when its value is empty.
+
+The legacy `:schema`, `:in-schema`, `:out-schema`, `:request-schema`, and
+`:response-schema` pipeline-header modifiers have been removed. Declare both
+contracts in the `@pipeline` signature. For inline validation in the middle of a
+Flow, use the explicit `<Schema>.validate` action instead.
 
 ## Schemas, pipeline arguments, and functions
 
@@ -81,8 +79,7 @@ before the pipeline body runs, so a function sees the effective defaulted input.
 @schema CheckoutRequest {
   subtotal_minor int `json:"subtotal_minor" default:"2500" validate:"gte=0"`
 }
-@pipeline checkout
-  :request-schema=CheckoutRequest
+@pipeline checkout(request: CheckoutRequest)
   { subtotal_minor: .subtotal_minor, tax_minor: pricing.taxMinor(.subtotal_minor, 8) }
 @end
 
@@ -113,36 +110,25 @@ is rejected. Strict response schemas check every JSON-visible top-level field;
 permissive schemas allow undeclared fields without projecting them away.
 
 Every boundary accepts `[]Type` selectors, for example
-`:request-schema=[]PackInput`, `:in-schema=[]PackInput`,
-`:response-schema=[]PackOutput`, and `:out-schema=[]PackOutput`; shared
-`:schema=[]Type` applies the same array contract to both boundaries. `Type` may
-be a declared schema or supported scalar such as `string`. Flow requires the
-selected value to encode as a JSON array and validates each item. Request object
-items receive defaults before validation; response items are validated without
-defaults. Prefix the selector with `!`, as in `:in-schema=![]PackInput`, to
-reject undeclared fields in every object item. Response arrays are returned
-unchanged after validation. Request object arrays are passed downstream as
-`[]any` of maps after defaults are applied; response arrays preserve the
-original value, including its Go type.
+`@pipeline pack(request: []PackInput): []PackOutput`. `Type` may be a declared
+schema or supported scalar such as `string`. Flow requires the selected value
+to encode as a JSON array and validates each item. Request object items receive
+defaults before validation; response items are validated without defaults.
+Prefix the selector with `!`, as in `request: ![]PackInput`, to reject
+undeclared fields in every object item. Response arrays are returned unchanged
+after validation. Request object arrays are passed downstream as `[]any` of
+maps after defaults are applied; response arrays preserve the original value,
+including its Go type.
 
 By default, fields not listed in a request or response schema are allowed and
-preserved. Prefix a schema name with `!` to make only that boundary reject
-unknown fields, for example `:request-schema=!PackInput` or
-`:response-schema=!PackOutput`. Request and response strictness are independent.
-In a pipeline header, `:schema=Name` applies the same schema to both request and
-response boundaries; `:schema=!Name` makes both strict. A shared schema must not
-declare defaults because response validation never applies them. Use
-`:request-schema` and `:response-schema` when the shapes differ or only one
-boundary should be validated. For a bodyless GET pipeline, use only
-`:response-schema=Name` to preserve the nil request; `:schema` also validates the
-request boundary. Do not combine `:schema` with boundary-specific selectors in
-one header; Flow rejects the ambiguous combination.
-
-For shorter headers, `:in-schema=PackInput` is an additive alias for
-`:request-schema=PackInput`, and `:out-schema=PackOutput` aliases
-`:response-schema=PackOutput`. The long forms remain fully supported and are
-not deprecated. Do not specify both spellings for the same boundary in one
-pipeline header; Flow rejects the duplicate rather than guessing which one wins.
+preserved. Prefix a type with `!` to make only that boundary reject unknown
+fields, for example `@pipeline pack(request: !PackInput): !PackOutput`. Request
+and response strictness are independent. Use the same type on both sides when
+the shapes match, for example
+`@pipeline echo(request: SharedMessage): SharedMessage`. A response type must
+not declare defaults because response validation never applies them. For a
+bodyless GET pipeline, use `()` for the absent request and declare only the
+output type, for example `@pipeline health(): HealthResponse`.
 
 Schemas from an explicitly included module are reusable by their qualified
 name; they do not become unqualified declarations in the importing module. If
@@ -150,15 +136,14 @@ name; they do not become unqualified declarations in the importing module. If
 
 ```nflow
 @include "./memory_types.nflow" AS memory
-@pipeline memory_search
-  :in-schema=!memory.ChatTurn
+@pipeline memory_search(request: !memory.ChatTurn)
   noop
 @end
 ```
 
-The same qualified name is available to `:request-schema`, `:response-schema`,
-`:out-schema`, and `schema.validate` in that importing source. A schema declared
-locally with the same name remains distinct from `memory.ChatTurn`.
+The same qualified name is available in request and response signature types
+and in `schema.validate` in that importing source. A schema declared locally
+with the same name remains distinct from `memory.ChatTurn`.
 
 A `default` tag supplies a value only when its JSON field is **absent**. An
 explicit value—including `null`, `0`, or an empty slice—is preserved. Defaults
@@ -186,8 +171,7 @@ so credentials must use one of the typed parameters.
 	APIKey! secret `json:"api_key"`
 }
 
-@pipeline call_api
-  :request-schema=ApiRequest
+@pipeline call_api(request: ApiRequest)
   http.request(url: "https://api.example/v1/items", bearer: .api_key)
 @end
 ```

@@ -327,31 +327,31 @@ func TestFormatReportsExpressionParseLocation(t *testing.T) {
 	}
 }
 
-func TestFormatAcceptsSharedPipelineSchemaAlias(t *testing.T) {
+func TestFormatPreservesTypedPipelineSignature(t *testing.T) {
 	tests := []struct {
-		name         string
-		source       string
-		wantModifier string
+		name       string
+		source     string
+		wantHeader string
 	}{
 		{
-			name:         "inline",
-			source:       "@pipeline create_task:profile=worker:schema=TaskRequest\n  runtime.noop\n@end\n",
-			wantModifier: ":schema=TaskRequest",
+			name:       "request",
+			source:     "@pipeline create_task(request: TaskRequest)\n  runtime.noop\n@end\n",
+			wantHeader: "@pipeline create_task(request: TaskRequest)",
 		},
 		{
-			name:         "continuation",
-			source:       "@pipeline create_task\n  :profile=worker\n  :schema=!TaskRequest\n@end\n",
-			wantModifier: ":schema=!TaskRequest",
+			name:       "request and response",
+			source:     "@pipeline create_task(request: !TaskRequest): TaskResponse\n  runtime.noop\n@end\n",
+			wantHeader: "@pipeline create_task(request: !TaskRequest): TaskResponse",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := testFormatter().Format(t.Context(), tt.source, "shared-schema.nflow")
+			got, err := testFormatter().Format(t.Context(), tt.source, "typed-signature.nflow")
 			if err != nil {
-				t.Fatalf("Format() rejected shared :schema modifier: %v", err)
+				t.Fatalf("Format() rejected typed @pipeline signature: %v", err)
 			}
-			if !strings.Contains(got, tt.wantModifier) {
-				t.Fatalf("Format() = %q, want preserved modifier %q", got, tt.wantModifier)
+			if !strings.Contains(got, tt.wantHeader) {
+				t.Fatalf("Format() = %q, want preserved signature %q", got, tt.wantHeader)
 			}
 			second, err := testFormatter().Format(t.Context(), got, "shared-schema.nflow")
 			if err != nil {
@@ -379,8 +379,8 @@ func TestFormatPastedTaskAPIExampleKeepsSharedSchemaAfterValidRequireBlocks(t *t
 	if err != nil {
 		t.Fatalf("Format() rejected the shared-schema example after valid @require blocks: %v", err)
 	}
-	if !strings.Contains(formatted, ":schema=") {
-		t.Fatal("formatter removed the pipeline's shared schema modifier")
+	if !strings.Contains(formatted, "@pipeline create_task(request: CreateTask)") {
+		t.Fatal("formatter removed the pipeline's typed request signature")
 	}
 }
 
@@ -502,15 +502,14 @@ func TestFormatRequirePreservesClosingBraceInsideQuotedValue(t *testing.T) {
 	}
 }
 
-func TestFormatPastedTaskAPIExampleAfterSchemaMigration(t *testing.T) {
+func TestFormatPastedTaskAPIExampleIsIdempotent(t *testing.T) {
 	source, err := os.ReadFile("testdata/taskapi_http_nats.nflow")
 	if err != nil {
 		t.Fatal(err)
 	}
-	migrated := strings.ReplaceAll(string(source), ":schema=", ":request-schema=")
-	got, err := testFormatter().Format(t.Context(), migrated, "taskapi_http_nats.nflow")
+	got, err := testFormatter().Format(t.Context(), string(source), "taskapi_http_nats.nflow")
 	if err != nil {
-		t.Fatalf("Format() rejected the example after the documented schema migration: %v", err)
+		t.Fatalf("Format() rejected the typed-signature example: %v", err)
 	}
 	second, err := testFormatter().Format(t.Context(), got, "taskapi_http_nats.nflow")
 	if err != nil {
@@ -522,7 +521,7 @@ func TestFormatPastedTaskAPIExampleAfterSchemaMigration(t *testing.T) {
 }
 
 func TestFormatDoesNotTreatSchemaTextInHeaderValuesOrCommentsAsModifier(t *testing.T) {
-	input := "@pipeline create_task:note=\"text :schema=legacy\" # :schema=comment\n  runtime.noop\n@end\n"
+	input := "@pipeline create_task:note=\"text :timeout=legacy\" # :timeout=comment\n  runtime.noop\n@end\n"
 	if _, err := testFormatter().Format(t.Context(), input, "header.nflow"); err != nil {
 		t.Fatalf("Format() rejected schema-like text in value/comment: %v", err)
 	}

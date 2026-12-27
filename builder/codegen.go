@@ -126,7 +126,11 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 		functionSet = sourceFunctions
 	}
 	pipelines := generatedPipelinesFromMeta(compiled.Meta)
-	steps, needsSchemaRuntime, needsMath, needsTime, err := generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet, compiled.Resolver, pipelines, compiled.CompileFragment)
+	pipelineSchemas := make(map[string]flowschema.Schema)
+	for _, schema := range flowschema.VisibleSchemasFromMeta(compiled.Meta) {
+		pipelineSchemas[schema.Name] = schema
+	}
+	steps, needsSchemaRuntime, needsMath, needsTime, err := generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet, compiled.Resolver, pipelines, pipelineSchemas, compiled.CompileFragment)
 	if err != nil {
 		return generatedKernelProgram{}, err
 	}
@@ -202,9 +206,6 @@ func validateGeneratedBuildFeatures(source, sourceName string, meta map[string]a
 		return generatedSymbolMetadata{}, compiler.SourceError(generatedDirectivePosition(source, sourceName, "symbols"), "precompiled build cannot lower @symbols: %v; use nflow build without --precompiled", err)
 	}
 	if err := validateGeneratedRequirements(meta); err != nil {
-		return generatedSymbolMetadata{}, err
-	}
-	if err := validateGeneratedSchemaBoundaryModifiers(meta); err != nil {
 		return generatedSymbolMetadata{}, err
 	}
 	return generatedSymbolMetadata{namespaces: namespaces, expression: expression, needsMath: needsMath, needsTime: needsTime}, nil
@@ -794,26 +795,6 @@ func generatedReferencedSchemaValidationNames(root compiler.Expr) map[string]str
 	return names
 }
 
-func validateGeneratedSchemaBoundaryModifiers(meta map[string]any) error {
-	pipelineModifiers, _ := meta["pipeline_modifiers"].(map[string][]string)
-	pipelineNames := make([]string, 0, len(pipelineModifiers))
-	for name := range pipelineModifiers {
-		pipelineNames = append(pipelineNames, name)
-	}
-	sort.Strings(pipelineNames)
-	for _, pipelineName := range pipelineNames {
-		for _, raw := range pipelineModifiers[pipelineName] {
-			name := compiler.ModifierName(raw)
-			switch name {
-			case schemaExtensionName, "request-schema", "response-schema", "in-schema", "out-schema":
-				position, _ := compiler.DeclarationPosition(meta, "pipeline", pipelineName)
-				return compiler.SourceError(position, "precompiled build does not yet support @schema pipeline boundary modifier :%s; use nflow build without --precompiled", name)
-			}
-		}
-	}
-	return nil
-}
-
 func validateGeneratedRequirements(meta map[string]any) error {
 	requirements, ok := meta["require"].([]flowrequire.Requirement)
 	if !ok {
@@ -837,7 +818,8 @@ func generatedPipelineSteps(
 	functionSet *flowprojection.FunctionSet,
 	resolver compiler.CapabilityResolver,
 	pipelines map[string]generatedPipelineDefinition,
-	compileFragment func(source, name string) (compiler.Expr, error),
+	pipelineSchemas map[string]flowschema.Schema,
+	compileFragment func(source, name, inputBinding string) (compiler.Expr, error),
 ) (generated []generatedKernelStep, includesSchemaRuntime, importsMath, importsTime bool, generationErr error) {
 	nodes := flattenGeneratedPipe(expr)
 	if len(nodes) == 0 {
@@ -849,6 +831,7 @@ func generatedPipelineSteps(
 		functions:       make(map[string]flowprojection.FunctionDefinition),
 		resolver:        resolver,
 		pipelines:       pipelines,
+		pipelineSchemas: pipelineSchemas,
 		pipelineStack:   make(map[string]struct{}),
 		compileFragment: compileFragment,
 	}
@@ -891,8 +874,9 @@ type generatedLoweringState struct {
 	functions          map[string]flowprojection.FunctionDefinition
 	resolver           compiler.CapabilityResolver
 	pipelines          map[string]generatedPipelineDefinition
+	pipelineSchemas    map[string]flowschema.Schema
 	pipelineStack      map[string]struct{}
-	compileFragment    func(source, name string) (compiler.Expr, error)
+	compileFragment    func(source, name, inputBinding string) (compiler.Expr, error)
 }
 
 type generatedPipelineDefinition struct {
@@ -900,6 +884,7 @@ type generatedPipelineDefinition struct {
 	Source        string
 	Modifiers     []string
 	Position      compiler.Position
+	Signature     compiler.PipelineSignature
 	HasSignature  bool
 }
 
@@ -910,9 +895,9 @@ func generatedPipelinesFromMeta(meta map[string]any) map[string]generatedPipelin
 	}
 	modifiers, _ := meta["pipeline_modifiers"].(map[string][]string)
 	positions, _ := meta["pipeline_declaration_positions"].(map[string]compiler.Position)
-	signatures := make(map[string]struct{})
+	signatures := make(map[string]compiler.PipelineSignature)
 	for _, signature := range compiler.PipelineSignaturesFromMap(meta) {
-		signatures[signature.Name] = struct{}{}
+		signatures[signature.Name] = signature
 	}
 	result := make(map[string]generatedPipelineDefinition, len(raw))
 	for name, body := range raw {
@@ -920,12 +905,13 @@ func generatedPipelinesFromMeta(meta map[string]any) map[string]generatedPipelin
 		if !strings.Contains(canonical, ".") {
 			canonical = "pipeline." + canonical
 		}
-		_, hasSignature := signatures[canonical]
+		signature, hasSignature := signatures[canonical]
 		result[canonical] = generatedPipelineDefinition{
 			CanonicalName: canonical,
 			Source:        body,
 			Modifiers:     append([]string(nil), modifiers[name]...),
 			Position:      positions[name],
+			Signature:     signature,
 			HasSignature:  hasSignature,
 		}
 	}
@@ -990,9 +976,6 @@ func generatedPipelineCallActionExpression(
 	if len(definition.Modifiers) != 0 {
 		return "", compiler.SourceError(position, "precompiled build does not yet support modifiers [%s] on @pipeline %q; use nflow build without --precompiled", strings.Join(definition.Modifiers, ", "), definition.CanonicalName)
 	}
-	if definition.HasSignature {
-		return "", compiler.SourceError(position, "precompiled build does not yet support typed @pipeline signatures on %q; use nflow build without --precompiled", definition.CanonicalName)
-	}
 	if len(node.Modifiers) != 0 || len(node.ModifierValues) != 0 || len(node.ModifierSources) != 0 {
 		return "", compiler.SourceError(position, "precompiled build does not yet support modifiers [%s] on @pipeline call %q; use nflow build without --precompiled", strings.Join(generatedModifierNames(node), ", "), definition.CanonicalName)
 	}
@@ -1005,7 +988,7 @@ func generatedPipelineCallActionExpression(
 	if state.compileFragment == nil {
 		return "", compiler.SourceError(position, "precompiled build cannot compile @pipeline %q without a fragment compiler; use nflow build without --precompiled", definition.CanonicalName)
 	}
-	bodyAST, err := state.compileFragment(definition.Source, definition.CanonicalName)
+	bodyAST, err := state.compileFragment(definition.Source, definition.CanonicalName, definition.Signature.InputName)
 	if err != nil {
 		return "", compiler.SourceError(position, "precompiled build cannot compile @pipeline %q: %v; use nflow build without --precompiled", definition.CanonicalName, err)
 	}
@@ -1018,7 +1001,110 @@ func generatedPipelineCallActionExpression(
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("runner.NewGeneratedPipeline(%s, %s, %s)", strconv.Quote(definition.CanonicalName), generatedPosition(position, sourceName), inner), nil
+	options, err := generatedPipelineOptionsExpression(position, definition, schemas, state)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("runner.NewGeneratedPipeline(%s, %s, %s, %s)",
+		strconv.Quote(definition.CanonicalName), generatedPosition(position, sourceName), inner, options), nil
+}
+
+func generatedPipelineOptionsExpression(
+	position compiler.Position,
+	definition generatedPipelineDefinition,
+	schemas map[string]schemaruntime.Schema,
+	state *generatedLoweringState,
+) (string, error) {
+	if !definition.HasSignature {
+		return "runner.GeneratedPipelineOptions{}", nil
+	}
+	signature := definition.Signature
+	var options strings.Builder
+	options.WriteString("runner.GeneratedPipelineOptions{")
+	if signature.InputName != "" {
+		fmt.Fprintf(&options, "InputName:%s,", strconv.Quote(signature.InputName))
+	}
+	if err := appendGeneratedPipelineBoundaryOptions(
+		&options,
+		position,
+		definition.CanonicalName,
+		"Request",
+		signature.Input,
+		schemas,
+		state,
+	); err != nil {
+		return "", err
+	}
+	if err := appendGeneratedPipelineBoundaryOptions(
+		&options,
+		position,
+		definition.CanonicalName,
+		"Response",
+		signature.Output,
+		schemas,
+		state,
+	); err != nil {
+		return "", err
+	}
+	options.WriteString("}")
+	return options.String(), nil
+}
+
+func appendGeneratedPipelineBoundaryOptions(
+	options *strings.Builder,
+	position compiler.Position,
+	pipelineName string,
+	boundary string,
+	selection compiler.PipelineSchemaSelection,
+	schemas map[string]schemaruntime.Schema,
+	state *generatedLoweringState,
+) error {
+	if selection.Name == "" {
+		return nil
+	}
+	fmt.Fprintf(options, "%sArray:%t,%sStrict:%t,",
+		boundary, selection.Array, boundary, selection.Strict)
+	schema, exists := schemas[selection.Name]
+	if !exists {
+		sourceSchema, declared := state.pipelineSchemas[selection.Name]
+		if !declared {
+			if selection.Array && isGeneratedSchemaScalarTypeName(selection.Name) {
+				fmt.Fprintf(options, "%sItemType:%s,", boundary, strconv.Quote(selection.Name))
+				return nil
+			}
+			return compiler.SourceError(position,
+				"precompiled build cannot lower @pipeline %q %s schema %q: schema is not available",
+				pipelineName, strings.ToLower(boundary), selection.Name)
+		}
+		lowered, err := flowschema.RuntimeSchemaForGenerated(sourceSchema)
+		if err != nil {
+			return err
+		}
+		schemas[selection.Name] = lowered
+		schema = lowered
+	}
+	expression, usesMath, usesTime, err := generatedSchemaDescriptorExpression(schema)
+	if err != nil {
+		return compiler.SourceError(position,
+			"precompiled build cannot lower @pipeline %q %s schema %q: %v",
+			pipelineName, strings.ToLower(boundary), selection.Name, err)
+	}
+	state.needsSchemaRuntime = true
+	state.needsMath = state.needsMath || usesMath
+	state.needsTime = state.needsTime || usesTime
+	fmt.Fprintf(options, "%sSchema:&%s,", boundary, expression)
+	return nil
+}
+
+func isGeneratedSchemaScalarTypeName(name string) bool {
+	switch name {
+	case "string", "int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64",
+		"float32", "float64", "bool", "duration", "time.Duration",
+		"any", "interface{}":
+		return true
+	}
+	return false
 }
 
 func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
@@ -1511,6 +1597,9 @@ func validateGeneratedAtom(atom *compiler.Atom) error {
 	}
 	if strings.HasPrefix(atom.Name, "pipeline.") {
 		return fmt.Errorf("precompiled build does not yet support Flow pipeline declarations such as %q; use nflow build without --precompiled", atom.Name)
+	}
+	if strings.Contains(atom.Name, ".pipeline.") {
+		return fmt.Errorf("precompiled build does not yet support imported @pipeline action %q; use nflow build without --precompiled", atom.Name)
 	}
 	if strings.HasPrefix(atom.Name, "projection.") {
 		return fmt.Errorf("precompiled build does not yet support projection runtime actions such as %q; use nflow build without --precompiled", atom.Name)
