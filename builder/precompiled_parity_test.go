@@ -83,9 +83,10 @@ func TestPrecompiledSelftestLoweringParity(t *testing.T) {
 	}
 	t.Logf("precompiled lowering parity: %d/%d source-eligible selftest features (%.1f%%)", lowered, candidates, percentage)
 	t.Logf("source-ineligible selftest features (not counted): %d", len(sourceFailures))
+	logModifierBlockers(t, loweringFailures)
 	logPrecompiledParityFailures(t, "not lowered", loweringFailures)
 	logPrecompiledParityFailures(t, "source-ineligible", sourceFailures)
-	const loweringParityFloor = 138
+	const loweringParityFloor = 182
 	if lowered < loweringParityFloor {
 		t.Fatalf("precompiled lowering parity regressed to %d features, below the baseline of %d", lowered, loweringParityFloor)
 	}
@@ -143,6 +144,45 @@ func logPrecompiledParityFailures(t *testing.T, label string, failures []precomp
 	for _, failure := range examples {
 		t.Logf("example %s: [%s] %s: %s", label, failure.section, failure.source, normalizeParityReason(failure.reason))
 	}
+}
+
+func logModifierBlockers(t *testing.T, failures []precompiledParityFailure) {
+	t.Helper()
+	counts := make(map[string]int)
+	for _, failure := range failures {
+		reason := normalizeParityReason(failure.reason)
+		_, after, found := strings.Cut(reason, "modifiers [")
+		if !found {
+			continue
+		}
+		list, _, ok := strings.Cut(after, "]")
+		if !ok {
+			continue
+		}
+		for name := range strings.SplitSeq(list, ", ") {
+			if name != "" {
+				counts[name]++
+			}
+		}
+	}
+	if len(counts) == 0 {
+		return
+	}
+	names := make([]string, 0, len(counts))
+	for name := range counts {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if counts[names[i]] != counts[names[j]] {
+			return counts[names[i]] > counts[names[j]]
+		}
+		return names[i] < names[j]
+	})
+	parts := make([]string, len(names))
+	for index, name := range names {
+		parts[index] = fmt.Sprintf("%s (%d)", name, counts[name])
+	}
+	t.Logf("modifier blockers: %s", strings.Join(parts, ", "))
 }
 
 func stagePrecompiledParityFeature(feature compiler.SelfTestFeature) (sourcePath string, cleanup func(), err error) {

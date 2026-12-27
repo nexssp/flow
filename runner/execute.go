@@ -48,6 +48,7 @@ type Compilation struct {
 	sourceName          string
 	sourceHash          string
 	precompiledEligible bool
+	compileFragment     func(source, name string) (compiler.Expr, error)
 }
 
 type executionProgram struct {
@@ -67,6 +68,15 @@ func (c Compilation) SourceIdentity() (name, sha256Hex string) {
 // PrecompiledKernelEligible reports whether the source passed the runner's
 // fail-closed option and preprocessing checks for the static bare-action slice.
 func (c Compilation) PrecompiledKernelEligible() bool { return c.precompiledEligible }
+
+// CompileFragment compiles a Flow fragment, such as a @pipeline body, with
+// this compilation's compiler options, metadata, and bundled primaries.
+func (c Compilation) CompileFragment(source, name string) (compiler.Expr, error) {
+	if c.compileFragment == nil {
+		return nil, errors.New("runner: compilation does not support compiling Flow fragments")
+	}
+	return c.compileFragment(source, name)
+}
 
 func topLevelDurableStep(journal action.Journal, meta map[string]any, sourceName, entryName string) (string, bool) {
 	if journal == nil || len(flowapproval.DeclarationsFromMeta(meta)) != 0 {
@@ -506,14 +516,36 @@ func compileSourceWithCache(ctx context.Context, cfg Config, prepared *compiler.
 		return Compilation{Meta: meta, Resolver: resolver}, err
 	}
 	sourceName, sourceHash := prepared.SourceIdentity()
-	return Compilation{
+	compiled := Compilation{
 		Program:    compiledRes.Program,
 		AST:        compiledRes.AST,
 		Meta:       meta,
 		Resolver:   resolver,
 		sourceName: sourceName,
 		sourceHash: sourceHash,
-	}, nil
+	}
+	compiled.compileFragment = newCompilationFragmentCompiler(ctx, cfg, resolver, meta, topContribs)
+	return compiled, nil
+}
+
+func newCompilationFragmentCompiler(ctx context.Context, cfg Config, resolver compiler.CapabilityResolver, meta map[string]any, topContribs compiler.PreprocessContributions) func(source, name string) (compiler.Expr, error) {
+	return func(fragmentSource, fragmentName string) (compiler.Expr, error) {
+		fragmentOpts := append([]compiler.CompileOption(nil), cfg.CompileOpts...)
+		fragmentOpts = append(fragmentOpts, topContribs.CompileOpts...)
+		res, err := compiler.CompileAction(
+			resolver, cfg.Directives, cfg.Modifiers,
+			cfg.Operators, cfg.Primaries, fragmentOpts...,
+		).Do(ctx, compiler.CompileReq{
+			Source:             fragmentSource,
+			Name:               fragmentName,
+			InheritedPrimaries: topContribs.Primaries,
+			InheritedMeta:      meta,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return res.AST, nil
+	}
 }
 
 func eventSpecsForConfig(cfg Config) []compiler.MountedEventSpec {

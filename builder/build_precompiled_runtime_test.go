@@ -19,6 +19,7 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 		{id: "config", pkg: "github.com/nexssp/flow/extensions/config"},
 		{id: "macros", pkg: "github.com/nexssp/flow/extensions/macros"},
 		{id: "assert", pkg: "github.com/nexssp/flow/extensions/assert"},
+		{id: "pipeline", pkg: "github.com/nexssp/flow/extensions/pipeline"},
 		{id: "runtime", pkg: "github.com/nexssp/flow/extensions/runtime"},
 		{id: "goactions", pkg: "github.com/nexssp/flow/extensions/goactions"},
 		{id: "progress", pkg: "github.com/nexssp/flow/extensions/progress"},
@@ -114,7 +115,7 @@ func TestPrecompiledRuntimeBundlesRejectAllBundles(t *testing.T) {
 }
 
 func TestPrecompiledRuntimeBundlesRejectsMissingRuntimeConstructor(t *testing.T) {
-	for _, id := range []string{"events", "pipeline", "match", "loop", "scope", "retry", "resilience", "pool"} {
+	for _, id := range []string{"events", "match", "loop", "scope", "retry", "resilience", "pool"} {
 		t.Run(id, func(t *testing.T) {
 			_, err := precompiledRuntimeBundles([]nativeBundleInfo{{id: id}}, false)
 			if err == nil || !strings.Contains(err.Error(), "no parser-free runtime constructor") {

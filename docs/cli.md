@@ -546,6 +546,17 @@ compile-time-only and are not linked into the generated runtime. An expansion is
 subject to the same generated subset checks as handwritten source, so an
 unsupported expanded construct fails with its source-positioned diagnostic.
 
+### Compile-time `@pipeline` lowering
+
+Precompiled builds lower `@pipeline` declarations into their generated Kernel
+calls. A pipeline call runs in a fresh expression scope whose `input` is the
+pipeline call input, matching source materialization; nested pipeline calls are
+lowered recursively and recursive cycles are rejected with a source-positioned
+error. Plain pipeline calls without arguments or modifiers are supported.
+Pipeline declaration/call modifiers, typed pipeline signatures, and argument
+objects remain outside the generated subset until their dedicated lowering is
+added.
+
 ### File-local `@symbols` subset
 
 Precompiled builds preserve top-level file-local namespaces whose values are

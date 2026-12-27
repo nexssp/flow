@@ -122,7 +122,8 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	if sourceFunctions, ok := compiler.ExpressionCompilerFromMeta(compiled.Meta).(*flowprojection.FunctionSet); ok {
 		functionSet = sourceFunctions
 	}
-	steps, needsSchemaRuntime, needsMath, needsTime, err := generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet, compiled.Resolver)
+	pipelines := generatedPipelinesFromMeta(compiled.Meta)
+	steps, needsSchemaRuntime, needsMath, needsTime, err := generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet, compiled.Resolver, pipelines, compiled.CompileFragment)
 	if err != nil {
 		return generatedKernelProgram{}, err
 	}
@@ -241,7 +242,7 @@ func validateGeneratedIncludedDirectives(source, sourceName string) error {
 			continue
 		}
 		switch fields[0] {
-		case "symbols", schemaExtensionName, "go", "macro", "end":
+		case "symbols", schemaExtensionName, "go", "macro", "pipeline", "end":
 			continue
 		}
 		position := generatedTokenPosition(source, sourceName, token)
@@ -294,7 +295,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 
 var generatedAllowedDirectiveNames = map[string]struct{}{
 	"require": {}, "version": {}, "description": {}, "nflow_version": {}, schemaExtensionName: {},
-	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}, "macro": {}, "assert": {},
+	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}, "macro": {}, "assert": {}, "pipeline": {},
 }
 
 func generatedDeclaredMacroNames(meta map[string]any) map[string]struct{} {
@@ -826,7 +827,15 @@ func validateGeneratedRequirements(meta map[string]any) error {
 	return nil
 }
 
-func generatedPipelineSteps(expr compiler.Expr, sourceName string, schemas map[string]schemaruntime.Schema, functionSet *flowprojection.FunctionSet, resolver compiler.CapabilityResolver) (generated []generatedKernelStep, includesSchemaRuntime, importsMath, importsTime bool, generationErr error) {
+func generatedPipelineSteps(
+	expr compiler.Expr,
+	sourceName string,
+	schemas map[string]schemaruntime.Schema,
+	functionSet *flowprojection.FunctionSet,
+	resolver compiler.CapabilityResolver,
+	pipelines map[string]generatedPipelineDefinition,
+	compileFragment func(source, name string) (compiler.Expr, error),
+) (generated []generatedKernelStep, includesSchemaRuntime, importsMath, importsTime bool, generationErr error) {
 	nodes := flattenGeneratedPipe(expr)
 	if len(nodes) == 0 {
 		return nil, false, false, false, errors.New("precompiled build requires a top-level action pipeline")
@@ -836,6 +845,9 @@ func generatedPipelineSteps(expr compiler.Expr, sourceName string, schemas map[s
 		expressionNames: generatedExpressionBindingNames(expr),
 		functions:       make(map[string]flowprojection.FunctionDefinition),
 		resolver:        resolver,
+		pipelines:       pipelines,
+		pipelineStack:   make(map[string]struct{}),
+		compileFragment: compileFragment,
 	}
 	for _, function := range functionSet.Definitions() {
 		state.functions[function.Name] = function
@@ -875,6 +887,39 @@ type generatedLoweringState struct {
 	expressionNames    map[string]struct{}
 	functions          map[string]flowprojection.FunctionDefinition
 	resolver           compiler.CapabilityResolver
+	pipelines          map[string]generatedPipelineDefinition
+	pipelineStack      map[string]struct{}
+	compileFragment    func(source, name string) (compiler.Expr, error)
+}
+
+type generatedPipelineDefinition struct {
+	CanonicalName string
+	Source        string
+	Modifiers     []string
+	Position      compiler.Position
+}
+
+func generatedPipelinesFromMeta(meta map[string]any) map[string]generatedPipelineDefinition {
+	raw, _ := meta["pipelines"].(map[string]string)
+	if len(raw) == 0 {
+		return nil
+	}
+	modifiers, _ := meta["pipeline_modifiers"].(map[string][]string)
+	positions, _ := meta["pipeline_declaration_positions"].(map[string]compiler.Position)
+	result := make(map[string]generatedPipelineDefinition, len(raw))
+	for name, body := range raw {
+		canonical := name
+		if !strings.Contains(canonical, ".") {
+			canonical = "pipeline." + canonical
+		}
+		result[canonical] = generatedPipelineDefinition{
+			CanonicalName: canonical,
+			Source:        body,
+			Modifiers:     append([]string(nil), modifiers[name]...),
+			Position:      positions[name],
+		}
+	}
+	return result
 }
 
 func generatedExpressionAction(
@@ -891,6 +936,9 @@ func generatedExpressionAction(
 	}
 	switch node := expr.(type) {
 	case *compiler.Atom:
+		if definition, ok := state.pipelines[node.Name]; ok {
+			return generatedPipelineCallActionExpression(node, definition, sourceName, schemas, state)
+		}
 		return generatedAtomActionExpression(node, sourceName, schemas, state)
 	case *compiler.LiteralExpr:
 		return generatedLiteralActionExpression(node, sourceName)
@@ -919,6 +967,42 @@ func generatedExpressionAction(
 	default:
 		return "", compiler.SourceError(generatedExpressionPosition(expr, sourceName), "precompiled build does not yet support Flow expression node %T; use nflow build without --precompiled", expr)
 	}
+}
+
+func generatedPipelineCallActionExpression(
+	node *compiler.Atom,
+	definition generatedPipelineDefinition,
+	sourceName string,
+	schemas map[string]schemaruntime.Schema,
+	state *generatedLoweringState,
+) (string, error) {
+	position := generatedExpressionPosition(node, sourceName)
+	if len(definition.Modifiers) != 0 {
+		return "", compiler.SourceError(position, "precompiled build does not yet support modifiers [%s] on @pipeline %q; use nflow build without --precompiled", strings.Join(definition.Modifiers, ", "), definition.CanonicalName)
+	}
+	if node.DirectInput != nil || node.HasArgumentObject || len(node.Params) != 0 || len(node.ParamValues) != 0 || len(node.Args) != 0 || len(node.ArgSpreads) != 0 || len(node.Modifiers) != 0 || node.NamedPipelineArgs {
+		return "", compiler.SourceError(position, "precompiled build does not yet support arguments or modifiers [%s] on @pipeline call %q; use nflow build without --precompiled", strings.Join(node.Modifiers, ", "), definition.CanonicalName)
+	}
+	if _, visiting := state.pipelineStack[definition.CanonicalName]; visiting {
+		return "", compiler.SourceError(position, "precompiled build cannot lower recursive @pipeline %q; use nflow build without --precompiled", definition.CanonicalName)
+	}
+	if state.compileFragment == nil {
+		return "", compiler.SourceError(position, "precompiled build cannot compile @pipeline %q without a fragment compiler; use nflow build without --precompiled", definition.CanonicalName)
+	}
+	bodyAST, err := state.compileFragment(definition.Source, definition.CanonicalName)
+	if err != nil {
+		return "", compiler.SourceError(position, "precompiled build cannot compile @pipeline %q: %v; use nflow build without --precompiled", definition.CanonicalName, err)
+	}
+	state.pipelineStack[definition.CanonicalName] = struct{}{}
+	defer delete(state.pipelineStack, definition.CanonicalName)
+	previousExpressionNames := state.expressionNames
+	state.expressionNames = generatedExpressionBindingNames(bodyAST)
+	inner, err := generatedExpressionAction(bodyAST, sourceName, schemas, state)
+	state.expressionNames = previousExpressionNames
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("runner.NewGeneratedPipeline(%s, %s, %s)", strconv.Quote(definition.CanonicalName), generatedPosition(position, sourceName), inner), nil
 }
 
 func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
@@ -1452,7 +1536,7 @@ func generatedAtomUnsupportedFeatures(atom *compiler.Atom) []string {
 		unsupported = append(unsupported, "configuration injection")
 	}
 	if len(atom.Modifiers) != 0 || len(atom.ModifierValues) != 0 || len(atom.ModifierSources) != 0 {
-		unsupported = append(unsupported, "modifiers")
+		unsupported = append(unsupported, "modifiers ["+strings.Join(generatedModifierNames(atom), ", ")+"]")
 	}
 	if atom.Prompt != "" || len(atom.Targets) != 0 || len(atom.Excludes) != 0 {
 		unsupported = append(unsupported, "prompt or target metadata")
@@ -1464,6 +1548,38 @@ func generatedAtomUnsupportedFeatures(atom *compiler.Atom) []string {
 		unsupported = append(unsupported, "projection validation metadata")
 	}
 	return unsupported
+}
+
+func generatedModifierNames(atom *compiler.Atom) []string {
+	names := make([]string, 0, len(atom.Modifiers))
+	seen := make(map[string]struct{}, len(atom.Modifiers))
+	addName := func(name string) {
+		if name == "" {
+			return
+		}
+		if _, exists := seen[name]; exists {
+			return
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	for _, name := range atom.Modifiers {
+		addName(name)
+	}
+	if len(names) == 0 {
+		for _, value := range atom.ModifierValues {
+			addName(value.Raw)
+		}
+	}
+	if len(names) == 0 {
+		for _, source := range atom.ModifierSources {
+			addName(source.Kind)
+		}
+	}
+	if len(names) == 0 {
+		return []string{"unnamed"}
+	}
+	return names
 }
 
 func generatedAtomValueIssues(atom *compiler.Atom) []string {

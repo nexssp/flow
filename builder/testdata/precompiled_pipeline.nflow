@@ -1,0 +1,11 @@
+@description "Precompiled @pipeline composition"
+@require runtime
+@pipeline double
+  { value: input.value * 2 } -> runtime.noop
+@end
+
+@pipeline double_then_increment
+  pipeline.double -> { value: .value + 1 }
+@end
+
+{ value: 3 } -> pipeline.double_then_increment

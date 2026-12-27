@@ -329,6 +329,20 @@ func NewGeneratedInlineAssert(
 	}).Tag("guard", "assert").Build()
 }
 
+// NewGeneratedPipeline wraps a statically lowered @pipeline body with the same
+// isolated expression scope and canonical action name as source materialization.
+func NewGeneratedPipeline(name string, position GeneratedPosition, inner action.AnyAction) action.AnyAction {
+	if inner == nil {
+		return action.New("pipeline", func(context.Context, any) (any, error) {
+			return nil, newGeneratedActionError(position, errors.New("generated @pipeline has no body action"))
+		}).Build()
+	}
+	if name == "" {
+		name = "pipeline"
+	}
+	return action.Dynamic(compiler.WithExpressionScopeAction(inner)).Name(name).Build()
+}
+
 func generatedIfMapReferencedEnvironment(values map[string]any, requested map[string]struct{}) map[string]any {
 	environment := make(map[string]any, len(requested)+1)
 	for name := range requested {
