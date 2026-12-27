@@ -584,6 +584,15 @@ func generatedProjectionUnchargedBuiltinCode(name string, arguments []exprast.No
 	switch name {
 	case "len", "sum":
 		return generatedProjectionSingleArgumentBuiltin(name, arguments, environment, functions)
+	case "string":
+		if len(arguments) != 1 {
+			return "", fmt.Errorf("string expects one argument")
+		}
+		argument, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
+		if err != nil {
+			return "", err
+		}
+		return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return fmt.Sprintf(\"%v\", value), nil }()", nil
 	case "map", generatedProjectionFilterBuiltin:
 		return generatedProjectionMapFilterBuiltin(name, arguments, environment, functions)
 	case "take":

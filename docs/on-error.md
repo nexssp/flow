@@ -50,12 +50,15 @@ runtime.fail ? on_error (recover.a -> recover.b)
 
 For `nflow build --precompiled`, the supported directive subset is narrower.
 Along with the short catch-all form, a block may contain ordered `when` rules
-whose conditions are exactly `error.kind == "<string>"` or
-`error.kind == xerr.KindKnown`, plus an optional `else -> target`. The first
-matching rule wins; without an `else`, an unmatched error propagates unchanged.
-Other condition shapes fail at the offending rule's source position. The
-ordinary source runner keeps the full expression-based conditional routing
-behavior documented below.
+whose conditions are lowered to direct Go using the same expression subset as
+precompiled projections, plus an optional `else -> target`. Conditions can read
+`error.kind`, `error.message`, `error.cause`, `error.details`, and `input`, use
+`xerr.Kind*` symbols and boolean/comparison/string operators, and call supported
+source-local `@func` declarations. The first matching rule wins; without an
+`else`, an unmatched error propagates unchanged. Evaluation errors and
+non-boolean values are treated as non-matches, matching source execution.
+Expression nodes or functions outside the generated subset fail at the
+offending rule's source position.
 
 ## Standard recovery actions
 

@@ -41,6 +41,7 @@ type generatedKernelProgram struct {
 	sourceHash          string
 	needsSchemaRuntime  bool
 	needsOnErrorRuntime bool
+	needsOnErrorContext bool
 	needsMath           bool
 	needsTime           bool
 	goActions           goactionscodegen.Generated
@@ -62,11 +63,23 @@ type generatedCompileMetadata struct {
 	hasRequirements bool
 	sourceLines     []compiler.SourceLine
 	hasSourceLines  bool
-	onErrorRouting  onerruntime.GeneratedRouting
+	onErrorRouting  generatedOnErrorPlan
 	hasOnError      bool
 	strict          bool
 	symbolsExpr     string
 	hasSymbols      bool
+}
+
+type generatedOnErrorPlan struct {
+	Rules      []generatedOnErrorRule
+	ElseTarget string
+	hasMatch   bool
+}
+
+type generatedOnErrorRule struct {
+	Kind   xerr.Kind
+	Target string
+	Match  string
 }
 
 func generateKernelProgram(source string, compiled runner.Compilation, sourceName string) (generatedKernelProgram, error) {
@@ -126,6 +139,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 		sourceHash:          sourceHash,
 		needsSchemaRuntime:  needsSchemaRuntime,
 		needsOnErrorRuntime: compileMeta.hasOnError,
+		needsOnErrorContext: compileMeta.onErrorRouting.hasMatch,
 		needsMath:           needsMath || symbolMetadata.needsMath,
 		needsTime:           needsTime || symbolMetadata.needsTime,
 		goActions:           goActions,
@@ -348,31 +362,48 @@ func generatedBlankSourceLine(line string) string {
 	return string(bytes)
 }
 
-func generatedOnErrorRouting(meta map[string]any) (onerruntime.GeneratedRouting, bool, compiler.Position, error) {
+func generatedOnErrorRouting(meta map[string]any) (generatedOnErrorPlan, bool, compiler.Position, error) {
 	value, exists := meta["on_error"]
 	if !exists {
-		return onerruntime.GeneratedRouting{}, false, compiler.Position{}, nil
+		return generatedOnErrorPlan{}, false, compiler.Position{}, nil
 	}
 	config, ok := value.(flowonerror.Config)
 	if !ok {
-		return onerruntime.GeneratedRouting{}, true, compiler.Position{}, fmt.Errorf("precompiled build cannot preserve @on_error metadata of type %T", value)
+		return generatedOnErrorPlan{}, true, compiler.Position{}, fmt.Errorf("precompiled build cannot preserve @on_error metadata of type %T", value)
 	}
-	routing := onerruntime.GeneratedRouting{ElseTarget: config.ElseTarget}
+	functionSet, _ := compiler.ExpressionCompilerFromMeta(meta).(*flowprojection.FunctionSet)
+	functions := make(map[string]flowprojection.FunctionDefinition)
+	if functionSet != nil {
+		for _, definition := range functionSet.Definitions() {
+			functions[definition.Name] = definition
+		}
+	}
+	routing := generatedOnErrorPlan{ElseTarget: config.ElseTarget}
 	for _, rule := range config.Rules {
-		kind, err := lowerGeneratedOnErrorCondition(rule.Condition)
-		if err != nil {
-			return onerruntime.GeneratedRouting{}, true, rule.Position, fmt.Errorf("precompiled build does not support @on_error condition %q: %w", rule.Condition, err)
+		kind, kindErr := lowerGeneratedOnErrorCondition(rule.Condition)
+		matchCode := ""
+		if kindErr != nil {
+			code, codeErr := generatedOnErrorConditionCode(rule.Condition, functions)
+			if codeErr != nil {
+				return generatedOnErrorPlan{}, true, rule.Position, fmt.Errorf("precompiled build does not support @on_error condition %q: %w", rule.Condition, codeErr)
+			}
+			matchCode = code
 		}
 		if !validGeneratedOnErrorTarget(rule.Target) {
-			return onerruntime.GeneratedRouting{}, true, rule.Position, errors.New("precompiled build requires each @on_error when rule to name one non-empty static target")
+			return generatedOnErrorPlan{}, true, rule.Position, errors.New("precompiled build requires each @on_error when rule to name one non-empty static target")
 		}
-		routing.Rules = append(routing.Rules, onerruntime.KindRule{Kind: kind, Target: rule.Target})
+		if matchCode == "" {
+			routing.Rules = append(routing.Rules, generatedOnErrorRule{Kind: kind, Target: rule.Target})
+			continue
+		}
+		routing.hasMatch = true
+		routing.Rules = append(routing.Rules, generatedOnErrorRule{Target: rule.Target, Match: matchCode})
 	}
 	if len(routing.Rules) == 0 && routing.ElseTarget == "" {
-		return onerruntime.GeneratedRouting{}, true, compiler.Position{}, errors.New("precompiled build requires @on_error to contain a kind rule or a non-empty else target")
+		return generatedOnErrorPlan{}, true, compiler.Position{}, errors.New("precompiled build requires @on_error to contain a kind rule or a non-empty else target")
 	}
 	if routing.ElseTarget != "" && !validGeneratedOnErrorTarget(routing.ElseTarget) {
-		return onerruntime.GeneratedRouting{}, true, compiler.Position{}, errors.New("precompiled build requires @on_error else to name one static target")
+		return generatedOnErrorPlan{}, true, compiler.Position{}, errors.New("precompiled build requires @on_error else to name one static target")
 	}
 	return routing, true, compiler.Position{}, nil
 }
@@ -401,6 +432,32 @@ func lowerGeneratedOnErrorCondition(condition string) (xerr.Kind, error) {
 		return "", fmt.Errorf("unknown Kernel error-kind symbol %q", symbol)
 	}
 	return kind, nil
+}
+
+func generatedOnErrorConditionCode(condition string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
+	rewritten, err := compiler.RewriteInterpolatedStrings(compiler.StripExprComments(condition))
+	if err != nil {
+		return "", err
+	}
+	tree, err := exprparser.Parse(compiler.PreprocessDots(rewritten))
+	if err != nil {
+		return "", err
+	}
+	valueCode, err := generatedProjectionNodeCodeWithFunctions(tree.Node, "environment", functions)
+	if err != nil {
+		return "", err
+	}
+	functionsCode, err := generatedProjectionFunctionsCode(functions)
+	if err != nil {
+		return "", err
+	}
+	var body strings.Builder
+	body.WriteString("func(ctx context.Context, request any, err error) (bool, error) { environment := onerruntime.PipelineErrorEnvironment(ctx, request, err); ")
+	if functionsCode != "nil" {
+		fmt.Fprintf(&body, "runner.GeneratedProjectionSetFunctions(environment, %s); ", functionsCode)
+	}
+	fmt.Fprintf(&body, "value, evalErr := %s; return onerruntime.GeneratedConditionMatched(value, evalErr), nil }", valueCode)
+	return body.String(), nil
 }
 
 func generatedErrorKindExpression(node exprast.Node) bool {
@@ -1731,6 +1788,10 @@ func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompi
 		fmt.Fprintf(&source, "\tcompileMeta[%s] = onerruntime.GeneratedRouting{ElseTarget: %s, Rules: []onerruntime.KindRule{\n",
 			strconv.Quote(onerruntime.GeneratedRoutingMetadataKey), strconv.Quote(meta.onErrorRouting.ElseTarget))
 		for _, rule := range meta.onErrorRouting.Rules {
+			if rule.Match != "" {
+				fmt.Fprintf(&source, "\t\t{Target: %s, Match: %s},\n", strconv.Quote(rule.Target), rule.Match)
+				continue
+			}
 			fmt.Fprintf(&source, "\t\t{Kind: %s, Target: %s},\n", strconv.Quote(string(rule.Kind)), strconv.Quote(rule.Target))
 		}
 		source.WriteString("\t}}\n")
@@ -1874,6 +1935,9 @@ import (
 	}
 	if program.needsOnErrorRuntime {
 		source.WriteString("\tonerruntime \"github.com/nexssp/flow/extensions/on_error/runtime\"\n")
+	}
+	if program.needsOnErrorContext {
+		source.WriteString("\t\"context\"\n")
 	}
 	source.WriteString(`	"github.com/nexssp/flow/runner"
 )

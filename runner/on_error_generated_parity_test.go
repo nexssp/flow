@@ -266,6 +266,40 @@ func TestGeneratedConditionalOnErrorMatchesSourceExecution(t *testing.T) {
 			wantOutput: map[string]any{"route": "second"},
 		},
 		{
+			name: "lowered condition matches error metadata",
+			directive: `@on_error {
+  when error.message contains "primary" -> test.route_first
+  else -> error.passthrough
+}`,
+			routing: onerruntime.GeneratedRouting{
+				Rules: []onerruntime.KindRule{{
+					Target: "test.route_first",
+					Match: func(_ context.Context, _ any, err error) (bool, error) {
+						return strings.Contains(err.Error(), "primary"), nil
+					},
+				}},
+				ElseTarget: "error.passthrough",
+			},
+			wantOutput: map[string]any{"route": "first"},
+		},
+		{
+			name: "non-matching condition uses else",
+			directive: `@on_error {
+  when error.message contains "other" -> test.route_first
+  else -> test.route_second
+}`,
+			routing: onerruntime.GeneratedRouting{
+				Rules: []onerruntime.KindRule{{
+					Target: "test.route_first",
+					Match: func(_ context.Context, _ any, err error) (bool, error) {
+						return strings.Contains(err.Error(), "other"), nil
+					},
+				}},
+				ElseTarget: "test.route_second",
+			},
+			wantOutput: map[string]any{"route": "second"},
+		},
+		{
 			name: "first matching rule wins",
 			directive: `@on_error {
   when error.kind == "Validation" -> test.route_first

@@ -490,13 +490,18 @@ for the static validation path.
 
 Precompiled builds support static `@on_error` routing for the whole pipeline.
 The short form and an `else`-only block remain unconditional catch-all routes.
-Conditional blocks support ordered rules only when each condition is exactly
-`error.kind == "<string>"` or `error.kind == xerr.KindKnown`:
+Conditional blocks support ordered `when` rules with conditions from the same
+direct-Go expression subset used by precompiled projections. Conditions can read
+`error.kind`, `error.message`, `error.cause`, `error.details`, and `input`, use
+string kind symbols such as `xerr.KindTimeout`, boolean/comparison/string
+operators, array membership, and source-local `@func` declarations supported by
+the generated expression subset:
 
 ```nflow
 @on_error {
-  when error.kind == xerr.KindTimeout  -> error.info
-  when error.kind == "NotFound"       -> error.passthrough
+  when error.kind == xerr.KindTimeout -> error.info
+  when error.kind == "NotFound"      -> error.passthrough
+  when error.message contains "invoice" && error.kind != xerr.KindValidation -> error.info
   else                                 -> error.passthrough
 }
 runtime.fail(kind: "Validation", message: "example failure")
@@ -513,14 +518,15 @@ The generated wrapper uses the same recovery implementation as source execution:
 it does not recover caller cancellation, invokes the target with the original
 pipeline request, exposes the recovered error to `error.info` and `error.reraise`,
 and joins a recovery failure with the primary error. Rules are checked in source
-order and the first matching kind wins. The `else` clause is optional; if no rule
+order and the first matching condition wins. The `else` clause is optional; if no rule
 matches and no `else` target exists, the original error propagates unchanged. The
-selected targets must be available in the generated action registry. Conditions
-using another field, operator, compound expression, function, or nonliteral
-right-hand value fail at that rule's source position. The generated runtime
-contains only typed kind/target values and the recovery wrapper, not the directive
-parser or condition evaluator; ordinary source execution retains its existing
-expression-based routing.
+selected targets must be available in the generated action registry. Evaluation
+errors or non-boolean condition values behave as a non-match, matching source
+execution. Expression nodes or functions outside the generated subset fail at
+that rule's source position instead of being evaluated at runtime. Exact
+`error.kind == ...` rules lower to typed kind/target values; other conditions
+lower to direct Go predicate functions. The generated runtime does not include
+the directive parser or expression VM.
 
 ### File-local `@symbols` subset
 

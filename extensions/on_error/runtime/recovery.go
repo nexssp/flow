@@ -20,10 +20,12 @@ const GeneratedTargetMetadataKey = "generated.on_error_target"
 // without retaining directive or expression-parser types.
 const GeneratedRoutingMetadataKey = "generated.on_error_routing"
 
-// KindRule is one ordered generated route for an exact Kernel error kind.
+// KindRule is one ordered generated route. Kind matches an exact Kernel error
+// kind; Match is an optional direct-Go predicate for a lowered condition.
 type KindRule struct {
 	Kind   xerr.Kind
 	Target string
+	Match  func(context.Context, any, error) (bool, error)
 }
 
 // GeneratedRouting mirrors the source directive's ordered when rules and
@@ -92,9 +94,16 @@ func WrapStaticTarget(protected action.AnyAction, target string) action.AnyActio
 func WrapKindRouting(protected action.AnyAction, routing GeneratedRouting) action.AnyAction {
 	rules := append([]KindRule(nil), routing.Rules...)
 	elseTarget := routing.ElseTarget
-	return Wrap("on_error", protected, func(_ context.Context, _ any, err error) string {
+	return Wrap("on_error", protected, func(ctx context.Context, request any, err error) string {
 		kind := xerr.From(err).Kind
 		for _, rule := range rules {
+			if rule.Match != nil {
+				matched, matchErr := rule.Match(ctx, request, err)
+				if matchErr == nil && matched {
+					return rule.Target
+				}
+				continue
+			}
 			if kind == rule.Kind {
 				return rule.Target
 			}

@@ -130,31 +130,13 @@ func TestGenerateKernelProgramRejectsUnsupportedOnErrorConditionsAtRulePosition(
 		wantPos   compiler.Position
 	}{
 		{
-			name: "unsupported operator on comma-separated inline rule",
-			source: `@require on_error
-				@on_error { when error.kind == "Timeout" -> error.passthrough, when error.kind != "Validation" -> error.passthrough }
-				runtime.noop`,
-			wantError: "expected exact equality",
-			wantPos:   compiler.Position{File: "codegen.nflow", Line: 2, Col: 68},
-		},
-		{
-			name: "unsupported field",
+			name: "function outside generated subset",
 			source: `@require on_error
 				@on_error {
-				  when error.message == "failure" -> error.passthrough
+				  when upper(error.message) == "X" -> error.passthrough
 				}
 				runtime.noop`,
-			wantError: "left side must be error.kind",
-			wantPos:   compiler.Position{File: "codegen.nflow", Line: 3, Col: 7},
-		},
-		{
-			name: "non-literal right operand",
-			source: `@require on_error
-				@on_error {
-				  when error.kind == error.message -> error.passthrough
-				}
-				runtime.noop`,
-			wantError: "right side must be a string literal or known xerr.Kind symbol",
+			wantError: `function "upper" is not in the generated subset`,
 			wantPos:   compiler.Position{File: "codegen.nflow", Line: 3, Col: 7},
 		},
 	} {
@@ -169,6 +151,43 @@ func TestGenerateKernelProgramRejectsUnsupportedOnErrorConditionsAtRulePosition(
 				t.Fatalf("error position = %#v, found %t; want %#v", position, ok, test.wantPos)
 			}
 		})
+	}
+}
+
+func TestGenerateKernelProgramLowersConditionalOnErrorToDirectGo(t *testing.T) {
+	const source = `@require on_error
+@func rules.isInvoice(message string) bool = message contains "invoice"
+@on_error {
+  when rules.isInvoice(error.message) -> error.info
+  when error.kind == "Validation" && error.message contains "invoice" -> error.info
+  when error.kind in [xerr.KindTimeout, xerr.KindUnavailable] -> error.passthrough
+  when error.kind != "NotFound" -> error.passthrough
+  else -> error.passthrough
+}
+runtime.noop`
+	compiled := compileCodegenSource(t, source)
+	program, err := generateKernelProgram(source, compiled, "conditional-on-error.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
+	}
+	for _, want := range []string{
+		`onerruntime.GeneratedRouting{ElseTarget: "error.passthrough", Rules: []onerruntime.KindRule{`,
+		`{Target: "error.info", Match: func(ctx context.Context, request any, err error) (bool, error) {`,
+		`onerruntime.PipelineErrorEnvironment(ctx, request, err)`,
+		`onerruntime.GeneratedConditionMatched(value, evalErr)`,
+		`runner.GeneratedProjectionSetFunctions(environment,`,
+		`"rules.isInvoice"`,
+	} {
+		if !strings.Contains(program.graphSource, want) {
+			t.Fatalf("generated on_error metadata omitted %q:\n%s", want, program.graphSource)
+		}
+	}
+	if got := strings.Count(program.graphSource, "Match: func("); got != 4 {
+		t.Fatalf("generated on_error match rule count = %d, want 4:\n%s", got, program.graphSource)
+	}
+	generated := generatedProgramSource(program, strings.Repeat("e", 64))
+	if _, err := parser.ParseFile(token.NewFileSet(), "conditional_on_error_generated.go", generated, parser.AllErrors); err != nil {
+		t.Fatalf("generated conditional @on_error Go is not syntactically valid: %v\n%s", err, generated)
 	}
 }
 

@@ -270,6 +270,14 @@ func GeneratedProjectionFunctionEnvironment(environment map[string]any) map[stri
 	return local
 }
 
+// GeneratedProjectionSetFunctions installs lowered @func definitions into an
+// expression environment, allowing generated conditions to call them.
+func GeneratedProjectionSetFunctions(environment map[string]any, functions map[string]GeneratedProjectionFunction) {
+	if len(functions) > 0 {
+		environment[generatedProjectionFunctionsKey] = functions
+	}
+}
+
 // GeneratedProjectionFunctionArgumentCount reports a source-local @func arity
 // mismatch without exposing generated implementation details.
 func GeneratedProjectionFunctionArgumentCount(name string, want, got int) error {
