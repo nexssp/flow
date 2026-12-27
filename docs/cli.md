@@ -393,8 +393,9 @@ nflow build docs/examples/precompiled-literals.nflow --precompiled -o ./bin/prec
 The supported top-level form is a sequence joined by `->` containing at least one
 registered action and, optionally, constant value steps. Its nested expressions
 may use the control-flow subset below. Scalar strings,
-booleans, nulls, finite numbers, and recursively literal arrays are supported as
-pipeline values. Actions may have named arguments whose values are literals or
+booleans, nulls, finite numbers, recursively literal arrays, and runtime
+expression/reference values are supported as pipeline values. Actions may have
+named arguments whose values are literals or
 runtime expressions; nested objects and arrays may include object spreads, and
 action argument lists may include `...` spreads. Each argument container is
 materialized freshly for each execution. Ordinary named arguments overlay the
@@ -447,6 +448,17 @@ and spreads support runtime expressions and references.
 The fallback operator `primary || fallback` is lowered as well: the fallback runs
 only when the primary fails, and each arm gets an isolated child expression
 scope matching source execution.
+
+The control-flow subset also lowers bounded `loop(body) until(condition)`
+iterations (at most 15 turns), ordered `each` / `each :concurrency=N` fan-out,
+first-success `race { ... }` candidates with sibling cancellation, and
+`let name = expression` bindings that preserve the current payload. `@scope`
+line spans are resolved at compile time so their modifiers apply only to
+enclosed atoms. Declarative atom prompt (`@...`), target (`#...`), and exclude
+(`~...`) metadata is carried into generated action request maps. Embedded Flow
+values inside supported projections, including nested `if` expressions, are
+lowered into lazy generated callbacks, and generated projection spreads merge
+their object sources in source order.
 
 ### Static `@schema` subset
 

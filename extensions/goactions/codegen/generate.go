@@ -281,7 +281,7 @@ func generateModule(meta map[string]any, sourceName, namespace, packageDir strin
 	}
 	var glue string
 	if len(plan.Actions) > 0 {
-		glue, err = generateBundleGlueForModule(plan.Actions, schemas, namespace, modulePackages)
+		glue, err = generateBundleGlueForModule(plan.Actions, schemas, localUsed, namespace, modulePackages)
 		if err != nil {
 			return Generated{}, err
 		}
@@ -348,19 +348,6 @@ func validateModuleImportSchemaCollisions(schemas []schema.Schema, localSchemas 
 	moduleImports := moduleImportsForSchemas(schemas, localSchemas, modulePackages)
 	if len(moduleImports) == 0 {
 		return nil
-	}
-
-	for _, declared := range schemas {
-		if _, local := localSchemas[declared.Name]; !local {
-			continue
-		}
-		for _, imported := range moduleImports {
-			if declared.Name == imported.Alias {
-				return compiler.SourceError(schemaPosition(declared),
-					"@go: generated include import alias %q conflicts with local @schema type %q; rename the schema or use a different @include AS alias",
-					imported.Alias, declared.Name)
-			}
-		}
 	}
 
 	generatedSchemaImports := schemaGenerationImports(schemas, localSchemas, nil)
@@ -737,14 +724,14 @@ func validateActionSchema(declared schema.Schema, schemas map[string]schema.Sche
 				return err
 			}
 		}
-		if _, err := schemaGoType(*field, schemas, declared.Name); err != nil {
+		if _, err := schemaGoType(*field, schemas, declared.Name, nil); err != nil {
 			return compiler.SourceError(position, "@go: schema %s field %q: %v", declared.Name, field.Name, err)
 		}
 	}
 	return nil
 }
 
-func schemaGoType(field schema.Field, schemas map[string]schema.Schema, parentName string) (string, error) {
+func schemaGoType(field schema.Field, schemas map[string]schema.Schema, parentName string, localGoNames map[string]string) (string, error) {
 	if field.Map {
 		return "", errors.New("map fields are not supported yet")
 	}
@@ -756,7 +743,7 @@ func schemaGoType(field schema.Field, schemas map[string]schema.Schema, parentNa
 	if field.Slice && strings.HasPrefix(baseType, "*") {
 		return "", errors.New("slice fields with pointer elements are not supported yet")
 	}
-	base, err := schemaGoBaseTypeForParent(field, baseType, schemas, parentName)
+	base, err := schemaGoBaseTypeForParent(field, baseType, schemas, parentName, localGoNames)
 	if err != nil {
 		return "", err
 	}
@@ -769,7 +756,7 @@ func schemaGoType(field schema.Field, schemas map[string]schema.Schema, parentNa
 	return base, nil
 }
 
-func schemaGoBaseTypeForParent(field schema.Field, baseType string, schemas map[string]schema.Schema, parentName string) (string, error) {
+func schemaGoBaseTypeForParent(field schema.Field, baseType string, schemas map[string]schema.Schema, parentName string, localGoNames map[string]string) (string, error) {
 	if field.EnumType != "" {
 		return "string", nil
 	}
@@ -801,6 +788,9 @@ func schemaGoBaseTypeForParent(field schema.Field, baseType string, schemas map[
 		nestedName := resolveNestedSchemaName(parentName, field, schemas)
 		if _, exists := schemas[nestedName]; !exists {
 			return "", fmt.Errorf("nested schema type %q is not declared locally", baseType)
+		}
+		if generatedName, renamed := localGoNames[nestedName]; renamed {
+			return generatedName, nil
 		}
 		return baseType, nil
 	}
@@ -841,7 +831,8 @@ func generateSchemasForModuleWithImports(schemas []schema.Schema, all map[string
 	}
 	source.WriteString(")\n\n")
 	indexes := schemaIndexes(schemas)
-	localTypes, err := generateLocalSchemaTypes(schemas, all, localSchemas)
+	localGoNames := localSchemaGoTypeNames(schemas, localSchemas, modulePackages)
+	localTypes, err := generateLocalSchemaTypes(schemas, all, localSchemas, localGoNames)
 	if err != nil {
 		return "", err
 	}
@@ -898,13 +889,52 @@ func schemaIndexes(schemas []schema.Schema) map[string]int {
 	return indexes
 }
 
-func generateLocalSchemaTypes(schemas []schema.Schema, all map[string]schema.Schema, localSchemas map[string]struct{}) (string, error) {
+func localSchemaGoTypeNames(schemas []schema.Schema, localSchemas map[string]struct{}, modulePackages map[string]string) map[string]string {
+	if len(localSchemas) == 0 || len(modulePackages) == 0 {
+		return nil
+	}
+	occupied := make(map[string]struct{}, len(schemas)+len(modulePackages))
+	for alias := range modulePackages {
+		occupied[alias] = struct{}{}
+	}
+	for _, declared := range schemas {
+		occupied[declared.Name] = struct{}{}
+	}
+	renamed := make(map[string]string)
+	for _, declared := range schemas {
+		if _, local := localSchemas[declared.Name]; !local {
+			continue
+		}
+		if _, collision := modulePackages[declared.Name]; !collision {
+			continue
+		}
+		candidate := declared.Name + "__flow"
+		for {
+			if _, exists := occupied[candidate]; !exists {
+				break
+			}
+			candidate += "_"
+		}
+		renamed[declared.Name] = candidate
+		occupied[candidate] = struct{}{}
+	}
+	if len(renamed) == 0 {
+		return nil
+	}
+	return renamed
+}
+
+func generateLocalSchemaTypes(schemas []schema.Schema, all map[string]schema.Schema, localSchemas map[string]struct{}, localGoNames map[string]string) (string, error) {
 	var source strings.Builder
 	for index, declared := range schemas {
 		if _, local := localSchemas[declared.Name]; !local {
 			continue
 		}
-		fmt.Fprintf(&source, "type %s struct {\n", declared.Name)
+		goTypeName := declared.Name
+		if renamed, ok := localGoNames[declared.Name]; ok {
+			goTypeName = renamed
+		}
+		fmt.Fprintf(&source, "type %s struct {\n", goTypeName)
 		for fieldIndex := range declared.Fields {
 			field := &declared.Fields[fieldIndex]
 			if schemaJSONName(*field) == "-" {
@@ -914,7 +944,7 @@ func generateLocalSchemaTypes(schemas []schema.Schema, all map[string]schema.Sch
 			if err != nil {
 				return "", compiler.SourceError(field.Position, "@go: schema %s field %q: %v", declared.Name, field.Name, err)
 			}
-			fieldType, err := schemaGoType(*field, all, declared.Name)
+			fieldType, err := schemaGoType(*field, all, declared.Name, localGoNames)
 			if err != nil {
 				return "", compiler.SourceError(field.Position, "@go: schema %s field %q: %v", declared.Name, field.Name, err)
 			}
@@ -925,8 +955,8 @@ func generateLocalSchemaTypes(schemas []schema.Schema, all map[string]schema.Sch
 			fmt.Fprintf(&source, "\t%s %s%s\n", name, fieldType, tag)
 		}
 		source.WriteString("}\n\n")
-		fmt.Fprintf(&source, "type _flowSchemaAlias%d %s\n\n", index, declared.Name)
-		fmt.Fprintf(&source, "func (value *%s) UnmarshalJSON(data []byte) error {\n", declared.Name)
+		fmt.Fprintf(&source, "type _flowSchemaAlias%d %s\n\n", index, goTypeName)
+		fmt.Fprintf(&source, "func (value *%s) UnmarshalJSON(data []byte) error {\n", goTypeName)
 		fmt.Fprintf(&source, "\teffective, err := goactionsschema.ApplyJSONDefaults(_flowSchema%d, data)\n", index)
 		fmt.Fprintf(&source, "\tif err != nil { return goactionsxerr.Validation(\"schema %s: \" + err.Error()) }\n", declared.Name)
 		fmt.Fprintf(&source, "\tencoded, err := goactionsjson.Marshal(effective)\n\tif err != nil { return goactionsxerr.Validation(\"schema %s: \" + err.Error()) }\n", declared.Name)
@@ -1188,7 +1218,7 @@ func generateActionFileWithImports(action ActionPlan, sourceName string, imports
 	return source.String()
 }
 
-func generateBundleGlueForModule(actions []ActionPlan, schemas []schema.Schema, namespace string, modulePackages map[string]string) (string, error) {
+func generateBundleGlueForModule(actions []ActionPlan, schemas []schema.Schema, localSchemas map[string]struct{}, namespace string, modulePackages map[string]string) (string, error) {
 	indexes := make(map[string]int, len(schemas))
 	for index, declared := range schemas {
 		indexes[declared.Name] = index
@@ -1252,14 +1282,23 @@ func (boundary _flowActionBoundary) CloneWithHooks(hooks ...kernelaction.AnyHook
 
 	`)
 	fmt.Fprintf(&source, "func Bundle() flowcompiler.Bundle {\n\treturn flowcompiler.Bundle{ID:%s, Libraries: []kernelaction.Library{{Name:%s, Actions: []kernelaction.AnyAction{\n", strconv.Quote(GeneratedBundleID), strconv.Quote(goActionLibraryName(namespace)))
+	localGoNames := localSchemaGoTypeNames(schemas, localSchemas, modulePackages)
+	schemaGoTypeName := func(name string) string {
+		if renamed, ok := localGoNames[name]; ok {
+			return renamed
+		}
+		return name
+	}
 	for index := range actions {
 		declaration := &actions[index]
 		inputIndex := indexes[declaration.InputSchema.Name]
 		outputIndex := indexes[declaration.OutputSchema.Name]
+		inputTypeName := schemaGoTypeName(declaration.InputSchema.Name)
+		outputTypeName := schemaGoTypeName(declaration.OutputSchema.Name)
 		canonicalName := qualifiedGoActionName(namespace, declaration.Source.Name)
-		fmt.Fprintf(&source, "_flowActionBoundary{AnyAction:kernelaction.New(%s, func(ctx goctx.Context, request %s) (%s, error) {\n", strconv.Quote(canonicalName), declaration.InputSchema.Name, declaration.OutputSchema.Name)
+		fmt.Fprintf(&source, "_flowActionBoundary{AnyAction:kernelaction.New(%s, func(ctx goctx.Context, request %s) (%s, error) {\n", strconv.Quote(canonicalName), inputTypeName, outputTypeName)
 		fmt.Fprintf(&source, "response, err := %s(ctx, request); if err != nil { return response, err }\n", declaration.Source.Function)
-		fmt.Fprintf(&source, "if err := _flowValidateOutput(ctx, _flowSchema%d, response); err != nil { var zero %s; return zero, err }\nreturn response, nil\n}).Build(), input:_flowSchema%d},\n", outputIndex, declaration.OutputSchema.Name, inputIndex)
+		fmt.Fprintf(&source, "if err := _flowValidateOutput(ctx, _flowSchema%d, response); err != nil { var zero %s; return zero, err }\nreturn response, nil\n}).Build(), input:_flowSchema%d},\n", outputIndex, outputTypeName, inputIndex)
 	}
 	source.WriteString("}}}}\n}\n\n")
 	fmt.Fprintf(&source, "func RuntimeBundle() flowcompiler.RuntimeBundle { return flowcompiler.RuntimeBundle{ID:%s, Libraries: Bundle().Libraries} }\n\n", strconv.Quote(GeneratedBundleID))

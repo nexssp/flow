@@ -22,6 +22,7 @@ import (
 	flowapproval "github.com/nexssp/flow/extensions/approval"
 	"github.com/nexssp/flow/extensions/goactions"
 	goactionscodegen "github.com/nexssp/flow/extensions/goactions/codegen"
+	flowloop "github.com/nexssp/flow/extensions/loop"
 	flowmacros "github.com/nexssp/flow/extensions/macros"
 	flowmatch "github.com/nexssp/flow/extensions/match"
 	flowonerror "github.com/nexssp/flow/extensions/on_error"
@@ -38,6 +39,7 @@ import (
 const (
 	schemaExtensionName      = "schema"
 	descriptionExtensionName = "description"
+	scopeExtensionName       = "scope"
 )
 
 type generatedKernelProgram struct {
@@ -260,7 +262,7 @@ func validateGeneratedIncludedDirectives(source, sourceName string) error {
 			continue
 		}
 		switch fields[0] {
-		case "symbols", schemaExtensionName, "go", "macro", "pipeline", descriptionExtensionName, "func", "profile", "const", "const.load", "enum", "end":
+		case "symbols", schemaExtensionName, "go", "macro", "pipeline", descriptionExtensionName, "func", "profile", "const", "const.load", "enum", scopeExtensionName, "end":
 			continue
 		}
 		position := generatedTokenPosition(source, sourceName, token)
@@ -314,7 +316,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 var generatedAllowedDirectiveNames = map[string]struct{}{
 	"require": {}, "version": {}, descriptionExtensionName: {}, "nflow_version": {}, schemaExtensionName: {},
 	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}, "macro": {}, "assert": {}, "pipeline": {}, "hook": {},
-	"profile": {}, "const": {}, "const.load": {}, "enum": {},
+	"profile": {}, "const": {}, "const.load": {}, "enum": {}, scopeExtensionName: {},
 }
 
 func generatedDeclaredMacroNames(meta map[string]any) map[string]struct{} {
@@ -1292,6 +1294,14 @@ func generatedExpressionAction(
 		return generatedInlineAssertActionExpression(node, sourceName, state)
 	case *compiler.PipeExpr:
 		return generatedPipeActionExpression(node, sourceName, schemas, state)
+	case *compiler.LoopExpr:
+		return generatedLoopActionExpression(node, sourceName, schemas, state)
+	case *flowloop.EachExpr:
+		return generatedEachActionExpression(node, sourceName, schemas, state)
+	case *flowsyntax.LetExpr:
+		return generatedLetActionExpression(node, sourceName, state)
+	case *flowsyntax.RaceExpr:
+		return generatedRaceActionExpression(node, sourceName, schemas, state)
 	case *flowsyntax.IfExpr:
 		return generatedIfActionExpression(node, sourceName, schemas, state)
 	case *compiler.ConditionalExpr:
@@ -1555,6 +1565,13 @@ func generatedLiteralActionExpression(node *compiler.LiteralExpr, sourceName str
 }
 
 func generatedValueActionExpression(node *compiler.ValueExpr, sourceName string, state *generatedLoweringState) (string, error) {
+	if !generatedStaticValueAllowed(node.Value) {
+		factory, err := generatedRuntimeValueFactory(node.Value, sourceName, state)
+		if err != nil {
+			return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower pipeline value: %v; use nflow build without --precompiled", err)
+		}
+		return fmt.Sprintf("runner.NewGeneratedValue(%s, %s)", generatedPosition(node.Pos, sourceName), factory), nil
+	}
 	value, usesMath, usesTime, err := generatedValueExpression(node.Value)
 	if err != nil {
 		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower pipeline value: %v; use nflow build without --precompiled", err)
@@ -1737,6 +1754,64 @@ func generatedMatchSymbolAtom(atom *compiler.Atom) bool {
 		len(atom.ArgSpreads) == 0 && !atom.HasArgumentObject &&
 		!atom.NamedPipelineArgs && !atom.ConfigInject && atom.Prompt == "" &&
 		len(atom.Targets) == 0 && len(atom.Excludes) == 0
+}
+
+func generatedLoopActionExpression(node *compiler.LoopExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	position := generatedExpressionPosition(node, sourceName)
+	if node.Body == nil {
+		return "", compiler.SourceError(position, "precompiled build cannot lower a loop without a body; use nflow build without --precompiled")
+	}
+	body, err := generatedExpressionAction(node.Body, sourceName, schemas, state)
+	if err != nil {
+		return "", err
+	}
+	condition, err := generatedMatchExpressionCode(node.Until, state)
+	if err != nil {
+		return "", compiler.SourceError(position, "precompiled build cannot lower loop condition %q: %v; use nflow build without --precompiled", node.Until, err)
+	}
+	return fmt.Sprintf("runner.NewGeneratedLoop(%s, %s, %s, %s)",
+		strconv.Quote(node.Until), generatedPosition(node.Pos, sourceName), body, condition), nil
+}
+
+func generatedEachActionExpression(node *flowloop.EachExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	position := generatedExpressionPosition(node, sourceName)
+	if node.Body == nil {
+		return "", compiler.SourceError(position, "precompiled build cannot lower an each block without a body; use nflow build without --precompiled")
+	}
+	body, err := generatedExpressionAction(node.Body, sourceName, schemas, state)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("runner.NewGeneratedEach(%s, %d, %s)",
+		generatedPosition(node.Pos, sourceName), node.Concurrency, body), nil
+}
+
+func generatedLetActionExpression(node *flowsyntax.LetExpr, sourceName string, state *generatedLoweringState) (string, error) {
+	position := generatedExpressionPosition(node, sourceName)
+	value, err := generatedMatchExpressionCode(node.Value, state)
+	if err != nil {
+		return "", compiler.SourceError(position, "precompiled build cannot lower let binding %q = %q: %v; use nflow build without --precompiled", node.Name, node.Value, err)
+	}
+	return fmt.Sprintf("runner.NewGeneratedLet(%s, %s, %s)",
+		generatedPosition(node.Pos, sourceName), strconv.Quote(node.Name), value), nil
+}
+
+func generatedRaceActionExpression(node *flowsyntax.RaceExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	position := generatedExpressionPosition(node, sourceName)
+	children := node.Children()
+	if len(children) == 0 {
+		return "", compiler.SourceError(position, "precompiled build cannot lower an empty race; use nflow build without --precompiled")
+	}
+	arguments := make([]string, 0, len(children)+1)
+	arguments = append(arguments, generatedPosition(node.Pos, sourceName))
+	for _, child := range children {
+		compiled, err := generatedExpressionAction(child, sourceName, schemas, state)
+		if err != nil {
+			return "", err
+		}
+		arguments = append(arguments, compiled)
+	}
+	return "runner.NewGeneratedRace(" + strings.Join(arguments, ", ") + ")", nil
 }
 
 func generatedIfActionExpression(node *flowsyntax.IfExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
@@ -1978,6 +2053,14 @@ func generatedParallelBranchName(expr compiler.Expr) string {
 		return "parallel"
 	case *flowmatch.Expr:
 		return "match"
+	case *compiler.LoopExpr:
+		return "loop"
+	case *flowloop.EachExpr:
+		return "each"
+	case *flowsyntax.LetExpr:
+		return "let"
+	case *flowsyntax.RaceExpr:
+		return "race"
 	case *compiler.PipeExpr:
 		return "pipe"
 	default:
@@ -2127,9 +2210,6 @@ func generatedAtomUnsupportedFeatures(atom *compiler.Atom) []string {
 	if atom.ConfigInject {
 		unsupported = append(unsupported, "configuration injection")
 	}
-	if atom.Prompt != "" || len(atom.Targets) != 0 || len(atom.Excludes) != 0 {
-		unsupported = append(unsupported, "prompt or target metadata")
-	}
 	if atom.SecretBoundary || atom.SecretArgBoundary || atom.SecretRequestType != nil || atom.SecretResponseType != nil || atom.SecretInputNormalizer {
 		unsupported = append(unsupported, "secret-boundary handling")
 	}
@@ -2161,6 +2241,7 @@ func generatedPosition(position compiler.Position, sourceName string) string {
 		strconv.Quote(position.File), position.Line, position.Col)
 }
 
+//nolint:gocyclo // Lowers static action arguments and metadata into direct Go.
 func generatedActionExpression(atom *compiler.Atom, sourceName string) (expression string, importsMath, importsTime bool, generationErr error) {
 	position := generatedPosition(atom.Pos, sourceName)
 	name := strconv.Quote(atom.Name)
@@ -2173,7 +2254,8 @@ func generatedActionExpression(atom *compiler.Atom, sourceName string) (expressi
 		}
 		return fmt.Sprintf("runner.NewGeneratedActionWithInput(%s, %s, func() any { return %s })", name, position, value), usesMath, usesTime, nil
 	}
-	if len(atom.Args) == 0 && len(atom.Params) == 0 && len(atom.ParamValues) == 0 {
+	if len(atom.Args) == 0 && len(atom.Params) == 0 && len(atom.ParamValues) == 0 &&
+		atom.Prompt == "" && len(atom.Targets) == 0 && len(atom.Excludes) == 0 {
 		return fmt.Sprintf("runner.NewGeneratedAction(%s, %s)", name, position), false, false, nil
 	}
 
@@ -2183,6 +2265,15 @@ func generatedActionExpression(atom *compiler.Atom, sourceName string) (expressi
 	}
 	sort.Strings(keys)
 	argumentCount := len(atom.Params) + len(atom.ParamValues) + len(atom.Args)
+	if atom.Prompt != "" {
+		argumentCount++
+	}
+	if len(atom.Targets) != 0 {
+		argumentCount++
+	}
+	if len(atom.Excludes) != 0 {
+		argumentCount++
+	}
 	var factory strings.Builder
 	factory.WriteString("func() map[string]any {\nrequest := make(map[string]any, ")
 	factory.WriteString(strconv.Itoa(argumentCount))
@@ -2218,8 +2309,35 @@ func generatedActionExpression(atom *compiler.Atom, sourceName string) (expressi
 		needsMath = needsMath || usesMath
 		needsTime = needsTime || usesTime
 	}
+	generatedWriteAtomMetadata(&factory, atom, "request")
 	factory.WriteString("return request\n}")
 	return fmt.Sprintf("runner.NewGeneratedActionWithArguments(%s, %s, %s)", name, position, factory.String()), needsMath, needsTime, nil
+}
+
+func generatedWriteAtomMetadata(source *strings.Builder, atom *compiler.Atom, target string) {
+	if atom == nil {
+		return
+	}
+	if atom.Prompt != "" {
+		fmt.Fprintf(source, "%s[\"prompt\"] = %s\n", target, strconv.Quote(atom.Prompt))
+	}
+	if len(atom.Targets) != 0 {
+		fmt.Fprintf(source, "%s[\"targets\"] = %s\n", target, generatedStringListLiteral(atom.Targets))
+	}
+	if len(atom.Excludes) != 0 {
+		fmt.Fprintf(source, "%s[\"excludes\"] = %s\n", target, generatedStringListLiteral(atom.Excludes))
+	}
+}
+
+func generatedStringListLiteral(values []string) string {
+	var source strings.Builder
+	source.WriteString("[]string{")
+	for _, value := range values {
+		source.WriteString(strconv.Quote(value))
+		source.WriteByte(',')
+	}
+	source.WriteByte('}')
+	return source.String()
 }
 
 func generatedSchemaActionExpression(atom *compiler.Atom, sourceName string, schemas map[string]schemaruntime.Schema) (expression string, includesSchemaRuntime, importsMath, importsTime bool, generationErr error) {

@@ -1,0 +1,52 @@
+@description "Precompiled loops, each, race, let, scope, and atom metadata"
+@func checks.complete(count int) bool = count >= 3
+@symbols codes {
+  waiting: "WAITING"
+  done: "DONE"
+}
+@scope :tag="scoped" {
+parallel {
+  loop: { count: 1, total: 0 }
+    -> loop( { count: .count + 1, total: .total + .count } ) until( .count > 4 ),
+  func_loop: { count: 0 }
+    -> loop( { count: .count + 1 } ) until( checks.complete(.count) ),
+  symbol_loop: { n: 0, state: codes.waiting }
+    -> loop( { n: .n + 1, state: codes.done } ) until( .state == codes.done ),
+  each_ordered: { batch: "batch-7", samples: [
+      { id: "first", score: 3 },
+      { id: "second", score: 5 },
+      { id: "third", score: 1 },
+    ] } as source
+    -> pick( field: "samples" )
+    -> each :concurrency=2 {
+      { id: (.id), score: (.score * 2), batch: (source.batch) }
+    },
+  each_empty: [] -> each { runtime.noop },
+  race: race {
+    fail ( kind: "Unavailable", message: "this candidate cannot win" ),
+    "only winner",
+  },
+  lexical: { items: [1, 2, 3], name: "srcpack" }
+    -> let item_count = len(.items)
+    -> let item_total = sum(.items)
+    -> let greeting = f"${.name}: ${item_count}/${item_total}"
+    -> with( item_count: item_count, item_total: item_total, greeting: greeting ),
+  ternary: { condition: false } -> (.condition ? "true" : "false"),
+  annotated: noop #alpha,beta ~legacy,untrusted @review ( request: "kept" ),
+}
+}
+@assert {
+  loop.count == 5 && loop.total == 10
+  func_loop.count == 3
+  symbol_loop.n == 1 && symbol_loop.state == "DONE"
+  len(each_ordered) == 3
+  each_ordered[0].id == "first" && each_ordered[0].score == 6 && each_ordered[0].batch == "batch-7"
+  each_ordered[2].id == "third" && each_ordered[2].score == 2
+  len(each_empty) == 0
+  race == "only winner"
+  lexical.name == "srcpack" && lexical.item_count == 3 && lexical.item_total == 6 && lexical.greeting == "srcpack: 3/6"
+  ternary == "false"
+  annotated.request == "kept" && annotated.prompt == "review"
+  annotated.targets[0] == "alpha" && annotated.targets[1] == "beta"
+  annotated.excludes[0] == "legacy" && annotated.excludes[1] == "untrusted"
+}

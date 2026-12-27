@@ -117,6 +117,7 @@ func generatedDynamicArgumentsFactory(atom *compiler.Atom, sourceName string, st
 		source.WriteString("\tif err != nil { return nil, err }\n")
 		fmt.Fprintf(&source, "\targuments[%s] = argument%d\n", strconv.Quote(key), index)
 	}
+	generatedWriteAtomMetadata(&source, atom, "arguments")
 	source.WriteString("\treturn arguments, nil\n}")
 	return source.String(), nil
 }
@@ -225,4 +226,19 @@ func generatedDynamicAtomActionExpression(atom *compiler.Atom, sourceName string
 	}
 	return fmt.Sprintf("runner.NewGeneratedActionWithDynamicArguments(%s, %s, %s)",
 		strconv.Quote(atom.Name), generatedPosition(atom.Pos, sourceName), factory), nil
+}
+
+func generatedRuntimeValueFactory(value *compiler.Value, sourceName string, state *generatedLoweringState) (string, error) {
+	state.needsContext = true
+	expression, err := generatedDynamicValueExpression(value, sourceName, state)
+	if err != nil {
+		return "", err
+	}
+	var source strings.Builder
+	source.WriteString("func(ctx context.Context, input any) (any, error) {\n")
+	if generatedValueNeedsEnvironment(value) {
+		source.WriteString("environment := compiler.MergeSymbolNamespaces(ctx, compiler.BuildEnv(input))\n")
+	}
+	fmt.Fprintf(&source, "return %s\n}", expression)
+	return source.String(), nil
 }

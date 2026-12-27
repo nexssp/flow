@@ -56,24 +56,36 @@ func TestModuleImportsForActionRespectsIdentifierBindings(t *testing.T) {
 	}
 }
 
-func TestValidateModuleImportSchemaCollisionHasSourcePosition(t *testing.T) {
-	position := compiler.Position{File: "root.nflow", Line: 3, Col: 3}
+func TestValidateModuleImportSchemaCollisionIsDisambiguated(t *testing.T) {
 	schemas := []schema.Schema{
-		{Name: "memory", Fields: []schema.Field{{Name: "Label", Kind: schema.KindString, Position: position}}},
-		{Name: "Request", Fields: []schema.Field{{Name: "Remote", Type: "memory.ScoreInput", Kind: schema.KindStruct, Position: compiler.Position{File: "root.nflow", Line: 7, Col: 3}}}},
+		{Name: "memory", Fields: []schema.Field{{Name: "Label", Kind: schema.KindString}}},
+		{Name: "memory.ScoreInput", Fields: []schema.Field{{Name: "Text", Kind: schema.KindString}}},
+		{Name: "Request", Fields: []schema.Field{
+			{Name: "Remote", Type: "memory.ScoreInput", Kind: schema.KindStruct},
+			{Name: "Local", Type: "memory", Kind: schema.KindStruct},
+		}},
 	}
-	err := validateModuleImportSchemaCollisions(
+	localSchemas := map[string]struct{}{"memory": {}, "Request": {}}
+	modulePackages := map[string]string{"memory": "nflow-harness/modules/include_memory"}
+	if err := validateModuleImportSchemaCollisions(
 		schemas,
-		map[string]struct{}{"memory": {}, "Request": {}},
-		map[string]string{"memory": "nflow-harness/modules/include_memory"},
-	)
-	if err == nil {
-		t.Fatal("validateModuleImportSchemaCollisions succeeded; want include/schema alias diagnostic")
+		localSchemas,
+		modulePackages,
+	); err != nil {
+		t.Fatalf("validateModuleImportSchemaCollisions: %v", err)
 	}
-	if !strings.Contains(err.Error(), `include import alias "memory" conflicts with local @schema type "memory"`) {
-		t.Fatalf("collision error = %v, want actionable alias diagnostic", err)
+	source, err := generateSchemasForModuleWithImports(schemas, map[string]schema.Schema{"memory": schemas[0], "memory.ScoreInput": schemas[1], "Request": schemas[2]}, localSchemas, modulePackages)
+	if err != nil {
+		t.Fatalf("generateSchemasForModuleWithImports: %v", err)
 	}
-	if got, ok := compiler.PositionOf(err); !ok || got != position {
-		t.Fatalf("collision position = %#v (found %t), want %#v", got, ok, position)
+	for _, want := range []string{
+		"type memory__flow struct",
+		`memory "nflow-harness/modules/include_memory"`,
+		"Remote memory.ScoreInput",
+		"Local  memory__flow",
+	} {
+		if !strings.Contains(source, want) {
+			t.Fatalf("generated schema source lacks %q:\n%s", want, source)
+		}
 	}
 }

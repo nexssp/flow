@@ -151,6 +151,21 @@ func NewGeneratedLiteral(position GeneratedPosition, valueFactory func() any) ac
 	}).Build()
 }
 
+// NewGeneratedValue evaluates a dynamic pipeline value with access to the
+// current execution context and input, matching Flow's value expression step.
+func NewGeneratedValue(position GeneratedPosition, resolve func(context.Context, any) (any, error)) action.AnyAction {
+	return action.New("value", func(runCtx context.Context, input any) (any, error) {
+		if resolve == nil {
+			return nil, newGeneratedActionError(position, errors.New("generated value has no evaluator"))
+		}
+		value, err := resolve(runCtx, input)
+		if err != nil {
+			return nil, newGeneratedActionError(position, secret.SanitizeError(err, input))
+		}
+		return value, nil
+	}).Build()
+}
+
 // NewGeneratedBoundAction wraps an immutable action that is constructed as
 // part of the generated program rather than resolved from a runtime bundle.
 func NewGeneratedBoundAction(name string, position GeneratedPosition, bound action.AnyAction) action.AnyAction {

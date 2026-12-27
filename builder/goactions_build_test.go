@@ -413,7 +413,7 @@ func TestGoActionRejectsMultiHopSchemaTypeAtSourcePosition(t *testing.T) {
 	}
 }
 
-func TestGoActionIncludeSchemaAliasCollisionHasSourcePosition(t *testing.T) {
+func TestGoActionIncludeSchemaAliasCollisionIsDisambiguated(t *testing.T) {
 	flowPath := filepath.Join("..", "extensions", "goactions", "nflows", "included_schema_alias_collision.nflow")
 	source, err := os.ReadFile(flowPath)
 	if err != nil {
@@ -423,13 +423,23 @@ func TestGoActionIncludeSchemaAliasCollisionHasSourcePosition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("preprocess include/schema collision fixture: %v", err)
 	}
-	_, err = goActionsForRoot(sources, flowPath)
-	if err == nil || !strings.Contains(err.Error(), `include import alias "memory" conflicts with local @schema type "memory"`) {
-		t.Fatalf("Go-action graph error = %v, want actionable include/schema collision diagnostic", err)
+	generated, err := goActionsForRoot(sources, flowPath)
+	if err != nil {
+		t.Fatalf("Go-action graph error = %v, want disambiguated include/schema generation", err)
 	}
-	position, ok := compiler.PositionOf(err)
-	if !ok || filepath.Base(position.File) != filepath.Base(flowPath) || position.Line != 4 {
-		t.Fatalf("include/schema collision position = %#v (found %t), want %s:4", position, ok, filepath.Base(flowPath))
+	var contents strings.Builder
+	for _, file := range generated.Files {
+		contents.WriteString(file.Content)
+		contents.WriteByte('\n')
+	}
+	for _, want := range []string{
+		"type memory__flow struct",
+		"Local  memory__flow",
+		"Remote memory.ScoreInput",
+	} {
+		if !strings.Contains(contents.String(), want) {
+			t.Fatalf("generated Go-action source lacks %q:\n%s", want, contents.String())
+		}
 	}
 }
 

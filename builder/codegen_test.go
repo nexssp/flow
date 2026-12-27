@@ -383,18 +383,6 @@ func TestGenerateKernelProgramRejectsUnsupportedSyntax(t *testing.T) {
 			wantError: "@include directives do not match prepared source modules",
 			wantPos:   compiler.Position{File: "codegen.nflow", Line: 1, Col: 1},
 		},
-		{
-			name:      "review prompt annotation",
-			source:    "runtime.noop @review",
-			wantError: "prompt or target metadata",
-			parseAST:  true,
-		},
-		{
-			name:      "include prompt annotation",
-			source:    "runtime.noop @include",
-			wantError: "prompt or target metadata",
-			parseAST:  true,
-		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			candidate := compiled
