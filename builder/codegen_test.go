@@ -896,6 +896,17 @@ func TestGenerateKernelProgramDoesNotLowerUnusedGoActionSchemas(t *testing.T) {
 	}
 }
 
+func TestGenerateKernelProgramSupportsIncludedDescriptionAndFunc(t *testing.T) {
+	const root = "@include \"child.nflow\" AS child\nruntime.noop"
+	files := map[string]string{
+		"child.nflow": "@description \"child metadata\"\n@func rules.double(value int) int = value * 2\n",
+	}
+	compiled, _ := compileCodegenFiles(t, root, files)
+	if _, err := generateKernelProgram(root, compiled, "root.nflow"); err != nil {
+		t.Fatalf("generateKernelProgram rejected included @description/@func: %v", err)
+	}
+}
+
 func TestBuildGeneratedMainIsValidAndDoesNotEmbedFlowSource(t *testing.T) {
 	mainSource, err := buildGeneratedMain(nil, nil, "codegen.nflow", false)
 	if err != nil {

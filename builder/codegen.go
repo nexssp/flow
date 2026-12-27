@@ -32,7 +32,10 @@ import (
 	"github.com/nexssp/flow/runner"
 )
 
-const schemaExtensionName = "schema"
+const (
+	schemaExtensionName      = "schema"
+	descriptionExtensionName = "description"
+)
 
 type generatedKernelProgram struct {
 	graphSource         string
@@ -242,7 +245,7 @@ func validateGeneratedIncludedDirectives(source, sourceName string) error {
 			continue
 		}
 		switch fields[0] {
-		case "symbols", schemaExtensionName, "go", "macro", "pipeline", "end":
+		case "symbols", schemaExtensionName, "go", "macro", "pipeline", descriptionExtensionName, "func", "end":
 			continue
 		}
 		position := generatedTokenPosition(source, sourceName, token)
@@ -294,7 +297,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 }
 
 var generatedAllowedDirectiveNames = map[string]struct{}{
-	"require": {}, "version": {}, "description": {}, "nflow_version": {}, schemaExtensionName: {},
+	"require": {}, "version": {}, descriptionExtensionName: {}, "nflow_version": {}, schemaExtensionName: {},
 	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}, "macro": {}, "assert": {}, "pipeline": {},
 }
 
@@ -990,8 +993,11 @@ func generatedPipelineCallActionExpression(
 	if definition.HasSignature {
 		return "", compiler.SourceError(position, "precompiled build does not yet support typed @pipeline signatures on %q; use nflow build without --precompiled", definition.CanonicalName)
 	}
-	if node.DirectInput != nil || node.HasArgumentObject || len(node.Params) != 0 || len(node.ParamValues) != 0 || len(node.Args) != 0 || len(node.ArgSpreads) != 0 || len(node.Modifiers) != 0 || node.NamedPipelineArgs {
-		return "", compiler.SourceError(position, "precompiled build does not yet support arguments or modifiers [%s] on @pipeline call %q; use nflow build without --precompiled", strings.Join(node.Modifiers, ", "), definition.CanonicalName)
+	if len(node.Modifiers) != 0 || len(node.ModifierValues) != 0 || len(node.ModifierSources) != 0 {
+		return "", compiler.SourceError(position, "precompiled build does not yet support modifiers [%s] on @pipeline call %q; use nflow build without --precompiled", strings.Join(generatedModifierNames(node), ", "), definition.CanonicalName)
+	}
+	if node.DirectInput != nil || node.HasArgumentObject || len(node.Params) != 0 || len(node.ParamValues) != 0 || len(node.Args) != 0 || len(node.ArgSpreads) != 0 || node.NamedPipelineArgs {
+		return "", compiler.SourceError(position, "precompiled build does not yet support arguments on @pipeline call %q; use nflow build without --precompiled", definition.CanonicalName)
 	}
 	if _, visiting := state.pipelineStack[definition.CanonicalName]; visiting {
 		return "", compiler.SourceError(position, "precompiled build cannot lower recursive @pipeline %q; use nflow build without --precompiled", definition.CanonicalName)
@@ -2076,7 +2082,7 @@ func generatedCompileMetadataFrom(meta map[string]any, sourceName string) (gener
 		dst   *string
 		found *bool
 	}{
-		{key: "description", dst: &out.description, found: &out.hasDescription},
+		{key: descriptionExtensionName, dst: &out.description, found: &out.hasDescription},
 		{key: "version", dst: &out.version, found: &out.hasVersion},
 		{key: "nflow_version", dst: &out.nflowVersion, found: &out.hasNFlowVersion},
 	} {
