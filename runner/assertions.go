@@ -216,10 +216,10 @@ func AssertionsReferenceActionHistory(asserts []string) bool {
 func assertionEnvironment(ctx context.Context, result any, durationMS int64, actions []string, localSymbols map[string]compiler.SymbolNamespace) map[string]any {
 	normalized := JSONMapView(result)
 	env := map[string]any{
-		"result":      normalized,
-		"__root__":    normalized,
-		"duration_ms": durationMS,
-		"actions":     actions,
+		"result":                    normalized,
+		compiler.ExpressionRootName: normalized,
+		"duration_ms":               durationMS,
+		"actions":                   actions,
 	}
 	if normalizedMap, ok := normalized.(map[string]any); ok {
 		maps.Copy(env, normalizedMap)

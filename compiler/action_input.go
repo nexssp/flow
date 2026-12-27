@@ -83,7 +83,7 @@ func mergeActionInput(dst map[string]any, input any, isolateInput, preserveInput
 		}
 	}
 	if fields == nil && input != nil && (preserveInputSecrets || !secret.Contains(input)) {
-		dst["__root__"] = input
+		dst[ExpressionRootName] = input
 	}
 }
 

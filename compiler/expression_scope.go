@@ -45,7 +45,7 @@ func ValidateExpressionBindingName(name string) error {
 		}
 	}
 	switch name {
-	case "input", "__root__", "__state__", "as", "true", literalFalse, "nil", "null":
+	case ExpressionInputName, ExpressionRootName, ExpressionStateName, "as", "true", literalFalse, "nil", "null":
 		return fmt.Errorf("pipeline binding name %q is reserved", name)
 	}
 	return nil
@@ -406,7 +406,7 @@ func mergeExpressionScope(ctx context.Context, env map[string]any) map[string]an
 }
 
 func mergeExpressionFrame(env map[string]any, frame *expressionScope) {
-	env["input"] = frame.input
+	env[ExpressionInputName] = frame.input
 	maps.Copy(env, frame.bindings)
 	if frame.hasSingleBinding {
 		env[frame.singleBindingName] = frame.singleBindingValue

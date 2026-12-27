@@ -1074,52 +1074,71 @@ func generatedIfConditionFunction(node exprast.Node) (string, bool) {
 	case *exprast.StringNode:
 		return fmt.Sprintf("func(env map[string]any) (any, error) { return %s, nil }", strconv.Quote(node.Value)), true
 	case *exprast.IdentifierNode, *exprast.MemberNode:
-		path, ok := generatedIfConditionPath(node)
-		if !ok {
-			return "", false
-		}
-		quotedPath := make([]string, len(path))
-		for index, member := range path {
-			quotedPath[index] = strconv.Quote(member)
-		}
-		return fmt.Sprintf("func(env map[string]any) (any, error) { return runner.GeneratedIfConditionPath(env, %s) }", strings.Join(quotedPath, ", ")), true
+		return generatedIfConditionPathFunction(node)
 	case *exprast.UnaryNode:
-		if node.Operator != "!" && node.Operator != "not" {
-			return "", false
-		}
-		operand, ok := generatedIfConditionFunction(node.Node)
-		if !ok {
-			return "", false
-		}
-		return fmt.Sprintf(`func(env map[string]any) (any, error) {
+		return generatedIfConditionNegationFunction(node)
+	case *exprast.BuiltinNode:
+		return generatedIfConditionStringFunction(node)
+	case *exprast.BinaryNode:
+		return generatedIfConditionBinaryFunction(node)
+	default:
+		return "", false
+	}
+}
+
+func generatedIfConditionPathFunction(node exprast.Node) (string, bool) {
+	path, ok := generatedIfConditionPath(node)
+	if !ok {
+		return "", false
+	}
+	quotedPath := make([]string, len(path))
+	for index, member := range path {
+		quotedPath[index] = strconv.Quote(member)
+	}
+	return fmt.Sprintf("func(env map[string]any) (any, error) { return runner.GeneratedIfConditionPath(env, %s) }", strings.Join(quotedPath, ", ")), true
+}
+
+func generatedIfConditionNegationFunction(node *exprast.UnaryNode) (string, bool) {
+	if node.Operator != "!" && node.Operator != "not" {
+		return "", false
+	}
+	operand, ok := generatedIfConditionFunction(node.Node)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf(`func(env map[string]any) (any, error) {
 			value, err := (%s)(env)
 			if err != nil { return nil, err }
 			condition, err := runner.GeneratedIfConditionBool(value, %s)
 			if err != nil { return nil, err }
 			return !condition, nil
 		}`, operand, strconv.Quote(node.Operator)), true
-	case *exprast.BuiltinNode:
-		if node.Name != "string" || len(node.Arguments) != 1 {
-			return "", false
-		}
-		operand, ok := generatedIfConditionFunction(node.Arguments[0])
-		if !ok {
-			return "", false
-		}
-		return fmt.Sprintf(`func(env map[string]any) (any, error) {
+}
+
+func generatedIfConditionStringFunction(node *exprast.BuiltinNode) (string, bool) {
+	if node.Name != "string" || len(node.Arguments) != 1 {
+		return "", false
+	}
+	operand, ok := generatedIfConditionFunction(node.Arguments[0])
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf(`func(env map[string]any) (any, error) {
 			value, err := (%s)(env)
 			if err != nil { return nil, err }
 			return runner.GeneratedIfConditionString(value), nil
 		}`, operand), true
-	case *exprast.BinaryNode:
-		left, leftOK := generatedIfConditionFunction(node.Left)
-		right, rightOK := generatedIfConditionFunction(node.Right)
-		if !leftOK || !rightOK {
-			return "", false
-		}
-		switch node.Operator {
-		case "&&", "and":
-			return fmt.Sprintf(`func(env map[string]any) (any, error) {
+}
+
+func generatedIfConditionBinaryFunction(node *exprast.BinaryNode) (string, bool) {
+	left, leftOK := generatedIfConditionFunction(node.Left)
+	right, rightOK := generatedIfConditionFunction(node.Right)
+	if !leftOK || !rightOK {
+		return "", false
+	}
+	switch node.Operator {
+	case "&&", "and":
+		return fmt.Sprintf(`func(env map[string]any) (any, error) {
 				leftValue, err := (%s)(env)
 				if err != nil { return nil, err }
 				left, err := runner.GeneratedIfConditionBool(leftValue, %s)
@@ -1129,8 +1148,8 @@ func generatedIfConditionFunction(node exprast.Node) (string, bool) {
 				if err != nil { return nil, err }
 				return runner.GeneratedIfConditionBool(rightValue, %s)
 			}`, left, strconv.Quote(node.Operator), right, strconv.Quote(node.Operator)), true
-		case "||", "or":
-			return fmt.Sprintf(`func(env map[string]any) (any, error) {
+	case "||", "or":
+		return fmt.Sprintf(`func(env map[string]any) (any, error) {
 				leftValue, err := (%s)(env)
 				if err != nil { return nil, err }
 				left, err := runner.GeneratedIfConditionBool(leftValue, %s)
@@ -1140,29 +1159,26 @@ func generatedIfConditionFunction(node exprast.Node) (string, bool) {
 				if err != nil { return nil, err }
 				return runner.GeneratedIfConditionBool(rightValue, %s)
 			}`, left, strconv.Quote(node.Operator), right, strconv.Quote(node.Operator)), true
-		case "==", "!=":
-			equality := "runner.GeneratedIfConditionEqual(leftValue, rightValue)"
-			if node.Operator == "!=" {
-				equality = "!(" + equality + ")"
-			}
-			return fmt.Sprintf(`func(env map[string]any) (any, error) {
+	case "==", "!=":
+		equality := "runner.GeneratedIfConditionEqual(leftValue, rightValue)"
+		if node.Operator == "!=" {
+			equality = "!(" + equality + ")"
+		}
+		return fmt.Sprintf(`func(env map[string]any) (any, error) {
 				leftValue, err := (%s)(env)
 				if err != nil { return nil, err }
 				rightValue, err := (%s)(env)
 				if err != nil { return nil, err }
 				return %s, nil
 			}`, left, right, equality), true
-		case "+":
-			return fmt.Sprintf(`func(env map[string]any) (any, error) {
+	case "+":
+		return fmt.Sprintf(`func(env map[string]any) (any, error) {
 				leftValue, err := (%s)(env)
 				if err != nil { return nil, err }
 				rightValue, err := (%s)(env)
 				if err != nil { return nil, err }
 				return runner.GeneratedProjectionBinary("+", leftValue, rightValue)
 			}`, left, right), true
-		default:
-			return "", false
-		}
 	default:
 		return "", false
 	}

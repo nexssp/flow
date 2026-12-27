@@ -80,7 +80,7 @@ func TestGeneratedProjectionCallNodeLowersDynamicTargets(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse expression: %v", err)
 			}
-			code, err := generatedProjectionNodeCode(tree.Node, "environment")
+			code, err := generatedProjectionNodeCode(tree.Node)
 			if err != nil {
 				t.Fatalf("lower expression: %v", err)
 			}
@@ -98,7 +98,7 @@ func TestGeneratedProjectionCoalesceUsesNilAwareCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse expression: %v", err)
 	}
-	code, err := generatedProjectionNodeCode(tree.Node, "environment")
+	code, err := generatedProjectionNodeCode(tree.Node)
 	if err != nil {
 		t.Fatalf("lower expression: %v", err)
 	}

@@ -1663,10 +1663,10 @@ func BuildEnv(input any) map[string]any {
 	if m, ok := input.(map[string]any); ok {
 		env := make(map[string]any, len(m)+1)
 		maps.Copy(env, m)
-		env["__root__"] = m
+		env[ExpressionRootName] = m
 		return env
 	}
-	return map[string]any{"__root__": input, "result": input}
+	return map[string]any{ExpressionRootName: input, "result": input}
 }
 
 // BuildExpressionEnv extends BuildEnv by exposing exported struct fields and
@@ -1689,7 +1689,7 @@ func BuildExpressionEnv(input any) map[string]any {
 		return env
 	}
 	add := func(alias string, fieldValue reflect.Value) {
-		if alias == "" || alias == "input" || alias == "__root__" || alias == "__state__" {
+		if alias == "" || alias == ExpressionInputName || alias == ExpressionRootName || alias == ExpressionStateName {
 			return
 		}
 		if _, builtin := ExpressionBuiltinCollision(alias); builtin {
@@ -1791,11 +1791,11 @@ func writePreprocessedDot(src string, index int, extraRoots map[string]struct{},
 		// Use the installed expr version's registry, not a drifting hand-written list.
 		// Ordinary fields retain the established .name -> name rewrite.
 		if forceCurrentPayload || dotFieldNeedsRoot(src[index+1:end], extraRoots) {
-			out.WriteString("__root__.")
+			out.WriteString(ExpressionRootName + ".")
 		}
 		return index + 1
 	}
-	out.WriteString("__root__")
+	out.WriteString(ExpressionRootName)
 	return index + 1
 }
 
@@ -1810,7 +1810,7 @@ func dotFieldNeedsRoot(name string, extraRoots map[string]struct{}) bool {
 	// __root__ is Flow's own environment binding, not the user's field.
 	switch name {
 	case "true", literalFalse, "nil", "null", "not", "in", "or", "and", "matches", "contains",
-		"startsWith", "endsWith", "let", "if", "else", "input", "__root__":
+		"startsWith", "endsWith", "let", "if", "else", ExpressionInputName, ExpressionRootName:
 		return true
 	}
 	return false

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -33,92 +34,126 @@ type RunOptions struct {
 func ParseRunOptions(args []string, mode RunOptionMode, cliCommandDeclared func(string) bool) (RunOptions, error) {
 	options := RunOptions{Payload: map[string]any{}, ShowBanner: true}
 	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "--assert":
-			if mode == RunOptionsGenerated {
-				return RunOptions{}, fmt.Errorf("❌ run: generated programs do not include Flow assertion evaluators; rebuild without --precompiled")
-			}
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
-				return RunOptions{}, fmt.Errorf("run options: --assert requires an expression")
-			}
-			i++
-			options.Opts.Asserts = append(options.Opts.Asserts, args[i])
-			options.Flags = append(options.Flags, arg, args[i])
-		case strings.HasPrefix(arg, "--assert="):
-			if mode == RunOptionsGenerated {
-				return RunOptions{}, fmt.Errorf("❌ run: generated programs do not include Flow assertion evaluators; rebuild without --precompiled")
-			}
-			expression := strings.TrimPrefix(arg, "--assert=")
-			if strings.TrimSpace(expression) == "" {
-				return RunOptions{}, fmt.Errorf("run options: --assert requires an expression")
-			}
-			options.Opts.Asserts = append(options.Opts.Asserts, expression)
-			options.Flags = append(options.Flags, arg)
-		case mode == RunOptionsGenerated && (arg == "--approval" || strings.HasPrefix(arg, "--approval=")):
-			return RunOptions{}, fmt.Errorf("❌ run: --approval is unavailable in precompiled executables because @approval declarations are not supported; rebuild without --precompiled")
-		case arg == "--info" || arg == "-info":
-			options.Opts.Info = true
-			options.ShowBanner = false
-			if mode == RunOptionsSource {
-				options.Flags = append(options.Flags, arg)
-			}
-		case arg == "info" && i == 0:
-			if mode == RunOptionsSource && cliCommandDeclared != nil && cliCommandDeclared(arg) {
-				options.Flags = append(options.Flags, arg)
-			} else {
-				options.Opts.Info = true
-				options.ShowBanner = false
-			}
-		case arg == "--json":
-			options.ShowBanner = false
-			if mode == RunOptionsSource {
-				options.Flags = append(options.Flags, arg)
-			}
-		case mode == RunOptionsGenerated && arg == "--flow-banner":
-			options.ShowBanner = true
-		case mode == RunOptionsGenerated && (arg == "--help" || arg == "-h" || arg == "--flow-help"):
-			options.Help = true
-			return options, nil
-		case arg == "--suppress-output":
-			options.Opts.Stdout = io.Discard
-			options.ShowBanner = false
-		case mode == RunOptionsGenerated && arg == "--verbose":
-			options.Opts.Verbosity++
-		case mode == RunOptionsGenerated && verbosityFlagCount(arg) > 0:
-			options.Opts.Verbosity += verbosityFlagCount(arg)
-		case mode == RunOptionsGenerated && arg == "--preserve-stdin":
-			return RunOptions{}, fmt.Errorf("run options: --preserve-stdin is unavailable in precompiled executables; pass workflow input as a JSON object")
-		case strings.HasPrefix(arg, "{"):
-			if err := json.Unmarshal([]byte(arg), &options.Payload); err != nil {
-				return RunOptions{}, fmt.Errorf("invalid JSON payload: %v", err)
-			}
-		case mode == RunOptionsGenerated && strings.HasPrefix(arg, "-") && !isNegativeNumber(arg):
-			return RunOptions{}, fmt.Errorf("run options: flag %q is unsupported by the precompiled runtime; Flow @flag declarations are not included; pass input as a JSON object or rebuild without --precompiled", arg)
-		case mode == RunOptionsGenerated:
-			return RunOptions{}, fmt.Errorf("run options: positional argument %q is unsupported by the precompiled runtime; pass input as a JSON object or rebuild without --precompiled", arg)
-		default:
-			if isSeparatedFlag(arg) && !isStandaloneSwitch(arg) {
-				if i+1 < len(args) {
-					next := args[i+1]
-					if !isStandaloneSwitch(next) && !(isSwitchLike(next) && !isNegativeNumber(next)) {
-						i++
-						options.Flags = append(options.Flags, arg+"="+next)
-						continue
-					}
-				}
-				// A bare flag may be a boolean schema input; leave its
-				// interpretation to the workflow CLI.
-				options.Flags = append(options.Flags, arg)
-				continue
-			}
-			options.Flags = append(options.Flags, arg)
+		next, stop, err := parseRunOption(args, i, &options, mode, cliCommandDeclared)
+		if err != nil {
+			return RunOptions{}, err
 		}
+		if stop {
+			return options, nil
+		}
+		i = next
 	}
 	if mode == RunOptionsSource {
 		options.Opts.Verbosity = countRunVerbosity(options.Flags)
 	}
 	return options, nil
+}
+
+func parseRunOption(args []string, index int, options *RunOptions, mode RunOptionMode, cliCommandDeclared func(string) bool) (next int, stop bool, err error) {
+	arg := args[index]
+	switch {
+	case arg == "--suppress-output":
+		options.Opts.Stdout = io.Discard
+		options.ShowBanner = false
+		return index, false, nil
+	case arg == "--info" || arg == "-info":
+		options.Opts.Info = true
+		options.ShowBanner = false
+		if mode == RunOptionsSource {
+			options.Flags = append(options.Flags, arg)
+		}
+		return index, false, nil
+	case arg == "info" && index == 0:
+		if mode == RunOptionsSource && cliCommandDeclared != nil && cliCommandDeclared(arg) {
+			options.Flags = append(options.Flags, arg)
+		} else {
+			options.Opts.Info = true
+			options.ShowBanner = false
+		}
+		return index, false, nil
+	case arg == "--json":
+		options.ShowBanner = false
+		if mode == RunOptionsSource {
+			options.Flags = append(options.Flags, arg)
+		}
+		return index, false, nil
+	case strings.HasPrefix(arg, "{"):
+		if err := json.Unmarshal([]byte(arg), &options.Payload); err != nil {
+			return index, false, fmt.Errorf("invalid JSON payload: %w", err)
+		}
+		return index, false, nil
+	}
+	if mode == RunOptionsGenerated {
+		return parseGeneratedRunOption(args, index, options)
+	}
+	return parseSourceRunOption(args, index, options)
+}
+
+func parseGeneratedRunOption(args []string, index int, options *RunOptions) (next int, stop bool, err error) {
+	arg := args[index]
+	switch {
+	case arg == "--assert" || strings.HasPrefix(arg, "--assert="):
+		return index, false, errors.New("❌ run: generated programs do not include Flow assertion evaluators; rebuild without --precompiled")
+	case arg == approvalFlag || strings.HasPrefix(arg, approvalFlag+"="):
+		return index, false, errors.New("❌ run: --approval is unavailable in precompiled executables because @approval declarations are not supported; rebuild without --precompiled")
+	case arg == "--flow-banner":
+		options.ShowBanner = true
+	case arg == "--help" || arg == "-h" || arg == "--flow-help":
+		options.Help = true
+		return index, true, nil
+	case arg == "--verbose":
+		options.Opts.Verbosity++
+	case verbosityFlagCount(arg) > 0:
+		options.Opts.Verbosity += verbosityFlagCount(arg)
+	case arg == "--preserve-stdin":
+		return index, false, errors.New("run options: --preserve-stdin is unavailable in precompiled executables; pass workflow input as a JSON object")
+	case strings.HasPrefix(arg, "-") && !isNegativeNumber(arg):
+		return index, false, fmt.Errorf("run options: flag %q is unsupported by the precompiled runtime; Flow @flag declarations are not included; pass input as a JSON object or rebuild without --precompiled", arg)
+	default:
+		return index, false, fmt.Errorf("run options: positional argument %q is unsupported by the precompiled runtime; pass input as a JSON object or rebuild without --precompiled", arg)
+	}
+	return index, false, nil
+}
+
+func parseSourceRunOption(args []string, index int, options *RunOptions) (next int, stop bool, err error) {
+	arg := args[index]
+	switch {
+	case arg == "--assert":
+		if index+1 >= len(args) {
+			return index, false, errors.New("run options: --assert requires an expression")
+		}
+		expression := args[index+1]
+		if strings.HasPrefix(expression, "--") {
+			return index, false, errors.New("run options: --assert requires an expression")
+		}
+		options.Opts.Asserts = append(options.Opts.Asserts, expression)
+		options.Flags = append(options.Flags, arg, expression)
+		return index + 1, false, nil
+	case strings.HasPrefix(arg, "--assert="):
+		expression := strings.TrimPrefix(arg, "--assert=")
+		if strings.TrimSpace(expression) == "" {
+			return index, false, errors.New("run options: --assert requires an expression")
+		}
+		options.Opts.Asserts = append(options.Opts.Asserts, expression)
+		options.Flags = append(options.Flags, arg)
+		return index, false, nil
+	default:
+		if isSeparatedFlag(arg) && !isStandaloneSwitch(arg) {
+			if index+1 < len(args) {
+				nextArg := args[index+1]
+				if !isStandaloneSwitch(nextArg) && (!isSwitchLike(nextArg) || isNegativeNumber(nextArg)) {
+					options.Flags = append(options.Flags, arg+"="+nextArg)
+					return index + 1, false, nil
+				}
+			}
+			// A bare flag may be a boolean schema input; leave its
+			// interpretation to the workflow CLI.
+			options.Flags = append(options.Flags, arg)
+			return index, false, nil
+		}
+		options.Flags = append(options.Flags, arg)
+		return index, false, nil
+	}
 }
 
 func countRunVerbosity(flags []string) int {

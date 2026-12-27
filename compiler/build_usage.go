@@ -75,7 +75,7 @@ func maskConfigDirectivesForBuildUsage(source string) string {
 	lines := strings.Split(source, "\n")
 	for index := 0; index < len(lines); index++ {
 		trimmed := strings.TrimSpace(lines[index])
-		if len(trimmed) == 0 || trimmed[0] != '@' {
+		if trimmed == "" || trimmed[0] != '@' {
 			continue
 		}
 		name := directiveName(trimmed)

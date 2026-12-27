@@ -57,9 +57,9 @@ func NewGeneratedProjectionWithFunctions(
 			if binding.Action == nil {
 				return nil, newGeneratedActionError(position, fmt.Errorf("generated projection binding %q has no action", binding.Name))
 			}
-			value, err := action.InvokeAny(ctx, binding.Action, input)
-			if err != nil {
-				return nil, newGeneratedActionError(position, fmt.Errorf("projection binding %q: %w", binding.Name, err))
+			value, invokeErr := action.InvokeAny(ctx, binding.Action, input)
+			if invokeErr != nil {
+				return nil, newGeneratedActionError(position, fmt.Errorf("projection binding %q: %w", binding.Name, invokeErr))
 			}
 			environment = GeneratedProjectionBind(environment, binding.Name, value)
 		}
@@ -79,17 +79,20 @@ func NewGeneratedProjectionWithFunctions(
 // generated projection, preserving the current payload, original request, and
 // visible lexical bindings.
 func GeneratedProjectionEnvironment(ctx context.Context, input any) map[string]any {
-	environment, _ := generatedProjectionEnvironment(ctx, input, nil)
+	environment, err := generatedProjectionEnvironment(ctx, input, nil)
+	if err != nil {
+		return nil
+	}
 	return environment
 }
 
 func generatedProjectionEnvironment(ctx context.Context, input any, referencedBindings []string) (map[string]any, error) {
 	root := generatedProjectionFields(input)
 	environment := make(map[string]any, len(root)+4)
-	environment["__root__"] = input
-	environment["__state__"] = input
+	environment[compiler.ExpressionRootName] = input
+	environment[compiler.ExpressionStateName] = input
 	for name, value := range root {
-		if name == "input" || name == "__root__" || name == "__state__" {
+		if name == compiler.ExpressionInputName || name == compiler.ExpressionRootName || name == compiler.ExpressionStateName {
 			continue
 		}
 		if _, builtin := compiler.ExpressionBuiltinCollision(name); builtin {
@@ -100,7 +103,7 @@ func generatedProjectionEnvironment(ctx context.Context, input any, referencedBi
 	var bindings map[string]any
 	if original, scopeBindings, ok := compiler.ExpressionScopeValues(ctx); ok {
 		bindings = scopeBindings
-		environment["input"] = original
+		environment[compiler.ExpressionInputName] = original
 		lexicalNames := make(map[string]struct{}, len(scopeBindings))
 		for name, value := range scopeBindings {
 			environment[name] = value
@@ -138,7 +141,7 @@ func checkGeneratedProjectionBindings(ctx context.Context, root, bindings map[st
 		if _, isPipelineInput := pipelineInputs[name]; isPipelineInput {
 			continue
 		}
-		if name == "input" || name == "__root__" || name == "__state__" {
+		if name == compiler.ExpressionInputName || name == compiler.ExpressionRootName || name == compiler.ExpressionStateName {
 			continue
 		}
 		if _, builtin := compiler.ExpressionBuiltinCollision(name); builtin {
@@ -618,9 +621,9 @@ func GeneratedProjectionPointer(environment map[string]any, name string) any {
 func GeneratedProjectionChildEnvironment(parent map[string]any, item any, index int) map[string]any {
 	child := make(map[string]any, len(parent)+4)
 	lexical, _ := parent["__projection_lexical_names__"].(map[string]struct{})
-	rootFields := generatedProjectionFields(parent["__root__"])
+	rootFields := generatedProjectionFields(parent[compiler.ExpressionRootName])
 	for name, value := range parent {
-		if name == "__root__" || name == "__state__" || name == "__projection_pointer_value__" || name == "__projection_pointer_index__" {
+		if name == compiler.ExpressionRootName || name == compiler.ExpressionStateName || name == "__projection_pointer_value__" || name == "__projection_pointer_index__" {
 			continue
 		}
 		if _, wasRoot := rootFields[name]; wasRoot {
@@ -630,8 +633,8 @@ func GeneratedProjectionChildEnvironment(parent map[string]any, item any, index 
 		}
 		child[name] = value
 	}
-	child["__root__"] = item
-	child["__state__"] = item
+	child[compiler.ExpressionRootName] = item
+	child[compiler.ExpressionStateName] = item
 	for name, value := range generatedProjectionFields(item) {
 		if _, isLexical := lexical[name]; !isLexical {
 			child[name] = value

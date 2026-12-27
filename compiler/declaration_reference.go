@@ -325,7 +325,7 @@ func validateStaticDeclarationValue(
 
 func isDynamicDeclarationExpression(value string, bindings map[string]struct{}) bool {
 	root, _, _ := strings.Cut(value, ".")
-	if root == "input" {
+	if root == ExpressionInputName {
 		return true
 	}
 	_, ok := bindings[root]

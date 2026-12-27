@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -101,8 +102,8 @@ func generatedProjectionFunctionsCode(functions map[string]flowprojection.Functi
 	return output.String(), nil
 }
 
-func generatedProjectionNodeCode(node exprast.Node, environment string) (string, error) {
-	return generatedProjectionNodeCodeWithFunctions(node, environment, nil)
+func generatedProjectionNodeCode(node exprast.Node) (string, error) {
+	return generatedProjectionNodeCodeWithFunctions(node, "environment", nil)
 }
 
 func generatedProjectionNodeCodeWithFunctions(node exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
@@ -190,8 +191,7 @@ collect:
 	}
 	var body strings.Builder
 	fmt.Fprintf(&body, "value, err := %s; if err != nil { return nil, err }; ", baseCode)
-	for index := len(steps) - 1; index >= 0; index-- {
-		current := steps[index]
+	for index, current := range slices.Backward(steps) {
 		if current.optional {
 			body.WriteString("if runner.GeneratedProjectionIsNil(value) { return nil, nil }; ")
 		}
@@ -586,7 +586,7 @@ func generatedProjectionUnchargedBuiltinCode(name string, arguments []exprast.No
 		return generatedProjectionSingleArgumentBuiltin(name, arguments, environment, functions)
 	case "string":
 		if len(arguments) != 1 {
-			return "", fmt.Errorf("string expects one argument")
+			return "", errors.New("string expects one argument")
 		}
 		argument, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
 		if err != nil {

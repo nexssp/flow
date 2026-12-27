@@ -152,11 +152,7 @@ func TestGeneratedProjectionFieldAliasesIncludeEmbeddedAndExpressionNames(t *tes
 		OrderID string `json:"order_id"`
 		Display string `expr:"caption"`
 	}
-	input := record{
-		embedded: embedded{Code: "c-1"},
-		OrderID:  "o-1",
-		Display:  "d-1",
-	}
+	input := record{embedded{Code: "c-1"}, "o-1", "d-1"}
 	environment := GeneratedProjectionEnvironment(t.Context(), input)
 	for name, want := range map[string]string{
 		"Code":     "c-1",

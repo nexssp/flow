@@ -65,11 +65,11 @@ func TestRunBuildPrecompiledConditionalOnErrorFixtureMatchesSourceExecution(t *t
 		t.Fatalf("decode generated conditional-on_error output: %v\nstdout:\n%s", err, stdout)
 	}
 	expectedMap, ok := expected.(map[string]any)
-	if !ok || expectedMap["kind"] != "Validation" || !strings.Contains(expectedMap["message"].(string), "invoice failed") {
+	if !ok || expectedMap["kind"] != "Validation" || !strings.Contains(stringField(t, expectedMap, "message"), "invoice failed") {
 		t.Fatalf("source conditional-on_error output = %#v, want Validation with invoice failure message", expected)
 	}
 	actualMap, ok := actual.(map[string]any)
-	if !ok || actualMap["kind"] != "Validation" || !strings.Contains(actualMap["message"].(string), "invoice failed") {
+	if !ok || actualMap["kind"] != "Validation" || !strings.Contains(stringField(t, actualMap, "message"), "invoice failed") {
 		t.Fatalf("generated conditional-on_error output = %#v, want Validation with invoice failure message", actual)
 	}
 }
@@ -101,7 +101,7 @@ func TestRunBuildPrecompiledOnErrorGuardFixtureMatchesSourceExecution(t *testing
 	if err := json.Unmarshal(expectedJSON, &expected); err != nil {
 		t.Fatalf("normalize source output: %v", err)
 	}
-	if expected["recovered"] != true || expected["kind"] != "Validation" || !strings.Contains(expected["message"].(string), "bad invoice") {
+	if expected["recovered"] != true || expected["kind"] != "Validation" || !strings.Contains(stringField(t, expected, "message"), "bad invoice") {
 		t.Fatalf("source on_error-guard output = %#v, want Validation recovery", expected)
 	}
 
@@ -128,9 +128,18 @@ func TestRunBuildPrecompiledOnErrorGuardFixtureMatchesSourceExecution(t *testing
 	if err := json.Unmarshal(stdout, &actual); err != nil {
 		t.Fatalf("decode generated on_error-guard output: %v\nstdout:\n%s", err, stdout)
 	}
-	if actual["recovered"] != true || actual["kind"] != "Validation" || !strings.Contains(actual["message"].(string), "bad invoice") {
+	if actual["recovered"] != true || actual["kind"] != "Validation" || !strings.Contains(stringField(t, actual, "message"), "bad invoice") {
 		t.Fatalf("generated on_error-guard output = %#v, want Validation recovery", actual)
 	}
+}
+
+func stringField(t *testing.T, values map[string]any, key string) string {
+	t.Helper()
+	value, ok := values[key].(string)
+	if !ok {
+		t.Fatalf("field %q = %#v, want string", key, values[key])
+	}
+	return value
 }
 
 func TestRunBuildPrecompiledOnErrorGuardRejectsFailedBinding(t *testing.T) {

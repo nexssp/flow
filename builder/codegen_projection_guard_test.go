@@ -12,7 +12,7 @@ func TestGeneratedProjectionUnusedLetStillUsesEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := generatedProjectionNodeCode(tree.Node, "environment")
+	code, err := generatedProjectionNodeCode(tree.Node)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestGeneratedProjectionRejectsInvalidMatchesPattern(t *testing.T) {
 		// expr may reject the literal itself, which is also a build-time failure.
 		return
 	}
-	if _, err := generatedProjectionNodeCode(tree.Node, "environment"); err == nil {
+	if _, err := generatedProjectionNodeCode(tree.Node); err == nil {
 		t.Fatal("expected a build-time error for an invalid pattern")
 	}
 }

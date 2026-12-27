@@ -557,7 +557,6 @@ func ValidateScalarValue(typeName string, value any) error {
 	return nil
 }
 
-//nolint:gocyclo // The validator reports a distinct typed diagnostic for each supported schema kind.
 func checkFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 	if field.Pointer && value == nil {
 		return xerr.ValidationDetail{}, false

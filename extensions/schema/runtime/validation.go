@@ -209,7 +209,7 @@ func CheckFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 // ValidateNestedFields walks schema fields that reference nested schemas and
 // validates present values. The caller supplies field metadata and the
 // recursive validator so source and generated schema types share the walk.
-func ValidateNestedFields[S any, F any](
+func ValidateNestedFields[S, F any](
 	ctx context.Context,
 	schemaName string,
 	fields []F,
@@ -234,7 +234,7 @@ func ValidateNestedFields[S any, F any](
 			}
 			effective := make([]any, reflected.Len())
 			for index := range reflected.Len() {
-				item, err := validateNestedObject(ctx, schemaName, jsonName, nested, reflected.Index(index).Interface(), fmt.Sprintf("%s[%d]", jsonName, index), applyDefaults, validate)
+				item, err := validateNestedObject(ctx, schemaName, nested, reflected.Index(index).Interface(), fmt.Sprintf("%s[%d]", jsonName, index), applyDefaults, validate)
 				if err != nil {
 					return err
 				}
@@ -248,7 +248,7 @@ func ValidateNestedFields[S any, F any](
 		if _, isObject := value.(map[string]any); !isObject {
 			continue
 		}
-		item, err := validateNestedObject(ctx, schemaName, jsonName, nested, value, jsonName, applyDefaults, validate)
+		item, err := validateNestedObject(ctx, schemaName, nested, value, jsonName, applyDefaults, validate)
 		if err != nil {
 			return err
 		}
@@ -261,7 +261,7 @@ func ValidateNestedFields[S any, F any](
 
 func validateNestedObject[S any](
 	ctx context.Context,
-	parentName, jsonName string,
+	parentName string,
 	nested *S,
 	value any,
 	path string,

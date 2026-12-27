@@ -25,7 +25,8 @@ func TestPipelineErrorEnvironmentExposesErrorAndStringKinds(t *testing.T) {
 	if metadata["kind"] != "Validation" || metadata["message"] != "invoice is invalid" {
 		t.Fatalf("error metadata = %#v, want Validation / invoice is invalid", metadata)
 	}
-	if metadata["cause"] != cause {
+	causeValue, ok := metadata["cause"].(error)
+	if !ok || !errors.Is(causeValue, cause) {
 		t.Fatalf("error cause = %v, want %v", metadata["cause"], cause)
 	}
 	kinds, ok := environment["xerr"].(map[string]any)
