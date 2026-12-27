@@ -926,6 +926,7 @@ func ExecuteGeneratedProgram(ctx context.Context, cfg GeneratedConfig, program G
 		return Execution{}, newGeneratedDiagnosticError(cfg.secretScrubber, identityErr, "setup")
 	}
 	ctx = generatedJournalKey.With(ctx, cfg.Journal)
+	ctx = generatedSchemaRootInputKey.With(ctx, payload)
 
 	var runStartStats runtime.MemStats
 	if cfg.MeasureAllocs {

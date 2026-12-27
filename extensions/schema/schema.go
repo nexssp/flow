@@ -227,9 +227,10 @@ func ApplyDefaultsAndValidate(ctx context.Context, schema Schema, payload any) (
 	return m, nil
 }
 
-// RuntimeSchemaForGenerated lowers only the scalar schema subset that can be
-// represented exactly without parser or reflection metadata in a generated
-// program. Unsupported features return an error at the field declaration.
+// RuntimeSchemaForGenerated lowers the schema subset that can be represented
+// without parser or reflection metadata in a generated program: scalar, slice,
+// map, pointer, nested-object, enum, and secret fields. Unsupported features
+// return an error at the field declaration.
 func RuntimeSchemaForGenerated(schema Schema) (schemaruntime.Schema, error) {
 	runtimeSchema, unsupportedField, reason, err := schemaRuntimeDescriptor(schema)
 	if err != nil {
@@ -239,9 +240,6 @@ func RuntimeSchemaForGenerated(schema Schema) (schemaruntime.Schema, error) {
 		return schemaruntime.Schema{}, compiler.SourceError(unsupportedField.Position, "precompiled build does not support @schema field %q of type %q: %s", unsupportedField.Name, unsupportedField.Type, reason)
 	}
 	if field, reason := unsupportedGeneratedSchemaMetadata(schema); field != nil {
-		if reason == "typed-default" {
-			return schemaruntime.Schema{}, compiler.SourceError(field.Position, "precompiled build does not support typed @schema defaults for field %q", field.Name)
-		}
 		return schemaruntime.Schema{}, compiler.SourceError(field.Position, "precompiled build does not support @schema tag %q on field %q", strings.TrimPrefix(reason, "tag:"), field.Name)
 	}
 	return runtimeSchema, nil
@@ -280,7 +278,10 @@ func schemaRuntimeDescriptor(schema Schema) (runtimeSchema schemaruntime.Schema,
 			JSONName:   field.JSONName,
 			Kind:       kind,
 			Slice:      field.Slice,
+			Map:        field.Map,
+			Pointer:    field.Pointer,
 			Nested:     nested,
+			EnumValues: slices.Clone(field.EnumValues),
 			Required:   field.Required,
 			Validate:   field.Tags["validate"],
 			HasDefault: hasDefault,
@@ -291,17 +292,8 @@ func schemaRuntimeDescriptor(schema Schema) (runtimeSchema schemaruntime.Schema,
 }
 
 func schemaRuntimeKind(field *Field) (schemaruntime.Kind, string, bool) {
-	if field.Pointer || field.Map || field.Embed != "" || field.EnumType != "" || len(field.EnumValues) > 0 {
-		return 0, "pointers, collections, maps, embedded fields, and enums are not in the generated subset", false
-	}
 	if field.Slice {
-		if hasPointerSliceElement(field.Type) {
-			return 0, "pointer-element slices are not in the generated subset", false
-		}
 		if field.NestedSchema != nil {
-			if hasQualifiedNestedSchemaType(field) {
-				return 0, "cross-module nested schema references are not in the generated subset", false
-			}
 			return schemaruntime.KindObject, "", true
 		}
 		kind, _, supported := schemaRuntimeScalarKind(field)
@@ -310,10 +302,10 @@ func schemaRuntimeKind(field *Field) (schemaruntime.Kind, string, bool) {
 		}
 		return 0, "only non-pointer local nested-schema slices and slices of built-in scalar types are in the generated subset", false
 	}
+	if field.Map {
+		return schemaruntime.KindObject, "", true
+	}
 	if field.NestedSchema != nil {
-		if hasQualifiedNestedSchemaType(field) {
-			return 0, "cross-module nested schema references are not in the generated subset", false
-		}
 		return schemaruntime.KindObject, "", true
 	}
 	return schemaRuntimeScalarKind(field)
@@ -329,8 +321,10 @@ func schemaRuntimeScalarKind(field *Field) (schemaruntime.Kind, string, bool) {
 		return schemaruntime.KindBool, "", true
 	case KindDuration:
 		return schemaruntime.KindDuration, "", true
-	case KindStruct, KindSecret:
-		return 0, "struct and secret fields are not in the generated subset", false
+	case KindSecret:
+		return schemaruntime.KindSecret, "", true
+	case KindStruct:
+		return 0, "struct fields must reference a declared @schema type", false
 	case KindAny:
 		typeName := field.Type
 		if field.Slice {
@@ -343,32 +337,9 @@ func schemaRuntimeScalarKind(field *Field) (schemaruntime.Kind, string, bool) {
 	return 0, "only built-in string, integer, float, bool, duration, any, and interface{} fields are supported", false
 }
 
-func hasPointerSliceElement(typeName string) bool {
-	typeName = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(typeName), "*"))
-	if !strings.HasPrefix(typeName, "[]") {
-		return false
-	}
-	return strings.HasPrefix(strings.TrimSpace(typeName[2:]), "*")
-}
-
-func hasQualifiedNestedSchemaType(field *Field) bool {
-	for _, typeName := range []string{field.ElemType, field.Type} {
-		typeName = strings.TrimSpace(typeName)
-		typeName = strings.TrimPrefix(typeName, "[]")
-		typeName = strings.TrimPrefix(typeName, "*")
-		if strings.Contains(typeName, ".") {
-			return true
-		}
-	}
-	return false
-}
-
 func unsupportedGeneratedSchemaMetadata(schema Schema) (unsupportedField *Field, unsupportedTag string) {
 	for index := range schema.Fields {
 		field := &schema.Fields[index]
-		if field.HasTypedDefault {
-			return field, "typed-default"
-		}
 		tags := make([]string, 0, len(field.Tags))
 		for tag := range field.Tags {
 			tags = append(tags, tag)

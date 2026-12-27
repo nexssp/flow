@@ -1,0 +1,12 @@
+@description "Precompiled schema.validate honors strict typed request validation"
+@config:strict=true
+@schema Payload {
+  Name string `json:"name" validate:"required"`
+}
+schema.validate ( name: "" ) ? on_error {
+  xerr.KindValidation
+  -> { status: "validation" },
+  else
+  -> { status: "unexpected" }
+}
+@assert: status == "validation"

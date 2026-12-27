@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nexssp/flow/compiler/secret"
 )
 
 func TestApplyDefaultsAndValidateDurationField(t *testing.T) {
@@ -146,5 +148,79 @@ func TestFriendlyTypeNamesDuration(t *testing.T) {
 	t.Parallel()
 	if got := FriendlyType(5 * time.Second); got != "duration" {
 		t.Fatalf("FriendlyType(time.Duration) = %q, want duration", got)
+	}
+}
+
+func TestApplyDefaultsAndValidateMapPointerEnumAndSecret(t *testing.T) {
+	t.Parallel()
+
+	schema := Schema{
+		Name: "Fields",
+		Fields: []Field{
+			{Name: "Labels", JSONName: "labels", Kind: KindObject, Map: true, HasDefault: true, Default: map[string]any{"team": "default"}},
+			{Name: "Optional", JSONName: "optional", Kind: KindString, Pointer: true},
+			{Name: "State", JSONName: "state", Kind: KindString, EnumValues: []string{"pending", "settled"}, HasDefault: true, Default: "pending"},
+			{Name: "States", JSONName: "states", Kind: KindString, Slice: true, EnumValues: []string{"pending", "settled"}},
+			{Name: "Token", JSONName: "token", Kind: KindSecret, Required: true},
+		},
+	}
+	values, err := ApplyDefaultsAndValidate(context.Background(), schema, map[string]any{
+		"optional": nil,
+		"states":   []any{"settled", "pending"},
+		"token":    "s3cr3t",
+	})
+	if err != nil {
+		t.Fatalf("ApplyDefaultsAndValidate map/pointer/enum/secret: %v", err)
+	}
+	labels, ok := values["labels"].(map[string]any)
+	if !ok || labels["team"] != "default" {
+		t.Fatalf("labels default = %#v, want team=default", values["labels"])
+	}
+	if values["optional"] != nil {
+		t.Fatalf("optional pointer = %#v, want nil", values["optional"])
+	}
+	if values["state"] != "pending" {
+		t.Fatalf("state default = %#v, want pending", values["state"])
+	}
+	token, ok := values["token"].(secret.Value)
+	if !ok {
+		t.Fatalf("token = %T, want secret.Value", values["token"])
+	}
+	if err := secret.WithValue(token, func(value []byte) error {
+		if string(value) != "s3cr3t" {
+			t.Errorf("token = %q, want s3cr3t", string(value))
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("secret.WithValue: %v", err)
+	}
+}
+
+func TestCheckFieldKindMapPointerAndEnumDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	if detail, bad := CheckFieldKind(Field{JSONName: "optional", Kind: KindString, Pointer: true}, nil); bad {
+		t.Fatalf("nil pointer rejected: %#v", detail)
+	}
+	if detail, bad := CheckFieldKind(Field{JSONName: "labels", Kind: KindObject, Map: true}, "not-an-object"); !bad || detail.Validation != "map" || detail.Value != "must be an object (got string)" {
+		t.Fatalf("map diagnostic = %#v, bad=%t", detail, bad)
+	}
+	if detail, bad := CheckFieldKind(Field{JSONName: "token", Kind: KindSecret}, "plain"); !bad || detail.Validation != "secret" || detail.Value != "must be a secret value (got string)" {
+		t.Fatalf("secret diagnostic = %#v, bad=%t", detail, bad)
+	}
+
+	schema := Schema{Name: "Enum", Fields: []Field{{
+		Name: "State", JSONName: "state", Kind: KindString, EnumValues: []string{"pending", "settled"},
+	}}}
+	_, err := ApplyDefaultsAndValidate(context.Background(), schema, map[string]any{"state": "unknown"})
+	if err == nil || !strings.Contains(err.Error(), `field "state" must be one of [pending settled] (got "unknown")`) {
+		t.Fatalf("enum diagnostic = %v", err)
+	}
+	sliceSchema := Schema{Name: "EnumSlice", Fields: []Field{{
+		Name: "States", JSONName: "states", Kind: KindString, Slice: true, EnumValues: []string{"pending", "settled"},
+	}}}
+	_, err = ApplyDefaultsAndValidate(context.Background(), sliceSchema, map[string]any{"states": []any{"pending", "unknown"}})
+	if err == nil || !strings.Contains(err.Error(), `field "states" element 1 must be one of [pending settled] (got "unknown")`) {
+		t.Fatalf("slice enum diagnostic = %v", err)
 	}
 }

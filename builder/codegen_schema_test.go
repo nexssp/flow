@@ -8,6 +8,7 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	flowschema "github.com/nexssp/flow/extensions/schema"
+	schemaruntime "github.com/nexssp/flow/extensions/schema/runtime"
 )
 
 func TestGenerateKernelProgramEmitsStaticSchemaValidator(t *testing.T) {
@@ -141,58 +142,55 @@ func TestGenerateKernelProgramEmitsStringSliceSchemaAtFieldPosition(t *testing.T
 	}
 }
 
-func TestRuntimeSchemaForGeneratedRejectsUnsupportedNestedSchemaShapes(t *testing.T) {
-	position := compiler.Position{File: "unsupported.nflow", Line: 4, Col: 3}
-	tests := []struct {
-		name   string
-		field  flowschema.Field
-		needle string
-	}{
-		{
-			name: "map",
-			field: flowschema.Field{
-				Name: "Attributes", JSONName: "attributes", Type: "map[string]string", Kind: flowschema.KindString,
-				Map: true, Position: position,
+func TestRuntimeSchemaForGeneratedSupportsExtendedSchemaShapes(t *testing.T) {
+	descriptor, err := flowschema.RuntimeSchemaForGenerated(flowschema.Schema{
+		Name: "Invoice",
+		Fields: []flowschema.Field{
+			{
+				Name: "Attributes", JSONName: "attributes", Type: "map[string]any", Kind: flowschema.KindAny,
+				Map: true, Tags: map[string]string{"default": `{"mode":"fast"}`},
 			},
-			needle: "maps",
-		},
-		{
-			name: "pointer element slice",
-			field: flowschema.Field{
+			{
 				Name: "Lines", JSONName: "lines", Type: "[]*InvoiceLine", ElemType: "*InvoiceLine", Kind: flowschema.KindStruct,
-				Slice: true, Position: position,
-				NestedSchema: &flowschema.Schema{Name: "InvoiceLine"},
+				Slice: true, NestedSchema: &flowschema.Schema{Name: "InvoiceLine"},
 			},
-			needle: "pointer-element slices",
-		},
-		{
-			name: "enum",
-			field: flowschema.Field{
-				Name: "Status", JSONName: "status", Type: "Status", Kind: flowschema.KindStruct,
-				EnumType: "Status", Position: position,
+			{
+				Name: "Optional", JSONName: "optional", Type: "*string", Kind: flowschema.KindString, Pointer: true,
 			},
-			needle: "enums",
-		},
-		{
-			name: "cross-module nested schema",
-			field: flowschema.Field{
+			{
+				Name: "Status", JSONName: "status", Type: "Status", Kind: flowschema.KindString,
+				EnumType: "Status", EnumValues: []string{"ready", "done"},
+			},
+			{
+				Name: "Token", JSONName: "token", Type: "secret", Kind: flowschema.KindSecret,
+			},
+			{
 				Name: "Line", JSONName: "line", Type: "billing.InvoiceLine", Kind: flowschema.KindStruct,
-				Position: position, NestedSchema: &flowschema.Schema{Name: "billing.InvoiceLine"},
+				NestedSchema: &flowschema.Schema{Name: "billing.InvoiceLine"},
 			},
-			needle: "cross-module nested schema references",
 		},
+	})
+	if err != nil {
+		t.Fatalf("RuntimeSchemaForGenerated: %v", err)
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			_, err := flowschema.RuntimeSchemaForGenerated(flowschema.Schema{Name: "Invoice", Fields: []flowschema.Field{test.field}})
-			if err == nil || !strings.Contains(err.Error(), test.needle) {
-				t.Fatalf("RuntimeSchemaForGenerated error = %v, want diagnostic containing %q", err, test.needle)
-			}
-			got, ok := compiler.PositionOf(err)
-			if !ok || got != position {
-				t.Fatalf("unsupported shape position = %#v, found=%t; want %#v", got, ok, position)
-			}
-		})
+	fields := descriptor.Fields
+	if !fields[0].Map || fields[0].Default == nil {
+		t.Fatalf("map field descriptor = %#v, want Map with parsed default", fields[0])
+	}
+	if !fields[1].Slice || fields[1].Nested == nil || fields[1].Nested.Name != "InvoiceLine" {
+		t.Fatalf("nested slice field descriptor = %#v", fields[1])
+	}
+	if !fields[2].Pointer {
+		t.Fatalf("pointer field descriptor = %#v, want Pointer", fields[2])
+	}
+	if len(fields[3].EnumValues) != 2 || fields[3].EnumValues[1] != "done" {
+		t.Fatalf("enum field descriptor = %#v", fields[3])
+	}
+	if fields[4].Kind != schemaruntime.KindSecret {
+		t.Fatalf("secret field descriptor = %#v, want KindSecret", fields[4])
+	}
+	if fields[5].Nested == nil || fields[5].Nested.Name != "billing.InvoiceLine" {
+		t.Fatalf("cross-module nested field descriptor = %#v", fields[5])
 	}
 }
 

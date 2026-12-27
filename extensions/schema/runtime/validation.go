@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
 	"github.com/nexssp/validation"
+
+	"github.com/nexssp/flow/compiler/secret"
 )
 
 type Kind uint8
@@ -26,6 +29,7 @@ const (
 	KindAny
 	KindDuration
 	KindObject
+	KindSecret
 )
 
 type Field struct {
@@ -33,7 +37,10 @@ type Field struct {
 	JSONName   string
 	Kind       Kind
 	Slice      bool
+	Map        bool
+	Pointer    bool
 	Nested     *Schema
+	EnumValues []string
 	Required   bool
 	Validate   string
 	HasDefault bool
@@ -77,6 +84,9 @@ func ApplyDefaultsAndValidate(ctx context.Context, schema Schema, payload any) (
 	if err := validateNestedFields(ctx, schema, values, true); err != nil {
 		return nil, err
 	}
+	if err := normalizeSecretFields(schema, values); err != nil {
+		return nil, err
+	}
 	if err := validateValues(ctx, schema, values); err != nil {
 		return nil, err
 	}
@@ -113,6 +123,17 @@ func validateValues(ctx context.Context, schema Schema, values map[string]any) e
 
 		if detail, bad := CheckFieldKind(field, value); bad {
 			details = append(details, detail)
+			continue
+		}
+		if detail, bad := checkEnumMembership(field, value); bad {
+			details = append(details, detail)
+			continue
+		}
+		if field.Kind == KindSecret {
+			secretValue, _ := value.(secret.Value)
+			if HasTopLevelValidationTag(field.Validate, "required") && secret.IsEmpty(secretValue) {
+				details = append(details, xerr.ValidationDetail{Field: field.JSONName, Validation: "required", Value: "is required"})
+			}
 			continue
 		}
 		if field.Validate == "" {
@@ -152,6 +173,9 @@ func validateValues(ctx context.Context, schema Schema, values map[string]any) e
 // CheckFieldKind compares a runtime value against a generated schema field.
 func CheckFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 	detail := xerr.ValidationDetail{Field: field.JSONName}
+	if field.Pointer && value == nil {
+		return detail, false
+	}
 	if field.Slice {
 		reflected := reflect.ValueOf(value)
 		if !reflected.IsValid() || reflected.Kind() != reflect.Slice {
@@ -160,6 +184,9 @@ func CheckFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 			return detail, true
 		}
 		return detail, false
+	}
+	if mapDetail, bad := checkMapFieldKind(field, value); bad {
+		return mapDetail, true
 	}
 
 	switch field.Kind {
@@ -197,6 +224,12 @@ func CheckFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 			detail.Value = fmt.Sprintf("must be an object (got %s)", FriendlyType(value))
 			return detail, true
 		}
+	case KindSecret:
+		if _, ok := value.(secret.Value); !ok {
+			detail.Validation = "secret"
+			detail.Value = fmt.Sprintf("must be a secret value (got %s)", FriendlyType(value))
+			return detail, true
+		}
 	case KindAny:
 	default:
 		detail.Validation = "kind"
@@ -204,6 +237,20 @@ func CheckFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 		return detail, true
 	}
 	return detail, false
+}
+
+func checkMapFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
+	if !field.Map {
+		return xerr.ValidationDetail{}, false
+	}
+	if _, ok := value.(map[string]any); !ok {
+		return xerr.ValidationDetail{
+			Field:      field.JSONName,
+			Validation: "map",
+			Value:      fmt.Sprintf("must be an object (got %s)", FriendlyType(value)),
+		}, true
+	}
+	return xerr.ValidationDetail{}, false
 }
 
 // ValidateScalarValue validates one scalar array item using the same type
@@ -342,6 +389,9 @@ func FriendlyType(value any) string {
 	if value == nil {
 		return "null"
 	}
+	if _, ok := value.(secret.Value); ok {
+		return "secret"
+	}
 	kind := reflect.ValueOf(value).Kind()
 	if kind == reflect.Slice {
 		return "array"
@@ -362,6 +412,69 @@ func FriendlyType(value any) string {
 	default:
 		return fmt.Sprintf("%T", value)
 	}
+}
+
+func checkEnumMembership(field Field, value any) (xerr.ValidationDetail, bool) {
+	if len(field.EnumValues) == 0 || value == nil {
+		return xerr.ValidationDetail{}, false
+	}
+	allowed := func(candidate any) (string, bool) {
+		text, ok := candidate.(string)
+		if !ok {
+			return text, false
+		}
+		return text, slices.Contains(field.EnumValues, text)
+	}
+	if field.Slice {
+		reflected := reflect.ValueOf(value)
+		for index := range reflected.Len() {
+			candidate := reflected.Index(index).Interface()
+			text, ok := allowed(candidate)
+			if !ok {
+				detail := xerr.ValidationDetail{Field: field.JSONName, Validation: "enum"}
+				if _, isString := candidate.(string); !isString {
+					detail.Value = fmt.Sprintf("element %d must be an enum string (got %s)", index, FriendlyType(candidate))
+				} else {
+					detail.Value = fmt.Sprintf("element %d must be one of %v (got %q)", index, field.EnumValues, text)
+				}
+				return detail, true
+			}
+		}
+		return xerr.ValidationDetail{}, false
+	}
+	text, ok := allowed(value)
+	if ok {
+		return xerr.ValidationDetail{}, false
+	}
+	detail := xerr.ValidationDetail{Field: field.JSONName, Validation: "enum"}
+	if _, isString := value.(string); !isString {
+		detail.Value = fmt.Sprintf("must be an enum string (got %s)", FriendlyType(value))
+	} else {
+		detail.Value = fmt.Sprintf("must be one of %v (got %q)", field.EnumValues, text)
+	}
+	return detail, true
+}
+
+func normalizeSecretFields(schema Schema, values map[string]any) error {
+	for _, field := range schema.Fields {
+		if field.Kind != KindSecret {
+			continue
+		}
+		value, present := values[field.JSONName]
+		if !present {
+			continue
+		}
+		if typed, ok := value.(secret.Value); ok {
+			values[field.JSONName] = typed
+			continue
+		}
+		text, ok := value.(string)
+		if !ok {
+			return xerr.Validation(fmt.Sprintf("schema %s field %q must be a secret string", schema.Name, field.JSONName))
+		}
+		values[field.JSONName] = secret.New(text)
+	}
+	return nil
 }
 
 // DetailsFromVarError rekeys a validator error's details to the schema field.

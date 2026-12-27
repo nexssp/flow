@@ -474,23 +474,26 @@ nflow build docs/examples/precompiled-schema.nflow --precompiled -o ./bin/precom
 ```
 
 Supported field types are built-in `string`, `int`/`uint` integer types,
-`float32`/`float64`, `bool`, `any`, and `interface{}`. The only supported field
-tags are `json`, `default`, and `validate`. Defaults apply only when a JSON key is
-absent; an explicit empty string, zero, `false`, or `null` is preserved. A `!`
-field marker requires key presence only, while `validate:"required"` also uses
-the validator's non-zero rule. Scalar type checks and validation tags use the
-same parser-free runtime implementation as ordinary source validation. `any`
-defaults retain the source behavior: parse valid JSON, otherwise keep the raw
-string.
+`float32`/`float64`, `bool`, `any`, `interface{}`, `duration`, and `secret`;
+pointers (`*T`), slices (`[]T`), maps (`map[string]T`), `@enum` fields, and
+nested or embedded schemas are also lowered, including nested schemas imported
+through an `@include` alias. The only supported field tags are `json`, `default`,
+and `validate`. Defaults apply only when a JSON key is absent; an explicit empty
+string, zero, `false`, or `null` is preserved. Typed and symbol-backed defaults
+are resolved at build time. A `!` field marker requires key presence only, while
+`validate:"required"` also uses the validator's non-zero rule. Type checks, enum
+membership, pointer nullability, secret normalization, and validation tags use
+the same parser-free runtime implementation as ordinary source validation.
+`any` defaults retain the source behavior: parse valid JSON, otherwise keep the
+raw string.
 
-The static path accepts only plain `Name.validate` calls with the current input
-object. It rejects validation-action arguments and direct-input overrides, extra
-field tags, typed/symbol-backed defaults, pointers, slices, maps, structs,
-nested/embedded schemas, enums, secrets, durations, and schema pipeline boundary
+The static path accepts plain `Name.validate` calls with the current input
+object, and now also lowers the generic `schema.validate` action with its
+compiled schema registry. When `schema.validate` omits `payload`, it validates
+the current input. It rejects direct-input overrides, extra field tags, struct
+fields that do not resolve to a declared `@schema`, and schema pipeline boundary
 modifiers. Each unsupported declaration fails the build at its field position.
-These limits are intentional rather than silently ignored behavior. The generic
-`schema.validate` action is also rejected at build time; call
-`SchemaName.validate` for the static validation path.
+These limits are intentional rather than silently ignored behavior.
 
 Typed `@pipeline` signatures use the same generated schema subset. A declaration
 such as `@pipeline handle(request: Request): Response` lowers request

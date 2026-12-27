@@ -41,18 +41,19 @@ const (
 )
 
 type generatedKernelProgram struct {
-	graphSource         string
-	atomNames           []string
-	description         string
-	sourceName          string
-	sourceHash          string
-	needsSchemaRuntime  bool
-	needsOnErrorRuntime bool
-	needsOnErrorContext bool
-	needsContext        bool
-	needsMath           bool
-	needsTime           bool
-	goActions           goactionscodegen.Generated
+	graphSource          string
+	atomNames            []string
+	description          string
+	sourceName           string
+	sourceHash           string
+	needsSchemaRuntime   bool
+	needsOnErrorRuntime  bool
+	needsOnErrorContext  bool
+	needsContext         bool
+	needsMath            bool
+	needsTime            bool
+	schemaRegistrySource string
+	goActions            goactionscodegen.Generated
 }
 
 type generatedKernelStep struct {
@@ -100,6 +101,7 @@ type generatedOnErrorRule struct {
 	Match  string
 }
 
+//nolint:gocyclo // Assembles generated metadata, schema descriptors, assertions, and program source.
 func generateKernelProgram(source string, compiled runner.Compilation, sourceName string) (generatedKernelProgram, error) {
 	if !compiled.PrecompiledKernelEligible() {
 		return generatedKernelProgram{}, errors.New("precompiled build requires runner.CompilePreparedForPrecompiledBuild; compatibility validation has not run")
@@ -155,23 +157,28 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	if err != nil {
 		return generatedKernelProgram{}, err
 	}
+	schemaRegistrySource, registryMath, registryTime, err := generatedSchemaRegistryIfNeeded(schemas, needs.schemaRegistry)
+	if err != nil {
+		return generatedKernelProgram{}, err
+	}
 	atomNames := make([]string, len(steps))
 	for i := range steps {
 		atomNames[i] = steps[i].name
 	}
 	return generatedKernelProgram{
-		graphSource:         emitGeneratedKernelProgram(steps, compileMeta),
-		atomNames:           atomNames,
-		description:         compileMeta.description,
-		sourceName:          sourceName,
-		sourceHash:          sourceHash,
-		needsSchemaRuntime:  needs.schemaRuntime,
-		needsOnErrorRuntime: compileMeta.hasOnError,
-		needsOnErrorContext: compileMeta.onErrorRouting.hasMatch,
-		needsContext:        needs.context,
-		needsMath:           needs.math || symbolMetadata.needsMath,
-		needsTime:           needs.time || symbolMetadata.needsTime,
-		goActions:           goActions,
+		graphSource:          emitGeneratedKernelProgram(steps, compileMeta),
+		atomNames:            atomNames,
+		description:          compileMeta.description,
+		sourceName:           sourceName,
+		sourceHash:           sourceHash,
+		needsSchemaRuntime:   needs.schemaRuntime,
+		needsOnErrorRuntime:  compileMeta.hasOnError,
+		needsOnErrorContext:  compileMeta.onErrorRouting.hasMatch,
+		needsContext:         needs.context,
+		needsMath:            needs.math || registryMath || symbolMetadata.needsMath,
+		needsTime:            needs.time || registryTime || symbolMetadata.needsTime,
+		schemaRegistrySource: schemaRegistrySource,
+		goActions:            goActions,
 	}, nil
 }
 
@@ -253,7 +260,7 @@ func validateGeneratedIncludedDirectives(source, sourceName string) error {
 			continue
 		}
 		switch fields[0] {
-		case "symbols", schemaExtensionName, "go", "macro", "pipeline", descriptionExtensionName, "func", "profile", "const", "const.load", "end":
+		case "symbols", schemaExtensionName, "go", "macro", "pipeline", descriptionExtensionName, "func", "profile", "const", "const.load", "enum", "end":
 			continue
 		}
 		position := generatedTokenPosition(source, sourceName, token)
@@ -307,7 +314,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 var generatedAllowedDirectiveNames = map[string]struct{}{
 	"require": {}, "version": {}, descriptionExtensionName: {}, "nflow_version": {}, schemaExtensionName: {},
 	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}, "macro": {}, "assert": {}, "pipeline": {}, "hook": {},
-	"profile": {}, "const": {}, "const.load": {},
+	"profile": {}, "const": {}, "const.load": {}, "enum": {},
 }
 
 func generatedDeclaredMacroNames(meta map[string]any) map[string]struct{} {
@@ -765,14 +772,16 @@ func generatedSymbolDeclarationExpression(value any) (sourceExpr string, imports
 
 func generatedSchemaDescriptors(meta map[string]any, root compiler.Expr) (map[string]schemaruntime.Schema, error) {
 	descriptors := make(map[string]schemaruntime.Schema)
-	referenced := generatedReferencedSchemaValidationNames(root)
-	if len(referenced) == 0 {
+	referenced, includeAll := generatedReferencedSchemaValidationNames(root)
+	if len(referenced) == 0 && !includeAll {
 		return descriptors, nil
 	}
 	schemas := flowschema.VisibleSchemasFromMeta(meta)
 	for _, schema := range schemas {
-		if _, used := referenced[schema.Name]; !used {
-			continue
+		if !includeAll {
+			if _, used := referenced[schema.Name]; !used {
+				continue
+			}
 		}
 		descriptor, err := flowschema.RuntimeSchemaForGenerated(schema)
 		if err != nil {
@@ -784,11 +793,14 @@ func generatedSchemaDescriptors(meta map[string]any, root compiler.Expr) (map[st
 }
 
 // generatedReferencedSchemaValidationNames collects the schema names used by
-// explicit <Schema>.validate actions. Go-action schemas are lowered by the
-// Go-action generator and must not be constrained by the static validation
-// action subset when they are never used as a validation action.
-func generatedReferencedSchemaValidationNames(root compiler.Expr) map[string]struct{} {
+// explicit <Schema>.validate actions and statically named schema.validate
+// calls. Go-action schemas are lowered by the Go-action generator and must not
+// be constrained by the static validation action subset when they are never
+// used as a validation action. Dynamic schema.validate names request the full
+// visible registry.
+func generatedReferencedSchemaValidationNames(root compiler.Expr) (map[string]struct{}, bool) {
 	names := make(map[string]struct{})
+	includeAll := false
 	var visit func(compiler.Expr)
 	visit = func(current compiler.Expr) {
 		if current == nil {
@@ -798,13 +810,22 @@ func generatedReferencedSchemaValidationNames(root compiler.Expr) map[string]str
 			if schemaName, found := strings.CutSuffix(atom.Name, ".validate"); found && schemaName != "" {
 				names[schemaName] = struct{}{}
 			}
+			if atom.Name == "schema.validate" {
+				if value, exists := atom.Args["name"]; exists && value != nil && value.Kind == compiler.ValueString {
+					names[value.Str] = struct{}{}
+				} else if param, exists := atom.Params["name"]; exists && param != "" {
+					names[param] = struct{}{}
+				} else {
+					includeAll = true
+				}
+			}
 		}
 		for _, child := range current.Children() {
 			visit(child)
 		}
 	}
 	visit(root)
-	return names
+	return names, includeAll
 }
 
 func validateGeneratedRequirements(meta map[string]any) error {
@@ -860,18 +881,20 @@ func generatedPipelineSteps(
 		steps[i] = generatedKernelStep{name: generatedStepName(node), actionExpr: actionExpr}
 	}
 	return steps, generatedPipelineNeeds{
-		schemaRuntime: state.needsSchemaRuntime,
-		math:          state.needsMath,
-		time:          state.needsTime,
-		context:       state.needsContext,
+		schemaRuntime:  state.needsSchemaRuntime,
+		math:           state.needsMath,
+		time:           state.needsTime,
+		context:        state.needsContext,
+		schemaRegistry: state.needsSchemaRegistry,
 	}, nil
 }
 
 type generatedPipelineNeeds struct {
-	schemaRuntime bool
-	math          bool
-	time          bool
-	context       bool
+	schemaRuntime  bool
+	math           bool
+	time           bool
+	context        bool
+	schemaRegistry bool
 }
 
 func generatedExpressionBindingNames(root compiler.Expr) map[string]struct{} {
@@ -893,20 +916,21 @@ func generatedExpressionBindingNames(root compiler.Expr) map[string]struct{} {
 }
 
 type generatedLoweringState struct {
-	needsSchemaRuntime bool
-	needsMath          bool
-	needsTime          bool
-	needsContext       bool
-	expressionNames    map[string]struct{}
-	functions          map[string]flowprojection.FunctionDefinition
-	resolver           compiler.CapabilityResolver
-	pipelines          map[string]generatedPipelineDefinition
-	pipelineSchemas    map[string]flowschema.Schema
-	meta               map[string]any
-	pipelineStack      map[string]struct{}
-	compileFragment    func(source, name, inputBinding string) (compiler.Expr, error)
-	inheritedModifiers []generatedModifierInstruction
-	pipelineInputNames map[string]struct{}
+	needsSchemaRuntime  bool
+	needsMath           bool
+	needsTime           bool
+	needsContext        bool
+	needsSchemaRegistry bool
+	expressionNames     map[string]struct{}
+	functions           map[string]flowprojection.FunctionDefinition
+	resolver            compiler.CapabilityResolver
+	pipelines           map[string]generatedPipelineDefinition
+	pipelineSchemas     map[string]flowschema.Schema
+	meta                map[string]any
+	pipelineStack       map[string]struct{}
+	compileFragment     func(source, name, inputBinding string) (compiler.Expr, error)
+	inheritedModifiers  []generatedModifierInstruction
+	pipelineInputNames  map[string]struct{}
 }
 
 type generatedPipelineDefinition struct {
@@ -1488,6 +1512,16 @@ func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schem
 	if err = validateGeneratedAtomCapability(node, state.resolver); err != nil {
 		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "%v", err)
 	}
+	if node.Name == "schema.validate" {
+		actionExpr, generationErr := generatedSchemaValidateActionExpression(node, sourceName, state, modifiers)
+		if generationErr != nil {
+			return "", generationErr
+		}
+		if len(modifiers) != 0 {
+			actionExpr = fmt.Sprintf("runner.NewGeneratedModifierAction(%s, %s)", actionExpr, generatedModifierInstructionsExpression(modifiers))
+		}
+		return actionExpr, nil
+	}
 	actionExpr, isSchemaAction, usesMath, usesTime, err := generatedSchemaActionExpression(node, sourceName, schemas)
 	if err != nil {
 		return "", err
@@ -2051,9 +2085,6 @@ func validateGeneratedAtom(atom *compiler.Atom) error {
 	if atom == nil || strings.TrimSpace(atom.Name) == "" {
 		return errors.New("precompiled build encountered an action with an empty name")
 	}
-	if atom.Name == "schema.validate" {
-		return errors.New("precompiled build does not yet support the schema.validate action; call <SchemaName>.validate instead; use nflow build without --precompiled")
-	}
 	if strings.HasPrefix(atom.Name, "pipeline.") {
 		return fmt.Errorf("precompiled build does not yet support Flow pipeline declarations such as %q; use nflow build without --precompiled", atom.Name)
 	}
@@ -2211,6 +2242,65 @@ func generatedSchemaActionExpression(atom *compiler.Atom, sourceName string, sch
 		strconv.Quote(atom.Name), generatedPosition(atom.Pos, sourceName), descriptor), true, usesMath, usesTime, nil
 }
 
+func generatedSchemaValidateActionExpression(atom *compiler.Atom, sourceName string, state *generatedLoweringState, modifiers []generatedModifierInstruction) (string, error) {
+	state.needsSchemaRuntime = true
+	state.needsSchemaRegistry = true
+	factory, err := generatedDynamicArgumentsFactory(atom, sourceName, state)
+	if err != nil {
+		return "", err
+	}
+	strict := compiler.IsStrictConfig(state.meta)
+	lenient := false
+	for _, raw := range atom.Modifiers {
+		switch strings.ToLower(strings.TrimSpace(compiler.ModifierName(raw))) {
+		case "strict":
+			strict = true
+		case "lenient":
+			lenient = true
+		}
+	}
+	for _, modifier := range modifiers {
+		switch strings.ToLower(strings.TrimSpace(modifier.Name)) {
+		case "strict":
+			strict = true
+		case "lenient":
+			lenient = true
+		}
+	}
+	strict = strict && !lenient
+	return fmt.Sprintf("runner.NewGeneratedBoundAction(%s, %s, runner.NewGeneratedSchemaValidateAction(generatedSchemaRegistry(), %t, %s))",
+		strconv.Quote(atom.Name), generatedPosition(atom.Pos, sourceName), strict, factory), nil
+}
+
+func generatedSchemaRegistryIfNeeded(schemas map[string]schemaruntime.Schema, needed bool) (sourceText string, importsMath, importsTime bool, generationErr error) {
+	if !needed {
+		return "", false, false, nil
+	}
+	return generatedSchemaRegistrySource(schemas)
+}
+
+func generatedSchemaRegistrySource(schemas map[string]schemaruntime.Schema) (sourceText string, importsMath, importsTime bool, generationErr error) {
+	names := make([]string, 0, len(schemas))
+	for name := range schemas {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var source strings.Builder
+	source.WriteString("func generatedSchemaRegistry() map[string]schemaruntime.Schema {\n\treturn map[string]schemaruntime.Schema{\n")
+	needsMath, needsTime := false, false
+	for _, name := range names {
+		expression, usesMath, usesTime, err := generatedSchemaDescriptorExpression(schemas[name])
+		if err != nil {
+			return "", false, false, compiler.SourceError(compiler.Position{File: name}, "precompiled build cannot emit schema registry entry %q: %v", name, err)
+		}
+		fmt.Fprintf(&source, "\t\t%s: %s,\n", strconv.Quote(name), expression)
+		needsMath = needsMath || usesMath
+		needsTime = needsTime || usesTime
+	}
+	source.WriteString("\t}\n}\n")
+	return source.String(), needsMath, needsTime, nil
+}
+
 func generatedSchemaDescriptorExpression(schema schemaruntime.Schema) (expression string, importsMath, importsTime bool, generationErr error) {
 	var source strings.Builder
 	fmt.Fprintf(&source, "schemaruntime.Schema{Name:%s,Fields:[]schemaruntime.Field{", strconv.Quote(schema.Name))
@@ -2242,9 +2332,16 @@ func generatedSchemaDescriptorExpression(schema schemaruntime.Schema) (expressio
 			needsMath = needsMath || usesMath
 			needsTime = needsTime || field.Kind == schemaruntime.KindDuration
 		}
-		fmt.Fprintf(&source, "{Name:%s,JSONName:%s,Kind:%s,Slice:%t,Nested:%s,Required:%t,Validate:%s,HasDefault:%t,Default:%s},",
+		var enumSource strings.Builder
+		enumSource.WriteString("[]string{")
+		for _, value := range field.EnumValues {
+			enumSource.WriteString(strconv.Quote(value))
+			enumSource.WriteByte(',')
+		}
+		enumSource.WriteByte('}')
+		fmt.Fprintf(&source, "{Name:%s,JSONName:%s,Kind:%s,Slice:%t,Nested:%s,Required:%t,Validate:%s,HasDefault:%t,Default:%s,Map:%t,Pointer:%t,EnumValues:%s},",
 			strconv.Quote(field.Name), strconv.Quote(field.JSONName), kind, field.Slice, nestedExpression, field.Required,
-			strconv.Quote(field.Validate), field.HasDefault, defaultExpression)
+			strconv.Quote(field.Validate), field.HasDefault, defaultExpression, field.Map, field.Pointer, enumSource.String())
 	}
 	source.WriteString("}}")
 	return source.String(), needsMath, needsTime, nil
@@ -2264,6 +2361,8 @@ func generatedSchemaKindExpression(kind schemaruntime.Kind) (string, error) {
 		return "schemaruntime.KindDuration", nil
 	case schemaruntime.KindObject:
 		return "schemaruntime.KindObject", nil
+	case schemaruntime.KindSecret:
+		return "schemaruntime.KindSecret", nil
 	default:
 		return "", fmt.Errorf("unknown generated schema kind %d", kind)
 	}
@@ -2698,6 +2797,9 @@ import (
 
 `)
 	source.WriteString(program.graphSource)
+	if program.schemaRegistrySource != "" {
+		source.WriteString(program.schemaRegistrySource)
+	}
 	source.WriteString("\nfunc buildGeneratedProgram(cfg runner.GeneratedConfig) (runner.GeneratedProgram, error) {\n\tmeta := generatedRuntimeMetadata()\n\tmeta[\"generated.atom_names\"] = []string{")
 	for _, name := range program.atomNames {
 		source.WriteString(strconv.Quote(name))

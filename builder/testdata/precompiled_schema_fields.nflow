@@ -1,0 +1,41 @@
+@description "Precompiled schema maps, pointers, enums, secrets, typed defaults, and schema.validate"
+@symbols constraints {
+  status: int = 201;
+  timeout: duration = 5s
+}
+@enum OrderStatus {
+  pending
+  paid = "settled"
+}
+@schema Child {
+  Label! string `json:"label" default:"standard"`
+}
+@schema ExtendedRequest {
+  status int `default:"constraints.status" validate:"eq=constraints.status"`
+  timeout duration `default:"constraints.timeout" validate:"gte=constraints.timeout"`
+  state OrderStatus `default:"OrderStatus.pending"`
+  optional *string
+  labels map[string]string `default:"{\"team\":\"default\"}"`
+  child Child
+  token secret `validate:"required"`
+}
+{ optional: null, child: {}, token: "top-secret" }
+-> ExtendedRequest.validate
+-> schema.validate (
+  name: "ExtendedRequest",
+  payload: {
+    labels: { team: "ops" },
+    child: {},
+    token: "second-secret",
+    optional: null
+  }
+)
+@assert {
+  status == 201
+  timeout != nil
+  state == "pending"
+  optional == nil
+  labels.team == "ops"
+  child.label == "standard"
+  token != nil
+}

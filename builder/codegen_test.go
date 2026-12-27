@@ -603,15 +603,24 @@ func TestValidateGeneratedAtomCapabilityRejectsStreamOperatorsAndBoundaries(t *t
 	}
 }
 
-func TestGenerateKernelProgramRejectsSchemaValidateActionAtSourcePosition(t *testing.T) {
+func TestGenerateKernelProgramLowersSchemaValidateAction(t *testing.T) {
 	const source = "@require schema\n@schema Payload {\n  Name string `json:\"name\"`\n}\n{ name: \"Ada\" } -> schema.validate(name: \"Payload\")"
 	compiled := compileCodegenSource(t, source)
-	_, err := generateKernelProgram(source, compiled, "schema-validate.nflow")
-	if err == nil || !strings.Contains(err.Error(), "does not yet support the schema.validate action") || !strings.Contains(err.Error(), "<SchemaName>.validate") {
-		t.Fatalf("generateKernelProgram error = %v, want explicit schema.validate rejection with the static alternative", err)
+	program, err := generateKernelProgram(source, compiled, "schema-validate.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
 	}
-	if position, ok := compiler.PositionOf(err); !ok || position != (compiler.Position{File: "codegen.nflow", Line: 5, Col: 20}) {
-		t.Fatalf("schema.validate error position = %#v, found %t; want codegen.nflow:5:20", position, ok)
+	if !program.needsSchemaRuntime {
+		t.Fatal("schema.validate does not request the parser-free schema runtime")
+	}
+	for _, want := range []string{
+		"runner.NewGeneratedSchemaValidateAction(generatedSchemaRegistry()",
+		`func generatedSchemaRegistry() map[string]schemaruntime.Schema`,
+		`"Payload": schemaruntime.Schema{Name:"Payload"`,
+	} {
+		if !strings.Contains(generatedProgramSource(program, strings.Repeat("d", 64)), want) {
+			t.Fatalf("generated schema.validate source lacks %q", want)
+		}
 	}
 }
 
