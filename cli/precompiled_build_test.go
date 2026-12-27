@@ -171,7 +171,15 @@ runtime.noop(value: embed.web, logo: embed.logo)
 	if code != 0 {
 		t.Fatalf("default nflow build with @embed exit code = %d", code)
 	}
-	output, err := exec.CommandContext(t.Context(), binaryPath, "--json").CombinedOutput()
+	// Assets must survive removal of the original files and a different cwd.
+	for name := range files {
+		if err := os.Remove(filepath.Join(workDir, filepath.FromSlash(name))); err != nil {
+			t.Fatalf("remove source asset %s: %v", name, err)
+		}
+	}
+	cmd := exec.CommandContext(t.Context(), binaryPath, "--json")
+	cmd.Dir = t.TempDir()
+	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("generated embed executable failed: %v\noutput:\n%s", err, output)
 	}

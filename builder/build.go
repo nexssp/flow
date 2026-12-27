@@ -479,6 +479,16 @@ func buildStageMain(root *os.Root, sourceFiles map[string]string, generated *gen
 	if err := writeBuildFile(root, "program_generated.go", []byte(generatedProgramSource(*generated, hash))); err != nil {
 		return "", fmt.Errorf("generated program: %w", err)
 	}
+	for path, data := range generated.embeddedAssets {
+		if err := writeBuildFile(root, filepath.ToSlash(filepath.Join("embedded_assets", path)), data); err != nil {
+			return "", fmt.Errorf("embedded asset %s: %w", path, err)
+		}
+	}
+	if generated.embeddedAssetsSource != "" {
+		if err := writeBuildFile(root, "embedded_assets_generated.go", []byte(generated.embeddedAssetsSource)); err != nil {
+			return "", fmt.Errorf("embedded assets source: %w", err)
+		}
+	}
 	return mainSource, nil
 }
 

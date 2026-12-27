@@ -63,6 +63,8 @@ type generatedKernelProgram struct {
 	needsEach            bool
 	cli                  generatedCLIProgram
 	goActions            goactionscodegen.Generated
+	embeddedAssets       map[string][]byte
+	embeddedAssetsSource string
 }
 
 type generatedKernelStep struct {
@@ -191,6 +193,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	if err := cli.validateCommandDispatch(generatedRootPipelineName(compiled.AST, pipelines)); err != nil {
 		return generatedKernelProgram{}, err
 	}
+	embeddedAssets, embeddedAssetsSource := generatedEmbeddedAssets(compiled.Meta)
 	return generatedKernelProgram{
 		graphSource:          emitGeneratedKernelProgram(steps, compileMeta),
 		atomNames:            atomNames,
@@ -208,6 +211,8 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 		needsEach:            needs.each,
 		cli:                  cli,
 		goActions:            goActions,
+		embeddedAssets:       embeddedAssets,
+		embeddedAssetsSource: embeddedAssetsSource,
 	}, nil
 }
 
@@ -3034,13 +3039,76 @@ func generatedBytesMapExpression(values map[string][]byte) string {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	var source strings.Builder
-	source.WriteString("map[string][]byte{")
+	var fileList strings.Builder
 	for _, key := range keys {
-		fmt.Fprintf(&source, "%s: []byte(%s),", strconv.Quote(key), strconv.Quote(string(values[key])))
+		fmt.Fprintf(&fileList, "%s,", strconv.Quote(key))
 	}
-	source.WriteByte('}')
-	return source.String()
+	return fmt.Sprintf("generatedEmbeddedDirectory(%s, []string{%s})", strconv.Quote(embeddedAssetKey(values)), fileList.String())
+}
+
+// embeddedAssetKey derives a deterministic, filesystem-safe directory key from
+// the exact contents of an embedded directory asset map.
+func embeddedAssetKey(values map[string][]byte) string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	digest := sha256.New()
+	for _, key := range keys {
+		_, _ = digest.Write([]byte(key))
+		_, _ = digest.Write([]byte{0})
+		_, _ = digest.Write(values[key])
+		_, _ = digest.Write([]byte{0})
+	}
+	return "asset_" + hex.EncodeToString(digest.Sum(nil))[:16]
+}
+
+func generatedEmbeddedAssets(meta map[string]any) (map[string][]byte, string) {
+	directories, ok := meta["embed_directories"].(map[string]map[string][]byte)
+	if !ok || len(directories) == 0 {
+		return nil, ""
+	}
+	assets := make(map[string][]byte)
+	var source strings.Builder
+	source.WriteString("package main\n\nimport (\n\t\"embed\"\n\t\"fmt\"\n)\n\n")
+	keys := make([]string, 0, len(directories))
+	for _, files := range directories {
+		key := embeddedAssetKey(files)
+		if _, exists := assets[key]; exists {
+			continue
+		}
+		keys = append(keys, key)
+		for path, data := range files {
+			assets[key+"/"+path] = append([]byte(nil), data...)
+		}
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		fmt.Fprintf(&source, "//go:embed embedded_assets/%s/*\nvar embeddedAsset_%s embed.FS\n\n", key, key)
+	}
+	source.WriteString("var generatedEmbeddedAssetFS = map[string]embed.FS{\n")
+	for _, key := range keys {
+		fmt.Fprintf(&source, "\t%s: embeddedAsset_%s,\n", strconv.Quote(key), key)
+	}
+	source.WriteString("}\n\n")
+	source.WriteString(`func generatedEmbeddedDirectory(key string, files []string) map[string][]byte {
+	fsys, ok := generatedEmbeddedAssetFS[key]
+	if !ok {
+		panic(fmt.Sprintf("embedded assets %q are missing from generated binary", key))
+	}
+	result := make(map[string][]byte, len(files))
+	for _, path := range files {
+		data, err := fsys.ReadFile("embedded_assets/" + key + "/" + path)
+		if err != nil {
+			panic(fmt.Sprintf("read embedded asset %q: %v", path, err))
+		}
+		result[path] = data
+	}
+	return result
+}
+`)
+	return assets, source.String()
 }
 
 func generatedFileReferenceExpression(ref xfile.Ref) string {
