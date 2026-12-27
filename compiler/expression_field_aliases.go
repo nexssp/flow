@@ -3,6 +3,7 @@ package compiler
 import (
 	"reflect"
 	"strings"
+	"sync"
 )
 
 // ExpressionField describes one exported struct field visible to Flow
@@ -16,17 +17,25 @@ type ExpressionField struct {
 	Type            reflect.Type
 	Tag             reflect.StructTag
 	Index           []int
+	primaryAliases  []string
+	snakeAliases    []string
 }
 
 // PrimaryAliases returns the direct aliases (Go name, expr tag, JSON name) in
 // the precedence order expression views use.
 func (f ExpressionField) PrimaryAliases() []string {
+	if f.primaryAliases != nil {
+		return f.primaryAliases
+	}
 	return nonEmptyAliases(f.Name, f.ExpressionName, f.JSONName)
 }
 
 // SnakeAliases returns the snake_case fallback aliases in the precedence order
 // expression views use.
 func (f ExpressionField) SnakeAliases() []string {
+	if f.snakeAliases != nil {
+		return f.snakeAliases
+	}
 	return nonEmptyAliases(f.SnakeName, f.ExpressionSnake)
 }
 
@@ -40,9 +49,18 @@ func nonEmptyAliases(values ...string) []string {
 	return aliases
 }
 
+const maxCachedExpressionStructFields = 256
+
+var (
+	expressionStructFieldsCacheMu sync.RWMutex
+	expressionStructFieldsCache   = make(map[reflect.Type][]ExpressionField)
+)
+
 // ExpressionStructFields returns exported fields in Go's normal direct-field
 // order, with ambiguous embedded names excluded and outer fields shadowing
-// embedded fields of the same Go name.
+// embedded fields of the same Go name. Results are cached per type with a
+// bounded entry count so repeated expression/projection steps do not re-walk
+// reflection metadata.
 func ExpressionStructFields(valueType reflect.Type) []ExpressionField {
 	for valueType.Kind() == reflect.Pointer {
 		valueType = valueType.Elem()
@@ -50,6 +68,24 @@ func ExpressionStructFields(valueType reflect.Type) []ExpressionField {
 	if valueType.Kind() != reflect.Struct {
 		return nil
 	}
+	expressionStructFieldsCacheMu.RLock()
+	cached, exists := expressionStructFieldsCache[valueType]
+	expressionStructFieldsCacheMu.RUnlock()
+	if exists {
+		return cached
+	}
+	fields := expressionStructFieldsUncached(valueType)
+	expressionStructFieldsCacheMu.Lock()
+	if current, found := expressionStructFieldsCache[valueType]; found {
+		fields = current
+	} else if len(expressionStructFieldsCache) < maxCachedExpressionStructFields {
+		expressionStructFieldsCache[valueType] = fields
+	}
+	expressionStructFieldsCacheMu.Unlock()
+	return fields
+}
+
+func expressionStructFieldsUncached(valueType reflect.Type) []ExpressionField {
 	type fieldSource struct {
 		typeOf reflect.Type
 		prefix []int
@@ -78,10 +114,14 @@ func ExpressionStructFields(valueType reflect.Type) []ExpressionField {
 					if jsonName == "-" {
 						jsonName = ""
 					}
+					snakeName := SnakeCase(field.Name)
+					expressionSnake := SnakeCase(expressionName)
 					candidates[field.Name] = append(candidates[field.Name], ExpressionField{
-						Name: field.Name, SnakeName: SnakeCase(field.Name),
-						ExpressionName: expressionName, ExpressionSnake: SnakeCase(expressionName),
+						Name: field.Name, SnakeName: snakeName,
+						ExpressionName: expressionName, ExpressionSnake: expressionSnake,
 						JSONName: jsonName, Type: field.Type, Tag: field.Tag, Index: index,
+						primaryAliases: nonEmptyAliases(field.Name, expressionName, jsonName),
+						snakeAliases:   nonEmptyAliases(snakeName, expressionSnake),
 					})
 				}
 				if !field.Anonymous {
