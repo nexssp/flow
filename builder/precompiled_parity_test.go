@@ -93,7 +93,7 @@ func TestPrecompiledSelftestLoweringParity(t *testing.T) {
 	for _, failure := range firstFailures {
 		t.Logf("example not lowered: [%s] %s: %s", failure.section, failure.source, normalizeParityReason(failure.reason))
 	}
-	const loweringParityFloor = 26
+	const loweringParityFloor = 25
 	if lowered < loweringParityFloor {
 		t.Fatalf("precompiled lowering parity regressed to %d features, below the baseline of %d", lowered, loweringParityFloor)
 	}

@@ -1069,15 +1069,44 @@ func generatedIfConditionCode(node *flowsyntax.IfExpr, sourceName string, functi
 	if err != nil {
 		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower this if condition: %v; use nflow build without --precompiled", err)
 	}
-	functionsCode, err := generatedProjectionFunctionsCode(functions)
-	if err != nil {
-		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower @func declarations used by this if condition: %v; use nflow build without --precompiled", err)
-	}
 	conditionExpression := fmt.Sprintf("func(env map[string]any) (any, error) { return %s }", valueCode)
-	if functionsCode != "nil" {
+	if generatedProjectionUsesFunction(tree.Node, functions) {
+		functionsCode, err := generatedProjectionFunctionsCode(functions)
+		if err != nil {
+			return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower @func declarations used by this if condition: %v; use nflow build without --precompiled", err)
+		}
 		conditionExpression = fmt.Sprintf("func(env map[string]any) (any, error) { runner.GeneratedProjectionSetFunctions(env, %s); return %s }", functionsCode, valueCode)
 	}
 	return conditionExpression, generatedIfConditionReferencedNames(tree.Node), nil, nil
+}
+
+type generatedProjectionFunctionUseVisitor struct {
+	functions map[string]flowprojection.FunctionDefinition
+	used      bool
+}
+
+//nolint:gocritic // exprast.Visitor requires a *exprast.Node parameter.
+func (visitor *generatedProjectionFunctionUseVisitor) Visit(node *exprast.Node) {
+	if visitor.used || node == nil || *node == nil {
+		return
+	}
+	if call, ok := (*node).(*exprast.CallNode); ok {
+		if name, ok := generatedProjectionStaticCalleeName(call.Callee); ok {
+			if _, exists := visitor.functions[name]; exists {
+				visitor.used = true
+			}
+		}
+	}
+}
+
+func generatedProjectionUsesFunction(node exprast.Node, functions map[string]flowprojection.FunctionDefinition) bool {
+	if len(functions) == 0 {
+		return false
+	}
+	visitor := &generatedProjectionFunctionUseVisitor{functions: functions}
+	root := node
+	exprast.Walk(&root, visitor)
+	return visitor.used
 }
 
 type generatedIfConditionNameVisitor struct {

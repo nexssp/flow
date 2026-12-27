@@ -285,11 +285,17 @@ func generatedIfMapReferencedEnvironment(values map[string]any, requested map[st
 
 func generatedIfFieldMatches(field *compiler.ExpressionField, requested map[string]struct{}) bool {
 	for _, alias := range field.PrimaryAliases() {
+		if generatedIfIgnoredAlias(alias) {
+			continue
+		}
 		if _, wanted := requested[alias]; wanted {
 			return true
 		}
 	}
 	for _, alias := range field.SnakeAliases() {
+		if generatedIfIgnoredAlias(alias) {
+			continue
+		}
 		if _, wanted := requested[alias]; wanted {
 			return true
 		}
@@ -299,6 +305,14 @@ func generatedIfFieldMatches(field *compiler.ExpressionField, requested map[stri
 
 func generatedIfReservedAlias(alias string) bool {
 	return alias == compiler.ExpressionInputName || alias == compiler.ExpressionRootName || alias == compiler.ExpressionStateName
+}
+
+func generatedIfIgnoredAlias(alias string) bool {
+	if generatedIfReservedAlias(alias) {
+		return true
+	}
+	_, builtin := compiler.ExpressionBuiltinCollision(alias)
+	return builtin
 }
 
 func generatedIfAddReferencedStructFields(environment map[string]any, value reflect.Value, requested map[string]struct{}) {
@@ -322,7 +336,7 @@ func generatedIfAddReferencedStructFields(environment map[string]any, value refl
 	for index := range selected {
 		current := selected[index]
 		for _, alias := range current.field.PrimaryAliases() {
-			if generatedIfReservedAlias(alias) {
+			if generatedIfIgnoredAlias(alias) {
 				continue
 			}
 			if _, wanted := requested[alias]; !wanted {
@@ -336,7 +350,7 @@ func generatedIfAddReferencedStructFields(environment map[string]any, value refl
 	for index := range selected {
 		current := selected[index]
 		for _, alias := range current.field.SnakeAliases() {
-			if generatedIfReservedAlias(alias) {
+			if generatedIfIgnoredAlias(alias) {
 				continue
 			}
 			if _, wanted := requested[alias]; !wanted {

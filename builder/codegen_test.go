@@ -498,6 +498,21 @@ func TestGenerateKernelProgramLowersDynamicConditionToDirectGo(t *testing.T) {
 	}
 }
 
+func TestGenerateKernelProgramDoesNotEmbedUnusedFunctionsInDynamicCondition(t *testing.T) {
+	const source = `@require runtime
+@func rules.isPositive(value int) bool = value > 0
+@func rules.unused(value int) bool = value > 0
+runtime.noop -> if (input.value > 0) { "yes" } else { "no" }`
+	compiled := compileCodegenSource(t, source)
+	program, err := generateKernelProgram(source, compiled, "unused-condition-functions.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
+	}
+	if strings.Contains(program.graphSource, "runner.GeneratedProjectionSetFunctions(") {
+		t.Fatalf("dynamic if without @func calls embedded the function map:\n%s", program.graphSource)
+	}
+}
+
 func TestGenerateKernelProgramLowersInterpolatedDynamicCondition(t *testing.T) {
 	const source = "@require runtime\nruntime.noop -> if (f\"${.kind}\" == \"yes\") { \"yes\" } else { \"no\" }"
 	compiled := compileCodegenSource(t, source)
