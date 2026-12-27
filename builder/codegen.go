@@ -462,6 +462,9 @@ func generatedAssertionsFromMeta(meta map[string]any, source, sourceName string,
 		} else {
 			position = generatedDirectivePosition(source, sourceName, "assert")
 		}
+		if sourceName != "" {
+			position.File = sourceName
+		}
 		code, err := generatedAssertionExpressionCode(expression, functions)
 		if err != nil {
 			return nil, compiler.SourceError(position, "precompiled build cannot lower @assert %q: %v; use nflow build without --precompiled", expression, err)

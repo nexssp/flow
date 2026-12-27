@@ -534,6 +534,33 @@ func TestGenerateKernelProgramRejectsUnsupportedDynamicConditionAtSourcePosition
 	}
 }
 
+func TestGenerateKernelProgramAssertionMetadataUsesPortableSourceName(t *testing.T) {
+	const source = "@require runtime\n@assert: true\nruntime.noop"
+	cfg, err := runner.BuildConfig(native.Bundles())
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	buildPath := filepath.Join(t.TempDir(), "private-build-directory", "flow.nflow")
+	prepared, err := runner.Preflight(t.Context(), cfg, source, buildPath)
+	if err != nil {
+		t.Fatalf("Preflight: %v", err)
+	}
+	compiled, err := runner.CompilePreparedForPrecompiledBuild(t.Context(), cfg, prepared)
+	if err != nil {
+		t.Fatalf("CompilePreparedForPrecompiledBuild: %v", err)
+	}
+	program, err := generateKernelProgram(source, compiled, "portable.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
+	}
+	if !strings.Contains(program.graphSource, `Position: compiler.Position{File: "portable.nflow"`) {
+		t.Fatalf("generated assertion metadata does not use portable source name:\n%s", program.graphSource)
+	}
+	if strings.Contains(program.graphSource, "private-build-directory") {
+		t.Fatalf("generated assertion metadata leaked the build-machine path:\n%s", program.graphSource)
+	}
+}
+
 func TestGenerateKernelProgramRejectsStreamPipelinesAtSourcePosition(t *testing.T) {
 	const source = "@require fs\nfs.walk ( dir: \".\" ) -> collect"
 	compiled := compileCodegenSource(t, source)
