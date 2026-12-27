@@ -150,3 +150,45 @@ func TestNewGeneratedDynamicIfUnpacksStructInputFields(t *testing.T) {
 		}
 	}
 }
+
+func TestNewGeneratedDynamicIfReferencingOnlyMaterializesRequestedFields(t *testing.T) {
+	type actionOutput struct {
+		OK       bool   `json:"ok"`
+		Unused   string `json:"unused"`
+		SnakeKey bool   `json:"snake_key"`
+	}
+	thenBranch := action.New("then", func(_ context.Context, _ any) (any, error) { return "then", nil }).Build()
+	elseBranch := action.New("else", func(_ context.Context, _ any) (any, error) { return "else", nil }).Build()
+
+	t.Run("struct", func(t *testing.T) {
+		generated := runner.NewGeneratedDynamicIfReferencing(func(environment map[string]any) (any, error) {
+			if _, exists := environment["unused"]; exists {
+				t.Fatalf("unreferenced struct field was materialized: %#v", environment)
+			}
+			return runner.GeneratedIfConditionPath(environment, "snake_key")
+		}, []string{"snake_key"}, runner.GeneratedPosition{File: "struct-if.nflow", Line: 2, Col: 5}, thenBranch, elseBranch)
+		output, err := action.InvokeAny(t.Context(), generated, actionOutput{OK: true, Unused: "no", SnakeKey: true})
+		if err != nil {
+			t.Fatalf("invoke generated if on struct output: %v", err)
+		}
+		if output != "then" {
+			t.Fatalf("generated if output = %#v, want then", output)
+		}
+	})
+
+	t.Run("map", func(t *testing.T) {
+		generated := runner.NewGeneratedDynamicIfReferencing(func(environment map[string]any) (any, error) {
+			if _, exists := environment["unused"]; exists {
+				t.Fatalf("unreferenced map key was materialized: %#v", environment)
+			}
+			return runner.GeneratedIfConditionPath(environment, "wanted")
+		}, []string{"wanted"}, runner.GeneratedPosition{File: "map-if.nflow", Line: 2, Col: 5}, thenBranch, elseBranch)
+		output, err := action.InvokeAny(t.Context(), generated, map[string]any{"wanted": true, "unused": "no"})
+		if err != nil {
+			t.Fatalf("invoke generated if on map input: %v", err)
+		}
+		if output != "then" {
+			t.Fatalf("generated if output = %#v, want then", output)
+		}
+	})
+}

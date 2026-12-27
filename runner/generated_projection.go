@@ -104,12 +104,14 @@ func generatedProjectionEnvironment(ctx context.Context, input any, referencedBi
 	if original, scopeBindings, ok := compiler.ExpressionScopeValues(ctx); ok {
 		bindings = scopeBindings
 		environment[compiler.ExpressionInputName] = original
-		lexicalNames := make(map[string]struct{}, len(scopeBindings))
-		for name, value := range scopeBindings {
-			environment[name] = value
-			lexicalNames[name] = struct{}{}
+		if len(scopeBindings) > 0 {
+			lexicalNames := make(map[string]struct{}, len(scopeBindings))
+			for name, value := range scopeBindings {
+				environment[name] = value
+				lexicalNames[name] = struct{}{}
+			}
+			environment["__projection_lexical_names__"] = lexicalNames
 		}
-		environment["__projection_lexical_names__"] = lexicalNames
 	}
 	if err := checkGeneratedProjectionBindings(ctx, root, bindings, referencedBindings); err != nil {
 		return nil, err

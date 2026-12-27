@@ -201,6 +201,16 @@ func NewGeneratedIf(condition bool, position GeneratedPosition, thenBranch, else
 // evaluator. The evaluator receives the current expression environment; it is
 // invoked once, and its result must be a concrete bool.
 func NewGeneratedDynamicIf(condition func(map[string]any) (any, error), position GeneratedPosition, thenBranch, elseBranch action.AnyAction) action.AnyAction {
+	return newGeneratedDynamicIf(condition, nil, position, thenBranch, elseBranch)
+}
+
+// NewGeneratedDynamicIfReferencing builds a generated dynamic if that only
+// materializes the top-level input names referenced by its condition.
+func NewGeneratedDynamicIfReferencing(condition func(map[string]any) (any, error), referencedNames []string, position GeneratedPosition, thenBranch, elseBranch action.AnyAction) action.AnyAction {
+	return newGeneratedDynamicIf(condition, referencedNames, position, thenBranch, elseBranch)
+}
+
+func newGeneratedDynamicIf(condition func(map[string]any) (any, error), referencedNames []string, position GeneratedPosition, thenBranch, elseBranch action.AnyAction) action.AnyAction {
 	if condition == nil || thenBranch == nil {
 		return action.New("if.evaluate", func(context.Context, any) (any, error) {
 			return nil, newGeneratedActionError(position, errors.New("generated dynamic if requires a condition and then branch"))
@@ -214,7 +224,13 @@ func NewGeneratedDynamicIf(condition func(map[string]any) (any, error), position
 		if !compiler.HasExpressionScope(execCtx) {
 			execCtx = compiler.WithExpressionScope(execCtx, input)
 		}
-		environment := compiler.MergeSymbolNamespaces(execCtx, compiler.BuildExpressionEnv(input))
+		var environment map[string]any
+		if referencedNames == nil {
+			environment = compiler.BuildExpressionEnv(input)
+		} else {
+			environment = generatedIfReferencedEnvironment(input, referencedNames)
+		}
+		environment = compiler.MergeSymbolNamespaces(execCtx, environment)
 		value, err := condition(environment)
 		if err != nil {
 			return nil, newGeneratedActionError(position, xerr.Validation("if: condition evaluation failed", err))
@@ -231,6 +247,106 @@ func NewGeneratedDynamicIf(condition func(map[string]any) (any, error), position
 		}
 		return action.InvokeAny(execCtx, elseBranch, input)
 	}).Tag("control", "if").Build()
+}
+
+func generatedIfReferencedEnvironment(input any, referencedNames []string) map[string]any {
+	requested := make(map[string]struct{}, len(referencedNames))
+	for _, name := range referencedNames {
+		requested[name] = struct{}{}
+	}
+	if values, ok := input.(map[string]any); ok {
+		return generatedIfMapReferencedEnvironment(values, requested)
+	}
+	environment := compiler.BuildEnv(input)
+	value := reflect.ValueOf(input)
+	for value.IsValid() && (value.Kind() == reflect.Interface || value.Kind() == reflect.Pointer) {
+		if value.IsNil() {
+			return environment
+		}
+		value = value.Elem()
+	}
+	if !value.IsValid() || value.Kind() != reflect.Struct {
+		return environment
+	}
+	generatedIfAddReferencedStructFields(environment, value, requested)
+	return environment
+}
+
+func generatedIfMapReferencedEnvironment(values map[string]any, requested map[string]struct{}) map[string]any {
+	environment := make(map[string]any, len(requested)+1)
+	for name := range requested {
+		if value, exists := values[name]; exists {
+			environment[name] = value
+		}
+	}
+	environment[compiler.ExpressionRootName] = values
+	return environment
+}
+
+func generatedIfFieldMatches(field *compiler.ExpressionField, requested map[string]struct{}) bool {
+	for _, alias := range field.PrimaryAliases() {
+		if _, wanted := requested[alias]; wanted {
+			return true
+		}
+	}
+	for _, alias := range field.SnakeAliases() {
+		if _, wanted := requested[alias]; wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func generatedIfReservedAlias(alias string) bool {
+	return alias == compiler.ExpressionInputName || alias == compiler.ExpressionRootName || alias == compiler.ExpressionStateName
+}
+
+func generatedIfAddReferencedStructFields(environment map[string]any, value reflect.Value, requested map[string]struct{}) {
+	type selectedField struct {
+		field *compiler.ExpressionField
+		value reflect.Value
+	}
+	var selected []*selectedField
+	fields := compiler.ExpressionStructFields(value.Type())
+	for index := range fields {
+		field := &fields[index]
+		if !generatedIfFieldMatches(field, requested) {
+			continue
+		}
+		fieldValue, ok := compiler.ExpressionFieldValue(value, field.Index)
+		if !ok || !fieldValue.CanInterface() {
+			continue
+		}
+		selected = append(selected, &selectedField{field: field, value: fieldValue})
+	}
+	for index := range selected {
+		current := selected[index]
+		for _, alias := range current.field.PrimaryAliases() {
+			if generatedIfReservedAlias(alias) {
+				continue
+			}
+			if _, wanted := requested[alias]; !wanted {
+				continue
+			}
+			if _, exists := environment[alias]; !exists {
+				environment[alias] = current.value.Interface()
+			}
+		}
+	}
+	for index := range selected {
+		current := selected[index]
+		for _, alias := range current.field.SnakeAliases() {
+			if generatedIfReservedAlias(alias) {
+				continue
+			}
+			if _, wanted := requested[alias]; !wanted {
+				continue
+			}
+			if _, exists := environment[alias]; !exists {
+				environment[alias] = current.value.Interface()
+			}
+		}
+	}
 }
 
 // GeneratedIfConditionPath reads one statically generated identifier/member

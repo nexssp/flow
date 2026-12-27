@@ -154,15 +154,16 @@ type generatedSymbolMetadata struct {
 }
 
 func validateGeneratedBuildFeatures(source, sourceName string, meta map[string]any) (generatedSymbolMetadata, error) {
-	if err := validateGeneratedDirectives(source, sourceName); err != nil {
+	directives := scanGeneratedDirectives(source)
+	if err := validateGeneratedDirectiveTokens(source, sourceName, directives); err != nil {
 		return generatedSymbolMetadata{}, err
 	}
 	if err := validateGeneratedOnError(source, sourceName, meta); err != nil {
 		return generatedSymbolMetadata{}, err
 	}
 	imports := compiler.SourceImports(meta)
-	if count := generatedDirectiveCount(source, "include"); count != len(imports) {
-		position := generatedDirectivePosition(source, sourceName, "include")
+	if count := generatedDirectiveCountInTokens(directives, "include"); count != len(imports) {
+		position := generatedDirectivePositionInTokens(source, sourceName, directives, "include")
 		if count == 0 && len(imports) != 0 {
 			position = imports[0].Position
 		}
@@ -223,11 +224,7 @@ func validateGeneratedSourceImports(imports []compiler.SourceImport) error {
 }
 
 func validateGeneratedIncludedDirectives(source, sourceName string) error {
-	lexer := compiler.NewLexer(generatedDirectiveScanSource(source))
-	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
-		if !generatedDirectiveToken(source, token) {
-			continue
-		}
+	for _, token := range scanGeneratedDirectives(source) {
 		fields := strings.Fields(token.Lit)
 		if len(fields) == 0 {
 			continue
@@ -289,12 +286,8 @@ var generatedAllowedDirectiveNames = map[string]struct{}{
 	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {},
 }
 
-func validateGeneratedDirectives(source, sourceName string) error {
-	lexer := compiler.NewLexer(generatedDirectiveScanSource(source))
-	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
-		if !generatedDirectiveToken(source, token) {
-			continue
-		}
+func validateGeneratedDirectiveTokens(source, sourceName string, tokens []compiler.Token) error {
+	for _, token := range tokens {
 		fields := strings.Fields(token.Lit)
 		if len(fields) == 0 {
 			continue
@@ -305,6 +298,17 @@ func validateGeneratedDirectives(source, sourceName string) error {
 		}
 	}
 	return nil
+}
+
+func scanGeneratedDirectives(source string) []compiler.Token {
+	var tokens []compiler.Token
+	lexer := compiler.NewLexer(generatedDirectiveScanSource(source))
+	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
+		if generatedDirectiveToken(source, token) {
+			tokens = append(tokens, token)
+		}
+	}
+	return tokens
 }
 
 // generatedDirectiveScanSource masks opaque directive bodies while preserving
@@ -507,11 +511,11 @@ func generatedDirectiveToken(source string, token compiler.Token) bool {
 }
 
 func generatedDirectivePosition(source, sourceName, name string) compiler.Position {
-	lexer := compiler.NewLexer(generatedDirectiveScanSource(source))
-	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
-		if !generatedDirectiveToken(source, token) {
-			continue
-		}
+	return generatedDirectivePositionInTokens(source, sourceName, scanGeneratedDirectives(source), name)
+}
+
+func generatedDirectivePositionInTokens(source, sourceName string, tokens []compiler.Token, name string) compiler.Position {
+	for _, token := range tokens {
 		fields := strings.Fields(token.Lit)
 		if len(fields) == 0 || fields[0] != name {
 			continue
@@ -522,13 +526,9 @@ func generatedDirectivePosition(source, sourceName, name string) compiler.Positi
 	return compiler.Position{File: sourceName}
 }
 
-func generatedDirectiveCount(source, name string) int {
+func generatedDirectiveCountInTokens(tokens []compiler.Token, name string) int {
 	count := 0
-	lexer := compiler.NewLexer(generatedDirectiveScanSource(source))
-	for token := lexer.Next(); token.Type != compiler.TokEOF; token = lexer.Next() {
-		if !generatedDirectiveToken(source, token) {
-			continue
-		}
+	for _, token := range tokens {
 		fields := strings.Fields(token.Lit)
 		if len(fields) != 0 && fields[0] == name {
 			count++
@@ -960,7 +960,7 @@ func generatedPipeActionExpression(node *compiler.PipeExpr, sourceName string, s
 }
 
 func generatedIfActionExpression(node *flowsyntax.IfExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
-	conditionExpression, staticCondition, err := generatedIfConditionCode(node, sourceName)
+	conditionExpression, referencedNames, staticCondition, err := generatedIfConditionCode(node, sourceName)
 	if err != nil {
 		return "", err
 	}
@@ -982,7 +982,11 @@ func generatedIfActionExpression(node *flowsyntax.IfExpr, sourceName string, sch
 	if staticCondition != nil {
 		return fmt.Sprintf("runner.NewGeneratedIf(%t, %s, %s, %s)", *staticCondition, position, thenBranch, elseBranch), nil
 	}
-	return fmt.Sprintf("runner.NewGeneratedDynamicIf(%s, %s, %s, %s)", conditionExpression, position, thenBranch, elseBranch), nil
+	quotedNames := make([]string, len(referencedNames))
+	for index, name := range referencedNames {
+		quotedNames[index] = strconv.Quote(name)
+	}
+	return fmt.Sprintf("runner.NewGeneratedDynamicIfReferencing(%s, []string{%s}, %s, %s, %s)", conditionExpression, strings.Join(quotedNames, ", "), position, thenBranch, elseBranch), nil
 }
 
 func generatedConditionalActionExpression(node *compiler.ConditionalExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
@@ -1044,27 +1048,53 @@ func generatedNamedParallelActionExpression(node *flowsyntax.NamedParallelExpr, 
 	return source.String(), nil
 }
 
-func generatedIfConditionCode(node *flowsyntax.IfExpr, sourceName string) (conditionCode string, staticCondition *bool, err error) {
+func generatedIfConditionCode(node *flowsyntax.IfExpr, sourceName string) (conditionCode string, referencedNames []string, staticCondition *bool, err error) {
 	position := generatedIfConditionPosition(node, sourceName)
 	if node == nil {
-		return "", nil, compiler.SourceError(position, "precompiled build cannot lower a nil if expression; use nflow build without --precompiled")
+		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower a nil if expression; use nflow build without --precompiled")
 	}
 	conditionSource, err := compiler.RewriteInterpolatedStrings(compiler.StripExprComments(node.Condition))
 	if err != nil {
-		return "", nil, compiler.SourceError(position, "precompiled build cannot lower this if condition: %v", err)
+		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower this if condition: %v", err)
 	}
 	tree, err := exprparser.Parse(compiler.PreprocessDotsForCurrentPayload(conditionSource))
 	if err == nil {
 		if literal, ok := tree.Node.(*exprast.BoolNode); ok {
 			condition := literal.Value
-			return "", &condition, nil
+			return "", nil, &condition, nil
 		}
 		conditionExpression, ok := generatedIfConditionFunction(tree.Node)
 		if ok {
-			return conditionExpression, nil, nil
+			return conditionExpression, generatedIfConditionReferencedNames(tree.Node), nil, nil
 		}
 	}
-	return "", nil, compiler.SourceError(position, "precompiled build cannot lower this if condition; supported dynamic conditions are payload/input/binding paths, !/not, &&/and, ||/or, and ==/!= over paths or string/bool literals; use nflow build without --precompiled")
+	return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower this if condition; supported dynamic conditions are payload/input/binding paths, !/not, &&/and, ||/or, and ==/!= over paths or string/bool literals; use nflow build without --precompiled")
+}
+
+type generatedIfConditionNameVisitor struct {
+	names map[string]struct{}
+}
+
+//nolint:gocritic // exprast.Visitor requires a *exprast.Node parameter.
+func (visitor generatedIfConditionNameVisitor) Visit(node *exprast.Node) {
+	if node == nil || *node == nil {
+		return
+	}
+	if identifier, ok := (*node).(*exprast.IdentifierNode); ok && identifier.Value != "" {
+		visitor.names[identifier.Value] = struct{}{}
+	}
+}
+
+func generatedIfConditionReferencedNames(node exprast.Node) []string {
+	names := make(map[string]struct{})
+	root := node
+	exprast.Walk(&root, generatedIfConditionNameVisitor{names: names})
+	result := make([]string, 0, len(names))
+	for name := range names {
+		result = append(result, name)
+	}
+	sort.Strings(result)
+	return result
 }
 
 func generatedIfConditionFunction(node exprast.Node) (string, bool) {

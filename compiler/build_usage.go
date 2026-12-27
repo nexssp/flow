@@ -72,6 +72,9 @@ func AnalyzeBuildUsage(bundles []Bundle, usages []BuildUsage) ([]string, error) 
 // before token collection. Their key: value syntax is not an atom modifier, so
 // keys such as strict or timeout must not select unrelated runtime bundles.
 func maskConfigDirectivesForBuildUsage(source string) string {
+	if !strings.Contains(source, "@config") {
+		return source
+	}
 	lines := strings.Split(source, "\n")
 	for index := 0; index < len(lines); index++ {
 		trimmed := strings.TrimSpace(lines[index])

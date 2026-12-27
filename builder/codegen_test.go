@@ -481,7 +481,8 @@ func TestGenerateKernelProgramLowersDynamicConditionToDirectGo(t *testing.T) {
 		t.Fatalf("generateKernelProgram: %v", err)
 	}
 	for _, want := range []string{
-		"runner.NewGeneratedDynamicIf(func(env map[string]any) (any, error)",
+		"runner.NewGeneratedDynamicIfReferencing(func(env map[string]any) (any, error)",
+		`[]string{"__root__", "input"}`,
 		"runner.GeneratedIfConditionPath(env, \"__root__\", \"enabled\")",
 		"runner.GeneratedIfConditionPath(env, \"input\", \"request\")",
 		"runner.GeneratedIfConditionEqual(leftValue, rightValue)",
@@ -504,7 +505,7 @@ func TestGenerateKernelProgramLowersInterpolatedDynamicCondition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generateKernelProgram: %v", err)
 	}
-	if !strings.Contains(program.graphSource, "runner.NewGeneratedDynamicIf(") || !strings.Contains(program.graphSource, "runner.GeneratedIfConditionEqual(leftValue, rightValue)") {
+	if !strings.Contains(program.graphSource, "runner.NewGeneratedDynamicIfReferencing(") || !strings.Contains(program.graphSource, "runner.GeneratedIfConditionEqual(leftValue, rightValue)") {
 		t.Fatalf("generated interpolated condition was not lowered to direct Go:\n%s", program.graphSource)
 	}
 }
