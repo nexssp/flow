@@ -586,8 +586,10 @@ Lowering coverage across the repository's self-test fixtures can be inspected wi
 `task parity:precompiled` (or
 `go test ./builder -run '^TestPrecompiledSelftestLoweringParity$' -count=1 -v`).
 The runner reports the percentage of eligible fixtures that lower to
-syntactically valid generated Go and fails if the count regresses below its
-checked-in baseline.
+syntactically valid generated Go, separates fixtures that cannot compile under
+the shipped native bundle set (for example those needing selftest-only
+bundles), and fails if the lowered count regresses below its checked-in
+baseline.
 
 Stream pipelines are outside the generated subset: stream sources (for example
 `fs.walk` and `io.stdin`), stream operators (`fs.filter`, `stream.*`, and the

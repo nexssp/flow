@@ -18,12 +18,23 @@ import (
 	"github.com/nexssp/flow/runner"
 )
 
-var precompiledParityTempDirPattern = regexp.MustCompile(`nflow-precompiled-parity-\d+`)
+var (
+	precompiledParityTempDirPattern  = regexp.MustCompile(`nflow-precompiled-parity-\d+`)
+	precompiledParityLocationPattern = regexp.MustCompile(`(?:<tmp>[\\/])?nflow-precompiled-parity-\*[\\/][^:]+:\d+:\d+:\s*`)
+)
 
-// TestPrecompiledSelftestLoweringParity reports how many eligible self-test
-// features can be lowered to a syntactically valid precompiled Go program.
-// Runtime parity for supported scenarios is covered by the focused
-// TestRunBuildPrecompiled* tests.
+type precompiledParityFailure struct {
+	section string
+	source  string
+	reason  string
+}
+
+// TestPrecompiledSelftestLoweringParity reports how many self-test features
+// that compile normally under the shipped native bundle set can be lowered to
+// a syntactically valid precompiled Go program. Features that need
+// selftest-only bundles are reported separately and excluded from the
+// denominator. Runtime parity for supported scenarios is covered by the
+// focused TestRunBuildPrecompiled* tests.
 func TestPrecompiledSelftestLoweringParity(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping precompiled selftest parity sweep in short mode")
@@ -38,12 +49,7 @@ func TestPrecompiledSelftestLoweringParity(t *testing.T) {
 		sections = append(sections, bundle.AllSelfTests()...)
 	}
 
-	type parityFailure struct {
-		section string
-		source  string
-		reason  string
-	}
-	var failures []parityFailure
+	var sourceFailures, loweringFailures []precompiledParityFailure
 	candidates := 0
 	lowered := 0
 	for _, section := range sections {
@@ -51,60 +57,41 @@ func TestPrecompiledSelftestLoweringParity(t *testing.T) {
 			if feature.DiscoveryError != "" || feature.Skip != "" || feature.ExpectCompileError != "" || strings.TrimSpace(feature.DSL) == "" {
 				continue
 			}
+			sourcePath, cleanup, err := stagePrecompiledParityFeature(feature)
+			if err != nil {
+				sourceFailures = append(sourceFailures, precompiledParityFailure{section: section.Name, source: feature.Source, reason: "stage: " + err.Error()})
+				continue
+			}
+			if _, sourceErr := runner.Compile(t.Context(), config, feature.DSL, sourcePath); sourceErr != nil {
+				sourceFailures = append(sourceFailures, precompiledParityFailure{section: section.Name, source: feature.Source, reason: sourceErr.Error()})
+				cleanup()
+				continue
+			}
 			candidates++
-			if err := lowerPrecompiledParityFeature(t.Context(), config, feature); err != nil {
-				failures = append(failures, parityFailure{section: section.Name, source: feature.Source, reason: err.Error()})
+			if err := lowerPrecompiledParityFeature(t.Context(), config, feature, sourcePath); err != nil {
+				loweringFailures = append(loweringFailures, precompiledParityFailure{section: section.Name, source: feature.Source, reason: err.Error()})
+				cleanup()
 				continue
 			}
 			lowered++
+			cleanup()
 		}
 	}
 	percentage := 0.0
 	if candidates > 0 {
 		percentage = float64(lowered) * 100 / float64(candidates)
 	}
-	t.Logf("precompiled lowering parity: %d/%d eligible selftest features (%.1f%%)", lowered, candidates, percentage)
-
-	reasonCounts := make(map[string]int)
-	for _, failure := range failures {
-		reason := normalizeParityReason(failure.reason)
-		reasonCounts[reason]++
-	}
-	reasons := make([]string, 0, len(reasonCounts))
-	for reason := range reasonCounts {
-		reasons = append(reasons, reason)
-	}
-	sort.Slice(reasons, func(i, j int) bool {
-		if reasonCounts[reasons[i]] != reasonCounts[reasons[j]] {
-			return reasonCounts[reasons[i]] > reasonCounts[reasons[j]]
-		}
-		return reasons[i] < reasons[j]
-	})
-	if len(reasons) > 20 {
-		reasons = reasons[:20]
-	}
-	for _, reason := range reasons {
-		t.Logf("not lowered (%d): %s", reasonCounts[reason], reason)
-	}
-	firstFailures := failures
-	if len(firstFailures) > 8 {
-		firstFailures = firstFailures[:8]
-	}
-	for _, failure := range firstFailures {
-		t.Logf("example not lowered: [%s] %s: %s", failure.section, failure.source, normalizeParityReason(failure.reason))
-	}
+	t.Logf("precompiled lowering parity: %d/%d source-eligible selftest features (%.1f%%)", lowered, candidates, percentage)
+	t.Logf("source-ineligible selftest features (not counted): %d", len(sourceFailures))
+	logPrecompiledParityFailures(t, "not lowered", loweringFailures)
+	logPrecompiledParityFailures(t, "source-ineligible", sourceFailures)
 	const loweringParityFloor = 25
 	if lowered < loweringParityFloor {
 		t.Fatalf("precompiled lowering parity regressed to %d features, below the baseline of %d", lowered, loweringParityFloor)
 	}
 }
 
-func lowerPrecompiledParityFeature(ctx context.Context, config runner.Config, feature compiler.SelfTestFeature) error {
-	sourcePath, cleanup, err := stagePrecompiledParityFeature(feature)
-	if err != nil {
-		return fmt.Errorf("stage: %w", err)
-	}
-	defer cleanup()
+func lowerPrecompiledParityFeature(ctx context.Context, config runner.Config, feature compiler.SelfTestFeature, sourcePath string) error {
 	prepared, err := runner.Preflight(ctx, config, feature.DSL, sourcePath)
 	if err != nil {
 		return fmt.Errorf("preflight: %w", err)
@@ -125,6 +112,37 @@ func lowerPrecompiledParityFeature(ctx context.Context, config runner.Config, fe
 		return fmt.Errorf("generated Go syntax: %w", err)
 	}
 	return nil
+}
+
+func logPrecompiledParityFailures(t *testing.T, label string, failures []precompiledParityFailure) {
+	t.Helper()
+	reasonCounts := make(map[string]int)
+	for _, failure := range failures {
+		reasonCounts[normalizeParityReason(failure.reason)]++
+	}
+	reasons := make([]string, 0, len(reasonCounts))
+	for reason := range reasonCounts {
+		reasons = append(reasons, reason)
+	}
+	sort.Slice(reasons, func(i, j int) bool {
+		if reasonCounts[reasons[i]] != reasonCounts[reasons[j]] {
+			return reasonCounts[reasons[i]] > reasonCounts[reasons[j]]
+		}
+		return reasons[i] < reasons[j]
+	})
+	if len(reasons) > 20 {
+		reasons = reasons[:20]
+	}
+	for _, reason := range reasons {
+		t.Logf("%s (%d): %s", label, reasonCounts[reason], reason)
+	}
+	examples := failures
+	if len(examples) > 8 {
+		examples = examples[:8]
+	}
+	for _, failure := range examples {
+		t.Logf("example %s: [%s] %s: %s", label, failure.section, failure.source, normalizeParityReason(failure.reason))
+	}
 }
 
 func stagePrecompiledParityFeature(feature compiler.SelfTestFeature) (sourcePath string, cleanup func(), err error) {
@@ -190,5 +208,6 @@ func normalizeParityReason(reason string) string {
 		reason = strings.ReplaceAll(reason, filepath.ToSlash(temp), "<tmp>")
 	}
 	reason = precompiledParityTempDirPattern.ReplaceAllString(reason, "nflow-precompiled-parity-*")
+	reason = precompiledParityLocationPattern.ReplaceAllString(reason, "")
 	return reason
 }
