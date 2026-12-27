@@ -20,17 +20,25 @@ import (
 	"github.com/nexssp/flow/compiler"
 	goactionscodegen "github.com/nexssp/flow/extensions/goactions/codegen"
 	"github.com/nexssp/flow/extensions/require"
+	"github.com/nexssp/flow/native"
 	"github.com/nexssp/flow/runner"
 )
 
+// ExternalPrecompiledEnv marks a Stage 1 harness child performing an external
+// precompiled build. In that child external bundle factories are registered
+// in-process, so the build stage must still mount those bundles as runtime-only
+// external imports in the generated binary.
+const ExternalPrecompiledEnv = "NFLOW_PRECOMPILED_EXTERNAL"
+
 type buildOptions struct {
-	output      string
-	debug       bool
-	noTrimpath  bool
-	allBundles  bool
-	precompiled bool
-	help        bool
-	positional  []string
+	output           string
+	debug            bool
+	noTrimpath       bool
+	allBundles       bool
+	precompiled      bool
+	externalBundles  bool
+	help             bool
+	positional       []string
 }
 
 type nativeBundleInfo struct {
@@ -90,11 +98,9 @@ func RunBuildWithCompiler(
 		return buildFail("requires", err)
 	}
 	printRequires(reqs)
+	opts.externalBundles = hasExternalPrecompiledRequirements(reqs) || os.Getenv(ExternalPrecompiledEnv) == "1"
 	var generated *generatedKernelProgram
 	if opts.precompiled {
-		if validationErr := validatePrecompiledRequirements(reqs); validationErr != nil {
-			return buildFail("precompiled requirements", validationErr)
-		}
 		if compile == nil {
 			return buildFail("compile", errors.New("precompiled build requires the Flow CLI compiler; use the nflow build command or pass --embedded"))
 		}
@@ -170,15 +176,52 @@ func printRequires(reqs []require.Requirement) {
 	}
 }
 
-func validatePrecompiledRequirements(reqs []require.Requirement) error {
+// hasExternalPrecompiledRequirements reports whether a precompiled build needs
+// external @require bundles mounted through their runtime-only bundle subset.
+// External bundles are resolved during the compile stage and mounted in the
+// generated binary via compiler.RuntimeBundleFromBundle.
+func hasExternalPrecompiledRequirements(reqs []require.Requirement) bool {
 	for i := range reqs {
-		requirement := &reqs[i]
-		if require.IsRegisteredInProcessRequirement(*requirement) {
+		if !require.IsRegisteredInProcessRequirement(reqs[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// filterExternalRequiresForPrecompiled selects requirements that must be
+// mounted as runtime-only external bundles in a generated executable. In a
+// Stage 1 harness child, external factories are registered in-process, so the
+// ordinary in-process check cannot distinguish them from native Flow bundles.
+func filterExternalRequiresForPrecompiled(reqs []require.Requirement) []require.Requirement {
+	nativeIDs := make(map[string]struct{})
+	nativeImports := make(map[string]struct{})
+	for _, bundle := range native.Bundles() {
+		nativeIDs[bundle.ID] = struct{}{}
+		nativeImports[bundle.ID] = struct{}{}
+	}
+	out := make([]require.Requirement, 0, len(reqs))
+	seen := make(map[string]bool, len(reqs))
+	for i := range reqs {
+		r := &reqs[i]
+		if !r.IsLocal() {
+			_, nativeID := nativeIDs[require.NormalizeID(r.Import)]
+			_, nativeImport := nativeImports[r.Import]
+			if nativeID || nativeImport {
+				continue
+			}
+		}
+		key := r.Import + "@" + r.Version
+		if r.Alias != "" {
+			key += "#" + r.Alias
+		}
+		if seen[key] {
 			continue
 		}
-		return fmt.Errorf("precompiled build does not yet support external @require %q because external bundles have no parser-free runtime constructor; use nflow build --embedded", requirement.Import)
+		seen[key] = true
+		out = append(out, *r)
 	}
-	return nil
+	return out
 }
 
 func resolveBuildOutputPath(nflowPath, out string) (string, error) {
@@ -289,6 +332,9 @@ func stageBuildDirWithProgram(
 	maps.Copy(packageSourceSnapshot, sourceSnapshot.files)
 	packageSourceSnapshot[rootSourceName] = rewriteEmbeddedRequires(string(src), flowDir, resolvedReqs)
 	external := filterExternalRequires(resolvedReqs)
+	if opts.precompiled && opts.externalBundles {
+		external = filterExternalRequiresForPrecompiled(resolvedReqs)
+	}
 	buildDir, err := os.MkdirTemp("", "nflow-build-*")
 	if err != nil {
 		return "", fmt.Errorf("temp: %w", err)
@@ -600,7 +646,9 @@ func buildArgs(binName string, opts buildOptions, ldflags string) []string {
 	// modules as part of the final build so Go follows only the generated
 	// program's import graph instead of tidying the driver's full graph.
 	args := []string{"build", "-p=" + strconv.Itoa(goBuildParallelism()), "-mod=mod"}
-	if opts.precompiled {
+	if opts.precompiled && !opts.externalBundles {
+		// External adapters are compiled with their normal build tags so
+		// third-party bundles without a flow_precompiled variant still link.
 		args = append(args, "-tags=flow_precompiled")
 	}
 
@@ -1050,9 +1098,6 @@ func embeddedDeclaresCLICommand(sources compiler.SourceMap, command string) bool
 }
 
 func buildGeneratedMain(usedBundles []nativeBundleInfo, imports []bundleImport, sourceName string, hasGoActions bool, cliOptions ...generatedCLIProgram) (string, error) {
-	if len(imports) != 0 {
-		return "", errors.New("precompiled build does not yet support external bundles because they do not expose parser-free runtime constructors; use nflow build --embedded")
-	}
 	cli := generatedCLIProgram{}
 	if len(cliOptions) != 0 {
 		cli = cliOptions[0]
@@ -1071,6 +1116,7 @@ import (
 	for i, bundle := range usedBundles {
 		fmt.Fprintf(&source, "\tnative%d %q\n", i, bundle.pkg)
 	}
+	writeBundleImports(&source, imports)
 	if hasGoActions {
 		fmt.Fprintf(&source, "\tgoactionsgen %q\n", goactionscodegen.GeneratedImportPath)
 	}
@@ -1167,7 +1213,14 @@ func run() (exitCode int) {
 		source.WriteString("\tgoactionsgen.RuntimeBundle(),\n")
 	}
 	source.WriteString(`	}
-
+`)
+	for _, item := range imports {
+		fmt.Fprintf(&source, "\tbundles = append(bundles, compiler.RuntimeBundleFromBundle(%s.Bundle(%s)))\n", item.alias, item.options)
+		if item.reqAlias != "" {
+			fmt.Fprintf(&source, "\tbundles[len(bundles)-1].Alias = %q\n", item.reqAlias)
+		}
+	}
+	source.WriteString(`
 	host := runner.NewHost()
 	defer func() {
 		if shutdownErr := host.Shutdown(context.Background()); shutdownErr != nil {

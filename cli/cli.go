@@ -50,13 +50,15 @@ var commands = map[string]func(context.Context, *invocation, []string) int{
 	"run":  runFlowInInvocation,
 	"test": runTestInInvocation,
 	buildCommand: func(ctx context.Context, inv *invocation, args []string) int {
-		return builder.RunBuildWithCompiler(ctx, args, inv.requirementsForHarness, func(ctx context.Context, source, name string) (runner.Compilation, error) {
-			inv.replaceRequiredNative = true
-			prepared, cfg, err := inv.prepareRequiredPreparedSource(ctx, source, name)
-			if err != nil {
-				return runner.Compilation{}, err
-			}
-			return runner.CompilePreparedForPrecompiledBuild(ctx, cfg, prepared)
+		return withBuildHarness(ctx, inv, args, func(ctx context.Context, buildInv *invocation, buildArgs []string) int {
+			return builder.RunBuildWithCompiler(ctx, buildArgs, buildInv.requirementsForHarness, func(ctx context.Context, source, name string) (runner.Compilation, error) {
+				buildInv.replaceRequiredNative = true
+				prepared, cfg, err := buildInv.prepareRequiredPreparedSource(ctx, source, name)
+				if err != nil {
+					return runner.Compilation{}, err
+				}
+				return runner.CompilePreparedForPrecompiledBuild(ctx, cfg, prepared)
+			})
 		})
 	},
 	"lsp":             runLSP,

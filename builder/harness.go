@@ -1530,8 +1530,10 @@ func resolveRequirementPackagesWithContext(ctx context.Context, reqs []require.R
 	var remoteIndexes []int
 	for i := range resolved {
 		r := &resolved[i]
-		if err := require.CheckRegisteredBundleIDConflict(*r); err != nil {
-			return nil, err
+		if os.Getenv(ExternalPrecompiledEnv) != "1" {
+			if err := require.CheckRegisteredBundleIDConflict(*r); err != nil {
+				return nil, err
+			}
 		}
 		if _, ok := compiler.Lookup(r.Import); ok {
 			continue

@@ -161,7 +161,7 @@ func TestRunBuildPrecompiledStandalone(t *testing.T) {
 	}
 }
 
-func TestRunBuildPrecompiledRejectsExternalRequirementBeforeCompile(t *testing.T) {
+func TestRunBuildPrecompiledResolvesExternalRequirementDuringCompile(t *testing.T) {
 	flowPath := filepath.Join(t.TempDir(), "external-require.nflow")
 	if err := os.WriteFile(flowPath, []byte("runtime.noop"), 0o600); err != nil {
 		t.Fatal(err)
@@ -176,10 +176,10 @@ func TestRunBuildPrecompiledRejectsExternalRequirementBeforeCompile(t *testing.T
 	}
 	code := RunBuildWithCompiler(t.Context(), []string{flowPath, "--precompiled", "-o", filepath.Join(t.TempDir(), "external-require")}, sourceRequires, compile)
 	if code == 0 {
-		t.Fatal("precompiled build with an external @require succeeded; want an early unsupported-requirement error")
+		t.Fatal("precompiled build with a stub compiler succeeded; want a codegen failure")
 	}
-	if compileCalls != 0 {
-		t.Fatalf("compiler callback calls = %d, want 0 before external-require rejection", compileCalls)
+	if compileCalls != 1 {
+		t.Fatalf("compiler callback calls = %d, want 1 (external @require must not be rejected before compile)", compileCalls)
 	}
 }
 

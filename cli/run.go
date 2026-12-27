@@ -212,6 +212,30 @@ func thinHarnessSelected(subcommand, flowPath string, args []string, stdinIsTerm
 	return thinHarnessArgsSupported(subcommand, flowPath, args)
 }
 
+// withBuildHarness resolves external @require bundles through the same cached
+// harness used by nflow run/lint before compiling a flow into a source-free
+// executable. The harness child registers external factories in-process for
+// Stage 1 lowering; ExternalPrecompiledEnv tells the build stage to mount them
+// as runtime-only external imports in the final binary.
+func withBuildHarness(ctx context.Context, inv *invocation, args []string, inProcess func(context.Context, *invocation, []string) int) int {
+	target, _, _, err := splitArgs(args)
+	if err != nil || target == "" {
+		return inProcess(ctx, inv, args)
+	}
+	reqs, _, err := inv.requirementsAndGoActionsForHarness(ctx, target)
+	if err != nil {
+		return inProcess(ctx, inv, args)
+	}
+	if !requirementsNeedExternalHarness(inv, reqs) {
+		return inProcess(ctx, inv, args)
+	}
+	if err := os.Setenv(builder.ExternalPrecompiledEnv, "1"); err != nil {
+		return fatalf("set external precompiled marker: %v", err)
+	}
+	defer func() { _ = os.Unsetenv(builder.ExternalPrecompiledEnv) }()
+	return withHarnessRequirementsAndGoActions(ctx, inv, "build", target, reqs, false, args, inProcess)
+}
+
 func requirementsNeedExternalHarness(inv *invocation, reqs []require.Requirement) bool {
 	for i := range reqs {
 		r := &reqs[i]
