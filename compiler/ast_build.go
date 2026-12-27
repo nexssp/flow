@@ -35,6 +35,10 @@ func (a *Atom) Build(ctx context.Context, bCtx *BuildContext) (action.AnyAction,
 	}
 	resolveConfigRefsInAtom(ctx, a)
 	resolveSymbolsInAtom(ctx, a)
+	if a.SourceModifiers == nil && len(a.Modifiers) != 0 {
+		a.SourceModifiers = append([]string(nil), a.Modifiers...)
+		a.SourceModifierValues = append([]ModifierValue(nil), a.ModifierValues...)
+	}
 	if err := compileArgumentExpressions(a, bCtx); err != nil {
 		return nil, err
 	}

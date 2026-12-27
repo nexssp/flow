@@ -29,8 +29,6 @@ const ID = "hook"
 var fixturesFS embed.FS
 
 func init() {
-	compiler.Register(ID, Bundle)
-
 	// hook.verify is a reserved name; a second registration is a
 	// programming error and MustRegisterHook panics on it.
 	action.MustRegisterHook("hook.verify", func() action.AnyHook {
@@ -50,6 +48,15 @@ func Bundle(_ map[string]string) compiler.Bundle {
 		Directives:                []compiler.Directive{Directive},
 		WrapPipeline:              wrapFromMeta,
 		Fixtures:                  fixturesFS,
+	}
+}
+
+// RuntimeBundle is the parser-free registration used by precompiled binaries.
+func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	return compiler.RuntimeBundle{
+		ID:               ID,
+		Libraries:        []action.Library{{Name: ID, Actions: []action.AnyAction{ProbeAction()}}},
+		PipelineWrappers: []compiler.PipelineWrapFunc{wrapFromMeta},
 	}
 }
 

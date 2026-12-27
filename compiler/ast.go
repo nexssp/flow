@@ -52,6 +52,8 @@ type Atom struct {
 	Modifiers             []string
 	ModifierValues        []ModifierValue  // parallel to Modifiers for quoted or native values
 	ModifierSources       []ModifierSource // parallel to Modifiers; same length
+	SourceModifiers       []string         // modifiers before AtomAdvise consumers rewrite them
+	SourceModifierValues  []ModifierValue  // parallel to SourceModifiers
 	DirectInput           *Value           // literal or reference written as a pipeline value
 	Args                  map[string]*Value
 	ArgSchema             []ArgFieldSpec // copied capability argument types used by runtime guards

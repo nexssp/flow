@@ -1,0 +1,18 @@
+@description "Precompiled Kernel modifiers and @hook"
+@require runtime
+@require hook
+@schema ModifierInput {
+  name! string
+}
+@hook:hook.verify
+@pipeline decorated(request: ModifierInput)
+  :timeout=2s
+  :retry=1
+  :concurrency=2
+  :cache=1s
+  :desc="decorated pipeline"
+  :tag="precompiled"
+  :status=201
+  hook.probe
+@end
+pipeline.decorated

@@ -570,6 +570,16 @@ pipeline calls remain outside the generated subset until their dedicated
 lowering is added. Imported namespaced pipelines (such as
 `module.pipeline.name`) are not yet lowered and are rejected at build time.
 
+Precompiled builds also lower the Kernel-owned action and pipeline modifiers from
+`modifiers_meta`, `modifiers_core`, and `modifiers_auth`: metadata
+(`:name`, `:desc`, `:description`, `:example`, `:status`, `:tag`, `:scope`,
+`:read_only`, `:audit`, `:debug`, `:deprecated`, `:strict`, `:lenient`),
+execution policies (`:timeout`, `:retry`, `:concurrency`, `:cache`, `:coalesce`,
+`:dedup`, `:idempotent`, `:rate_limit`), and identity guards (`:auth`, `:role`,
+`:perm`, `:feature`). `@hook` names are preserved in generated metadata and
+attached through the generated runtime bundle. Other modifiers, including
+`resilience`’s `:circuit_breaker`, remain outside the generated subset.
+
 ### File-local `@symbols` subset
 
 Precompiled builds preserve top-level file-local namespaces whose values are
