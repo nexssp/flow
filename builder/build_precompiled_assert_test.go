@@ -69,7 +69,7 @@ func TestRunBuildPrecompiledAssertFixturePasses(t *testing.T) {
 	if err := verbose.Run(); err != nil {
 		t.Fatalf("verbose precompiled assertion binary failed: %v\nstdout:\n%s\nstderr:\n%s", err, verboseOut.String(), verboseErr.String())
 	}
-	for _, wantText := range []string{"🧪 ASSERTIONS (5)", "✓ all assertions passed"} {
+	for _, wantText := range []string{"🧪 ASSERTIONS (6)", "✓ all assertions passed"} {
 		if !strings.Contains(verboseErr.String(), wantText) {
 			t.Fatalf("verbose assertion output %q does not contain %q", verboseErr.String(), wantText)
 		}

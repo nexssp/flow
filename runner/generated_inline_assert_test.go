@@ -9,6 +9,8 @@ import (
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
+
+	"github.com/nexssp/flow/compiler"
 )
 
 func TestNewGeneratedInlineAssert(t *testing.T) {
@@ -57,4 +59,22 @@ func TestNewGeneratedInlineAssert(t *testing.T) {
 			t.Fatalf("inline assert error = %v, want evaluation diagnostic", err)
 		}
 	})
+}
+
+func TestNewGeneratedInlineAssertStructEnvironmentMatchesBuildEnv(t *testing.T) {
+	type amountInput struct {
+		Amount int
+	}
+	input := amountInput{Amount: 3}
+	sourceEnvironment := compiler.BuildEnv(input)
+	if _, exists := sourceEnvironment["amount"]; exists {
+		t.Fatal("source BuildEnv unexpectedly exposes bare struct field amount")
+	}
+	guard := NewGeneratedInlineAssert("amount > 0", func(environment map[string]any) (any, error) {
+		_, exists := environment["amount"]
+		return exists, nil
+	}, "", "", nil)
+	if _, err := action.InvokeAny(t.Context(), guard, input); err == nil || !strings.Contains(err.Error(), "evaluated false") {
+		t.Fatalf("inline assert struct error = %v, want a false condition (bare struct field is not exposed, matching source BuildEnv)", err)
+	}
 }

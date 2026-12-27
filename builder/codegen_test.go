@@ -561,6 +561,28 @@ func TestGenerateKernelProgramAssertionMetadataUsesPortableSourceName(t *testing
 	}
 }
 
+func TestGenerateKernelProgramLowersInlineAssertDotPathLikeSource(t *testing.T) {
+	const source = "@require runtime\nassert(.amount > 0, \"amount must be positive\") -> runtime.noop"
+	compiled := compileCodegenSource(t, source)
+	program, err := generateKernelProgram(source, compiled, "inline-assert.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
+	}
+	for _, want := range []string{
+		`runner.NewGeneratedInlineAssert(`,
+		`runner.GeneratedProjectionLookup(environment, "amount")`,
+		`runner.GeneratedProjectionBinary(">", left, right)`,
+	} {
+		if !strings.Contains(program.graphSource, want) {
+			t.Fatalf("generated inline assert graph lacks %q:\n%s", want, program.graphSource)
+		}
+	}
+	generated := generatedProgramSource(program, strings.Repeat("a", 64))
+	if _, err := parser.ParseFile(token.NewFileSet(), "inline_assert_generated.go", generated, parser.AllErrors); err != nil {
+		t.Fatalf("generated inline-assert Go is not syntactically valid: %v\n%s", err, generated)
+	}
+}
+
 func TestGenerateKernelProgramRejectsStreamPipelinesAtSourcePosition(t *testing.T) {
 	const source = "@require fs\nfs.walk ( dir: \".\" ) -> collect"
 	compiled := compileCodegenSource(t, source)

@@ -3,6 +3,7 @@
 @func rules.isPositive(value int) bool = value > 0
 @assert: result.ok == true
 @assert: ok == true
+@assert: .amount == 3
 @assert: rules.isPositive(amount)
 @assert: len(items) == 2
 @assert: len(actions) >= 1
