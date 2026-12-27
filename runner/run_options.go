@@ -94,8 +94,6 @@ func parseGeneratedRunOption(args []string, index int, options *RunOptions) (nex
 	switch {
 	case arg == "--assert" || strings.HasPrefix(arg, "--assert="):
 		return index, false, errors.New("❌ run: generated programs do not include Flow assertion evaluators; rebuild without --precompiled")
-	case arg == approvalFlag || strings.HasPrefix(arg, approvalFlag+"="):
-		return index, false, errors.New("❌ run: --approval is unavailable in precompiled executables because @approval declarations are not supported; rebuild without --precompiled")
 	case arg == "--flow-banner":
 		options.ShowBanner = true
 	case arg == "--help" || arg == "-h" || arg == "--flow-help":

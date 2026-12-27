@@ -133,10 +133,10 @@ func TestGenerateKernelProgramRejectsUnsupportedOnErrorConditionsAtRulePosition(
 			name: "function outside generated subset",
 			source: `@require on_error
 				@on_error {
-				  when upper(error.message) == "X" -> error.passthrough
+				  when ceil(1.2) == 2 -> error.passthrough
 				}
 				runtime.noop`,
-			wantError: `function "upper" is not in the generated subset`,
+			wantError: `function "ceil" is not in the generated subset`,
 			wantPos:   compiler.Position{File: "codegen.nflow", Line: 3, Col: 7},
 		},
 	} {
@@ -372,12 +372,6 @@ func TestGenerateKernelProgramRejectsUnsupportedSyntax(t *testing.T) {
 			parseAST:  true,
 		},
 		{
-			name:      "unsupported directive",
-			source:    "@approval gate\nruntime.noop",
-			wantError: "does not yet support @approval directives",
-			wantPos:   compiler.Position{File: "codegen.nflow", Line: 1, Col: 1},
-		},
-		{
 			name:      "source import",
 			source:    "@include \"child.nflow\"\nruntime.noop",
 			wantError: "@include directives do not match prepared source modules",
@@ -496,13 +490,13 @@ func TestGenerateKernelProgramLowersInterpolatedDynamicCondition(t *testing.T) {
 }
 
 func TestGenerateKernelProgramRejectsUnsupportedDynamicConditionAtSourcePosition(t *testing.T) {
-	const source = "@require runtime\nruntime.noop -> if (upper(input.value) == \"X\") { \"yes\" } else { \"no\" }"
+	const source = "@require runtime\nruntime.noop -> if (ceil(input.value) == 1) { \"yes\" } else { \"no\" }"
 	compiled := compileCodegenSource(t, source)
 	_, err := generateKernelProgram(source, compiled, "unsupported-if.nflow")
-	if err == nil || !strings.Contains(err.Error(), `function "upper" is not in the generated subset`) {
+	if err == nil || !strings.Contains(err.Error(), `function "ceil" is not in the generated subset`) {
 		t.Fatalf("generateKernelProgram error = %v, want unsupported dynamic condition diagnostic", err)
 	}
-	conditionOffset := strings.Index(source, "upper(input.value)")
+	conditionOffset := strings.Index(source, "ceil(input.value)")
 	lineStart := strings.LastIndex(source[:conditionOffset], "\n")
 	want := compiler.Position{File: "unsupported-if.nflow", Line: 2, Col: conditionOffset - lineStart}
 	if position, ok := compiler.PositionOf(err); !ok || position != want {
@@ -559,31 +553,29 @@ func TestGenerateKernelProgramLowersInlineAssertDotPathLikeSource(t *testing.T) 
 	}
 }
 
-func TestGenerateKernelProgramRejectsStreamPipelinesAtSourcePosition(t *testing.T) {
+func TestGenerateKernelProgramLowersStreamPipelines(t *testing.T) {
 	const source = "@require fs\nfs.walk ( dir: \".\" ) -> collect"
 	compiled := compileCodegenSource(t, source)
-	_, err := generateKernelProgram(source, compiled, "stream.nflow")
-	if err == nil || !strings.Contains(err.Error(), `precompiled build does not yet support stream source "fs.walk"`) {
-		t.Fatalf("generateKernelProgram error = %v, want explicit stream-source rejection", err)
+	program, err := generateKernelProgram(source, compiled, "stream.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
 	}
-	if position, ok := compiler.PositionOf(err); !ok || position != (compiler.Position{File: "codegen.nflow", Line: 2, Col: 1}) {
-		t.Fatalf("stream source error position = %#v, found %t; want codegen.nflow:2:1", position, ok)
+	generated := generatedProgramSource(program, strings.Repeat("e", 64))
+	for _, want := range []string{"runner.NewGeneratedStreamAction(", `"fs.walk"`, `"collect"`} {
+		if !strings.Contains(generated, want) {
+			t.Fatalf("generated stream program lacks %q:\n%s", want, generated)
+		}
+	}
+	if _, err := parser.ParseFile(token.NewFileSet(), "stream_generated.go", generated, parser.AllErrors); err != nil {
+		t.Fatalf("generated stream Go is not syntactically valid: %v\n%s", err, generated)
 	}
 }
 
-func TestValidateGeneratedAtomCapabilityRejectsStreamOperatorsAndBoundaries(t *testing.T) {
+func TestValidateGeneratedAtomCapabilityAllowsStreamNames(t *testing.T) {
 	compiled := compileCodegenSource(t, "@require fs\nfs.walk ( dir: \".\" ) -> collect")
-	for _, test := range []struct {
-		name string
-		want string
-	}{
-		{name: "fs.walk", want: `stream source "fs.walk"`},
-		{name: "fs.filter", want: `stream operator "fs.filter"`},
-		{name: "collect", want: `stream boundary "collect"`},
-	} {
-		err := validateGeneratedAtomCapability(&compiler.Atom{Name: test.name}, compiled.Resolver)
-		if err == nil || !strings.Contains(err.Error(), test.want) {
-			t.Errorf("validateGeneratedAtomCapability(%q) error = %v, want substring %q", test.name, err, test.want)
+	for _, name := range []string{"fs.walk", "fs.filter", "collect"} {
+		if err := validateGeneratedAtomCapability(&compiler.Atom{Name: name}, compiled.Resolver); err != nil {
+			t.Errorf("validateGeneratedAtomCapability(%q) = %v, want nil", name, err)
 		}
 	}
 	if err := validateGeneratedAtomCapability(&compiler.Atom{Name: "runtime.noop"}, compiled.Resolver); err != nil {
@@ -799,14 +791,6 @@ func TestGenerateKernelProgramRejectsUnsupportedIncludedChildConstructsAtChildPo
 			wantError:  "executable child Flow bodies are unsupported",
 			childFile:  "child.nflow",
 			wantLine:   2,
-			wantColumn: 1,
-		},
-		{
-			name:       "nested include",
-			files:      map[string]string{"child.nflow": "@include \"nested.nflow\" AS nested", "nested.nflow": "@symbols policy { ready }"},
-			wantError:  "nested @include directives",
-			childFile:  "child.nflow",
-			wantLine:   1,
 			wantColumn: 1,
 		},
 		{

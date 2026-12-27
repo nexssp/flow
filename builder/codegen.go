@@ -27,6 +27,7 @@ import (
 	flowmatch "github.com/nexssp/flow/extensions/match"
 	flowonerror "github.com/nexssp/flow/extensions/on_error"
 	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
+	flowpool "github.com/nexssp/flow/extensions/pool"
 	flowprojection "github.com/nexssp/flow/extensions/projection"
 	flowrequire "github.com/nexssp/flow/extensions/require"
 	flowschema "github.com/nexssp/flow/extensions/schema"
@@ -40,6 +41,7 @@ const (
 	schemaExtensionName      = "schema"
 	descriptionExtensionName = "description"
 	scopeExtensionName       = "scope"
+	pipelineExtensionName    = "pipeline"
 )
 
 type generatedKernelProgram struct {
@@ -55,6 +57,8 @@ type generatedKernelProgram struct {
 	needsMath            bool
 	needsTime            bool
 	schemaRegistrySource string
+	needsApproval        bool
+	needsEach            bool
 	goActions            goactionscodegen.Generated
 }
 
@@ -77,11 +81,13 @@ type generatedCompileMetadata struct {
 	onErrorRouting  generatedOnErrorPlan
 	hasOnError      bool
 	strict          bool
+	config          map[string]string
 	symbolsExpr     string
 	hasSymbols      bool
 	hooks           []string
 	hasHooks        bool
 	assertions      []generatedAssertion
+	approvals       []flowapproval.Declaration
 }
 
 type generatedAssertion struct {
@@ -112,12 +118,14 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	if err != nil {
 		return generatedKernelProgram{}, err
 	}
-	if compiled.AST == nil {
-		return generatedKernelProgram{}, errors.New("precompiled build: compiler returned no Flow AST")
-	}
-	schemas, err := generatedSchemaDescriptors(compiled.Meta, compiled.AST)
-	if err != nil {
-		return generatedKernelProgram{}, err
+	schemas := make(map[string]schemaruntime.Schema)
+	var steps []generatedKernelStep
+	var needs generatedPipelineNeeds
+	if compiled.AST != nil {
+		schemas, err = generatedSchemaDescriptors(compiled.Meta, compiled.AST)
+		if err != nil {
+			return generatedKernelProgram{}, err
+		}
 	}
 
 	name, sourceHash := compiled.SourceIdentity()
@@ -140,9 +148,11 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	for _, schema := range flowschema.VisibleSchemasFromMeta(compiled.Meta) {
 		pipelineSchemas[schema.Name] = schema
 	}
-	steps, needs, err := generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet, compiled.Resolver, pipelines, pipelineSchemas, compiled.Meta, compiled.CompileFragment)
-	if err != nil {
-		return generatedKernelProgram{}, err
+	if compiled.AST != nil {
+		steps, needs, err = generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet, compiled.Resolver, pipelines, pipelineSchemas, compiled.Meta, compiled.CompileFragment)
+		if err != nil {
+			return generatedKernelProgram{}, err
+		}
 	}
 	compileMeta, err := generatedCompileMetadataFrom(compiled.Meta, sourceName)
 	if err != nil {
@@ -178,8 +188,10 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 		needsOnErrorContext:  compileMeta.onErrorRouting.hasMatch,
 		needsContext:         needs.context,
 		needsMath:            needs.math || registryMath || symbolMetadata.needsMath,
-		needsTime:            needs.time || registryTime || symbolMetadata.needsTime,
+		needsTime:            needs.time || registryTime || symbolMetadata.needsTime || len(compileMeta.approvals) > 0,
 		schemaRegistrySource: schemaRegistrySource,
+		needsApproval:        len(compileMeta.approvals) > 0,
+		needsEach:            needs.each,
 		goActions:            goActions,
 	}, nil
 }
@@ -209,9 +221,6 @@ func validateGeneratedBuildFeatures(source, sourceName string, meta map[string]a
 	}
 	if err := validateGeneratedSourceImports(imports); err != nil {
 		return generatedSymbolMetadata{}, err
-	}
-	if len(flowapproval.DeclarationsFromMeta(meta)) != 0 {
-		return generatedSymbolMetadata{}, errors.New("precompiled build does not yet support @approval declarations; use nflow build without --precompiled")
 	}
 	if err := generatedLocalSymbols(meta); err != nil {
 		return generatedSymbolMetadata{}, compiler.SourceError(generatedDirectivePosition(source, sourceName, "symbols"), "precompiled build cannot preserve @symbols metadata: %v; use nflow build without --precompiled", err)
@@ -251,6 +260,9 @@ func validateGeneratedSourceImports(imports []compiler.SourceImport) error {
 			childPosition := generatedTokenPosition(clean, child.SourceName(), token)
 			return compiler.SourceError(childPosition, "precompiled build supports declaration-only local @include child modules containing @symbols, @schema, and @go declarations; executable child Flow bodies are unsupported; use nflow build without --precompiled")
 		}
+		if err := validateGeneratedSourceImports(compiler.SourceImports(child.MetadataReadOnly())); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -262,13 +274,10 @@ func validateGeneratedIncludedDirectives(source, sourceName string) error {
 			continue
 		}
 		switch fields[0] {
-		case "symbols", schemaExtensionName, "go", "macro", "pipeline", descriptionExtensionName, "func", "profile", "const", "const.load", "enum", scopeExtensionName, "end":
+		case "symbols", schemaExtensionName, "go", "macro", pipelineExtensionName, descriptionExtensionName, "func", "profile", "const", "const.load", "config.load", "enum", scopeExtensionName, "approval", "pool", "include", "end":
 			continue
 		}
 		position := generatedTokenPosition(source, sourceName, token)
-		if fields[0] == "include" {
-			return compiler.SourceError(position, "precompiled build does not yet support nested @include directives in child modules; included modules may contain only @symbols, @schema, and @go declarations; use nflow build without --precompiled")
-		}
 		return compiler.SourceError(position, "precompiled build only supports @symbols, @schema, and @go declarations in local @include child modules; @%s is unsupported there; use nflow build without --precompiled", fields[0])
 	}
 	return nil
@@ -315,8 +324,8 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 
 var generatedAllowedDirectiveNames = map[string]struct{}{
 	"require": {}, "version": {}, descriptionExtensionName: {}, "nflow_version": {}, schemaExtensionName: {},
-	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}, "macro": {}, "assert": {}, "pipeline": {}, "hook": {},
-	"profile": {}, "const": {}, "const.load": {}, "enum": {}, scopeExtensionName: {},
+	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}, "config.load": {}, "macro": {}, "assert": {}, pipelineExtensionName: {}, "hook": {},
+	"profile": {}, "const": {}, "const.load": {}, "enum": {}, scopeExtensionName: {}, "approval": {}, "pool": {},
 }
 
 func generatedDeclaredMacroNames(meta map[string]any) map[string]struct{} {
@@ -875,12 +884,19 @@ func generatedPipelineSteps(
 	for _, function := range functionSet.Definitions() {
 		state.functions[function.Name] = function
 	}
-	for i, node := range nodes {
-		actionExpr, err := generatedExpressionAction(node, sourceName, schemas, &state)
+	if streamExpression, handled, err := generatedStreamPipeExpression(nodes, sourceName, schemas, &state); handled || err != nil {
 		if err != nil {
 			return nil, generatedPipelineNeeds{}, err
 		}
-		steps[i] = generatedKernelStep{name: generatedStepName(node), actionExpr: actionExpr}
+		steps = []generatedKernelStep{{name: generatedStepName(expr), actionExpr: streamExpression}}
+	} else {
+		for i, node := range nodes {
+			actionExpr, err := generatedExpressionAction(node, sourceName, schemas, &state)
+			if err != nil {
+				return nil, generatedPipelineNeeds{}, err
+			}
+			steps[i] = generatedKernelStep{name: generatedStepName(node), actionExpr: actionExpr}
+		}
 	}
 	return steps, generatedPipelineNeeds{
 		schemaRuntime:  state.needsSchemaRuntime,
@@ -888,6 +904,7 @@ func generatedPipelineSteps(
 		time:           state.needsTime,
 		context:        state.needsContext,
 		schemaRegistry: state.needsSchemaRegistry,
+		each:           state.needsEach,
 	}, nil
 }
 
@@ -897,6 +914,7 @@ type generatedPipelineNeeds struct {
 	time           bool
 	context        bool
 	schemaRegistry bool
+	each           bool
 }
 
 func generatedExpressionBindingNames(root compiler.Expr) map[string]struct{} {
@@ -923,6 +941,7 @@ type generatedLoweringState struct {
 	needsTime           bool
 	needsContext        bool
 	needsSchemaRegistry bool
+	needsEach           bool
 	expressionNames     map[string]struct{}
 	functions           map[string]flowprojection.FunctionDefinition
 	resolver            compiler.CapabilityResolver
@@ -933,10 +952,12 @@ type generatedLoweringState struct {
 	compileFragment     func(source, name, inputBinding string) (compiler.Expr, error)
 	inheritedModifiers  []generatedModifierInstruction
 	pipelineInputNames  map[string]struct{}
+	pipelineNamespace   string
 }
 
 type generatedPipelineDefinition struct {
 	CanonicalName string
+	Namespace     string
 	Source        string
 	Modifiers     []string
 	Position      compiler.Position
@@ -946,34 +967,49 @@ type generatedPipelineDefinition struct {
 }
 
 func generatedPipelinesFromMeta(meta map[string]any) map[string]generatedPipelineDefinition {
-	raw, _ := meta["pipelines"].(map[string]string)
-	if len(raw) == 0 {
-		return nil
-	}
-	modifiers, _ := meta["pipeline_modifiers"].(map[string][]string)
-	positions, _ := meta["pipeline_declaration_positions"].(map[string]compiler.Position)
-	quotedModifiers, _ := meta["pipeline_modifier_quoted"].(map[string][]bool)
-	signatures := make(map[string]compiler.PipelineSignature)
-	for _, signature := range compiler.PipelineSignaturesFromMap(meta) {
-		signatures[signature.Name] = signature
-	}
-	result := make(map[string]generatedPipelineDefinition, len(raw))
-	for name, body := range raw {
-		canonical := name
-		if !strings.Contains(canonical, ".") {
-			canonical = "pipeline." + canonical
+	result := make(map[string]generatedPipelineDefinition)
+	var collect func(map[string]any, string)
+	collect = func(current map[string]any, namespace string) {
+		raw, _ := current["pipelines"].(map[string]string)
+		modifiers, _ := current["pipeline_modifiers"].(map[string][]string)
+		positions, _ := current["pipeline_declaration_positions"].(map[string]compiler.Position)
+		quotedModifiers, _ := current["pipeline_modifier_quoted"].(map[string][]bool)
+		signatures := make(map[string]compiler.PipelineSignature)
+		for _, signature := range compiler.PipelineSignaturesFromMap(current) {
+			signatures[signature.Name] = signature
 		}
-		signature, hasSignature := signatures[canonical]
-		result[canonical] = generatedPipelineDefinition{
-			CanonicalName: canonical,
-			Source:        body,
-			Modifiers:     append([]string(nil), modifiers[name]...),
-			Position:      positions[name],
-			Signature:     signature,
-			HasSignature:  hasSignature,
-			Quoted:        append([]bool(nil), quotedModifiers[name]...),
+		for name, body := range raw {
+			canonical := name
+			if !strings.Contains(canonical, ".") {
+				canonical = "pipeline." + canonical
+			}
+			mounted := canonical
+			if namespace != "" {
+				mounted = namespace + canonical
+			}
+			signature, hasSignature := signatures[canonical]
+			if !hasSignature {
+				signature, hasSignature = signatures[name]
+			}
+			result[mounted] = generatedPipelineDefinition{
+				CanonicalName: mounted,
+				Namespace:     namespace,
+				Source:        body,
+				Modifiers:     append([]string(nil), modifiers[name]...),
+				Position:      positions[name],
+				Signature:     signature,
+				HasSignature:  hasSignature,
+				Quoted:        append([]bool(nil), quotedModifiers[name]...),
+			}
+		}
+		for _, imported := range compiler.SourceImports(current) {
+			if imported.Source == nil {
+				continue
+			}
+			collect(imported.Source.MetadataReadOnly(), namespace+imported.Namespace+".")
 		}
 	}
+	collect(meta, "")
 	return result
 }
 
@@ -1254,8 +1290,17 @@ func generatedExpressionAction(
 	case *flowmatch.Expr:
 		return generatedMatchActionExpression(node, sourceName, schemas, state)
 	case *compiler.Atom:
+		actionName := generatedNamespacedActionName(node.Name, state.pipelineNamespace)
+		if definition, ok := state.pipelines[actionName]; ok {
+			return generatedPipelineCallActionExpression(node, definition, sourceName, schemas, state)
+		}
 		if definition, ok := state.pipelines[node.Name]; ok {
 			return generatedPipelineCallActionExpression(node, definition, sourceName, schemas, state)
+		}
+		if actionName != node.Name {
+			copied := *node
+			copied.Name = actionName
+			return generatedAtomActionExpression(&copied, sourceName, schemas, state)
 		}
 		return generatedAtomActionExpression(node, sourceName, schemas, state)
 	case *compiler.DecoratedExpr:
@@ -1350,7 +1395,11 @@ func generatedPipelineCallActionExpression(
 	if state.compileFragment == nil {
 		return "", compiler.SourceError(position, "precompiled build cannot compile @pipeline %q without a fragment compiler; use nflow build without --precompiled", definition.CanonicalName)
 	}
-	bodyAST, err := state.compileFragment(definition.Source, definition.CanonicalName, definition.Signature.InputName)
+	fragmentSource := definition.Source
+	if definition.Namespace != "" {
+		fragmentSource = generatedPrefixImportedPipelineSource(fragmentSource, definition.Namespace)
+	}
+	bodyAST, err := state.compileFragment(fragmentSource, definition.CanonicalName, definition.Signature.InputName)
 	if err != nil {
 		return "", compiler.SourceError(position, "precompiled build cannot compile @pipeline %q: %v; use nflow build without --precompiled", definition.CanonicalName, err)
 	}
@@ -1359,7 +1408,9 @@ func generatedPipelineCallActionExpression(
 	previousExpressionNames := state.expressionNames
 	previousInheritedModifiers := state.inheritedModifiers
 	previousPipelineInputNames := state.pipelineInputNames
+	previousPipelineNamespace := state.pipelineNamespace
 	state.expressionNames = generatedExpressionBindingNames(bodyAST)
+	state.pipelineNamespace = definition.Namespace
 	state.pipelineInputNames = nil
 	if definition.Signature.InputName != "" {
 		state.pipelineInputNames = map[string]struct{}{definition.Signature.InputName: {}}
@@ -1374,6 +1425,7 @@ func generatedPipelineCallActionExpression(
 	state.expressionNames = previousExpressionNames
 	state.inheritedModifiers = previousInheritedModifiers
 	state.pipelineInputNames = previousPipelineInputNames
+	state.pipelineNamespace = previousPipelineNamespace
 	if err != nil {
 		return "", err
 	}
@@ -1400,6 +1452,124 @@ func generatedPipelineCallActionExpression(
 		expression = fmt.Sprintf("runner.NewGeneratedModifierAction(%s, %s)", expression, generatedModifierInstructionsExpression(callModifiers))
 	}
 	return expression, nil
+}
+
+func generatedNamespacedActionName(name, namespace string) string {
+	if namespace == "" || strings.HasPrefix(name, namespace) {
+		return name
+	}
+	if strings.HasPrefix(name, "go.") || strings.Contains(name, ".go.") ||
+		strings.HasPrefix(name, "pipeline.") || strings.Contains(name, ".pipeline.") {
+		return namespace + name
+	}
+	return name
+}
+
+//nolint:gocyclo // Lexically scans literals, comments, and dotted action chains.
+func generatedPrefixImportedPipelineSource(source, namespace string) string {
+	if source == "" || namespace == "" {
+		return source
+	}
+	var out strings.Builder
+	out.Grow(len(source) + 16)
+	for i := 0; i < len(source); {
+		current := source[i]
+		if current == '"' || current == '\'' || current == '`' {
+			quote := current
+			out.WriteByte(current)
+			i++
+			for i < len(source) {
+				ch := source[i]
+				out.WriteByte(ch)
+				i++
+				if ch == '\\' && quote != '`' && i < len(source) {
+					out.WriteByte(source[i])
+					i++
+					continue
+				}
+				if ch == quote {
+					break
+				}
+			}
+			continue
+		}
+		if current == '/' && i+1 < len(source) && source[i+1] == '/' {
+			for i < len(source) && source[i] != '\n' {
+				out.WriteByte(source[i])
+				i++
+			}
+			continue
+		}
+		if current == '/' && i+1 < len(source) && source[i+1] == '*' {
+			out.WriteString("/*")
+			i += 2
+			for i < len(source) {
+				if i+1 < len(source) && source[i] == '*' && source[i+1] == '/' {
+					out.WriteString("*/")
+					i += 2
+					break
+				}
+				out.WriteByte(source[i])
+				i++
+			}
+			continue
+		}
+		if current == '#' && (i == 0 || source[i-1] == '\n' || source[i-1] == '\r') {
+			for i < len(source) && source[i] != '\n' {
+				out.WriteByte(source[i])
+				i++
+			}
+			continue
+		}
+		if generatedIdentStart(current) {
+			start := i
+			i++
+			for i < len(source) && generatedIdentContinue(source[i]) {
+				i++
+			}
+			end := i
+			for end < len(source) && source[end] == '.' && end+1 < len(source) && generatedIdentStart(source[end+1]) {
+				end++
+				for end < len(source) && generatedIdentContinue(source[end]) {
+					end++
+				}
+			}
+			chain := source[start:end]
+			if generatedImportedActionChain(chain, namespace) {
+				out.WriteString(namespace)
+			}
+			out.WriteString(chain)
+			i = end
+			continue
+		}
+		out.WriteByte(current)
+		i++
+	}
+	return out.String()
+}
+
+func generatedImportedActionChain(chain, namespace string) bool {
+	if strings.HasPrefix(chain, namespace) {
+		return false
+	}
+	segments := strings.Split(chain, ".")
+	if len(segments) < 2 {
+		return false
+	}
+	for _, segment := range segments {
+		if segment == "go" || segment == pipelineExtensionName {
+			return true
+		}
+	}
+	return false
+}
+
+func generatedIdentStart(value byte) bool {
+	return value == '_' || value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z'
+}
+
+func generatedIdentContinue(value byte) bool {
+	return generatedIdentStart(value) || value >= '0' && value <= '9'
 }
 
 func generatedExpressionContainsAtom(expr compiler.Expr) bool {
@@ -1433,6 +1603,7 @@ func generatedPipelineOptionsExpression(
 		definition.CanonicalName,
 		"Request",
 		signature.Input,
+		definition.Namespace,
 		schemas,
 		state,
 	); err != nil {
@@ -1444,6 +1615,7 @@ func generatedPipelineOptionsExpression(
 		definition.CanonicalName,
 		"Response",
 		signature.Output,
+		definition.Namespace,
 		schemas,
 		state,
 	); err != nil {
@@ -1459,38 +1631,48 @@ func appendGeneratedPipelineBoundaryOptions(
 	pipelineName string,
 	boundary string,
 	selection compiler.PipelineSchemaSelection,
+	namespace string,
 	schemas map[string]schemaruntime.Schema,
 	state *generatedLoweringState,
 ) error {
 	if selection.Name == "" {
 		return nil
 	}
+	selectionName := selection.Name
+	if namespace != "" && !strings.Contains(selectionName, ".") && !isGeneratedSchemaScalarTypeName(selectionName) {
+		qualified := namespace + selectionName
+		if _, exists := schemas[qualified]; exists {
+			selectionName = qualified
+		} else if _, exists := state.pipelineSchemas[qualified]; exists {
+			selectionName = qualified
+		}
+	}
 	fmt.Fprintf(options, "%sArray:%t,%sStrict:%t,",
 		boundary, selection.Array, boundary, selection.Strict)
-	schema, exists := schemas[selection.Name]
+	schema, exists := schemas[selectionName]
 	if !exists {
-		sourceSchema, declared := state.pipelineSchemas[selection.Name]
+		sourceSchema, declared := state.pipelineSchemas[selectionName]
 		if !declared {
-			if selection.Array && isGeneratedSchemaScalarTypeName(selection.Name) {
-				fmt.Fprintf(options, "%sItemType:%s,", boundary, strconv.Quote(selection.Name))
+			if selection.Array && isGeneratedSchemaScalarTypeName(selectionName) {
+				fmt.Fprintf(options, "%sItemType:%s,", boundary, strconv.Quote(selectionName))
 				return nil
 			}
 			return compiler.SourceError(position,
 				"precompiled build cannot lower @pipeline %q %s schema %q: schema is not available",
-				pipelineName, strings.ToLower(boundary), selection.Name)
+				pipelineName, strings.ToLower(boundary), selectionName)
 		}
 		lowered, err := flowschema.RuntimeSchemaForGenerated(sourceSchema)
 		if err != nil {
 			return err
 		}
-		schemas[selection.Name] = lowered
+		schemas[selectionName] = lowered
 		schema = lowered
 	}
 	expression, usesMath, usesTime, err := generatedSchemaDescriptorExpression(schema)
 	if err != nil {
 		return compiler.SourceError(position,
 			"precompiled build cannot lower @pipeline %q %s schema %q: %v",
-			pipelineName, strings.ToLower(boundary), selection.Name, err)
+			pipelineName, strings.ToLower(boundary), selectionName, err)
 	}
 	state.needsSchemaRuntime = true
 	state.needsMath = state.needsMath || usesMath
@@ -1510,6 +1692,7 @@ func isGeneratedSchemaScalarTypeName(name string) bool {
 	return false
 }
 
+//nolint:gocyclo // Lowers each special action/control form and its modifiers.
 func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
 	localModifiers, err := generatedModifierInstructionsForAtom(node, state.meta)
 	if err != nil {
@@ -1527,6 +1710,39 @@ func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schem
 		if generationErr != nil {
 			return "", generationErr
 		}
+		if len(modifiers) != 0 {
+			actionExpr = fmt.Sprintf("runner.NewGeneratedModifierAction(%s, %s)", actionExpr, generatedModifierInstructionsExpression(modifiers))
+		}
+		return actionExpr, nil
+	}
+	if declaration, ok := generatedApprovalDeclaration(node.Name, state.meta); ok {
+		state.needsTime = true
+		actionExpr := fmt.Sprintf("runner.NewGeneratedBoundAction(%s, %s, runner.NewGeneratedApprovalAction(%s, %s, %s, time.Duration(%d)))",
+			strconv.Quote(node.Name), generatedPosition(node.Pos, sourceName),
+			strconv.Quote(declaration.Name), strconv.Quote(declaration.Role), strconv.Quote(declaration.Reason), int64(declaration.Expires))
+		if len(modifiers) != 0 {
+			actionExpr = fmt.Sprintf("runner.NewGeneratedModifierAction(%s, %s)", actionExpr, generatedModifierInstructionsExpression(modifiers))
+		}
+		return actionExpr, nil
+	}
+	if declaration, ok := generatedPoolDeclaration(node.Name, state.meta); ok {
+		factory, generationErr := generatedDynamicArgumentsFactory(node, sourceName, state)
+		if generationErr != nil {
+			return "", generationErr
+		}
+		members := make([]string, 0, len(declaration.Members))
+		for _, member := range declaration.Members {
+			name := member.Canonical
+			if name == "" {
+				name = member.Raw
+			}
+			members = append(members, strconv.Quote(name))
+		}
+		inner := fmt.Sprintf("runner.NewGeneratedPoolAction(%s, %s, %s, %s, []string{%s})",
+			generatedPosition(node.Pos, sourceName), strconv.Quote(declaration.Name), strconv.Quote(declaration.Strategy),
+			strconv.Quote(declaration.Options["key"]), strings.Join(members, ","))
+		actionExpr := fmt.Sprintf("runner.NewGeneratedBoundActionWithDynamicArguments(%s, %s, %s, %s)",
+			strconv.Quote(node.Name), generatedPosition(node.Pos, sourceName), inner, factory)
 		if len(modifiers) != 0 {
 			actionExpr = fmt.Sprintf("runner.NewGeneratedModifierAction(%s, %s)", actionExpr, generatedModifierInstructionsExpression(modifiers))
 		}
@@ -1667,6 +1883,9 @@ func generatedPipeActionExpression(node *compiler.PipeExpr, sourceName string, s
 	if len(nodes) == 0 {
 		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower an empty nested pipeline; use nflow build without --precompiled")
 	}
+	if streamExpression, ok, err := generatedStreamPipeExpression(nodes, sourceName, schemas, state); ok || err != nil {
+		return streamExpression, err
+	}
 	var program string
 	for _, child := range nodes {
 		childAction, err := generatedExpressionAction(child, sourceName, schemas, state)
@@ -1680,6 +1899,88 @@ func generatedPipeActionExpression(node *compiler.PipeExpr, sourceName string, s
 		program = fmt.Sprintf("action.PipeAny(%s, %s, %s).Build()", strconv.Quote("pipe"), program, childAction)
 	}
 	return program, nil
+}
+
+//nolint:gocyclo // Resolves stream boundary, operators, and trailing pipe.
+func generatedStreamPipeExpression(nodes []compiler.Expr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (expressionText string, handled bool, generationErr error) {
+	boundaryIndex := -1
+	var boundary compiler.BoundarySpec
+	for index, child := range nodes {
+		atom, ok := child.(*compiler.Atom)
+		if !ok {
+			continue
+		}
+		if spec, found := compiler.BoundaryByName(atom.Name); found {
+			boundaryIndex = index
+			boundary = spec
+			break
+		}
+	}
+	if boundaryIndex < 0 {
+		if atom, ok := nodes[0].(*compiler.Atom); ok && state.resolver != nil {
+			if _, isStream := state.resolver.Stream(atom.Name); isStream {
+				if collect, found := compiler.BoundaryByName("collect"); found {
+					boundaryIndex = len(nodes)
+					boundary = collect
+				}
+			}
+		}
+	}
+	if boundaryIndex < 0 {
+		return "", false, nil
+	}
+	if boundaryIndex == 0 {
+		return "", true, compiler.SourceError(generatedExpressionPosition(nodes[0], sourceName), "boundary %s cannot appear at the start of a pipeline; use nflow build without --precompiled", boundary.Name)
+	}
+	leftNodes := nodes[:boundaryIndex]
+	var rightNodes []compiler.Expr
+	if boundaryIndex < len(nodes) {
+		rightNodes = nodes[boundaryIndex+1:]
+	}
+	for _, child := range leftNodes {
+		if _, ok := child.(*compiler.Atom); !ok {
+			return "", true, compiler.SourceError(generatedExpressionPosition(child, sourceName), "precompiled build cannot lower stream source or operator node %T; use nflow build without --precompiled", child)
+		}
+	}
+	for _, child := range rightNodes {
+		if atom, ok := child.(*compiler.Atom); ok {
+			if _, isBoundary := compiler.BoundaryByName(atom.Name); isBoundary {
+				return "", true, compiler.SourceError(generatedExpressionPosition(atom, sourceName), "only one stream boundary per pipeline is supported; %s follows %s", atom.Name, boundary.Name)
+			}
+		}
+	}
+	sourceAtom, ok := leftNodes[0].(*compiler.Atom)
+	if !ok {
+		return "", true, compiler.SourceError(generatedExpressionPosition(leftNodes[0], sourceName), "stream segment must begin with an atom; use nflow build without --precompiled")
+	}
+	sourceParams, err := generatedStreamParamsFactory(sourceAtom, sourceName, state)
+	if err != nil {
+		return "", true, err
+	}
+	operators := make([]string, 0, len(leftNodes)-1)
+	for _, child := range leftNodes[1:] {
+		atom, ok := child.(*compiler.Atom)
+		if !ok {
+			return "", true, compiler.SourceError(generatedExpressionPosition(child, sourceName), "stream operator must be an atom; use nflow build without --precompiled")
+		}
+		params, err := generatedStreamParamsFactory(atom, sourceName, state)
+		if err != nil {
+			return "", true, err
+		}
+		operators = append(operators, fmt.Sprintf("runner.GeneratedStreamOperator{Name:%s,Params:%s}",
+			strconv.Quote(atom.Name), params))
+	}
+	expression := fmt.Sprintf("runner.NewGeneratedStreamAction(%s, %s, %s, []runner.GeneratedStreamOperator{%s}, %s)",
+		generatedPosition(sourceAtom.Pos, sourceName), strconv.Quote(sourceAtom.Name), sourceParams,
+		strings.Join(operators, ","), strconv.Quote(boundary.Name))
+	for _, child := range rightNodes {
+		childAction, err := generatedExpressionAction(child, sourceName, schemas, state)
+		if err != nil {
+			return "", true, err
+		}
+		expression = fmt.Sprintf("action.PipeAny(%s, %s, %s).Build()", strconv.Quote("pipe"), expression, childAction)
+	}
+	return expression, true, nil
 }
 
 func generatedMatchActionExpression(node *flowmatch.Expr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
@@ -1782,8 +2083,8 @@ func generatedEachActionExpression(node *flowloop.EachExpr, sourceName string, s
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("runner.NewGeneratedEach(%s, %d, %s)",
-		generatedPosition(node.Pos, sourceName), node.Concurrency, body), nil
+	state.needsEach = true
+	return fmt.Sprintf("generatedeach.New(%d, %s)", node.Concurrency, body), nil
 }
 
 func generatedLetActionExpression(node *flowsyntax.LetExpr, sourceName string, state *generatedLoweringState) (string, error) {
@@ -2171,9 +2472,6 @@ func validateGeneratedAtom(atom *compiler.Atom) error {
 	if strings.HasPrefix(atom.Name, "pipeline.") {
 		return fmt.Errorf("precompiled build does not yet support Flow pipeline declarations such as %q; use nflow build without --precompiled", atom.Name)
 	}
-	if strings.Contains(atom.Name, ".pipeline.") {
-		return fmt.Errorf("precompiled build does not yet support imported @pipeline action %q; use nflow build without --precompiled", atom.Name)
-	}
 	if strings.HasPrefix(atom.Name, "projection.") {
 		return fmt.Errorf("precompiled build does not yet support projection runtime actions such as %q; use nflow build without --precompiled", atom.Name)
 	}
@@ -2185,20 +2483,7 @@ func validateGeneratedAtom(atom *compiler.Atom) error {
 }
 
 func validateGeneratedAtomCapability(atom *compiler.Atom, resolver compiler.CapabilityResolver) error {
-	if atom == nil {
-		return nil
-	}
-	if resolver != nil {
-		if _, ok := resolver.Stream(atom.Name); ok {
-			return fmt.Errorf("precompiled build does not yet support stream source %q; use nflow build without --precompiled", atom.Name)
-		}
-		if _, ok := resolver.Operator(atom.Name); ok {
-			return fmt.Errorf("precompiled build does not yet support stream operator %q; use nflow build without --precompiled", atom.Name)
-		}
-	}
-	if _, ok := compiler.BoundaryByName(atom.Name); ok {
-		return fmt.Errorf("precompiled build does not yet support stream boundary %q; use nflow build without --precompiled", atom.Name)
-	}
+	_, _ = atom, resolver
 	return nil
 }
 
@@ -2388,6 +2673,32 @@ func generatedSchemaValidateActionExpression(atom *compiler.Atom, sourceName str
 	strict = strict && !lenient
 	return fmt.Sprintf("runner.NewGeneratedBoundAction(%s, %s, runner.NewGeneratedSchemaValidateAction(generatedSchemaRegistry(), %t, %s))",
 		strconv.Quote(atom.Name), generatedPosition(atom.Pos, sourceName), strict, factory), nil
+}
+
+func generatedApprovalDeclaration(actionName string, meta map[string]any) (flowapproval.Declaration, bool) {
+	name, ok := strings.CutPrefix(actionName, "approval.")
+	if !ok || name == "" {
+		return flowapproval.Declaration{}, false
+	}
+	for _, declaration := range flowapproval.DeclarationsFromMeta(meta) {
+		if declaration.Name == name {
+			return declaration, true
+		}
+	}
+	return flowapproval.Declaration{}, false
+}
+
+func generatedPoolDeclaration(actionName string, meta map[string]any) (flowpool.Declaration, bool) {
+	name, ok := strings.CutPrefix(actionName, "pool.")
+	if !ok || name == "" {
+		return flowpool.Declaration{}, false
+	}
+	for _, declaration := range flowpool.DeclarationsFromMeta(meta) {
+		if declaration.Name == name {
+			return declaration, true
+		}
+	}
+	return flowpool.Declaration{}, false
 }
 
 func generatedSchemaRegistryIfNeeded(schemas map[string]schemaruntime.Schema, needed bool) (sourceText string, importsMath, importsTime bool, generationErr error) {
@@ -2709,11 +3020,23 @@ func generatedValueExpression(value *compiler.Value) (sourceExpr string, imports
 	}
 }
 
+//nolint:gocyclo // Emits all generated metadata sections.
 func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompileMetadata) string {
 	var source strings.Builder
 	source.WriteString("func generatedRuntimeMetadata() map[string]any {\n")
 	source.WriteString("\tcompileMeta := map[string]any{}\n")
-	if meta.strict {
+	if len(meta.config) > 0 {
+		keys := make([]string, 0, len(meta.config))
+		for key := range meta.config {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		source.WriteString("\tcompileMeta[\"config\"] = map[string]string{\n")
+		for _, key := range keys {
+			fmt.Fprintf(&source, "\t\t%s: %s,\n", strconv.Quote(key), strconv.Quote(meta.config[key]))
+		}
+		source.WriteString("\t}\n")
+	} else if meta.strict {
 		source.WriteString("\tcompileMeta[\"config\"] = map[string]string{\"strict\": \"true\"}\n")
 	}
 	if meta.hasDescription {
@@ -2749,6 +3072,14 @@ func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompi
 	if meta.hasSymbols {
 		fmt.Fprintf(&source, "\tcompileMeta[\"symbols\"] = %s\n", meta.symbolsExpr)
 	}
+	if len(meta.approvals) > 0 {
+		source.WriteString("\tcompileMeta[\"approvals\"] = []flowapproval.Declaration{\n")
+		for _, declaration := range meta.approvals {
+			fmt.Fprintf(&source, "\t\t{Name:%s,Role:%s,Reason:%s,Expires:time.Duration(%d)},\n",
+				strconv.Quote(declaration.Name), strconv.Quote(declaration.Role), strconv.Quote(declaration.Reason), int64(declaration.Expires))
+		}
+		source.WriteString("\t}\n")
+	}
 	writeGeneratedHooksMetadata(&source, meta)
 	if meta.hasRequirements {
 		source.WriteString("\tcompileMeta[\"require\"] = []map[string]any{\n")
@@ -2781,7 +3112,7 @@ func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompi
 		fmt.Fprintf(&source, "\tprogram = action.PipeAny(%s, program, %s).Build()\n", strconv.Quote("flow.generated.pipe"), step.actionExpr)
 	}
 	if len(steps) == 0 {
-		source.WriteString("\treturn nil\n}\n")
+		source.WriteString("\treturn runner.NewGeneratedEmptyProgram()\n}\n")
 	} else {
 		source.WriteString("\treturn program\n}\n")
 	}
@@ -2811,6 +3142,10 @@ func generatedCompileMetadataFrom(meta map[string]any, sourceName string) (gener
 	// @config references are resolved at compile time. strict also changes
 	// runtime behavior, so it has to reach the generated program.
 	out.strict = compiler.IsStrictConfig(meta)
+	if cfg, ok := meta["config"].(map[string]string); ok && len(cfg) > 0 {
+		out.config = maps.Clone(cfg)
+	}
+	out.approvals = flowapproval.DeclarationsFromMeta(meta)
 	for _, field := range []struct {
 		key   string
 		dst   *string
@@ -2895,6 +3230,12 @@ import (
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/flow/compiler"
 	`)
+	if program.needsApproval {
+		source.WriteString("\tflowapproval \"github.com/nexssp/flow/extensions/approval\"\n")
+	}
+	if program.needsEach {
+		source.WriteString("\tgeneratedeach \"github.com/nexssp/flow/runner/generatedeach\"\n")
+	}
 	if program.needsMath {
 		source.WriteString("\t\"math\"\n")
 	}

@@ -57,6 +57,15 @@ func NewGeneratedAction(name string, position GeneratedPosition) action.AnyActio
 	return newGeneratedAction(name, position, nil)
 }
 
+// NewGeneratedEmptyProgram represents a declaration-only generated source.
+// Source compilation accepts such files, but running them reports that no
+// executable Flow expression remained.
+func NewGeneratedEmptyProgram() action.AnyAction {
+	return action.New("flow.generated.empty", func(context.Context, any) (any, error) {
+		return nil, xerr.BadRequest("compile: no runnable Flow expression remained after preprocessing. A declaration such as @pipeline NAME defines a reusable action but does not execute it; add a top-level call such as `{} -> pipeline.NAME`.")
+	}).Build()
+}
+
 // NewGeneratedActionWithInput invokes the resolved action with a fresh value
 // produced by valueFactory, replacing the incoming pipeline value.
 func NewGeneratedActionWithInput(
@@ -135,6 +144,34 @@ func NewGeneratedExplicitPayloadAction(
 			return nil, newGeneratedActionError(position, err)
 		}
 		return action.InvokeAny(ctx, target, arguments)
+	}).Build()
+}
+
+// NewGeneratedBoundActionWithDynamicArguments evaluates named arguments at
+// runtime and overlays them onto the current input before invoking a bound
+// action. Input-isolated actions receive only the explicit arguments.
+func NewGeneratedBoundActionWithDynamicArguments(
+	name string,
+	position GeneratedPosition,
+	target action.AnyAction,
+	argumentsFactory func(context.Context, any, action.AnyAction) (map[string]any, error),
+) action.AnyAction {
+	return action.New(name, func(ctx context.Context, input any) (any, error) {
+		if target == nil {
+			return nil, newGeneratedActionError(position, fmt.Errorf("generated bound action %q has no target", name))
+		}
+		if argumentsFactory == nil {
+			return nil, newGeneratedActionError(position, fmt.Errorf("generated bound action %q has no argument factory", name))
+		}
+		arguments, err := argumentsFactory(ctx, input, target)
+		if err != nil {
+			return nil, newGeneratedActionError(position, err)
+		}
+		request := compiler.MergeActionArguments(input, arguments, compiler.ActionInputIsolated(target))
+		invoke := func(ctx context.Context, input any) (any, error) {
+			return action.InvokeAny(ctx, target, input)
+		}
+		return invokeGeneratedAction(ctx, position, name, request, invoke)
 	}).Build()
 }
 

@@ -476,8 +476,9 @@ func generatedProjectionStaticCalleeName(node exprast.Node) (string, bool) {
 
 func generatedProjectionIsBuiltin(name string) bool {
 	switch name {
-	case "len", "sum", "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge",
-		"all", "any", "none", "one":
+	case "len", "sum", "type", "int", "float", "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge",
+		"all", "any", "none", "one",
+		"upper", "lower", "trim", "trimPrefix", "trimSuffix", "replace", "split", "splitAfter", "repeat", "join", "indexOf", "lastIndexOf", "hasPrefix", "hasSuffix":
 		return true
 	default:
 		return false
@@ -630,10 +631,30 @@ func generatedProjectionUnchargedBuiltinCode(name string, arguments []exprast.No
 			return "", err
 		}
 		return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return runner.GeneratedProjectionString(value), nil }()", nil
+	case "type":
+		if len(arguments) != 1 {
+			return "", errors.New("type expects one argument")
+		}
+		argument, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
+		if err != nil {
+			return "", err
+		}
+		return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return runner.GeneratedProjectionType(value), nil }()", nil
+	case "int", "float":
+		if len(arguments) != 1 {
+			return "", fmt.Errorf("%s expects one argument", name)
+		}
+		argument, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
+		if err != nil {
+			return "", err
+		}
+		return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return runner.GeneratedProjectionConvert(value, " + strconv.Quote(name) + ") }()", nil
 	case "map", generatedProjectionFilterBuiltin:
 		return generatedProjectionMapFilterBuiltin(name, arguments, environment, functions)
 	case "all", "any", "none", "one":
 		return generatedProjectionCollectionPredicateBuiltin(name, arguments, environment, functions)
+	case "upper", "lower", "trim", "trimPrefix", "trimSuffix", "replace", "split", "splitAfter", "repeat", "join", "indexOf", "lastIndexOf", "hasPrefix", "hasSuffix":
+		return generatedProjectionStringBuiltinCode(name, arguments, environment, functions)
 	case "take":
 		return generatedProjectionTakeBuiltin(arguments, environment, functions)
 	case "sortBy":
@@ -702,6 +723,20 @@ func generatedProjectionCollectionPredicateBuiltin(name string, arguments []expr
 	helper := "GeneratedProjection" + strings.ToUpper(name[:1]) + name[1:]
 	callback := "func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironment(" + environment + ", item, index); return " + body + " }"
 	return "func() (any, error) { sequence, err := " + sequence + "; if err != nil { return nil, err }; return runner." + helper + "(sequence, " + callback + ") }()", nil
+}
+
+func generatedProjectionStringBuiltinCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
+	var body strings.Builder
+	fmt.Fprintf(&body, "arguments := make([]any, 0, %d);", len(arguments))
+	for index, argument := range arguments {
+		value, err := generatedProjectionNodeCodeWithFunctions(argument, environment, functions)
+		if err != nil {
+			return "", fmt.Errorf("%s argument %d: %w", name, index+1, err)
+		}
+		fmt.Fprintf(&body, "argument%d, err := %s; if err != nil { return nil, err }; arguments = append(arguments, argument%d);", index, value, index)
+	}
+	fmt.Fprintf(&body, "return runner.GeneratedProjectionStringBuiltin(%s, arguments...)", strconv.Quote(name))
+	return generatedProjectionWrap(body.String()), nil
 }
 
 func generatedProjectionTakeBuiltin(arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {

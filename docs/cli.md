@@ -633,15 +633,15 @@ runtime.noop(value: {
 Generated metadata contains only the declared local namespaces, and the
 parser-free `symbols` runtime wrapper installs them through the same local-symbol
 context used by source execution. A local `@include` may reference a declaration-only
-child module containing `@symbols`; the generated build hashes the child source and
-preserves its namespace. Executable child Flow bodies, nested includes,
-`bundle://` imports, and child directives other than `@symbols` are rejected at
-their source positions rather than being flattened into a different scope.
+child module containing `@symbols` (and may itself include further declaration-only
+modules); the generated build hashes the child graph and preserves each namespace.
+Executable child Flow bodies and `bundle://` imports are rejected at their source
+positions rather than being flattened into a different scope.
 
 The builder rejects unresolved references and expressions, object spreads, dynamic
-direct input, modifiers, custom Flow pipeline declarations, unsupported source imports,
-approval declarations, flags, and other unsupported directives rather
-than silently omitting them. TCLI command routing is not retained. `@require` is
+direct input, unsupported modifiers, custom Flow pipeline declarations, unsupported
+source imports, flags, and other unsupported directives rather than silently
+omitting them. TCLI command routing is not retained. `@require` is
 supported only for requirements that resolve to an already registered in-process
 bundle. External local or remote modules are rejected before the precompiled
 compiler callback runs: they do not yet have parser-free generated runtime
@@ -670,36 +670,38 @@ with source-mode condition evaluation, static or expression messages, and
 `Validation` errors on failure. A pipeline consisting only of a literal or
 projection value is supported and returns that generated value.
 
-Stream pipelines are outside the generated subset: stream sources (for example
-`fs.walk` and `io.stdin`), stream operators (`fs.filter`, `stream.*`, and the
-other registered operators in allowed runtime bundles), and the `collect` boundary
-are rejected at their source positions instead of being emitted as unary actions.
-Ordinary actions from the same bundles remain supported.
+Stream pipelines are lowered into parser-free generated stream actions: stream
+sources (for example `fs.walk` and `io.stdin`), stream operators (`fs.filter`,
+`fs.read`, `fs.sort`, `stream.*`, and the other registered operators in allowed
+runtime bundles), and the `collect` boundary are emitted as a generated stream
+segment rather than unary actions. Operator modifiers and arguments (such as
+`:ext="txt"`, `:by="rel_path"`, `:path="..."`, `:concurrency=2`) are passed to the
+parser-free operator constructors. Ordinary actions from the same bundles remain
+supported.
 
-The precompiled runtime bundle allowlist is currently `runtime`, `progress`,
-`console`, `fs`, built-in `external`, `io`, `stream_ops`, `on_error`, and `symbols`;
-compile-time-only requirements (including `schema` and `pipeline`) are filtered from the
-generated runtime configuration. When a supported schema validator is used, the
-generated program links only `extensions/schema/runtime` for its static action. The
-`external` entry exposes Flow's built-in `external.exec` and `http.request`
-actions; external local or remote modules named through `@require` remain
-rejected. A generated-only `flow_precompiled` Go build tag selects `RuntimeBundle`
-registration for runner-linked `events`, `approval`, `console`, `progress`, `fs`,
-`external`, `io`, `on_error`, `symbols`, and `stream_ops` packages. Those constructors preserve the
-selected runtime libraries, including the HTTP secret schemas, nested IO stream
-source/operators, all stream operators, and the `on_error` recovery actions and
-wrapper. The generated binary integration test checks that their full `Bundle`
-factories and embedded fixture roots are
-absent from its symbol table; runner tests exercise the mounted runtime actions
-and expression-backed stream operator. The `symbols` wrapper installs generated
-file-local namespace metadata without parsing source. The `events` and `approval`
-runtime entries are empty plumbing for runner helpers; their Flow directives
-remain unsupported in generated workflows.
+The precompiled runtime bundle allowlist is currently `runtime`, `goactions`,
+`progress`, `console`, `fs`, built-in `external`, `io`, `stream_ops`, `on_error`,
+`symbols`, and `hook`; compile-time-only requirements (including `syntax`,
+`projection`, `func`, `schema`, `require`, `description`, `flow_version`, `include`,
+`config`, `macros`, `assert`, `pipeline`, `modifiers_core`, `modifiers_meta`,
+`modifiers_auth`, `retry`, `constants`, `scope`, `match`, `loop`, `approval`, and
+`pool`) are filtered from the generated runtime configuration. When a supported
+schema validator is used, the generated program links only
+`extensions/schema/runtime` for its static action. The `external` entry exposes
+Flow's built-in `external.exec` and `http.request` actions; external local or
+remote modules named through `@require` remain rejected. A generated-only
+`flow_precompiled` Go build tag selects `RuntimeBundle` registration for
+runner-linked packages. The generated binary integration test checks that their
+full `Bundle` factories and embedded fixture roots are absent from its symbol
+table; runner tests exercise the mounted runtime actions, stream sources,
+operators, and expression-backed stream configuration. The `symbols` wrapper
+installs generated file-local namespace metadata without parsing source.
 
-These behaviors depend on compiler contributions and metadata that the current
-generated program does not preserve. The limited static `@schema` path above does
-not preserve the schema extension's general directives, modifiers, scope behavior,
-or pipeline wrappers.
+Control-flow lowering also covers `loop`/`each`, `race`, `let`, `@scope`,
+`@approval` (including suspension and durable resume with `--approval`),
+`@pool`, `@config.load`, and `@enum`. These behaviors depend on compiler
+contributions and metadata that the generated program preserves without linking
+the Flow parser.
 
 Runtime registration does not widen the generated language subset: operators,
 sources, modifiers, and other syntax not lowered by the builder still fail

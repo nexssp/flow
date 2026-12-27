@@ -1084,6 +1084,11 @@ func run() (exitCode int) {
 		fmt.Fprintf(os.Stderr, "run options: %v\n", err)
 		return 2
 	}
+	approvalToken, runArgs, err := runner.ParseApprovalOption(runArgs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "run options: %v\n", err)
+		return 2
+	}
 	parsed, err := runner.ParseRunOptions(runArgs, runner.RunOptionsGenerated, nil)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -1095,6 +1100,7 @@ func run() (exitCode int) {
 	}
 	payload := parsed.Payload
 	opts := parsed.Opts
+	opts.ApprovalToken = approvalToken
 	if parsed.ShowBanner {
 		runner.PrintRunBanner(os.Stderr, Version, BuiltAt)
 	}
@@ -1144,7 +1150,7 @@ func run() (exitCode int) {
 func printGeneratedHelp() {
 	fmt.Fprintf(os.Stdout, "Precompiled Flow program: %s\n", generatedSourceName)
 	fmt.Fprintln(os.Stdout, "Usage: [options] [JSON-object]")
-	fmt.Fprintln(os.Stdout, "Options: --info, --json, --suppress-output, --journal-dir, --execution-id, -v/-vv/-vvv, --help, --version")
+	fmt.Fprintln(os.Stdout, "Options: --info, --json, --suppress-output, --journal-dir, --execution-id, --approval, -v/-vv/-vvv, --help, --version")
 	fmt.Fprintln(os.Stdout, "Workflow-specific flags, positional values, and stdin transport are not included in this build.")
 }
 `)

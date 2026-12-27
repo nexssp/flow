@@ -93,7 +93,6 @@ func TestParseRunOptionsGeneratedModeRejectsUnsupportedInputs(t *testing.T) {
 	}{
 		{args: []string{"--assert=true"}, want: "do not include Flow assertion evaluators"},
 		{args: []string{"--assert", "x"}, want: "do not include Flow assertion evaluators"},
-		{args: []string{"--approval=review"}, want: "--approval is unavailable in precompiled executables"},
 		{args: []string{"--preserve-stdin"}, want: "--preserve-stdin is unavailable"},
 		{args: []string{"--unknown"}, want: `flag "--unknown" is unsupported`},
 		{args: []string{"positional"}, want: `positional argument "positional" is unsupported`},

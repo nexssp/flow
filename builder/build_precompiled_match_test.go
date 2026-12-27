@@ -31,7 +31,7 @@ func TestRunBuildPrecompiledProfileAndConstLoadMatchSourceExecution(t *testing.T
 	if testing.Short() {
 		t.Skip("skipping precompiled profile/const parity build in short mode")
 	}
-	want := map[string]any{"value": "Ada/2"}
+	want := map[string]any{"value": "Ada/2", "configured": "Ada"}
 	assertPrecompiledFixtureParity(t, "precompiled_profile_const.nflow", `{}`, want)
 }
 

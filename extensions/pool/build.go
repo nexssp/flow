@@ -45,6 +45,11 @@ func buildPoolAction(declaration Declaration, resolver compiler.CapabilityResolv
 	}
 }
 
+// BuildAction builds one declared pool against an execution resolver.
+func BuildAction(declaration Declaration, resolver compiler.CapabilityResolver) (action.AnyAction, error) {
+	return buildPoolAction(declaration, resolver)
+}
+
 // makeStringPathExtractor returns a key function that reads a dotted
 // path from a nested map. Missing keys yield the empty string.
 func makeStringPathExtractor(path string) func(any) string {

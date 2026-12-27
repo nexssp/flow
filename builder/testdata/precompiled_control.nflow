@@ -33,6 +33,12 @@ parallel {
     -> with( item_count: item_count, item_total: item_total, greeting: greeting ),
   ternary: { condition: false } -> (.condition ? "true" : "false"),
   annotated: noop #alpha,beta ~legacy,untrusted @review ( request: "kept" ),
+  text_builtins: { tags: ["premium", "beta", "tester"], score: 99.5 } -> {
+    clean_tags: .tags | filter(# != "beta") | map(upper(#)),
+    lower_tags: map(.tags, lower(#)),
+    trimmed: trim("  spaced  "),
+    whole: int(.score)
+  },
 }
 }
 @assert {
@@ -49,4 +55,8 @@ parallel {
   annotated.request == "kept" && annotated.prompt == "review"
   annotated.targets[0] == "alpha" && annotated.targets[1] == "beta"
   annotated.excludes[0] == "legacy" && annotated.excludes[1] == "untrusted"
+  text_builtins.clean_tags == ["PREMIUM", "TESTER"]
+  text_builtins.lower_tags == ["premium", "beta", "tester"]
+  text_builtins.trimmed == "spaced"
+  text_builtins.whole == 99
 }

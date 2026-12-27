@@ -267,6 +267,46 @@ func GeneratedProjectionString(value any) string {
 	return fmt.Sprintf("%v", value)
 }
 
+// GeneratedProjectionType mirrors expr-lang's type() builtin on a generated
+// projection value.
+func GeneratedProjectionType(value any) string {
+	if value == nil {
+		return "nil"
+	}
+	reflected := reflect.ValueOf(value)
+	typeOf := reflected.Type()
+	if typeOf.Name() != "" && typeOf.PkgPath() != "" {
+		return typeOf.PkgPath() + "." + typeOf.Name()
+	}
+	switch typeOf.Kind() {
+	case reflect.Invalid:
+		return "invalid"
+	case reflect.Bool:
+		return "bool"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return "int"
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "uint"
+	case reflect.Float32, reflect.Float64:
+		return "float"
+	case reflect.String:
+		return "string"
+	case reflect.Array, reflect.Slice:
+		return "array"
+	case reflect.Map:
+		return "map"
+	case reflect.Func:
+		return "func"
+	case reflect.Struct:
+		return "struct"
+	case reflect.Uintptr, reflect.Complex64, reflect.Complex128, reflect.Chan,
+		reflect.Interface, reflect.Pointer, reflect.UnsafePointer:
+		return "unknown"
+	default:
+		return "unknown"
+	}
+}
+
 // GeneratedProjectionIsNil reports whether a generated value is nil, including
 // a typed nil pointer, slice, or map.
 func GeneratedProjectionIsNil(value any) bool {

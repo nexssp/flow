@@ -1,0 +1,8 @@
+@description "Precompiled filesystem stream pipeline"
+@assert: len(result) == 2
+fs.walk ( dir: "stream-input", ext: "txt", fail_on_error: true )
+  -> fs.filter ( ext: "txt" )
+  -> fs.sort :by="rel_path"
+  -> fs.read
+  -> out.file :path="stream-output/records.txt"
+  -> collect

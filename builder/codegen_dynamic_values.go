@@ -242,3 +242,79 @@ func generatedRuntimeValueFactory(value *compiler.Value, sourceName string, stat
 	fmt.Fprintf(&source, "return %s\n}", expression)
 	return source.String(), nil
 }
+
+func generatedStreamParamsFactory(atom *compiler.Atom, sourceName string, state *generatedLoweringState) (string, error) {
+	state.needsContext = true
+	var source strings.Builder
+	source.WriteString("func(ctx context.Context, input any) (map[string]any, error) {\n")
+	source.WriteString("\tparams := make(map[string]any)\n")
+	modifiers := compiler.ModifiersToMap(atom.Modifiers)
+	modifierKeys := make([]string, 0, len(modifiers))
+	for key := range modifiers {
+		modifierKeys = append(modifierKeys, key)
+	}
+	sort.Strings(modifierKeys)
+	for _, key := range modifierKeys {
+		expression, usesMath, usesTime, err := generatedNativeValueExpression(modifiers[key])
+		if err != nil {
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream option %q on %q: %v; use nflow build without --precompiled", key, atom.Name, err)
+		}
+		state.needsMath = state.needsMath || usesMath
+		state.needsTime = state.needsTime || usesTime
+		fmt.Fprintf(&source, "\tparams[%s] = %s\n", strconv.Quote(key), expression)
+	}
+	paramKeys := make([]string, 0, len(atom.Params))
+	for key := range atom.Params {
+		paramKeys = append(paramKeys, key)
+	}
+	sort.Strings(paramKeys)
+	for _, key := range paramKeys {
+		if _, exists := modifiers[key]; exists {
+			continue
+		}
+		fmt.Fprintf(&source, "\tparams[%s] = %s\n", strconv.Quote(key), strconv.Quote(atom.Params[key]))
+	}
+	paramValueKeys := make([]string, 0, len(atom.ParamValues))
+	for key := range atom.ParamValues {
+		paramValueKeys = append(paramValueKeys, key)
+	}
+	sort.Strings(paramValueKeys)
+	for _, key := range paramValueKeys {
+		expression, usesMath, usesTime, err := generatedNativeValueExpression(atom.ParamValues[key])
+		if err != nil {
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream parameter %q on %q: %v; use nflow build without --precompiled", key, atom.Name, err)
+		}
+		state.needsMath = state.needsMath || usesMath
+		state.needsTime = state.needsTime || usesTime
+		fmt.Fprintf(&source, "\tparams[%s] = %s\n", strconv.Quote(key), expression)
+	}
+	if generatedAtomArgumentsNeedEnvironment(atom) {
+		source.WriteString("\tenvironment := compiler.MergeSymbolNamespaces(ctx, compiler.BuildEnv(input))\n")
+	}
+	argKeys := make([]string, 0, len(atom.Args))
+	for key := range atom.Args {
+		argKeys = append(argKeys, key)
+	}
+	sort.Strings(argKeys)
+	for index, key := range argKeys {
+		expression, err := generatedDynamicValueExpression(atom.Args[key], sourceName, state)
+		if err != nil {
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream argument %q on %q: %v; use nflow build without --precompiled", key, atom.Name, err)
+		}
+		fmt.Fprintf(&source, "\tif _, exists := params[%s]; !exists {\n", strconv.Quote(key))
+		fmt.Fprintf(&source, "\t\targument%d, err := %s\n", index, expression)
+		source.WriteString("\t\tif err != nil { return nil, err }\n")
+		fmt.Fprintf(&source, "\t\tparams[%s] = argument%d\n\t}\n", strconv.Quote(key), index)
+	}
+	for index, spread := range atom.ArgSpreads {
+		expression, err := generatedDynamicValueExpression(spread, sourceName, state)
+		if err != nil {
+			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream spread %d on %q: %v; use nflow build without --precompiled", index+1, atom.Name, err)
+		}
+		fmt.Fprintf(&source, "\tspread%d, err := %s\n", index, expression)
+		source.WriteString("\tif err != nil { return nil, err }\n")
+		fmt.Fprintf(&source, "\tif err := runner.GeneratedValueMergeMissingArguments(params, spread%d); err != nil { return nil, err }\n", index)
+	}
+	source.WriteString("\treturn params, nil\n}")
+	return source.String(), nil
+}

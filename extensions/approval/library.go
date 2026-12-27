@@ -65,6 +65,13 @@ func newGateAction(declaration Declaration) action.AnyAction {
 		Tag("flow", "approval", "gate").Build()
 }
 
+// NewGateAction builds the runtime gate action for a declared approval.
+// Precompiled programs use it to lower gates without linking the Flow
+// directive/materialization parser.
+func NewGateAction(declaration Declaration) action.AnyAction {
+	return newGateAction(declaration)
+}
+
 // TokenCovers reports whether a Kernel approval token grants the named gate.
 // The token grammar is `all` or a comma-separated list of case-sensitive gate
 // names; whitespace around each name is ignored.

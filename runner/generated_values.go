@@ -44,6 +44,21 @@ func GeneratedValueMergeArguments(target map[string]any, value any) error {
 	return nil
 }
 
+// GeneratedValueMergeMissingArguments merges one spread source only for keys
+// not already present, matching stream parameter precedence.
+func GeneratedValueMergeMissingArguments(target map[string]any, value any) error {
+	object, ok := generatedValueObject(value)
+	if !ok {
+		return xerr.Validation("argument-map spread must resolve to an object")
+	}
+	for key, item := range object {
+		if _, exists := target[key]; !exists {
+			target[key] = item
+		}
+	}
+	return nil
+}
+
 func generatedValueObject(value any) (map[string]any, bool) {
 	switch current := value.(type) {
 	case map[string]any:

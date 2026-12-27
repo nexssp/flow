@@ -7,8 +7,9 @@
   :tag="fast"
   :timeout=1s
 @const.load "precompiled_profile_const.json" as settings :schema=Settings
+@config.load:path="precompiled_profile_const.json" :prefix="cfg"
 @pipeline load_settings
   :profile=decorated
-  { value: "${settings.name}/${settings.count}" } -> runtime.noop
+  { value: "${settings.name}/${settings.count}", configured: @config.cfg.name } -> runtime.noop
 @end
 pipeline.load_settings
