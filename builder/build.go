@@ -31,14 +31,14 @@ import (
 const ExternalPrecompiledEnv = "NFLOW_PRECOMPILED_EXTERNAL"
 
 type buildOptions struct {
-	output           string
-	debug            bool
-	noTrimpath       bool
-	allBundles       bool
-	precompiled      bool
-	externalBundles  bool
-	help             bool
-	positional       []string
+	output          string
+	debug           bool
+	noTrimpath      bool
+	allBundles      bool
+	precompiled     bool
+	externalBundles bool
+	help            bool
+	positional      []string
 }
 
 type nativeBundleInfo struct {
@@ -196,9 +196,10 @@ func hasExternalPrecompiledRequirements(reqs []require.Requirement) bool {
 func filterExternalRequiresForPrecompiled(reqs []require.Requirement) []require.Requirement {
 	nativeIDs := make(map[string]struct{})
 	nativeImports := make(map[string]struct{})
-	for _, bundle := range native.Bundles() {
-		nativeIDs[bundle.ID] = struct{}{}
-		nativeImports[bundle.ID] = struct{}{}
+	nativeBundles := native.Bundles()
+	for i := range nativeBundles {
+		nativeIDs[nativeBundles[i].ID] = struct{}{}
+		nativeImports[nativeBundles[i].ID] = struct{}{}
 	}
 	out := make([]require.Requirement, 0, len(reqs))
 	seen := make(map[string]bool, len(reqs))

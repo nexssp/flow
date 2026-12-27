@@ -1520,6 +1520,16 @@ func resolveRequirementPackages(reqs []require.Requirement, driverRoot string) (
 	return resolveRequirementPackagesWithContext(context.Background(), reqs, driverRoot, "", "")
 }
 
+// checkRegisteredBundleIDConflictForPrecompiled skips the host-registry
+// conflict check inside a Stage 1 harness child, where external bundles are
+// intentionally registered in-process and must still be staged into Stage 2.
+func checkRegisteredBundleIDConflictForPrecompiled(r require.Requirement) error {
+	if os.Getenv(ExternalPrecompiledEnv) == "1" {
+		return nil
+	}
+	return require.CheckRegisteredBundleIDConflict(r)
+}
+
 func resolveRequirementPackagesWithContext(ctx context.Context, reqs []require.Requirement, driverRoot, driverVersion, goworkPath string, sourceDirs ...string) ([]require.Requirement, error) {
 	sourceDir := ""
 	if len(sourceDirs) > 0 {
@@ -1530,10 +1540,8 @@ func resolveRequirementPackagesWithContext(ctx context.Context, reqs []require.R
 	var remoteIndexes []int
 	for i := range resolved {
 		r := &resolved[i]
-		if os.Getenv(ExternalPrecompiledEnv) != "1" {
-			if err := require.CheckRegisteredBundleIDConflict(*r); err != nil {
-				return nil, err
-			}
+		if err := checkRegisteredBundleIDConflictForPrecompiled(*r); err != nil {
+			return nil, err
 		}
 		if _, ok := compiler.Lookup(r.Import); ok {
 			continue

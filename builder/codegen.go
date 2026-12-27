@@ -3064,12 +3064,12 @@ func embeddedAssetKey(values map[string][]byte) string {
 	return "asset_" + hex.EncodeToString(digest.Sum(nil))[:16]
 }
 
-func generatedEmbeddedAssets(meta map[string]any) (map[string][]byte, string) {
+func generatedEmbeddedAssets(meta map[string]any) (assets map[string][]byte, sourceCode string) {
 	directories, ok := meta["embed_directories"].(map[string]map[string][]byte)
 	if !ok || len(directories) == 0 {
 		return nil, ""
 	}
-	assets := make(map[string][]byte)
+	assets = make(map[string][]byte)
 	var source strings.Builder
 	source.WriteString("package main\n\nimport (\n\t\"embed\"\n\t\"fmt\"\n)\n\n")
 	keys := make([]string, 0, len(directories))
