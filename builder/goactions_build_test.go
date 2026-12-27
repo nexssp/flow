@@ -326,31 +326,38 @@ func TestGoActionInvoiceBuildModesMatchForNestedSliceDefaultsAndValidation(t *te
 	}
 }
 
-func TestGoActionIncludedNestedSchemaExecutesInNormalBuild(t *testing.T) {
+func TestGoActionIncludedNestedSchemaExecutesInNormalAndPrecompiledBuilds(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping included nested-schema Go-action build integration test in short mode")
 	}
 	flowPath := filepath.Join("..", "extensions", "goactions", "nflows", "included_nested_schema_root_handler.nflow")
-	binaryPath := ensureExeSuffix(filepath.Join(t.TempDir(), "included-nested-schema-go-action"))
-	buildGoActionTestBinary(t, flowPath, binaryPath, false)
+	for _, mode := range []struct {
+		name        string
+		precompiled bool
+	}{{name: "normal"}, {name: "precompiled", precompiled: true}} {
+		t.Run(mode.name, func(t *testing.T) {
+			binaryPath := ensureExeSuffix(filepath.Join(t.TempDir(), "included-nested-schema-go-action"))
+			buildGoActionTestBinary(t, flowPath, binaryPath, mode.precompiled)
 
-	cmd := exec.CommandContext(t.Context(), binaryPath, "--json", `{"name":"Ada","address":{"city":"Gdansk"}}`)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("included nested-schema executable failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
-	}
-	var result struct {
-		Name    string `json:"name"`
-		Address struct {
-			City string `json:"city"`
-		} `json:"address"`
-	}
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-		t.Fatalf("decode included nested-schema output %q: %v", stdout.String(), err)
-	}
-	if result.Name != "Ada" || result.Address.City != "Gdansk" {
-		t.Fatalf("included nested-schema output = %#v, want Ada at Gdansk", result)
+			cmd := exec.CommandContext(t.Context(), binaryPath, "--json", `{"name":"Ada","address":{"city":"Gdansk"}}`)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("included nested-schema executable failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+			}
+			var result struct {
+				Name    string `json:"name"`
+				Address struct {
+					City string `json:"city"`
+				} `json:"address"`
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+				t.Fatalf("decode included nested-schema output %q: %v", stdout.String(), err)
+			}
+			if result.Name != "Ada" || result.Address.City != "Gdansk" {
+				t.Fatalf("included nested-schema output = %#v, want Ada at Gdansk", result)
+			}
+		})
 	}
 }
 
@@ -647,6 +654,50 @@ func TestGoActionTypedShapesNormalBuildAndFailures(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestGoActionTypedShapesPrecompiledBuild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping standalone Go-action typed-shape precompiled test in short mode")
+	}
+	source, err := os.ReadFile(filepath.Join("..", "extensions", "goactions", "nflows", "typed_shapes.nflow"))
+	if err != nil {
+		t.Fatalf("read typed-shape Go-action fixture: %v", err)
+	}
+	workDir := t.TempDir()
+	flowPath := writeGoActionTestSource(t, workDir, source)
+	binaryPath := ensureExeSuffix(filepath.Join(workDir, "go-action-typed-shapes-precompiled"))
+	buildGoActionTestBinary(t, flowPath, binaryPath, true)
+
+	payload := `{"name":"  Ada   Lovelace ","enabled":true,"count":7,"ratio":1.75,"tags":[" Red ","BLUE "],"address":{"city":" Gdansk "},"items":[{"sku":" Widget ","quantity":2,"unit_price_cents":1250},{"sku":" Cable ","quantity":3,"unit_price_cents":400}],"timeout":"3s","status":"ready","optional_count":4,"metadata":{"active":true,"rank":2}}`
+	cmd := exec.CommandContext(t.Context(), binaryPath, "--json", payload)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("built precompiled typed-shape executable failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+	}
+	var result map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatalf("decode precompiled typed-shape output %q: %v", stdout.String(), err)
+	}
+	want := map[string]any{
+		"display_name":   "Ada Lovelace",
+		"enabled":        true,
+		"count":          float64(8),
+		"ratio":          float64(3.5),
+		"tags":           []any{"red", "blue"},
+		"city":           "Gdansk",
+		"item_skus":      []any{"widget", "cable"},
+		"total_cents":    float64(3700),
+		"timeout":        float64(3_000_000_000),
+		"status":         "ready",
+		"optional_count": float64(4),
+		"metadata":       map[string]any{"active": true, "rank": float64(2)},
+	}
+	if !reflect.DeepEqual(result, want) {
+		t.Fatalf("precompiled typed Go-action output = %#v, want %#v", result, want)
+	}
 }
 
 func writeGoActionTestSource(t *testing.T, dir string, source []byte) string {

@@ -762,23 +762,6 @@ func TestGenerateKernelProgramRejectsUnsupportedIncludedChildConstructsAtChildPo
 			wantLine:   1,
 			wantColumn: 1,
 		},
-		{
-			name:       "directly included nested schema field is outside generated subset",
-			root:       "@include \"child.nflow\" AS memory\n\n@schema InspectRequest {\n  Profile! memory.Profile `json:\"profile\" validate:\"required\"`\n}\n@schema InspectResponse {\n  City! string `json:\"city\" validate:\"required\"`\n}\n@go action inspectProfileCity\nimport \"context\"\n\nfunc InspectProfileCity(ctx context.Context, input InspectRequest) (InspectResponse, error) {\n  return InspectResponse{City: input.Profile.Name}, nil\n}\n@end\n\ngo.inspectProfileCity\n",
-			files:      map[string]string{"child.nflow": "@schema Profile {\n  Name! string `json:\"name\" validate:\"required\"`\n}"},
-			wantError:  `precompiled build does not support @schema field "Profile" of type "memory.Profile"`,
-			childFile:  "root.nflow",
-			wantLine:   4,
-			wantColumn: 3,
-		},
-		{
-			name:       "included schema map field outside generated subset",
-			files:      map[string]string{"child.nflow": "@schema Records {\nItems map[string]string\n}"},
-			wantError:  `precompiled build does not support @schema field "Items" of type "map[string]string"`,
-			childFile:  "child.nflow",
-			wantLine:   2,
-			wantColumn: 1,
-		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := rootSource
@@ -794,6 +777,42 @@ func TestGenerateKernelProgramRejectsUnsupportedIncludedChildConstructsAtChildPo
 			wantFile := filepath.Join(filepath.Dir(rootPath), test.childFile)
 			if !ok || position.File != wantFile || position.Line != test.wantLine || position.Col != test.wantColumn {
 				t.Fatalf("error position = %#v, found %t; want %s:%d:%d", position, ok, wantFile, test.wantLine, test.wantColumn)
+			}
+		})
+	}
+}
+
+func TestGenerateKernelProgramDoesNotLowerUnusedGoActionSchemas(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		root  string
+		files map[string]string
+	}{
+		{
+			name: "pointer field in Go-action schema",
+			root: "@schema Input {\n  Count *int `json:\"count\"`\n}\n" +
+				"@schema Output {\n  Count int `json:\"count\"`\n}\n" +
+				"@go action readCount\nimport \"context\"\n\n" +
+				"func ReadCount(ctx context.Context, input Input) (Output, error) {\n" +
+				"  if input.Count == nil { return Output{}, nil }\n" +
+				"  return Output{Count: *input.Count}, nil\n}\n@end\n" +
+				"{ count: 4 } -> go.readCount",
+		},
+		{
+			name:  "directly included nested schema field",
+			root:  "@include \"child.nflow\" AS memory\n\n@schema InspectRequest {\n  Profile! memory.Profile `json:\"profile\" validate:\"required\"`\n}\n@schema InspectResponse {\n  City! string `json:\"city\" validate:\"required\"`\n}\n@go action inspectProfileCity\nimport \"context\"\n\nfunc InspectProfileCity(ctx context.Context, input InspectRequest) (InspectResponse, error) {\n  return InspectResponse{City: input.Profile.Name}, nil\n}\n@end\n\ngo.inspectProfileCity\n",
+			files: map[string]string{"child.nflow": "@schema Profile {\n  Name! string `json:\"name\" validate:\"required\"`\n}"},
+		},
+		{
+			name:  "unused included schema map field",
+			root:  "@include \"child.nflow\" AS child\nruntime.noop",
+			files: map[string]string{"child.nflow": "@schema Records {\nItems map[string]string\n}"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			compiled, _ := compileCodegenFiles(t, test.root, test.files)
+			if _, err := generateKernelProgram(test.root, compiled, "root.nflow"); err != nil {
+				t.Fatalf("generateKernelProgram rejected an unused Go-action schema: %v", err)
 			}
 		})
 	}

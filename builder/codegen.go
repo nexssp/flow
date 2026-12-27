@@ -80,7 +80,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	if compiled.AST == nil {
 		return generatedKernelProgram{}, errors.New("precompiled build: compiler returned no Flow AST")
 	}
-	schemas, err := generatedSchemaDescriptors(compiled.Meta)
+	schemas, err := generatedSchemaDescriptors(compiled.Meta, compiled.AST)
 	if err != nil {
 		return generatedKernelProgram{}, err
 	}
@@ -598,10 +598,17 @@ func generatedSymbolDeclarationExpression(value any) (sourceExpr string, imports
 	return fmt.Sprintf("compiler.TypedSymbolValue{Type:%s,Value:%s}", strconv.Quote(typed.Type), valueExpression), needsMath, needsTime, nil
 }
 
-func generatedSchemaDescriptors(meta map[string]any) (map[string]schemaruntime.Schema, error) {
+func generatedSchemaDescriptors(meta map[string]any, root compiler.Expr) (map[string]schemaruntime.Schema, error) {
+	descriptors := make(map[string]schemaruntime.Schema)
+	referenced := generatedReferencedSchemaValidationNames(root)
+	if len(referenced) == 0 {
+		return descriptors, nil
+	}
 	schemas := flowschema.VisibleSchemasFromMeta(meta)
-	descriptors := make(map[string]schemaruntime.Schema, len(schemas))
 	for _, schema := range schemas {
+		if _, used := referenced[schema.Name]; !used {
+			continue
+		}
 		descriptor, err := flowschema.RuntimeSchemaForGenerated(schema)
 		if err != nil {
 			return nil, err
@@ -609,6 +616,30 @@ func generatedSchemaDescriptors(meta map[string]any) (map[string]schemaruntime.S
 		descriptors[schema.Name] = descriptor
 	}
 	return descriptors, nil
+}
+
+// generatedReferencedSchemaValidationNames collects the schema names used by
+// explicit <Schema>.validate actions. Go-action schemas are lowered by the
+// Go-action generator and must not be constrained by the static validation
+// action subset when they are never used as a validation action.
+func generatedReferencedSchemaValidationNames(root compiler.Expr) map[string]struct{} {
+	names := make(map[string]struct{})
+	var visit func(compiler.Expr)
+	visit = func(current compiler.Expr) {
+		if current == nil {
+			return
+		}
+		if atom, ok := current.(*compiler.Atom); ok {
+			if schemaName, found := strings.CutSuffix(atom.Name, ".validate"); found && schemaName != "" {
+				names[schemaName] = struct{}{}
+			}
+		}
+		for _, child := range current.Children() {
+			visit(child)
+		}
+	}
+	visit(root)
+	return names
 }
 
 func validateGeneratedSchemaBoundaryModifiers(meta map[string]any) error {
