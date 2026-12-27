@@ -17,6 +17,7 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 		{id: "flow_version", pkg: "github.com/nexssp/flow/extensions/flow_version"},
 		{id: "include", pkg: "github.com/nexssp/flow/extensions/include"},
 		{id: "config", pkg: "github.com/nexssp/flow/extensions/config"},
+		{id: "macros", pkg: "github.com/nexssp/flow/extensions/macros"},
 		{id: "runtime", pkg: "github.com/nexssp/flow/extensions/runtime"},
 		{id: "goactions", pkg: "github.com/nexssp/flow/extensions/goactions"},
 		{id: "progress", pkg: "github.com/nexssp/flow/extensions/progress"},

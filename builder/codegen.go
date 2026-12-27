@@ -20,6 +20,7 @@ import (
 	flowapproval "github.com/nexssp/flow/extensions/approval"
 	"github.com/nexssp/flow/extensions/goactions"
 	goactionscodegen "github.com/nexssp/flow/extensions/goactions/codegen"
+	flowmacros "github.com/nexssp/flow/extensions/macros"
 	flowmatch "github.com/nexssp/flow/extensions/match"
 	flowonerror "github.com/nexssp/flow/extensions/on_error"
 	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
@@ -155,7 +156,7 @@ type generatedSymbolMetadata struct {
 
 func validateGeneratedBuildFeatures(source, sourceName string, meta map[string]any) (generatedSymbolMetadata, error) {
 	directives := scanGeneratedDirectives(source)
-	if err := validateGeneratedDirectiveTokens(source, sourceName, directives); err != nil {
+	if err := validateGeneratedDirectiveTokens(source, sourceName, directives, generatedDeclaredMacroNames(meta)); err != nil {
 		return generatedSymbolMetadata{}, err
 	}
 	if err := validateGeneratedOnError(source, sourceName, meta); err != nil {
@@ -230,7 +231,7 @@ func validateGeneratedIncludedDirectives(source, sourceName string) error {
 			continue
 		}
 		switch fields[0] {
-		case "symbols", schemaExtensionName, "go", "end":
+		case "symbols", schemaExtensionName, "go", "macro", "end":
 			continue
 		}
 		position := generatedTokenPosition(source, sourceName, token)
@@ -283,10 +284,23 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 
 var generatedAllowedDirectiveNames = map[string]struct{}{
 	"require": {}, "version": {}, "description": {}, "nflow_version": {}, schemaExtensionName: {},
-	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {},
+	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}, "macro": {},
 }
 
-func validateGeneratedDirectiveTokens(source, sourceName string, tokens []compiler.Token) error {
+func generatedDeclaredMacroNames(meta map[string]any) map[string]struct{} {
+	names := make(map[string]struct{})
+	if declarations, ok := meta[flowmacros.DeclarationKey].([]flowmacros.Declaration); ok {
+		for _, declaration := range declarations {
+			names[declaration.Name] = struct{}{}
+		}
+	}
+	for _, declaration := range flowmacros.DefaultBuiltinMacros {
+		names[declaration.Name] = struct{}{}
+	}
+	return names
+}
+
+func validateGeneratedDirectiveTokens(source, sourceName string, tokens []compiler.Token, macroNames map[string]struct{}) error {
 	for _, token := range tokens {
 		fields := strings.Fields(token.Lit)
 		if len(fields) == 0 {
@@ -294,6 +308,9 @@ func validateGeneratedDirectiveTokens(source, sourceName string, tokens []compil
 		}
 		directive := fields[0]
 		if _, ok := generatedAllowedDirectiveNames[directive]; !ok {
+			if _, isMacro := macroNames[directive]; isMacro {
+				continue
+			}
 			return compiler.SourceError(generatedDirectivePosition(source, sourceName, directive), "precompiled build does not yet support @%s directives; use nflow build without --precompiled", directive)
 		}
 	}

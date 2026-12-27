@@ -1,0 +1,6 @@
+@description "Precompiled macro expansion"
+@require runtime
+@macro labeled(name, amount) {
+  { label: $name, amount: $amount }
+}
+@labeled("total", 42) -> runtime.noop

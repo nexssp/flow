@@ -538,6 +538,14 @@ and its short form `expr ? on_error target` are lowered as well. Each recovery a
 is a generated action and receives the same error environment as source execution,
 including error metadata and the original request.
 
+### Compile-time `@macro` expansion
+
+Precompiled builds expand `@macro` declarations and macro invocations during
+compilation before lowering the resulting Kernel graph. Macro declarations are
+compile-time-only and are not linked into the generated runtime. An expansion is
+subject to the same generated subset checks as handwritten source, so an
+unsupported expanded construct fails with its source-positioned diagnostic.
+
 ### File-local `@symbols` subset
 
 Precompiled builds preserve top-level file-local namespaces whose values are

@@ -82,7 +82,7 @@ func Bundle(_ map[string]string) compiler.Bundle {
 			}
 			return compiler.PreprocessContributions{
 				Primaries:                 []compiler.PrimaryExtension{&macroPrimary{byName: byName}},
-				PrecompiledBareActionSafe: len(byName) == 0,
+				PrecompiledBareActionSafe: true,
 			}
 		},
 		Fixtures: fixturesFS,
