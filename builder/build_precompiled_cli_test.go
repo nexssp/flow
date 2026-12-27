@@ -86,6 +86,51 @@ func TestGeneratedCLICommandsAreStaticDefinitions(t *testing.T) {
 	}
 }
 
+func TestGeneratedCLIValidationRejectsConflicts(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		source string
+		want   string
+	}{
+		{
+			name: "duplicate flag alias",
+			source: `@require runtime
+@config {
+  first: "a" :cli="x"
+  second: "b" :cli="x"
+}
+runtime.noop(value: @config.first)
+`,
+			want: "CLI flag aliases conflict",
+		},
+		{
+			name: "built-in flag alias",
+			source: `@require runtime
+@config {
+  json: "a" :cli="j"
+}
+runtime.noop(value: @config.json)
+`,
+			want: `alias "json" conflicts with a built-in nflow option`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			compiled := compileCodegenSource(t, test.source)
+			if _, err := generateKernelProgram(test.source, compiled, "cli.nflow"); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("generateKernelProgram error = %v, want substring %q", err, test.want)
+			}
+		})
+	}
+	program := generatedCLIProgram{}
+	program.collectCommands(map[string]generatedPipelineDefinition{
+		"pipeline.a": {Modifiers: []string{`cli=a|x:First`}},
+		"pipeline.b": {Modifiers: []string{`cli=b|x:Second`}},
+	})
+	if err := program.validate(); err == nil || !strings.Contains(err.Error(), "CLI command aliases conflict") {
+		t.Fatalf("command alias conflict error = %v", err)
+	}
+}
+
 func buildDefaultForCLITest(t *testing.T, source string) string {
 	t.Helper()
 	workDir := t.TempDir()

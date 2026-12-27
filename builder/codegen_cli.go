@@ -17,6 +17,7 @@ const (
 	generatedCLIKindConfig  = "config"
 	generatedCLITypeString  = "string"
 	generatedCLITypeFloat64 = "float64"
+	generatedApprovalName   = "approval"
 )
 
 type generatedCLIFlag struct {
@@ -272,6 +273,54 @@ func (program *generatedCLIProgram) collectCommands(pipelines map[string]generat
 			}
 		}
 	}
+}
+
+// validate rejects aliases that would be shadowed by runner-owned options or
+// assigned to two different workflow flags/commands. Keeping this check at
+// build time gives a positioned diagnostic instead of a binary that fails
+// every invocation.
+func (program *generatedCLIProgram) validate() error {
+	flags := append([]generatedCLIFlag(nil), program.Flags...)
+	sort.Slice(flags, func(i, j int) bool { return flags[i].Name < flags[j].Name })
+	aliasOwners := make(map[string]string)
+	for _, flag := range flags {
+		for _, raw := range append([]string{flag.Name}, flag.Aliases...) {
+			alias := strings.TrimLeft(strings.TrimSpace(raw), "-")
+			if alias == "" {
+				continue
+			}
+			if generatedReservedCLIFlagAlias(alias) {
+				return fmt.Errorf("CLI flag %q alias %q conflicts with a built-in nflow option", flag.Name, alias)
+			}
+			if previous, exists := aliasOwners[alias]; exists && previous != flag.Name {
+				return fmt.Errorf("CLI flag aliases conflict: -%s is assigned to both %q and %q", alias, previous, flag.Name)
+			}
+			aliasOwners[alias] = flag.Name
+		}
+	}
+	commandOwners := make(map[string]string)
+	for _, command := range program.Commands {
+		for _, raw := range append([]string{command.Name}, command.Aliases...) {
+			alias := strings.TrimLeft(strings.TrimSpace(raw), "-")
+			if alias == "" {
+				continue
+			}
+			if previous, exists := commandOwners[alias]; exists && previous != command.Name {
+				return fmt.Errorf("CLI command aliases conflict: %q is assigned to both %q and %q", alias, previous, command.Name)
+			}
+			commandOwners[alias] = command.Name
+		}
+	}
+	return nil
+}
+
+func generatedReservedCLIFlagAlias(alias string) bool {
+	switch alias {
+	case "json", "info", "suppress-output", "flow-banner", "help", "h", "flow-help",
+		"verbose", "preserve-stdin", "assert", "journal-dir", "execution-id", generatedApprovalName:
+		return true
+	}
+	return alias != "" && strings.Trim(alias, "v") == ""
 }
 
 type generatedCLIReference struct {

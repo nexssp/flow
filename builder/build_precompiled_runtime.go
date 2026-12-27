@@ -20,7 +20,7 @@ func precompiledRuntimeBundles(bundles []nativeBundleInfo, allBundles bool) ([]n
 	for _, bundle := range bundles {
 		switch bundle.id {
 		case "syntax", "projection", "func", schemaExtensionName, "require", descriptionExtensionName, "flow_version", "include", generatedCLIKindConfig, "macros", "assert", pipelineExtensionName,
-			"modifiers_core", "modifiers_meta", "modifiers_auth", "retry", "constants", scopeExtensionName, "match", "loop", "approval", "pool":
+			"modifiers_core", "modifiers_meta", "modifiers_auth", "retry", "constants", scopeExtensionName, "match", "loop", generatedApprovalName, "pool":
 			continue
 		case "summary":
 			return nil, fmt.Errorf("precompiled build does not support bundle %q because it parses Flow source at runtime; remove @require summary or use nflow build --embedded", bundle.id)

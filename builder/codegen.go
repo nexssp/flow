@@ -183,6 +183,9 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	for i := range steps {
 		atomNames[i] = steps[i].name
 	}
+	if err := cli.validate(); err != nil {
+		return generatedKernelProgram{}, compiler.SourceError(compiler.Position{File: sourceName}, "%v", err)
+	}
 	return generatedKernelProgram{
 		graphSource:          emitGeneratedKernelProgram(steps, compileMeta),
 		atomNames:            atomNames,
@@ -281,7 +284,7 @@ func validateGeneratedIncludedDirectives(source, sourceName string) error {
 			continue
 		}
 		switch fields[0] {
-		case "symbols", schemaExtensionName, "go", "macro", pipelineExtensionName, descriptionExtensionName, "func", "profile", "const", "const.load", "config.load", "enum", scopeExtensionName, "approval", "pool", "include", "end":
+		case "symbols", schemaExtensionName, "go", "macro", pipelineExtensionName, descriptionExtensionName, "func", "profile", "const", "const.load", "config.load", "enum", scopeExtensionName, generatedApprovalName, "pool", "include", "end":
 			continue
 		}
 		position := generatedTokenPosition(source, sourceName, token)
@@ -332,7 +335,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 var generatedAllowedDirectiveNames = map[string]struct{}{
 	"require": {}, "version": {}, descriptionExtensionName: {}, "nflow_version": {}, schemaExtensionName: {},
 	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, generatedCLIKindConfig: {}, "config.load": {}, "macro": {}, "assert": {}, pipelineExtensionName: {}, "hook": {},
-	"profile": {}, "const": {}, "const.load": {}, "enum": {}, scopeExtensionName: {}, "approval": {}, "pool": {},
+	"profile": {}, "const": {}, "const.load": {}, "enum": {}, scopeExtensionName: {}, generatedApprovalName: {}, "pool": {},
 }
 
 func generatedDeclaredMacroNames(meta map[string]any) map[string]struct{} {
