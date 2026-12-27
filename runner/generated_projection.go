@@ -693,6 +693,88 @@ func GeneratedProjectionFilter(sequence any, callback func(any, int) (any, error
 	return result, nil
 }
 
+type generatedProjectionPredicateMode uint8
+
+const (
+	generatedProjectionPredicateAll generatedProjectionPredicateMode = iota
+	generatedProjectionPredicateAny
+	generatedProjectionPredicateNone
+	generatedProjectionPredicateOne
+)
+
+// GeneratedProjectionAll reports whether every sequence item satisfies the
+// compiled predicate.
+func GeneratedProjectionAll(sequence any, callback func(any, int) (any, error)) (bool, error) {
+	return generatedProjectionPredicate(generatedProjectionPredicateAll, "all", sequence, callback)
+}
+
+// GeneratedProjectionAny reports whether at least one sequence item satisfies
+// the compiled predicate.
+func GeneratedProjectionAny(sequence any, callback func(any, int) (any, error)) (bool, error) {
+	return generatedProjectionPredicate(generatedProjectionPredicateAny, "any", sequence, callback)
+}
+
+// GeneratedProjectionNone reports whether no sequence item satisfies the
+// compiled predicate.
+func GeneratedProjectionNone(sequence any, callback func(any, int) (any, error)) (bool, error) {
+	return generatedProjectionPredicate(generatedProjectionPredicateNone, "none", sequence, callback)
+}
+
+// GeneratedProjectionOne reports whether exactly one sequence item satisfies
+// the compiled predicate.
+func GeneratedProjectionOne(sequence any, callback func(any, int) (any, error)) (bool, error) {
+	return generatedProjectionPredicate(generatedProjectionPredicateOne, "one", sequence, callback)
+}
+
+func generatedProjectionPredicate(mode generatedProjectionPredicateMode, name string, sequence any, callback func(any, int) (any, error)) (bool, error) {
+	items, err := generatedProjectionItems(sequence)
+	if err != nil {
+		return false, err
+	}
+	matches := 0
+	for index, item := range items {
+		value, callErr := callback(item, index)
+		if callErr != nil {
+			return false, fmt.Errorf("%s item %d: %w", name, index, callErr)
+		}
+		matched, ok := value.(bool)
+		if !ok {
+			return false, fmt.Errorf("%s item %d predicate returned %T, want bool", name, index, value)
+		}
+		switch mode {
+		case generatedProjectionPredicateAll:
+			if !matched {
+				return false, nil
+			}
+		case generatedProjectionPredicateAny:
+			if matched {
+				return true, nil
+			}
+		case generatedProjectionPredicateNone:
+			if matched {
+				return false, nil
+			}
+		case generatedProjectionPredicateOne:
+			if matched {
+				matches++
+				if matches > 1 {
+					return false, nil
+				}
+			}
+		}
+	}
+	switch mode {
+	case generatedProjectionPredicateAll, generatedProjectionPredicateNone:
+		return true, nil
+	case generatedProjectionPredicateAny:
+		return false, nil
+	case generatedProjectionPredicateOne:
+		return matches == 1, nil
+	default:
+		return false, nil
+	}
+}
+
 // GeneratedProjectionTake returns at most count items from the front of a sequence.
 func GeneratedProjectionTake(sequence, count any) ([]any, error) {
 	items, err := generatedProjectionItems(sequence)

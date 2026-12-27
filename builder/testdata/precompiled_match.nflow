@@ -1,0 +1,22 @@
+@description "Precompiled match and collection predicates"
+@require runtime
+@symbols tiers {
+  high: "HIGH"
+}
+@pipeline classify
+  { score: .score, tags: .tags }
+  -> match(.score) {
+    >= 90 -> { tier: tiers.high, tags: .tags },
+    default -> { tier: "LOW", tags: .tags }
+  }
+  -> {
+    tier: .tier,
+    tags: .tags,
+    allTags: all(.tags, # != ""),
+    anyLong: any(.tags, len(#) > 4),
+    noneEmpty: none(.tags, # == ""),
+    oneBeta: one(.tags, # == "beta")
+  }
+@end
+{ score: 95, tags: ["alpha", "beta"] } -> pipeline.classify
+@assert: tier == "HIGH" && allTags && anyLong && noneEmpty && oneBeta

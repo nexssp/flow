@@ -251,7 +251,7 @@ func validateGeneratedIncludedDirectives(source, sourceName string) error {
 			continue
 		}
 		switch fields[0] {
-		case "symbols", schemaExtensionName, "go", "macro", "pipeline", descriptionExtensionName, "func", "end":
+		case "symbols", schemaExtensionName, "go", "macro", "pipeline", descriptionExtensionName, "func", "profile", "const", "const.load", "end":
 			continue
 		}
 		position := generatedTokenPosition(source, sourceName, token)
@@ -305,6 +305,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 var generatedAllowedDirectiveNames = map[string]struct{}{
 	"require": {}, "version": {}, descriptionExtensionName: {}, "nflow_version": {}, schemaExtensionName: {},
 	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}, "macro": {}, "assert": {}, "pipeline": {}, "hook": {},
+	"profile": {}, "const": {}, "const.load": {},
 }
 
 func generatedDeclaredMacroNames(meta map[string]any) map[string]struct{} {
@@ -1192,6 +1193,8 @@ func generatedExpressionAction(
 		return generatedProjectionExpression(&compiler.ProjectionExpr{Raw: raw, Pos: position}, sourceName, state)
 	}
 	switch node := expr.(type) {
+	case *flowmatch.Expr:
+		return generatedMatchActionExpression(node, sourceName, schemas, state)
 	case *compiler.Atom:
 		if definition, ok := state.pipelines[node.Name]; ok {
 			return generatedPipelineCallActionExpression(node, definition, sourceName, schemas, state)
@@ -1578,6 +1581,80 @@ func generatedPipeActionExpression(node *compiler.PipeExpr, sourceName string, s
 	return program, nil
 }
 
+func generatedMatchActionExpression(node *flowmatch.Expr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	position := generatedExpressionPosition(node, sourceName)
+	subjectExpression := "nil"
+	if node.Subject != "" {
+		code, err := generatedMatchExpressionCode(node.Subject, state)
+		if err != nil {
+			return "", compiler.SourceError(position, "precompiled build cannot lower match subject %q: %v; use nflow build without --precompiled", node.Subject, err)
+		}
+		subjectExpression = code
+	}
+	var cases strings.Builder
+	cases.WriteString("[]runner.GeneratedMatchCase{")
+	for index, current := range node.Cases {
+		body, err := generatedMatchCaseBodyExpression(current.Body, sourceName, schemas, state)
+		if err != nil {
+			return "", err
+		}
+		if current.IsDefault {
+			fmt.Fprintf(&cases, "runner.GeneratedMatchCase{IsDefault:true,Body:%s},", body)
+			continue
+		}
+		conditionSource := generatedMatchConditionSource(node.Subject, current.Condition)
+		condition, err := generatedMatchExpressionCode(conditionSource, state)
+		if err != nil {
+			return "", compiler.SourceError(position, "precompiled build cannot lower match case %d condition %q: %v; use nflow build without --precompiled", index+1, current.Condition, err)
+		}
+		fmt.Fprintf(&cases, "runner.GeneratedMatchCase{Condition:%s,Body:%s},", condition, body)
+	}
+	cases.WriteString("}")
+	return fmt.Sprintf("runner.NewGeneratedMatch(%s, %s, %s)", subjectExpression, cases.String(), generatedPosition(position, sourceName)), nil
+}
+
+func generatedMatchExpressionCode(raw string, state *generatedLoweringState) (string, error) {
+	return generatedAssertionExpressionCode(raw, state.functions)
+}
+
+func generatedMatchConditionSource(subject, condition string) string {
+	if subject == "" {
+		return condition
+	}
+	trimmed := strings.TrimSpace(condition)
+	for _, operator := range []string{">=", "<=", ">", "<"} {
+		if rest, ok := strings.CutPrefix(trimmed, operator); ok {
+			return "__match_subject__ " + operator + " (" + strings.TrimSpace(rest) + ")"
+		}
+	}
+	return "__match_subject__ == (" + condition + ")"
+}
+
+func generatedMatchCaseBodyExpression(body compiler.Expr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
+	if atom, ok := body.(*compiler.Atom); ok && generatedMatchSymbolAtom(atom) {
+		if symbol, found := generatedResolveSymbolDeclaration(state.meta, atom.Name); found {
+			value := compiler.RuntimeSymbolValue(symbol)
+			expression, usesMath, usesTime, err := generatedNativeValueExpression(value)
+			if err != nil {
+				return "", compiler.SourceError(generatedExpressionPosition(atom, sourceName), "precompiled build cannot lower match symbol %q: %v; use nflow build without --precompiled", atom.Name, err)
+			}
+			state.needsMath = state.needsMath || usesMath
+			state.needsTime = state.needsTime || usesTime
+			return fmt.Sprintf("runner.NewGeneratedLiteral(%s, func() any { return %s })", generatedPosition(atom.Pos, sourceName), expression), nil
+		}
+	}
+	return generatedExpressionAction(body, sourceName, schemas, state)
+}
+
+func generatedMatchSymbolAtom(atom *compiler.Atom) bool {
+	return atom != nil &&
+		len(atom.Params) == 0 && len(atom.ParamValues) == 0 &&
+		len(atom.Modifiers) == 0 && len(atom.Args) == 0 &&
+		len(atom.ArgSpreads) == 0 && !atom.HasArgumentObject &&
+		!atom.NamedPipelineArgs && !atom.ConfigInject && atom.Prompt == "" &&
+		len(atom.Targets) == 0 && len(atom.Excludes) == 0
+}
+
 func generatedIfActionExpression(node *flowsyntax.IfExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
 	conditionExpression, referencedNames, staticCondition, err := generatedIfConditionCode(node, sourceName, state.functions)
 	if err != nil {
@@ -1815,6 +1892,8 @@ func generatedParallelBranchName(expr compiler.Expr) string {
 		return "conditional"
 	case *compiler.ParallelExpr, *flowsyntax.NamedParallelExpr:
 		return "parallel"
+	case *flowmatch.Expr:
+		return "match"
 	case *compiler.PipeExpr:
 		return "pipe"
 	default:
@@ -1851,6 +1930,8 @@ func generatedExpressionPosition(expr compiler.Expr, sourceName string) compiler
 	case *compiler.ProjectionExpr:
 		position = node.Pos
 	case *compiler.AssertExpr:
+		position = node.Pos
+	case *flowmatch.Expr:
 		position = node.Pos
 	case *compiler.LoopExpr:
 		position = node.Pos

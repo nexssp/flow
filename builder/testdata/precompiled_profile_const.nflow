@@ -1,0 +1,15 @@
+@description "Precompiled @profile and @const.load"
+@require runtime
+@schema Settings {
+  name! string
+  count int `default:"2"`
+}
+@profile decorated
+  :tag="fast"
+  :timeout=1s
+@const.load "precompiled_profile_const.json" as settings :schema=Settings
+@pipeline load_settings
+  :profile=decorated
+  { value: "${settings.name}/${settings.count}" } -> runtime.noop
+@end
+pipeline.load_settings

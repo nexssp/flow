@@ -440,7 +440,8 @@ func generatedProjectionStaticCalleeName(node exprast.Node) (string, bool) {
 
 func generatedProjectionIsBuiltin(name string) bool {
 	switch name {
-	case "len", "sum", "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge":
+	case "len", "sum", "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge",
+		"all", "any", "none", "one":
 		return true
 	default:
 		return false
@@ -595,6 +596,8 @@ func generatedProjectionUnchargedBuiltinCode(name string, arguments []exprast.No
 		return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return runner.GeneratedProjectionString(value), nil }()", nil
 	case "map", generatedProjectionFilterBuiltin:
 		return generatedProjectionMapFilterBuiltin(name, arguments, environment, functions)
+	case "all", "any", "none", "one":
+		return generatedProjectionCollectionPredicateBuiltin(name, arguments, environment, functions)
 	case "take":
 		return generatedProjectionTakeBuiltin(arguments, environment, functions)
 	case "sortBy":
@@ -646,6 +649,23 @@ func generatedProjectionCallbackExpression(expression exprast.Node, functions ma
 		expression = wrapper.Node
 	}
 	return generatedProjectionNodeCodeWithFunctions(expression, "itemEnvironment", functions)
+}
+
+func generatedProjectionCollectionPredicateBuiltin(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
+	if len(arguments) != 2 {
+		return "", fmt.Errorf("%s expects a sequence and predicate", name)
+	}
+	sequence, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
+	if err != nil {
+		return "", err
+	}
+	body, err := generatedProjectionCallbackExpression(arguments[1], functions)
+	if err != nil {
+		return "", err
+	}
+	helper := "GeneratedProjection" + strings.ToUpper(name[:1]) + name[1:]
+	callback := "func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironment(" + environment + ", item, index); return " + body + " }"
+	return "func() (any, error) { sequence, err := " + sequence + "; if err != nil { return nil, err }; return runner." + helper + "(sequence, " + callback + ") }()", nil
 }
 
 func generatedProjectionTakeBuiltin(arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {

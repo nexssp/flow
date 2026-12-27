@@ -580,6 +580,13 @@ execution policies (`:timeout`, `:retry`, `:concurrency`, `:cache`, `:coalesce`,
 attached through the generated runtime bundle. Other modifiers, including
 `resilience`’s `:circuit_breaker`, remain outside the generated subset.
 
+Precompiled programs also lower ordered `match` expressions (subject
+expressions, equality/predicate/relational arms, default arms, and symbol
+literals in arm bodies) and the `all`, `any`, `none`, and `one` collection
+predicate builtins. `@profile` declarations and `@const` / `@const.load`
+directives are resolved at compile time; their expanded modifiers and values are
+baked into generated code without linking their Flow directive bundles.
+
 ### File-local `@symbols` subset
 
 Precompiled builds preserve top-level file-local namespaces whose values are

@@ -34,6 +34,9 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 		{id: "modifiers_meta", pkg: "github.com/nexssp/flow/extensions/modifiers_meta"},
 		{id: "modifiers_auth", pkg: "github.com/nexssp/flow/extensions/modifiers_auth"},
 		{id: "retry", pkg: "github.com/nexssp/flow/extensions/retry"},
+		{id: "constants", pkg: "github.com/nexssp/flow/extensions/constants"},
+		{id: "scope", pkg: "github.com/nexssp/flow/extensions/scope"},
+		{id: "match", pkg: "github.com/nexssp/flow/extensions/match"},
 		{id: "hook", pkg: "github.com/nexssp/flow/extensions/hook"},
 	}
 
@@ -64,7 +67,7 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 	if strings.Contains(mainSource, "github.com/nexssp/flow/extensions/schema") {
 		t.Fatal("generated main imports the compile-time schema bundle instead of static validation actions")
 	}
-	for _, compileTimePkg := range []string{"modifiers_core", "modifiers_meta", "modifiers_auth", "retry"} {
+	for _, compileTimePkg := range []string{"modifiers_core", "modifiers_meta", "modifiers_auth", "retry", "constants", "scope", "match"} {
 		if strings.Contains(mainSource, "github.com/nexssp/flow/extensions/"+compileTimePkg) {
 			t.Fatalf("generated main imports the compile-time %s bundle", compileTimePkg)
 		}
@@ -126,7 +129,7 @@ func TestPrecompiledRuntimeBundlesRejectAllBundles(t *testing.T) {
 }
 
 func TestPrecompiledRuntimeBundlesRejectsMissingRuntimeConstructor(t *testing.T) {
-	for _, id := range []string{"events", "match", "loop", "scope", "resilience", "pool"} {
+	for _, id := range []string{"events", "loop", "resilience", "pool"} {
 		t.Run(id, func(t *testing.T) {
 			_, err := precompiledRuntimeBundles([]nativeBundleInfo{{id: id}}, false)
 			if err == nil || !strings.Contains(err.Error(), "no parser-free runtime constructor") {
