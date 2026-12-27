@@ -422,20 +422,22 @@ parallel {
 } -> runtime.noop
 ```
 
-An `if` condition may be the literal `true` or `false`, or a supported dynamic
-expression made from current-payload, original-`input`, or lexical-binding field
-paths. Dynamic conditions support `!`/`not`, `&&`/`and`, `||`/`or`, and `==`/`!=`
-over those paths and string or boolean literals. The generated program reads
-these values directly; it does not parse or run an expression VM at startup.
-Dynamic conditions are evaluated once and must return a concrete boolean, as in
-source execution. Condition errors remain validation errors with their cause;
-only the selected branch runs, and a false `if` without `else` passes through its
-current input unchanged.
+An `if` condition may be the literal `true` or `false`, or a dynamic expression
+lowered by the same direct-Go generated expression subset used by precompiled
+projections. This includes current-payload, original-`input`, and lexical-binding
+paths; `!`/`not`, `&&`/`and`, `||`/`or`, comparisons, ordering comparisons, and
+arithmetic; supported collection/string builtins; and calls to supported
+source-local `@func` declarations. The generated program reads these values
+directly; it does not parse or run an expression VM at startup. Dynamic
+conditions are evaluated once and must return a concrete boolean, as in source
+execution. Condition errors remain validation errors with their cause; only the
+selected branch runs, and a false `if` without `else` passes through its current
+input unchanged.
 
-Unsupported condition nodes—such as function calls, computed indexes, arithmetic,
-or ordering comparisons—fail with a source-positioned build error. Both `if`
-branches are lowered during the build, so an unsupported construct in an untaken
-branch still fails the build. A ternary may use either `condition ? then : else`
+Unsupported expression nodes or functions outside that generated subset fail
+with a source-positioned build error. Both `if` branches are lowered during the
+build, so an unsupported construct in an untaken branch still fails the build. A
+ternary may use either `condition ? then : else`
 or `condition ? then`; the two-arm form returns `nil` when its condition is false.
 `as` bindings preserve the binding wrapper for supported steps, while
 dynamic/reference-based action arguments remain outside this generated subset.
@@ -579,6 +581,13 @@ bundle. External local or remote modules are rejected before the precompiled
 compiler callback runs: they do not yet have parser-free generated runtime
 constructors. `@version`, `@description`, and the compile-time `@nflow_version`
 check are supported.
+
+Lowering coverage across the repository's self-test fixtures can be inspected with
+`task parity:precompiled` (or
+`go test ./builder -run '^TestPrecompiledSelftestLoweringParity$' -count=1 -v`).
+The runner reports the percentage of eligible fixtures that lower to
+syntactically valid generated Go and fails if the count regresses below its
+checked-in baseline.
 
 Stream pipelines are outside the generated subset: stream sources (for example
 `fs.walk` and `io.stdin`), stream operators (`fs.filter`, `stream.*`, and the

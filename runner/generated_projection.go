@@ -224,6 +224,12 @@ func GeneratedProjectionLookup(environment map[string]any, name string) any {
 	return environment[name]
 }
 
+// GeneratedProjectionString applies expr's string() builtin to a generated
+// expression value.
+func GeneratedProjectionString(value any) string {
+	return fmt.Sprintf("%v", value)
+}
+
 // GeneratedProjectionIsNil reports whether a generated value is nil, including
 // a typed nil pointer, slice, or map.
 func GeneratedProjectionIsNil(value any) bool {

@@ -1,0 +1,8 @@
+@description "Precompiled dynamic if supports comparisons and arithmetic"
+@require runtime
+@func rules.isPositive(value int) bool = value > 0
+runtime.noop -> if (rules.isPositive(input.value) && input.value > 0) {
+  { positive: true, doubled: input.value * 2 }
+} else {
+  { positive: false, doubled: input.value * 2 }
+}

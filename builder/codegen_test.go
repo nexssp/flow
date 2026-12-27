@@ -483,10 +483,10 @@ func TestGenerateKernelProgramLowersDynamicConditionToDirectGo(t *testing.T) {
 	for _, want := range []string{
 		"runner.NewGeneratedDynamicIfReferencing(func(env map[string]any) (any, error)",
 		`[]string{"__root__", "input"}`,
-		"runner.GeneratedIfConditionPath(env, \"__root__\", \"enabled\")",
-		"runner.GeneratedIfConditionPath(env, \"input\", \"request\")",
-		"runner.GeneratedIfConditionEqual(leftValue, rightValue)",
-		"if !left { return false, nil }",
+		`runner.GeneratedProjectionLookup(env, "__root__")`,
+		`runner.GeneratedProjectionLookup(env, "input")`,
+		`runner.GeneratedProjectionBinary("==", left, right)`,
+		"if !condition { return false, nil }",
 	} {
 		if !strings.Contains(program.graphSource, want) {
 			t.Errorf("generated dynamic-if graph lacks %q:\n%s", want, program.graphSource)
@@ -505,19 +505,19 @@ func TestGenerateKernelProgramLowersInterpolatedDynamicCondition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generateKernelProgram: %v", err)
 	}
-	if !strings.Contains(program.graphSource, "runner.NewGeneratedDynamicIfReferencing(") || !strings.Contains(program.graphSource, "runner.GeneratedIfConditionEqual(leftValue, rightValue)") {
+	if !strings.Contains(program.graphSource, "runner.NewGeneratedDynamicIfReferencing(") || !strings.Contains(program.graphSource, "runner.GeneratedProjectionString(value)") || !strings.Contains(program.graphSource, `runner.GeneratedProjectionBinary("==", left, right)`) {
 		t.Fatalf("generated interpolated condition was not lowered to direct Go:\n%s", program.graphSource)
 	}
 }
 
 func TestGenerateKernelProgramRejectsUnsupportedDynamicConditionAtSourcePosition(t *testing.T) {
-	const source = "@require runtime\nruntime.noop -> if (input.value > 0) { \"yes\" } else { \"no\" }"
+	const source = "@require runtime\nruntime.noop -> if (upper(input.value) == \"X\") { \"yes\" } else { \"no\" }"
 	compiled := compileCodegenSource(t, source)
 	_, err := generateKernelProgram(source, compiled, "unsupported-if.nflow")
-	if err == nil || !strings.Contains(err.Error(), "supported dynamic conditions") {
+	if err == nil || !strings.Contains(err.Error(), `function "upper" is not in the generated subset`) {
 		t.Fatalf("generateKernelProgram error = %v, want unsupported dynamic condition diagnostic", err)
 	}
-	conditionOffset := strings.Index(source, "input.value")
+	conditionOffset := strings.Index(source, "upper(input.value)")
 	lineStart := strings.LastIndex(source[:conditionOffset], "\n")
 	want := compiler.Position{File: "unsupported-if.nflow", Line: 2, Col: conditionOffset - lineStart}
 	if position, ok := compiler.PositionOf(err); !ok || position != want {

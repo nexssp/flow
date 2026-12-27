@@ -960,7 +960,7 @@ func generatedPipeActionExpression(node *compiler.PipeExpr, sourceName string, s
 }
 
 func generatedIfActionExpression(node *flowsyntax.IfExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
-	conditionExpression, referencedNames, staticCondition, err := generatedIfConditionCode(node, sourceName)
+	conditionExpression, referencedNames, staticCondition, err := generatedIfConditionCode(node, sourceName, state.functions)
 	if err != nil {
 		return "", err
 	}
@@ -1048,7 +1048,7 @@ func generatedNamedParallelActionExpression(node *flowsyntax.NamedParallelExpr, 
 	return source.String(), nil
 }
 
-func generatedIfConditionCode(node *flowsyntax.IfExpr, sourceName string) (conditionCode string, referencedNames []string, staticCondition *bool, err error) {
+func generatedIfConditionCode(node *flowsyntax.IfExpr, sourceName string, functions map[string]flowprojection.FunctionDefinition) (conditionCode string, referencedNames []string, staticCondition *bool, err error) {
 	position := generatedIfConditionPosition(node, sourceName)
 	if node == nil {
 		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower a nil if expression; use nflow build without --precompiled")
@@ -1058,17 +1058,26 @@ func generatedIfConditionCode(node *flowsyntax.IfExpr, sourceName string) (condi
 		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower this if condition: %v", err)
 	}
 	tree, err := exprparser.Parse(compiler.PreprocessDotsForCurrentPayload(conditionSource))
-	if err == nil {
-		if literal, ok := tree.Node.(*exprast.BoolNode); ok {
-			condition := literal.Value
-			return "", nil, &condition, nil
-		}
-		conditionExpression, ok := generatedIfConditionFunction(tree.Node)
-		if ok {
-			return conditionExpression, generatedIfConditionReferencedNames(tree.Node), nil, nil
-		}
+	if err != nil {
+		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower this if condition: %v; use nflow build without --precompiled", err)
 	}
-	return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower this if condition; supported dynamic conditions are payload/input/binding paths, !/not, &&/and, ||/or, and ==/!= over paths or string/bool literals; use nflow build without --precompiled")
+	if literal, ok := tree.Node.(*exprast.BoolNode); ok {
+		condition := literal.Value
+		return "", nil, &condition, nil
+	}
+	valueCode, err := generatedProjectionNodeCodeWithFunctions(tree.Node, "env", functions)
+	if err != nil {
+		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower this if condition: %v; use nflow build without --precompiled", err)
+	}
+	functionsCode, err := generatedProjectionFunctionsCode(functions)
+	if err != nil {
+		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower @func declarations used by this if condition: %v; use nflow build without --precompiled", err)
+	}
+	conditionExpression := fmt.Sprintf("func(env map[string]any) (any, error) { return %s }", valueCode)
+	if functionsCode != "nil" {
+		conditionExpression = fmt.Sprintf("func(env map[string]any) (any, error) { runner.GeneratedProjectionSetFunctions(env, %s); return %s }", functionsCode, valueCode)
+	}
+	return conditionExpression, generatedIfConditionReferencedNames(tree.Node), nil, nil
 }
 
 type generatedIfConditionNameVisitor struct {
@@ -1095,145 +1104,6 @@ func generatedIfConditionReferencedNames(node exprast.Node) []string {
 	}
 	sort.Strings(result)
 	return result
-}
-
-func generatedIfConditionFunction(node exprast.Node) (string, bool) {
-	switch node := node.(type) {
-	case *exprast.BoolNode:
-		return fmt.Sprintf("func(env map[string]any) (any, error) { return %t, nil }", node.Value), true
-	case *exprast.StringNode:
-		return fmt.Sprintf("func(env map[string]any) (any, error) { return %s, nil }", strconv.Quote(node.Value)), true
-	case *exprast.IdentifierNode, *exprast.MemberNode:
-		return generatedIfConditionPathFunction(node)
-	case *exprast.UnaryNode:
-		return generatedIfConditionNegationFunction(node)
-	case *exprast.BuiltinNode:
-		return generatedIfConditionStringFunction(node)
-	case *exprast.BinaryNode:
-		return generatedIfConditionBinaryFunction(node)
-	default:
-		return "", false
-	}
-}
-
-func generatedIfConditionPathFunction(node exprast.Node) (string, bool) {
-	path, ok := generatedIfConditionPath(node)
-	if !ok {
-		return "", false
-	}
-	quotedPath := make([]string, len(path))
-	for index, member := range path {
-		quotedPath[index] = strconv.Quote(member)
-	}
-	return fmt.Sprintf("func(env map[string]any) (any, error) { return runner.GeneratedIfConditionPath(env, %s) }", strings.Join(quotedPath, ", ")), true
-}
-
-func generatedIfConditionNegationFunction(node *exprast.UnaryNode) (string, bool) {
-	if node.Operator != "!" && node.Operator != "not" {
-		return "", false
-	}
-	operand, ok := generatedIfConditionFunction(node.Node)
-	if !ok {
-		return "", false
-	}
-	return fmt.Sprintf(`func(env map[string]any) (any, error) {
-			value, err := (%s)(env)
-			if err != nil { return nil, err }
-			condition, err := runner.GeneratedIfConditionBool(value, %s)
-			if err != nil { return nil, err }
-			return !condition, nil
-		}`, operand, strconv.Quote(node.Operator)), true
-}
-
-func generatedIfConditionStringFunction(node *exprast.BuiltinNode) (string, bool) {
-	if node.Name != "string" || len(node.Arguments) != 1 {
-		return "", false
-	}
-	operand, ok := generatedIfConditionFunction(node.Arguments[0])
-	if !ok {
-		return "", false
-	}
-	return fmt.Sprintf(`func(env map[string]any) (any, error) {
-			value, err := (%s)(env)
-			if err != nil { return nil, err }
-			return runner.GeneratedIfConditionString(value), nil
-		}`, operand), true
-}
-
-func generatedIfConditionBinaryFunction(node *exprast.BinaryNode) (string, bool) {
-	left, leftOK := generatedIfConditionFunction(node.Left)
-	right, rightOK := generatedIfConditionFunction(node.Right)
-	if !leftOK || !rightOK {
-		return "", false
-	}
-	switch node.Operator {
-	case "&&", "and":
-		return fmt.Sprintf(`func(env map[string]any) (any, error) {
-				leftValue, err := (%s)(env)
-				if err != nil { return nil, err }
-				left, err := runner.GeneratedIfConditionBool(leftValue, %s)
-				if err != nil { return nil, err }
-				if !left { return false, nil }
-				rightValue, err := (%s)(env)
-				if err != nil { return nil, err }
-				return runner.GeneratedIfConditionBool(rightValue, %s)
-			}`, left, strconv.Quote(node.Operator), right, strconv.Quote(node.Operator)), true
-	case "||", "or":
-		return fmt.Sprintf(`func(env map[string]any) (any, error) {
-				leftValue, err := (%s)(env)
-				if err != nil { return nil, err }
-				left, err := runner.GeneratedIfConditionBool(leftValue, %s)
-				if err != nil { return nil, err }
-				if left { return true, nil }
-				rightValue, err := (%s)(env)
-				if err != nil { return nil, err }
-				return runner.GeneratedIfConditionBool(rightValue, %s)
-			}`, left, strconv.Quote(node.Operator), right, strconv.Quote(node.Operator)), true
-	case "==", "!=":
-		equality := "runner.GeneratedIfConditionEqual(leftValue, rightValue)"
-		if node.Operator == "!=" {
-			equality = "!(" + equality + ")"
-		}
-		return fmt.Sprintf(`func(env map[string]any) (any, error) {
-				leftValue, err := (%s)(env)
-				if err != nil { return nil, err }
-				rightValue, err := (%s)(env)
-				if err != nil { return nil, err }
-				return %s, nil
-			}`, left, right, equality), true
-	case "+":
-		return fmt.Sprintf(`func(env map[string]any) (any, error) {
-				leftValue, err := (%s)(env)
-				if err != nil { return nil, err }
-				rightValue, err := (%s)(env)
-				if err != nil { return nil, err }
-				return runner.GeneratedProjectionBinary("+", leftValue, rightValue)
-			}`, left, right), true
-	default:
-		return "", false
-	}
-}
-
-func generatedIfConditionPath(node exprast.Node) ([]string, bool) {
-	switch node := node.(type) {
-	case *exprast.IdentifierNode:
-		if node.Value == "" {
-			return nil, false
-		}
-		return []string{node.Value}, true
-	case *exprast.MemberNode:
-		property, ok := node.Property.(*exprast.StringNode)
-		if !ok || node.Method || node.Optional {
-			return nil, false
-		}
-		path, ok := generatedIfConditionPath(node.Node)
-		if !ok {
-			return nil, false
-		}
-		return append(path, property.Value), true
-	default:
-		return nil, false
-	}
 }
 
 func generatedIfConditionPosition(node *flowsyntax.IfExpr, sourceName string) compiler.Position {

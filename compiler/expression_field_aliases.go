@@ -60,7 +60,8 @@ var (
 // order, with ambiguous embedded names excluded and outer fields shadowing
 // embedded fields of the same Go name. Results are cached per type with a
 // bounded entry count so repeated expression/projection steps do not re-walk
-// reflection metadata.
+// reflection metadata. The returned slice and each field's Index slice are
+// shared cached values and must not be modified by callers.
 func ExpressionStructFields(valueType reflect.Type) []ExpressionField {
 	for valueType.Kind() == reflect.Pointer {
 		valueType = valueType.Elem()

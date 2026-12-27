@@ -40,6 +40,10 @@ tasks:
 
   self: {desc: '{{.NFLOW}} self test', cmds: ['{{.NFLOW}} self test']}
 
+  parity:precompiled:
+    desc: Report --precompiled lowering parity across selftest fixtures
+    cmds: ['go test ./builder -run "^TestPrecompiledSelftestLoweringParity$" -count=1 -v']
+
   specs:
     desc: Execute all integrated acceptance scenarios (including @assert checks)
     cmds: ['{{.NFLOW}} test ./spec']

@@ -592,7 +592,7 @@ func generatedProjectionUnchargedBuiltinCode(name string, arguments []exprast.No
 		if err != nil {
 			return "", err
 		}
-		return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return fmt.Sprintf(\"%v\", value), nil }()", nil
+		return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return runner.GeneratedProjectionString(value), nil }()", nil
 	case "map", generatedProjectionFilterBuiltin:
 		return generatedProjectionMapFilterBuiltin(name, arguments, environment, functions)
 	case "take":
