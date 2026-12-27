@@ -94,3 +94,30 @@ func (o *generatedObserver) PrintSummary(w io.Writer) {
 	}
 	writeObserverSummary(w, summary, droppedRecords)
 }
+
+// ActionNames returns the recorded action history in execution order.
+func (o *generatedObserver) ActionNames() []string {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.records) == 0 {
+		return nil
+	}
+	names := make([]string, len(o.records))
+	for index, record := range o.records {
+		names[index] = record.action
+	}
+	return names
+}
+
+// ActionNamesComplete reports whether ActionNames contains the complete run history.
+func (o *generatedObserver) ActionNamesComplete() bool {
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.droppedRecords == 0
+}

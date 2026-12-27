@@ -14,9 +14,10 @@ import (
 )
 
 // RunGeneratedProgram is the CLI-oriented wrapper for a build-time generated
-// Kernel program. Generated builds currently reject source and runtime
-// assertions because their expression evaluators are not part of the emitted
-// subset; all other supported execution lifecycle behavior stays in runner.
+// Kernel program. Build-time @assert directives are evaluated from lowered Go
+// checks; ad-hoc --assert CLI expressions remain rejected because their source
+// is not known at build time. All other supported execution lifecycle behavior
+// stays in runner.
 func RunGeneratedProgram(ctx context.Context, cfg GeneratedConfig, program GeneratedProgram, payload map[string]any, opts Opts) int {
 	stdout := opts.Stdout
 	if stdout == nil {
@@ -58,13 +59,14 @@ func RunGeneratedProgram(ctx context.Context, cfg GeneratedConfig, program Gener
 		ctx = xctx.WithExecutionID(ctx, opts.ExecutionID)
 	}
 
-	if len(opts.Asserts) != 0 || len(assertionsFromMeta(program.meta)) != 0 {
-		fmt.Fprintln(stderr, "❌ run: generated programs do not include Flow assertion evaluators; rebuild without --precompiled")
+	generatedAssertions := GeneratedAssertionsFromMeta(program.meta)
+	if len(opts.Asserts) != 0 {
+		fmt.Fprintln(stderr, "❌ run: generated programs do not include Flow assertion evaluators for --assert; rebuild without --precompiled or use nflow run")
 		return 2
 	}
 
 	var observer *generatedObserver
-	if opts.Verbosity >= 1 {
+	if opts.Verbosity >= 1 || generatedAssertionsNeedActionHistory(generatedAssertions) {
 		observer = newGeneratedObserver(verboseOutput, opts.Verbosity)
 		cfg.Hooks = append(cfg.Hooks, observe.Hook(observer))
 	}
@@ -76,7 +78,27 @@ func RunGeneratedProgram(ctx context.Context, cfg GeneratedConfig, program Gener
 		return reportRunGeneratedError(ex, err, stderr, observer, opts.Verbosity)
 	}
 	printRunGeneratedSuccess(ex, stdout, verboseOutput, opts.Verbosity, opts.VerboseToStderr, observer)
-	return 0
+	return runGeneratedAssertionsAfterSuccess(ctx, ex, stderr, observer, generatedAssertions, opts.Verbosity, program.meta)
+}
+
+func generatedAssertionsNeedActionHistory(assertions []GeneratedAssertion) bool {
+	for _, assertion := range assertions {
+		if assertion.ReferencesActions {
+			return true
+		}
+	}
+	return false
+}
+
+func runGeneratedAssertionsAfterSuccess(ctx context.Context, ex Execution, stderr io.Writer, observer *generatedObserver, assertions []GeneratedAssertion, verbosity int, meta map[string]any) int {
+	var actions []string
+	actionHistoryComplete := true
+	if observer != nil {
+		actions = observer.ActionNames()
+		actionHistoryComplete = observer.ActionNamesComplete()
+	}
+	total := ex.CompileDuration + ex.RunDuration
+	return RunGeneratedAssertionsContext(ctx, stderr, ex.Output, total.Milliseconds(), actions, actionHistoryComplete, assertions, verbosity, compiler.SymbolsFromMeta(meta))
 }
 
 func printRunGeneratedSuccess(ex Execution, stdout, verboseOutput io.Writer, verbosity int, verboseToStderr bool, observer *generatedObserver) {
@@ -85,11 +107,6 @@ func printRunGeneratedSuccess(ex Execution, stdout, verboseOutput io.Writer, ver
 		summary = observer
 	}
 	printRunSuccess(ex, stdout, verboseOutput, verbosity, verboseToStderr, true, summary)
-}
-
-func assertionsFromMeta(meta map[string]any) []string {
-	assertions, _ := meta["asserts"].([]string)
-	return assertions
 }
 
 func printGeneratedProgramInfo(w io.Writer, program GeneratedProgram) int {

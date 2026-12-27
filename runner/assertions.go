@@ -22,6 +22,24 @@ const (
 	assertReset = "\x1b[0m"
 )
 
+// GeneratedAssertionsMetadataKey carries build-time lowered @assert checks.
+const GeneratedAssertionsMetadataKey = "generated.assertions"
+
+// GeneratedAssertion is one build-time lowered @assert expression.
+type GeneratedAssertion struct {
+	Source            string
+	Position          compiler.Position
+	ReferencesActions bool
+	Evaluate          func(map[string]any) (any, error)
+}
+
+// GeneratedAssertionsFromMeta returns the lowered assertions embedded in a
+// generated program's metadata.
+func GeneratedAssertionsFromMeta(meta map[string]any) []GeneratedAssertion {
+	assertions, _ := meta[GeneratedAssertionsMetadataKey].([]GeneratedAssertion)
+	return assertions
+}
+
 func paintAssert(s, color string, enabled bool) string {
 	if !enabled {
 		return s
@@ -124,6 +142,63 @@ func RunAssertionsContextWithExpressionCompilerAndActionHistory(ctx context.Cont
 	return 0
 }
 
+// RunGeneratedAssertionsContext renders and runs build-time lowered @assert
+// checks without compiling expressions at runtime.
+func RunGeneratedAssertionsContext(ctx context.Context, w io.Writer, result any, durationMS int64, actions []string, actionHistoryComplete bool, assertions []GeneratedAssertion, verbosity int, localSymbols ...map[string]compiler.SymbolNamespace) int {
+	if len(assertions) == 0 {
+		return 0
+	}
+	color := terminal.IsTerminal(w)
+	env := assertionEnvironment(ctx, result, durationMS, actions, firstSymbolNamespace(localSymbols))
+	if verbosity >= 1 {
+		_, _ = fmt.Fprintf(w, "\n🧪 ASSERTIONS (%d)\n", len(assertions))
+	}
+	resultActionsShadowed := false
+	if resultMap, ok := env["result"].(map[string]any); ok {
+		_, resultActionsShadowed = resultMap["actions"]
+	}
+	failed := 0
+	for _, assertion := range assertions {
+		location := assertionPositionPrefix(assertion.Position)
+		if !actionHistoryComplete && assertion.ReferencesActions && !resultActionsShadowed {
+			_, _ = fmt.Fprintf(w, "  %s %s%s  (unavailable: action history exceeded the observer retention limit)\n",
+				paintAssert("✗", assertRed, color), location, assertion.Source)
+			failed++
+			continue
+		}
+		if assertion.Evaluate == nil {
+			_, _ = fmt.Fprintf(w, "  %s %s%s  (runtime: generated assertion evaluator is unavailable)\n",
+				paintAssert("✗", assertRed, color), location, assertion.Source)
+			failed++
+			continue
+		}
+		out, err := assertion.Evaluate(env)
+		if err != nil {
+			_, _ = fmt.Fprintf(w, "  %s %s%s  (runtime: %v)\n",
+				paintAssert("✗", assertRed, color), location, assertion.Source, err)
+			failed++
+			continue
+		}
+		if b, ok := out.(bool); ok && b {
+			if verbosity >= 1 {
+				_, _ = fmt.Fprintf(w, "  %s %s\n", paintAssert("✓", assertGreen, color), assertion.Source)
+			}
+			continue
+		}
+		_, _ = fmt.Fprintf(w, "  %s %s%s  (got %v)\n",
+			paintAssert("✗", assertRed, color), location, assertion.Source, out)
+		failed++
+	}
+	if failed > 0 {
+		_, _ = fmt.Fprintf(w, "  %s\n", paintAssert(fmt.Sprintf("exit status: %d", 1), assertRed, color))
+		return 1
+	}
+	if verbosity >= 1 {
+		_, _ = fmt.Fprintf(w, "  %s\n", paintAssert("✓ all assertions passed", assertGreen, color))
+	}
+	return 0
+}
+
 // RunAssertionsContextWithPositionsAndActionHistory reports unavailable
 // action-history checks without suppressing unrelated result assertions.
 func RunAssertionsContextWithPositionsAndActionHistory(ctx context.Context, w io.Writer, result any, durationMS int64, actions []string, actionHistoryComplete bool, asserts []string, positions []compiler.Position, verbosity int, localSymbols ...map[string]compiler.SymbolNamespace) int {
@@ -174,7 +249,10 @@ func assertionSourcePrefix(positions []compiler.Position, index int) string {
 	if index >= len(positions) {
 		return ""
 	}
-	position := positions[index]
+	return assertionPositionPrefix(positions[index])
+}
+
+func assertionPositionPrefix(position compiler.Position) string {
 	if position.File == "" || position.Line <= 0 {
 		return ""
 	}

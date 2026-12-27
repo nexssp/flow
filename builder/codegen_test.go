@@ -390,12 +390,6 @@ func TestGenerateKernelProgramRejectsUnsupportedSyntax(t *testing.T) {
 			wantPos:   compiler.Position{File: "codegen.nflow", Line: 1, Col: 1},
 		},
 		{
-			name:      "assertion directive",
-			source:    `@assert result == "ready"` + "\nruntime.noop",
-			wantError: "does not yet support @assert directives",
-			wantPos:   compiler.Position{File: "codegen.nflow", Line: 1, Col: 1},
-		},
-		{
 			name:      "source import",
 			source:    "@include \"child.nflow\"\nruntime.noop",
 			wantError: "@include directives do not match prepared source modules",

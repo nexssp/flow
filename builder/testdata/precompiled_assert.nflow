@@ -1,0 +1,9 @@
+@description "Precompiled @assert uses generated checks"
+@require runtime
+@func rules.isPositive(value int) bool = value > 0
+@assert: result.ok == true
+@assert: ok == true
+@assert: rules.isPositive(amount)
+@assert: len(items) == 2
+@assert: len(actions) >= 1
+runtime.noop

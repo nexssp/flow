@@ -582,7 +582,7 @@ their source positions rather than being flattened into a different scope.
 
 The builder rejects unresolved references and expressions, object spreads, dynamic
 direct input, modifiers, custom Flow pipeline declarations, unsupported source imports,
-assertions, approval declarations, flags, and other unsupported directives rather
+approval declarations, flags, and other unsupported directives rather
 than silently omitting them. TCLI command routing is not retained. `@require` is
 supported only for requirements that resolve to an already registered in-process
 bundle. External local or remote modules are rejected before the precompiled
@@ -598,6 +598,14 @@ syntactically valid generated Go, separates fixtures that cannot compile under
 the shipped native bundle set (for example those needing selftest-only
 bundles), and fails if the lowered count regresses below its checked-in
 baseline.
+
+`@assert` directives are lowered at build time to direct Go checks using the
+generated expression subset. They run after the program completes against the
+same result environment as source execution (`result`, `__root__`, top-level
+result fields, `duration_ms`, `actions`, local `@symbols`, and supported
+`@func` calls), preserve source-mode assertion output, and exit with status 1
+when an assertion fails. Ad-hoc `--assert=...` CLI expressions remain rejected
+in precompiled executables.
 
 Stream pipelines are outside the generated subset: stream sources (for example
 `fs.walk` and `io.stdin`), stream operators (`fs.filter`, `stream.*`, and the

@@ -69,6 +69,14 @@ type generatedCompileMetadata struct {
 	strict          bool
 	symbolsExpr     string
 	hasSymbols      bool
+	assertions      []generatedAssertion
+}
+
+type generatedAssertion struct {
+	Source            string
+	Position          compiler.Position
+	ReferencesActions bool
+	Code              string
 }
 
 type generatedOnErrorPlan struct {
@@ -122,6 +130,11 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	if err != nil {
 		return generatedKernelProgram{}, err
 	}
+	assertions, err := generatedAssertionsFromMeta(compiled.Meta, source, sourceName, generatedFunctionDefinitions(functionSet))
+	if err != nil {
+		return generatedKernelProgram{}, err
+	}
+	compileMeta.assertions = assertions
 	compileMeta.symbolsExpr = symbolMetadata.expression
 	compileMeta.hasSymbols = len(symbolMetadata.namespaces) != 0
 	goActions, err := goactionscodegen.GenerateGraph(compiled.Meta, sourceName)
@@ -175,9 +188,6 @@ func validateGeneratedBuildFeatures(source, sourceName string, meta map[string]a
 	}
 	if len(flowapproval.DeclarationsFromMeta(meta)) != 0 {
 		return generatedSymbolMetadata{}, errors.New("precompiled build does not yet support @approval declarations; use nflow build without --precompiled")
-	}
-	if assertions, ok := meta["asserts"].([]string); ok && len(assertions) != 0 {
-		return generatedSymbolMetadata{}, errors.New("precompiled build does not yet support @assert directives; use nflow build without --precompiled")
 	}
 	if err := generatedLocalSymbols(meta); err != nil {
 		return generatedSymbolMetadata{}, compiler.SourceError(generatedDirectivePosition(source, sourceName, "symbols"), "precompiled build cannot preserve @symbols metadata: %v; use nflow build without --precompiled", err)
@@ -284,7 +294,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 
 var generatedAllowedDirectiveNames = map[string]struct{}{
 	"require": {}, "version": {}, "description": {}, "nflow_version": {}, schemaExtensionName: {},
-	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}, "macro": {},
+	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, "config": {}, "macro": {}, "assert": {},
 }
 
 func generatedDeclaredMacroNames(meta map[string]any) map[string]struct{} {
@@ -311,7 +321,7 @@ func validateGeneratedDirectiveTokens(source, sourceName string, tokens []compil
 			if _, isMacro := macroNames[directive]; isMacro {
 				continue
 			}
-			return compiler.SourceError(generatedDirectivePosition(source, sourceName, directive), "precompiled build does not yet support @%s directives; use nflow build without --precompiled", directive)
+			return compiler.SourceError(generatedDirectivePositionInTokens(source, sourceName, tokens, directive), "precompiled build does not yet support @%s directives; use nflow build without --precompiled", directive)
 		}
 	}
 	return nil
@@ -392,13 +402,7 @@ func generatedOnErrorRouting(meta map[string]any) (generatedOnErrorPlan, bool, c
 	if !ok {
 		return generatedOnErrorPlan{}, true, compiler.Position{}, fmt.Errorf("precompiled build cannot preserve @on_error metadata of type %T", value)
 	}
-	functionSet, _ := compiler.ExpressionCompilerFromMeta(meta).(*flowprojection.FunctionSet)
-	functions := make(map[string]flowprojection.FunctionDefinition)
-	if functionSet != nil {
-		for _, definition := range functionSet.Definitions() {
-			functions[definition.Name] = definition
-		}
-	}
+	functions := generatedFunctionDefinitionsFromMeta(meta)
 	routing := generatedOnErrorPlan{ElseTarget: config.ElseTarget}
 	for _, rule := range config.Rules {
 		kind, kindErr := lowerGeneratedOnErrorCondition(rule.Condition)
@@ -427,6 +431,73 @@ func generatedOnErrorRouting(meta map[string]any) (generatedOnErrorPlan, bool, c
 		return generatedOnErrorPlan{}, true, compiler.Position{}, errors.New("precompiled build requires @on_error else to name one static target")
 	}
 	return routing, true, compiler.Position{}, nil
+}
+
+func generatedFunctionDefinitions(set *flowprojection.FunctionSet) map[string]flowprojection.FunctionDefinition {
+	functions := make(map[string]flowprojection.FunctionDefinition)
+	if set != nil {
+		for _, definition := range set.Definitions() {
+			functions[definition.Name] = definition
+		}
+	}
+	return functions
+}
+
+func generatedFunctionDefinitionsFromMeta(meta map[string]any) map[string]flowprojection.FunctionDefinition {
+	set, _ := compiler.ExpressionCompilerFromMeta(meta).(*flowprojection.FunctionSet)
+	return generatedFunctionDefinitions(set)
+}
+
+func generatedAssertionsFromMeta(meta map[string]any, source, sourceName string, functions map[string]flowprojection.FunctionDefinition) ([]generatedAssertion, error) {
+	assertions, _ := meta["asserts"].([]string)
+	if len(assertions) == 0 {
+		return nil, nil
+	}
+	positions, _ := meta["asserts.positions"].([]compiler.Position)
+	result := make([]generatedAssertion, len(assertions))
+	for index, expression := range assertions {
+		var position compiler.Position
+		if index < len(positions) {
+			position = positions[index]
+		} else {
+			position = generatedDirectivePosition(source, sourceName, "assert")
+		}
+		code, err := generatedAssertionExpressionCode(expression, functions)
+		if err != nil {
+			return nil, compiler.SourceError(position, "precompiled build cannot lower @assert %q: %v; use nflow build without --precompiled", expression, err)
+		}
+		result[index] = generatedAssertion{
+			Source:            expression,
+			Position:          position,
+			ReferencesActions: runner.AssertionsReferenceActionHistory([]string{expression}),
+			Code:              code,
+		}
+	}
+	return result, nil
+}
+
+func generatedAssertionExpressionCode(expression string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
+	trimmed := strings.TrimSpace(compiler.StripExprComments(expression))
+	rewritten, err := compiler.RewriteInterpolatedStrings(trimmed)
+	if err != nil {
+		return "", err
+	}
+	tree, err := exprparser.Parse(compiler.PreprocessDots(rewritten))
+	if err != nil {
+		return "", err
+	}
+	valueCode, err := generatedProjectionNodeCodeWithFunctions(tree.Node, "environment", functions)
+	if err != nil {
+		return "", err
+	}
+	if generatedProjectionUsesFunction(tree.Node, functions) {
+		functionsCode, err := generatedProjectionFunctionsCode(functions)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("func(environment map[string]any) (any, error) { runner.GeneratedProjectionSetFunctions(environment, %s); return %s }", functionsCode, valueCode), nil
+	}
+	return fmt.Sprintf("func(environment map[string]any) (any, error) { return %s }", valueCode), nil
 }
 
 func lowerGeneratedOnErrorCondition(condition string) (xerr.Kind, error) {
@@ -1795,6 +1866,15 @@ func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompi
 			fmt.Fprintf(&source, "\t\t{Kind: %s, Target: %s},\n", strconv.Quote(string(rule.Kind)), strconv.Quote(rule.Target))
 		}
 		source.WriteString("\t}}\n")
+	}
+	if len(meta.assertions) > 0 {
+		source.WriteString("\tcompileMeta[runner.GeneratedAssertionsMetadataKey] = []runner.GeneratedAssertion{\n")
+		for _, assertion := range meta.assertions {
+			fmt.Fprintf(&source, "\t\t{Source: %s, Position: compiler.Position{File: %s, Line: %d, Col: %d}, ReferencesActions: %t, Evaluate: %s},\n",
+				strconv.Quote(assertion.Source), strconv.Quote(assertion.Position.File), assertion.Position.Line, assertion.Position.Col,
+				assertion.ReferencesActions, assertion.Code)
+		}
+		source.WriteString("\t}\n")
 	}
 	if meta.hasSymbols {
 		fmt.Fprintf(&source, "\tcompileMeta[\"symbols\"] = %s\n", meta.symbolsExpr)
