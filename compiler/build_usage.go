@@ -297,10 +297,7 @@ func addRequiredBuildBundle(id string, byID map[string]Bundle, wanted, visiting 
 }
 
 func applyBuildReplacements(byID map[string]Bundle, wanted map[string]bool) error {
-	replacing, err := buildReplacementRoots(byID, wanted)
-	if err != nil {
-		return err
-	}
+	replacing := buildReplacementRoots(byID, wanted)
 	if err := checkBuildReplacementCycles(byID, wanted, replacing); err != nil {
 		return err
 	}
@@ -310,19 +307,22 @@ func applyBuildReplacements(byID map[string]Bundle, wanted map[string]bool) erro
 	return validateBuildRequirements(byID, wanted)
 }
 
-func buildReplacementRoots(byID map[string]Bundle, wanted map[string]bool) (map[string]bool, error) {
+func buildReplacementRoots(byID map[string]Bundle, wanted map[string]bool) map[string]bool {
 	replacing := make(map[string]bool)
 	for id := range wanted {
 		for _, target := range byID[id].Build.Replaces {
 			if _, ok := byID[target]; !ok {
-				return nil, fmt.Errorf("build bundle %q replaces missing bundle %q", id, target)
+				// Replaces is conditional on the target being part of the build.
+				// A replacement bundle may be selected without the bundle it
+				// supersedes (for example resilience without optional retry).
+				continue
 			}
 			if wanted[target] {
 				replacing[id] = true
 			}
 		}
 	}
-	return replacing, nil
+	return replacing
 }
 
 func checkBuildReplacementCycles(byID map[string]Bundle, wanted, replacing map[string]bool) error {

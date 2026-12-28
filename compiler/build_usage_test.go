@@ -99,6 +99,13 @@ func TestResolveBuildBundlesValidatesDependenciesAndReplacements(t *testing.T) {
 	ktest.RequireEqual(t, len(got), 1)
 	ktest.RequireEqual(t, got[0].ID, "new")
 
+	got, err = compiler.ResolveBuildBundles([]compiler.Bundle{
+		{ID: "new", Build: compiler.BuildExtension{Replaces: []string{"optional-old"}}},
+	}, []string{"new"})
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, len(got), 1)
+	ktest.RequireEqual(t, got[0].ID, "new")
+
 	chain := []compiler.Bundle{
 		{ID: "a", Build: compiler.BuildExtension{Replaces: []string{"b"}}},
 		{ID: "b", Build: compiler.BuildExtension{Replaces: []string{"c"}}},
