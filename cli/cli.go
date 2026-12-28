@@ -36,6 +36,7 @@ func setupLogger() {
 
 const (
 	versionCommand    = "version"
+	versionFlag       = "--version"
 	buildCommand      = "build"
 	explainCommand    = "explain"
 	expandCommand     = "expand"
@@ -113,7 +114,7 @@ func runCLI(ctx context.Context, inv *invocation, args []string) int {
 	if cmd == versionCommand {
 		return runVersion(ctx, args[1:])
 	}
-	if (cmd == "-v" && len(args) == 1) || cmd == "--version" {
+	if (cmd == "-v" && len(args) == 1) || cmd == versionFlag {
 		Print(os.Stdout)
 		return 0
 	}
@@ -168,8 +169,13 @@ func runSelf(ctx context.Context, inv *invocation, args []string) int {
 	}
 	switch args[0] {
 	case "up", "update":
-		if err := SelfBuild(ctx); err != nil {
-			fmt.Fprintf(os.Stderr, "self-build error: %v\n", err)
+		opts, ok := parseSelfUpArgs(args[1:])
+		if !ok {
+			fmt.Fprintln(os.Stderr, "usage: nflow self up [--from-source] [--force]")
+			return 2
+		}
+		if err := SelfBuildWithOptions(ctx, opts); err != nil {
+			fmt.Fprintf(os.Stderr, "self-update error: %v\n", err)
 			return 1
 		}
 		return 0

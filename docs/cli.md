@@ -975,16 +975,21 @@ stdout is redirected to stderr to keep the report parseable.
 
 ---
 
-## Rebuild the CLI in place
+## Update the CLI binary
 
 ```sh
 nflow self up
 ```
 
-`self up` rebuilds `nflow` from the current source tree with VCS
-metadata embedded. It writes to `$GOBIN` or `$GOPATH/bin`. Useful
-during development when you want the version output to reflect the
-source you just changed.
+`self up` downloads the latest stable release archive for the current
+platform from GitHub Releases, verifies it against the published SHA-256
+checksum manifest, and atomically replaces the running `nflow`
+executable (`--force` reinstalls even when already up to date).
+Development, dirty, or pseudo-version builds are always installed
+because they cannot be compared reliably. Use `nflow version check` to
+only report availability. During development, pass `--from-source` to
+rebuild from the local source tree with VCS metadata embedded (`$GOBIN`
+or `$GOPATH/bin`).
 
 ---
 
@@ -1033,8 +1038,9 @@ latest stable release. Go installs into `GOBIN` or `GOPATH/bin`; check that this
 is the `nflow` on your `PATH`. To install the exact release reported by the
 check, use the tag in the command it prints.
 Prebuilt-binary users can instead download and verify the matching
-[release archive](releases.md#download-and-verify). Nothing is installed or
-updated automatically. GitHub's latest published stable release is the source,
+[release archive](releases.md#download-and-verify), or run `nflow self up`
+to replace the running binary with the latest stable release (checksum
+verified). GitHub's latest published stable release is the source,
 not unreleased tags or prereleases.
 
 Development, pseudo-version, git-describe, and unknown builds are identified

@@ -150,8 +150,11 @@ var helpRegistry = map[string]helpText{
 	},
 	"self": {
 		Summary: "Manage the installed nflow binary, run self-tests, or benchmark built-in scenarios.",
-		Usage:   "nflow self <up|test|bench> [filter...] [flags]\n  nflow self bench [filter...] [--path FILE_OR_DIR] [--iterations N] [--warmup N] [--profile] [--cpu-profile FILE] [--json] [--list]",
-		Flags: `Self test:
+		Usage:   "nflow self <up|test|bench> [filter...] [flags]\n  nflow self up [--from-source] [--force]\n  nflow self bench [filter...] [--path FILE_OR_DIR] [--iterations N] [--warmup N] [--profile] [--cpu-profile FILE] [--json] [--list]",
+		Flags: `Self up:
+      --from-source         rebuild from the local flow source tree instead of downloading a release
+      --force, -f           reinstall even when the running build is already the latest release
+Self test:
       --verbose             print DSL on failure
       --json                machine-readable JSON summary
       --no-color            disable ANSI color
@@ -165,7 +168,8 @@ Self bench:
 	      --json                machine-readable benchmark report
       --list                list matching scenarios without running them`,
 		Examples: []string{
-			`nflow self up                        # rebuild with VCS metadata from source tree`,
+			`nflow self up                        # install the latest compiled release binary`,
+			`nflow self up --from-source          # rebuild with VCS metadata from source tree`,
 			`nflow self test                      # run the whole coverage suite`,
 			`nflow self test operators            # only features in the Operators section`,
 			`nflow self test loop assert          # anything matching "loop" OR "assert"`,

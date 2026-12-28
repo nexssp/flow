@@ -390,7 +390,7 @@ func RunEmbedded(ctx context.Context, source string, args []string) int {
 func runEmbeddedInInvocation(ctx context.Context, inv *invocation, source string, args []string) int {
 	if len(args) > 0 {
 		switch args[0] {
-		case "version", "--version":
+		case "version", versionFlag:
 			Print(os.Stdout)
 			return 0
 		case "help", "--help", "-h":

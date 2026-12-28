@@ -8,48 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
-
-	"github.com/nexssp/flow/builder"
 )
-
-// SelfBuild rebuilds the running nflow binary in place, injecting
-// VCS metadata from the source directory. It replaces the manual
-// `go install` step for developers who want consistent version output.
-func SelfBuild(ctx context.Context) error {
-	dir, err := builder.FlowModuleRoot()
-	if err != nil {
-		return err
-	}
-
-	output := goInstallTarget(ctx, "nflow")
-
-	version := builder.GitDescribe(ctx, dir)
-	commit := builder.GitCommit(ctx, dir)
-	builtAt := time.Now().UTC().Format(time.RFC3339)
-
-	ldflags := selfBuildLinkerFlags(version, commit, builtAt)
-
-	fmt.Fprintf(os.Stderr, "building nflow\n")
-	fmt.Fprintf(os.Stderr, "  source:   %s\n", dir)
-	fmt.Fprintf(os.Stderr, "  output:   %s\n", output)
-	fmt.Fprintf(os.Stderr, "  version:  %s\n", version)
-	fmt.Fprintf(os.Stderr, "  commit:   %s\n", commit)
-
-	//nolint:gosec // G204: output path and ldflags are derived from the local module root.
-	cmd := exec.CommandContext(ctx, "go", "build", "-ldflags="+ldflags, "-o", output, "./cmd/nflow")
-	cmd.Dir = dir
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	cmd.Env = os.Environ()
-
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("self-build: %w", err)
-	}
-
-	fmt.Fprintf(os.Stderr, "✓ installed %s\n", output)
-	return nil
-}
 
 func selfBuildLinkerFlags(version, commit, builtAt string) string {
 	return fmt.Sprintf(

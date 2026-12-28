@@ -1015,7 +1015,7 @@ func isFileBasedRuntimeInvocation(ctx context.Context, args []string) bool {
 	switch args[0] {
 	case "run":
 		rest = args[1:]
-	case "init", buildCommand, "lsp", "lint", explainCommand, "fmt", expandCommand, catalogCommand, "list", "show", completionCommand, versionCommand, "--version", "-v", "help", toolchainCommand, "self", requireCommand, "pin", "info", "test", "cache", "env":
+	case "init", buildCommand, "lsp", "lint", explainCommand, "fmt", expandCommand, catalogCommand, "list", "show", completionCommand, versionCommand, versionFlag, "-v", "help", toolchainCommand, "self", requireCommand, "pin", "info", "test", "cache", "env":
 		return false
 	}
 	if hasFlag(rest, "--info") || hasFlag(rest, "-info") {
