@@ -975,6 +975,47 @@ stdout is redirected to stderr to keep the report parseable.
 
 ---
 
+## Update project version references
+
+```sh
+nflow update --dry-run   # list what would change
+nflow update             # rewrite the project to the running nflow version
+nflow update ./flows     # limit the scan to a directory
+```
+
+`update` walks the current directory (or the supplied paths) and rewrites
+NFlow version references so they name the version of the running `nflow`
+build. With `nflow` v0.139.1 the project is moved to `0.139.1`:
+
+- `@nflow_version` constraints become `==0.139.1`-style pins. The leading
+  comparison operator and optional `v` prefix of the first term are
+  preserved (`>=0.127.2` becomes `>=0.139.1`, `>=v1.0.0` becomes
+  `>=v0.139.1`); upper bounds (`<`, `<=`) become an exact `==` pin, and
+  multi-term constraints collapse to their first operator.
+- Versioned `@require` selectors of modules owned by
+  `github.com/nexssp/flow` (for example
+  `github.com/nexssp/flow/extensions/embed@v0.139.0`) move to the running
+  version. Other modules and unversioned requirements are left alone; use
+  `nflow require update` to move third-party `@require` selectors to their
+  providers' latest versions.
+- `nflow.lock` pins are rewritten to the running release.
+
+Hidden directories (`.git`, `.vscode`, ...), `node_modules`, and `vendor`
+are skipped. `--dry-run` (`-n`) reports the changes without writing any
+file. Files are written atomically and keep their permissions; review or
+revert the result with your version control system. `@require`
+selectors are rewritten through the parsed directive spans, so quotes,
+attached selectors, aliases, and option blocks are preserved; sources
+that cannot be preprocessed still get a line-based rewrite of flow-owned
+selectors and `@nflow_version` lines.
+
+`update` needs a release build of `nflow` to know which version to apply;
+development builds report an error instead. The command never bumps or
+pushes release tags — see [releases.md](releases.md#release-process) for
+the release workflow.
+
+---
+
 ## Update the CLI binary
 
 ```sh

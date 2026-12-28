@@ -36,6 +36,7 @@ func setupLogger() {
 
 const (
 	versionCommand    = "version"
+	updateCommand     = "update"
 	versionFlag       = "--version"
 	buildCommand      = "build"
 	explainCommand    = "explain"
@@ -71,6 +72,7 @@ var commands = map[string]func(context.Context, *invocation, []string) int{
 	"list":            runList,
 	"show":            runShow,
 	completionCommand: func(_ context.Context, _ *invocation, args []string) int { return runCompletion(args) },
+	updateCommand:     func(ctx context.Context, _ *invocation, args []string) int { return runUpdateCommand(ctx, args) },
 }
 
 func Run(args []string) int {

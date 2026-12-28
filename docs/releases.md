@@ -94,6 +94,24 @@ go install github.com/nexssp/flow/cmd/nflow@latest
 
 A push of a `v*` tag starts the GitHub Actions release workflow. It validates the tag and waits for successful `main` CI on the exact tagged commit, rather than repeating the Go tests and NFlow checks already run by CI. It then invokes GoReleaser on the tagged source to build versioned archives, generate SHA-256 checksums, and publish the GitHub release. A manually dispatched release still runs `go test ./...`, `nflow lint ./spec`, and `nflow test ./spec` before building. Stable release tags follow the `v<version>` format.
 
+### Moving a project to a new release
+
+Release tags are cut manually from a green `main` commit and pushed to start the workflow above:
+
+```sh
+git tag v<version> && git push origin v<version>
+```
+
+After the release is published, move a project to it from the project directory with the installed release binary:
+
+```sh
+nflow self up            # install the published release binary
+nflow update --dry-run   # list the version references that would change
+nflow update             # rewrite them to the running nflow version
+```
+
+`nflow update` rewrites `@nflow_version` constraints, versioned selectors of `github.com/nexssp/flow` modules in `@require` directives, and `nflow.lock` pins to the running nflow release. It never creates or pushes release tags; see [CLI guide](cli.md#update-project-version-references).
+
 ### Post-publication check
 
 After the `v<version>` workflow succeeds, confirm the release page contains `nflow_<version>_checksums.txt` and all six platform archives:

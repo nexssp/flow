@@ -43,7 +43,7 @@ _nflow() {
     local cur prev subcommands flags sub op
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    subcommands="init run test build lint explain expand catalog list show completion self require pin info help version env cache fmt lsp toolchain"
+    subcommands="init run test build lint explain expand catalog list show completion self require pin info help version update env cache fmt lsp toolchain"
 
     if [ "$COMP_CWORD" -eq 1 ]; then
         COMPREPLY=($(compgen -W "$subcommands" -- "$cur"))
@@ -75,6 +75,7 @@ _nflow() {
             else flags=""
             fi ;;
         pin) flags="--package" ;;
+        update) flags="--dry-run -n" ;;
         *) flags="" ;;
     esac
 
@@ -153,6 +154,7 @@ _nflow() {
         'info:describe a .nflow file'
         'completion:print a shell completion script'
         'version:print build info'
+        'update:rewrite NFlow version references in this project to the running nflow release'
         'help:print usage'
         'env:show NFlow environment settings'
         'cache:inspect or clean cached harness runners and toolchains'
@@ -236,6 +238,12 @@ _nflow() {
                 _values 'operation' check
             fi
             ;;
+        update)
+            _arguments \
+                '--dry-run[list the changes without writing files]' \
+                '-n[list the changes without writing files]' \
+                '1:directory:_files -/'
+            ;;
         require)
             if (( CURRENT == 3 )); then
                 _values 'operation' check update pin reset
@@ -264,7 +272,7 @@ const pwshCompletion = `# nflow PowerShell completion.
 Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
 
-    $subcommands = @('init', 'run', 'test', 'build', 'lint', 'explain', 'expand', 'catalog', 'list', 'show', 'completion', 'self', 'require', 'pin', 'info', 'help', 'version', 'env', 'cache', 'fmt', 'lsp', 'toolchain')
+    $subcommands = @('init', 'run', 'test', 'build', 'lint', 'explain', 'expand', 'catalog', 'list', 'show', 'completion', 'self', 'require', 'pin', 'info', 'help', 'version', 'update', 'env', 'cache', 'fmt', 'lsp', 'toolchain')
     $shells      = @('bash', 'zsh', 'pwsh', 'powershell')
 
     function emit([string[]]$values, [string]$kind) {
@@ -356,6 +364,7 @@ Register-ArgumentCompleter -Native -CommandName nflow -ScriptBlock {
 			'self' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'bench') { @('--path', '--iterations', '--warmup', '--profile', '--cpu-profile', '--json', '--list') } elseif ($tokens.Count -ge 3 -and $tokens[2].ToString() -eq 'test') { @('--verbose', '--json', '--no-color', '--syntax-only') } else { @() } }
 		'require' { if ($tokens.Count -ge 3 -and $tokens[2].ToString() -in @('check', 'update', 'pin')) { @('--package') } else { @() } }
         'pin' { @('--package') }
+        'update' { @('--dry-run', '-n') }
         default { @() }
     }
 

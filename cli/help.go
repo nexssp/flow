@@ -223,6 +223,16 @@ Self bench:
 		Usage:    "nflow version [check]",
 		Examples: []string{`nflow version`, `nflow version check`},
 	},
+	updateCommand: {
+		Summary: "Update NFlow version references in this project to the running nflow release.",
+		Usage:   "nflow update [--dry-run] [path...]",
+		Flags:   `      --dry-run, -n   list the changes without writing files`,
+		Examples: []string{
+			`nflow update`,
+			`nflow update --dry-run`,
+			`nflow update ./flows`,
+		},
+	},
 }
 
 func PrintTopHelp(w io.Writer) {
