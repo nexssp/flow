@@ -47,3 +47,36 @@ func TestCloneRecursivelyCopiesTypedContainersAndCycles(t *testing.T) {
 		t.Fatal("mutation through cloned cycle changed the original map")
 	}
 }
+
+func TestCloneCopiesPointersAndIgnoresSpareSliceCapacity(t *testing.T) {
+	type node struct {
+		Value int
+		Next  *node
+	}
+	originalNode := &node{Value: 1}
+	originalNode.Next = originalNode
+
+	originalSlice := make([]int, 2, 8)
+	originalSlice[0], originalSlice[1] = 10, 20
+	originalSlice = append(originalSlice[:2], 99)[:2]
+	clonedSlice := requireCloneType[[]int](t, Clone(originalSlice))
+	if len(clonedSlice) != len(originalSlice) || cap(clonedSlice) != len(originalSlice) {
+		t.Fatalf("cloned slice len/cap = %d/%d, want %d/%d", len(clonedSlice), cap(clonedSlice), len(originalSlice), len(originalSlice))
+	}
+	clonedSlice[0] = 100
+	if originalSlice[0] != 10 {
+		t.Fatal("mutating cloned slice changed original backing array")
+	}
+
+	clonedNode := requireCloneType[*node](t, Clone(originalNode))
+	if clonedNode == originalNode {
+		t.Fatal("Clone returned the original pointer")
+	}
+	if clonedNode.Next != clonedNode {
+		t.Fatal("Clone did not preserve pointer cycle within the copied graph")
+	}
+	clonedNode.Value = 2
+	if originalNode.Value != 1 {
+		t.Fatal("mutating cloned pointed-to value changed original")
+	}
+}

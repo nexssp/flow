@@ -51,8 +51,8 @@ func TestWASMConcurrentCacheMissesShareEntry(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		wasmMu.Lock()
-		entry := wasmCache[path]
-		delete(wasmCache, path)
+		entry := wasmCache[entries[0].key]
+		delete(wasmCache, entries[0].key)
 		if entry != nil {
 			if entry.lru != nil {
 				wasmLRU.Remove(entry.lru)
@@ -132,8 +132,8 @@ func TestWASMCancellationReleasesCacheLease(t *testing.T) {
 	releaseWASM(t.Context(), entry)
 	t.Cleanup(func() {
 		wasmMu.Lock()
-		if wasmCache[path] == entry {
-			delete(wasmCache, path)
+		if wasmCache[entry.key] == entry {
+			delete(wasmCache, entry.key)
 		}
 		if entry.lru != nil {
 			wasmLRU.Remove(entry.lru)
@@ -380,5 +380,77 @@ func TestWASMModuleReadIsRootedAndBounded(t *testing.T) {
 	}
 	if _, err := readWASMModule(link); err == nil {
 		t.Fatal("rooted WASM read accepted a symlink escaping its root")
+	}
+}
+
+func TestWASMCacheReloadsWhenModuleContentsChange(t *testing.T) {
+	t.Cleanup(func() { _ = shutdownWASM(context.Background()) })
+	path := filepath.Join(t.TempDir(), "module.wasm")
+	if err := os.WriteFile(path, []byte("\x00asm\x01\x00\x00\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := acquireWASM(t.Context(), path)
+	if err != nil {
+		t.Fatalf("acquire first module: %v", err)
+	}
+	releaseWASM(t.Context(), first)
+
+	if err := os.WriteFile(path, wasmOutputModule(1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second, err := acquireWASM(t.Context(), path)
+	if err != nil {
+		t.Fatalf("acquire rewritten module: %v", err)
+	}
+	defer releaseWASM(t.Context(), second)
+	if second == first {
+		t.Fatal("WASM cache served the old compiled module after the file changed")
+	}
+}
+
+func TestWASMShutdownClosesCachedRuntimes(t *testing.T) {
+	t.Cleanup(func() { _ = shutdownWASM(context.Background()) })
+	path := filepath.Join(t.TempDir(), "module.wasm")
+	if err := os.WriteFile(path, []byte("\x00asm\x01\x00\x00\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := acquireWASM(t.Context(), path)
+	if err != nil {
+		t.Fatalf("acquire module: %v", err)
+	}
+	releaseWASM(t.Context(), entry)
+	if err := shutdownWASM(t.Context()); err != nil {
+		t.Fatalf("shutdown WASM cache: %v", err)
+	}
+	wasmMu.Lock()
+	cacheSize := len(wasmCache)
+	wasmMu.Unlock()
+	if cacheSize != 0 {
+		t.Fatalf("WASM cache after shutdown = %d entries, want 0", cacheSize)
+	}
+	if _, err := entry.runtime.CompileModule(t.Context(), []byte("\x00asm\x01\x00\x00\x00")); err == nil {
+		t.Fatal("cached WASM runtime remained open after shutdown")
+	}
+}
+
+func TestWASMShutdownDefersCloseOfActiveRuntime(t *testing.T) {
+	t.Cleanup(func() { _ = shutdownWASM(context.Background()) })
+	path := filepath.Join(t.TempDir(), "module.wasm")
+	if err := os.WriteFile(path, []byte("\x00asm\x01\x00\x00\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := acquireWASM(t.Context(), path)
+	if err != nil {
+		t.Fatalf("acquire module: %v", err)
+	}
+	if err := shutdownWASM(t.Context()); err != nil {
+		t.Fatalf("shutdown WASM cache: %v", err)
+	}
+	if _, err := entry.runtime.CompileModule(t.Context(), []byte("\x00asm\x01\x00\x00\x00")); err != nil {
+		t.Fatalf("shutdown closed runtime with an active lease: %v", err)
+	}
+	releaseWASM(t.Context(), entry)
+	if _, err := entry.runtime.CompileModule(t.Context(), []byte("\x00asm\x01\x00\x00\x00")); err == nil {
+		t.Fatal("runtime remained open after the final lease was released")
 	}
 }

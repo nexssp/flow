@@ -28,10 +28,11 @@ import (
 // idempotency claims among callers in this process; it is not a distributed
 // lock service across separate processes.
 type FileJournal struct {
-	mu     sync.RWMutex
-	root   *xfs.Root
-	closed bool
-	claims map[string]fileIdempotencyClaim
+	mu           sync.RWMutex
+	root         *xfs.Root
+	closed       bool
+	claims       map[string]fileIdempotencyClaim
+	claimSweepAt int
 }
 
 type fileIdempotencyRecord struct {
@@ -212,6 +213,9 @@ func (j *FileJournal) Claim(ctx context.Context, key, requestHash string, leaseT
 		return action.IdempotencyClaim{}, err
 	}
 	now := time.Now()
+	maybeSweepExpiredClaims(j.claims, &j.claimSweepAt, now, func(claim fileIdempotencyClaim) time.Time {
+		return claim.expiresAt
+	})
 	record, found, err := j.readIdempotencyLocked(ctx, key)
 	if err != nil {
 		return action.IdempotencyClaim{}, xerr.Unavailable("read file idempotency record", err)

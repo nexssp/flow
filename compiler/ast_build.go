@@ -691,6 +691,7 @@ func (p *pipelineStream) DoStreamAny(ctx context.Context, req any) (action.AnySt
 		if buildErr != nil {
 			return nil, xerr.Validation("stream "+p.name+": operator "+plan.name+": "+buildErr.Error(), buildErr)
 		}
+		op = BindStreamOperatorContext(ctx, op)
 		up, err = op.Apply(up)
 		if err != nil {
 			return nil, xerr.Internal("stream "+p.name+": operator "+op.Name()+": "+err.Error(), err)

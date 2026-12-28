@@ -90,6 +90,7 @@ func NewGeneratedStreamAction(
 			if buildErr != nil {
 				return nil, xerr.Validation("stream "+streamName+": operator "+definition.Name+": "+buildErr.Error(), buildErr)
 			}
+			operator = compiler.BindStreamOperatorContext(ctx, operator)
 			up, err = operator.Apply(up)
 			if err != nil {
 				return nil, xerr.Internal("stream "+streamName+": operator "+operator.Name()+": "+err.Error(), err)

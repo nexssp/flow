@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -287,9 +286,13 @@ func formatFile(ctx context.Context, inv *invocation, path string, mode fmtMode)
 }
 
 func formatStdin(ctx context.Context, inv *invocation) int {
-	data, err := io.ReadAll(os.Stdin)
+	data, exceeded, err := readInputBounded(os.Stdin, maxCLIInputBytes)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nflow fmt: stdin: %v\n", err)
+		return 1
+	}
+	if exceeded {
+		fmt.Fprintf(os.Stderr, "nflow fmt: %v\n", stdinTooLargeError())
 		return 1
 	}
 	formatter, err := formatterFor(ctx, inv, string(data), "<stdin>")

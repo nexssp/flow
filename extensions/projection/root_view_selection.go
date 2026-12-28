@@ -30,9 +30,8 @@ func (cache *programCache) rootViewSelection(
 	pipelineInputNames map[string]struct{},
 	rootBindings map[string]struct{},
 	root map[string]any,
-	programKey string,
 ) (*expressionRootViewSelection, bool) {
-	return cache.rootViewSelectionWithBindings(raw, visibleNames, pipelineInputNames, pipelineInputNames, rootBindings, root, programKey)
+	return cache.rootViewSelectionWithBindings(raw, visibleNames, pipelineInputNames, pipelineInputNames, rootBindings, root)
 }
 
 func (cache *programCache) rootViewSelectionWithBindings(
@@ -42,20 +41,29 @@ func (cache *programCache) rootViewSelectionWithBindings(
 	bindingNames map[string]struct{},
 	rootBindings map[string]struct{},
 	root map[string]any,
-	programKey string,
 ) (*expressionRootViewSelection, bool) {
-	cacheKey := projectionRootPathPlanCacheKey(programKey, rootBindings)
-	planValue, exists := cache.rootPathPlans.Load(cacheKey)
-	if !exists {
-		source, err := buildProgramSourceWithScopes(raw, visibleNames, bindingNames, pipelineInputNames)
-		plan := projectionRootPathPlan{}
-		if err == nil {
-			plan.paths, plan.safe = analyzeProjectionCurrentRootPaths(source, rootBindings)
-		}
-		planValue = loadOrStoreBounded(&cache.rootPathPlans, &cache.rootPathPlanCount, cacheKey, plan)
+	source, err := buildProgramSourceWithScopes(raw, visibleNames, bindingNames, pipelineInputNames)
+	if err != nil {
+		return nil, false
 	}
-	plan, ok := planValue.(projectionRootPathPlan)
-	if !ok || !plan.safe {
+	tree, err := parser.Parse(source)
+	if err != nil {
+		return nil, false
+	}
+	referencedNames := referencedIdentifiersFromNode(tree.Node)
+	relevantRootBindings := make(map[string]struct{}, len(referencedNames))
+	for name := range referencedNames {
+		if _, isRootBinding := rootBindings[name]; isRootBinding {
+			relevantRootBindings[name] = struct{}{}
+		}
+	}
+	cacheKey := projectionRootPathPlanCacheKey(source, relevantRootBindings)
+	plan, exists := cache.rootPathPlans.Get(cacheKey)
+	if !exists {
+		plan.paths, plan.safe = analyzeProjectionCurrentRootNode(tree.Node, rootBindings)
+		cache.rootPathPlans.Put(cacheKey, plan)
+	}
+	if !plan.safe {
 		return nil, false
 	}
 
@@ -132,22 +140,18 @@ func mergeExpressionRootViewSelections(left, right *expressionRootViewSelection)
 	return left
 }
 
-func projectionRootPathPlanCacheKey(programKey string, rootBindings map[string]struct{}) string {
+func projectionRootPathPlanCacheKey(source string, rootBindings map[string]struct{}) string {
 	bindings := make([]string, 0, len(rootBindings))
 	for name := range rootBindings {
 		bindings = append(bindings, name)
 	}
 	sort.Strings(bindings)
-	return programKey + "\x00root-bindings\x00" + strings.Join(bindings, "\x00")
+	return source + "\x00root-bindings\x00" + strings.Join(bindings, "\x00")
 }
 
-func analyzeProjectionCurrentRootPaths(source string, rootBindings map[string]struct{}) ([][]string, bool) {
-	tree, err := parser.Parse(source)
-	if err != nil {
-		return nil, false
-	}
+func analyzeProjectionCurrentRootNode(root ast.Node, rootBindings map[string]struct{}) ([][]string, bool) {
 	analyzer := projectionCurrentRootPathAnalyzer{rootBindings: rootBindings, safe: true}
-	analyzer.visit(tree.Node)
+	analyzer.visit(root)
 	return analyzer.paths, analyzer.safe
 }
 
@@ -229,7 +233,7 @@ func (analyzer *projectionCurrentRootPathAnalyzer) visitChildren(node ast.Node) 
 }
 
 func (analyzer *projectionCurrentRootPathAnalyzer) visitIdentifier(node *ast.IdentifierNode) {
-	if isProjectionCurrentRootName(node.Value) {
+	if isProjectionCurrentRootName(node.Value) || node.Value == "$env" {
 		analyzer.safe = false
 		return
 	}
@@ -461,25 +465,4 @@ func expressionValueViewSelectedMap(value map[string]any, selection *expressionR
 	view := expressionStringAnyMapSelectedView(value, selection, state, activeIndex)
 	state.popActive(activeIndex)
 	return view
-}
-
-func projectionVisibleNamesSubset(names, superset map[string]struct{}) bool {
-	for name := range names {
-		if _, exists := superset[name]; !exists {
-			return false
-		}
-	}
-	return true
-}
-
-func sameProjectionVisibleNames(left, right map[string]struct{}) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for name := range left {
-		if _, exists := right[name]; !exists {
-			return false
-		}
-	}
-	return true
 }

@@ -1,13 +1,18 @@
 package runner
 
 import (
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 )
+
+// generatedProjectionStringMaxBytes bounds the result of string-producing
+// projection builtins. It matches Flow's default expression memory allowance
+// closely enough to reject multiplicative allocation attacks before strings.Repeat
+// or strings.Join can allocate the result.
+const generatedProjectionStringMaxBytes = 64 << 20
 
 // GeneratedProjectionStringBuiltin evaluates expr-lang's string builtins for
 // generated projections without constructing an expression VM.
@@ -153,8 +158,8 @@ func GeneratedProjectionStringBuiltin(name string, arguments ...any) (any, error
 		if count < 0 {
 			return nil, fmt.Errorf("invalid argument for repeat (expected positive integer, got %d)", count)
 		}
-		if count > 1e6 {
-			return nil, errors.New("memory budget exceeded")
+		if value != "" && count > generatedProjectionStringMaxBytes/len(value) {
+			return nil, fmt.Errorf("memory budget exceeded: repeat result exceeds %d bytes", generatedProjectionStringMaxBytes)
 		}
 		return strings.Repeat(value, count), nil
 	case "join":
@@ -179,7 +184,23 @@ func GeneratedProjectionStringBuiltin(name string, arguments ...any) (any, error
 		}
 		glue := ""
 		if len(arguments) == 2 {
-			glue, _ = arguments[1].(string)
+			var ok bool
+			glue, ok = arguments[1].(string)
+			if !ok {
+				return nil, fmt.Errorf("join: separator must be a string, got %T", arguments[1])
+			}
+		}
+		size := 0
+		for _, part := range parts {
+			if len(part) > generatedProjectionStringMaxBytes-size {
+				return nil, fmt.Errorf("memory budget exceeded: join result exceeds %d bytes", generatedProjectionStringMaxBytes)
+			}
+			size += len(part)
+		}
+		if len(parts) > 1 {
+			if glue != "" && len(parts)-1 > (generatedProjectionStringMaxBytes-size)/len(glue) {
+				return nil, fmt.Errorf("memory budget exceeded: join result exceeds %d bytes", generatedProjectionStringMaxBytes)
+			}
 		}
 		return strings.Join(parts, glue), nil
 	case "indexOf", "lastIndexOf", "hasPrefix", "hasSuffix":

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"reflect"
 	"strings"
 	"sync"
@@ -62,6 +63,12 @@ func WithoutSecrets(t reflect.Type) reflect.Type {
 	if IsSecretType(t) {
 		return nil
 	}
+	return withoutSecretsCache.transform(t, func() reflect.Type {
+		return buildWithoutSecretsType(t)
+	})
+}
+
+func buildWithoutSecretsType(t reflect.Type) reflect.Type {
 	//nolint:exhaustive // Only struct and container kinds can carry nested Secret fields.
 	switch t.Kind() {
 	case reflect.Struct:
@@ -89,6 +96,12 @@ func WireType(t reflect.Type) reflect.Type {
 	if IsSecretType(t) {
 		return reflect.TypeFor[string]()
 	}
+	return wireTypeCache.transform(t, func() reflect.Type {
+		return buildWireType(t)
+	})
+}
+
+func buildWireType(t reflect.Type) reflect.Type {
 	//nolint:exhaustive // Only structural kinds need recursive wire-shape projection.
 	switch t.Kind() {
 	case reflect.Pointer:
@@ -113,6 +126,38 @@ func WireType(t reflect.Type) reflect.Type {
 	default:
 		return t
 	}
+}
+
+const maxCachedSecretTypeProjections = 256
+
+type secretTypeProjectionCache struct {
+	mu      sync.Mutex
+	entries map[reflect.Type]reflect.Type
+}
+
+var (
+	withoutSecretsCache secretTypeProjectionCache
+	wireTypeCache       secretTypeProjectionCache
+)
+
+func (cache *secretTypeProjectionCache) transform(t reflect.Type, build func() reflect.Type) reflect.Type {
+	cache.mu.Lock()
+	projected, exists := cache.entries[t]
+	cache.mu.Unlock()
+	if exists {
+		return projected
+	}
+	projected = build()
+	cache.mu.Lock()
+	if cache.entries == nil {
+		cache.entries = make(map[reflect.Type]reflect.Type, 16)
+	}
+	if len(cache.entries) >= maxCachedSecretTypeProjections {
+		cache.entries = make(map[reflect.Type]reflect.Type, 16)
+	}
+	cache.entries[t] = projected
+	cache.mu.Unlock()
+	return projected
 }
 
 func TypeContains(t reflect.Type) bool {
@@ -454,6 +499,9 @@ func SanitizeWithSecretValues(value any, secrets ...string) any {
 	if len(secrets) == 0 {
 		return Sanitize(value)
 	}
+	if cloned, ok := cloneSanitizableJSONValue(value, make(map[visit]struct{})); ok {
+		return replaceSecretStrings(cloned, secrets)
+	}
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return Redacted
@@ -463,6 +511,71 @@ func SanitizeWithSecretValues(value any, secrets ...string) any {
 		return Redacted
 	}
 	return replaceSecretStrings(sanitized, secrets)
+}
+
+// cloneSanitizableJSONValue copies values whose JSON meaning matches their Go
+// representation without an encoder round trip. This is the common event/log
+// case and avoids re-marshaling an entire map merely to scrub strings.
+func cloneSanitizableJSONValue(value any, seen map[visit]struct{}) (any, bool) {
+	switch current := value.(type) {
+	case nil, bool, string,
+		int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64:
+		return value, true
+	case float32:
+		if math.IsNaN(float64(current)) || math.IsInf(float64(current), 0) {
+			return nil, false
+		}
+		return current, true
+	case float64:
+		if math.IsNaN(current) || math.IsInf(current, 0) {
+			return nil, false
+		}
+		return current, true
+	case map[string]any:
+		if current == nil {
+			return nil, true
+		}
+		key := visit{t: reflect.TypeOf(current), p: uintptr(reflect.ValueOf(current).UnsafePointer())}
+		if _, exists := seen[key]; exists {
+			return nil, false
+		}
+		seen[key] = struct{}{}
+		defer delete(seen, key)
+		out := make(map[string]any, len(current))
+		for name, child := range current {
+			copied, ok := cloneSanitizableJSONValue(child, seen)
+			if !ok {
+				return nil, false
+			}
+			out[name] = copied
+		}
+		return out, true
+	case []any:
+		if current == nil {
+			return nil, true
+		}
+		if len(current) == 0 {
+			return []any{}, true
+		}
+		key := visit{t: reflect.TypeOf(current), p: uintptr(reflect.ValueOf(current).UnsafePointer())}
+		if _, exists := seen[key]; exists {
+			return nil, false
+		}
+		seen[key] = struct{}{}
+		defer delete(seen, key)
+		out := make([]any, len(current))
+		for index, child := range current {
+			copied, ok := cloneSanitizableJSONValue(child, seen)
+			if !ok {
+				return nil, false
+			}
+			out[index] = copied
+		}
+		return out, true
+	default:
+		return nil, false
+	}
 }
 
 const (

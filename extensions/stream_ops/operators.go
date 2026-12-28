@@ -49,9 +49,9 @@ type takeConfig struct {
 // Operators exposes the stateless stream manipulators into the DSL.
 func Operators() []action.NamedOperator {
 	return []action.NamedOperator{
-		action.NewOperator("stream.map", Map),
-		action.NewOperator("stream.filter", Filter),
-		action.NewOperator("stream.flatMap", FlatMap),
+		contextTransformOperator("stream.map", mapStreamOp),
+		contextTransformOperator("stream.filter", filterStreamOp),
+		contextTransformOperator("stream.flatMap", flatMapStreamOp),
 		validatedOperator("stream.batch", func(cfg batchConfig) stream.StreamOp[any, []any] {
 			return batchWithBudget(cfg.Size, configuredBufferBytes(cfg.MaxBytes))
 		}, func(cfg batchConfig) error {
@@ -60,7 +60,7 @@ func Operators() []action.NamedOperator {
 			}
 			return validateBufferBytes(cfg.MaxBytes)
 		}),
-		action.NewOperator("stream.fold", Fold),
+		foldNamedOperator(),
 		validatedOperator("stream.throttle", func(cfg throttleConfig) stream.StreamOp[any, any] {
 			return stream.Throttle[any](time.Duration(cfg.IntervalMs) * time.Millisecond)
 		}, func(cfg throttleConfig) error {
@@ -324,21 +324,9 @@ func validatedOperator[In, Out, Cfg any](
 		OutType:    reflect.TypeFor[Out](),
 		ConfigType: reflect.TypeFor[Cfg](),
 		Build: func(raw any) (action.StreamOperator, error) {
-			var cfg Cfg
-			if raw != nil {
-				normalized, err := action.NormalizeConfigForTarget(raw, &cfg)
-				if err != nil {
-					return nil, fmt.Errorf("operator %q config error: %w", name, err)
-				}
-				data, err := json.Marshal(normalized)
-				if err != nil {
-					return nil, fmt.Errorf("operator %q config error: %w", name, err)
-				}
-				decoder := json.NewDecoder(bytes.NewReader(data))
-				decoder.DisallowUnknownFields()
-				if err := decoder.Decode(&cfg); err != nil {
-					return nil, fmt.Errorf("operator %q config error: %w", name, err)
-				}
+			cfg, err := decodeOperatorConfig[Cfg](name, raw)
+			if err != nil {
+				return nil, err
 			}
 			if err := validate(cfg); err != nil {
 				return nil, fmt.Errorf("operator %q config error: %w", name, err)
@@ -346,4 +334,25 @@ func validatedOperator[In, Out, Cfg any](
 			return action.NewTypedStreamOperator(name, factory(cfg)), nil
 		},
 	}
+}
+
+func decodeOperatorConfig[Cfg any](name string, raw any) (Cfg, error) {
+	var cfg Cfg
+	if raw == nil {
+		return cfg, nil
+	}
+	normalized, err := action.NormalizeConfigForTarget(raw, &cfg)
+	if err != nil {
+		return cfg, fmt.Errorf("operator %q config error: %w", name, err)
+	}
+	data, err := json.Marshal(normalized)
+	if err != nil {
+		return cfg, fmt.Errorf("operator %q config error: %w", name, err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&cfg); err != nil {
+		return cfg, fmt.Errorf("operator %q config error: %w", name, err)
+	}
+	return cfg, nil
 }

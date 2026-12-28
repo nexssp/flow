@@ -1,13 +1,17 @@
 package data
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"iter"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/expr-lang/expr"
+	"github.com/expr-lang/expr/vm"
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
 
@@ -24,7 +28,43 @@ type selectConfig struct {
 
 // WhereOperator filters JSON object rows using an expr-lang boolean expression.
 func WhereOperator() action.NamedOperator {
-	return action.NewOperator("data.where", Where)
+	return action.NamedOperator{
+		Name:       "data.where",
+		InType:     reflect.TypeFor[any](),
+		OutType:    reflect.TypeFor[any](),
+		ConfigType: reflect.TypeFor[whereConfig](),
+		Build: func(raw any) (action.StreamOperator, error) {
+			var cfg whereConfig
+			if raw != nil {
+				normalized, err := action.NormalizeConfigForTarget(raw, &cfg)
+				if err != nil {
+					return nil, xerr.Validation("operator data.where config error: " + err.Error())
+				}
+				data, err := json.Marshal(normalized)
+				if err != nil {
+					return nil, xerr.Validation("operator data.where config error: " + err.Error())
+				}
+				decoder := json.NewDecoder(bytes.NewReader(data))
+				decoder.DisallowUnknownFields()
+				if err := decoder.Decode(&cfg); err != nil {
+					return nil, xerr.Validation("operator data.where config error: " + err.Error())
+				}
+			}
+			program, compileErr := compileWhere(cfg)
+			return compiler.StreamOperatorBuilder{
+				OperatorName: "data.where",
+				Bind: func(ctx context.Context) action.StreamOperator {
+					var operation action.StreamOp[any, any]
+					if compileErr != nil {
+						operation = streamError(compileErr)
+					} else {
+						operation = whereStreamOp(ctx, program)
+					}
+					return action.NewTypedStreamOperator("data.where", operation)
+				},
+			}, nil
+		},
+	}
 }
 
 // SelectOperator keeps the requested top-level fields on each row. A requested
@@ -36,14 +76,26 @@ func SelectOperator() action.NamedOperator {
 // Where builds a stream operator; expressions see row fields plus `row` and
 // `item`, which both refer to the complete object.
 func Where(cfg whereConfig) action.StreamOp[any, any] {
+	program, err := compileWhere(cfg)
+	if err != nil {
+		return streamError(err)
+	}
+	return whereStreamOp(context.Background(), program)
+}
+
+func compileWhere(cfg whereConfig) (*vm.Program, error) {
 	expression := strings.TrimSpace(cfg.Expression)
 	if expression == "" {
-		return streamError(xerr.Validation("data.where: expression is required"))
+		return nil, xerr.Validation("data.where: expression is required")
 	}
 	program, err := compiler.CompileExpression(expression, expr.AllowUndefinedVariables())
 	if err != nil {
-		return streamError(xerr.Validation("data.where: invalid expression: " + err.Error()))
+		return nil, xerr.Validation("data.where: invalid expression: " + err.Error())
 	}
+	return program, nil
+}
+
+func whereStreamOp(ctx context.Context, program *vm.Program) action.StreamOp[any, any] {
 	return func(upstream iter.Seq2[any, error]) iter.Seq2[any, error] {
 		return func(yield func(any, error) bool) {
 			for value, upstreamErr := range upstream {
@@ -60,8 +112,16 @@ func Where(cfg whereConfig) action.StreamOp[any, any] {
 					}
 					continue
 				}
-				result, runErr := compiler.RunExpression(context.Background(), program, expressionEnv(row))
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					yield(nil, ctxErr)
+					return
+				}
+				result, runErr := compiler.RunExpression(ctx, program, expressionEnv(row))
 				if runErr != nil {
+					if ctxErr := ctx.Err(); ctxErr != nil {
+						yield(nil, ctxErr)
+						return
+					}
 					if !yield(nil, xerr.BadRequest("data.where: expression failed: "+runErr.Error())) {
 						return
 					}

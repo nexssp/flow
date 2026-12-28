@@ -104,6 +104,7 @@ func (g *ErrorGuardExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compile
 	return compiler.UnifyBranchTypesInContext(ctx, g.Pos, "on_error branches", branchTypes...)
 }
 
+//nolint:gocyclo // Builds each explicit error guard arm and records optional introspection.
 func (g *ErrorGuardExpr) Build(ctx context.Context, buildCtx *compiler.BuildContext) (action.AnyAction, error) {
 	if g.Protected == nil {
 		return nil, xerr.Validation("on_error: missing protected expression")
@@ -113,7 +114,6 @@ func (g *ErrorGuardExpr) Build(ctx context.Context, buildCtx *compiler.BuildCont
 		return nil, err
 	}
 
-	conditionCases := make([]match.ConditionCase, len(g.Cases))
 	recoveryActions := make([]action.AnyAction, len(g.Cases))
 	var children []action.IntrospectionChild
 	if buildCtx.Introspect {
@@ -133,17 +133,11 @@ func (g *ErrorGuardExpr) Build(ctx context.Context, buildCtx *compiler.BuildCont
 				return nil, xerr.Validation("on_error: else case must appear once and last")
 			}
 			seenElse = true
-			conditionCases[i].IsDefault = true
 		} else {
 			if _, ok := match.ResolveKindSymbol(match.KindSymbol(current.Kind)); !ok || seenKinds[current.Kind] {
 				return nil, xerr.Validation("on_error: invalid or duplicate Kernel kind " + string(current.Kind))
 			}
 			seenKinds[current.Kind] = true
-			program, compileErr := match.CompileCondition("error.kind == " + match.KindSymbol(current.Kind))
-			if compileErr != nil {
-				return nil, xerr.Validation("on_error: invalid Kernel kind condition", compileErr)
-			}
-			conditionCases[i].Program = program
 		}
 
 		recoveryActions[i], err = current.Body.Build(ctx, buildCtx)
@@ -166,8 +160,14 @@ func (g *ErrorGuardExpr) Build(ctx context.Context, buildCtx *compiler.BuildCont
 			return nil, terminalErr
 		}
 
-		env := recoveryEnvironment(execCtx, request, primaryErr)
-		caseIndex := match.FirstMatchingCaseContext(execCtx, conditionCases, env)
+		kind := xerr.From(primaryErr).Kind
+		caseIndex := -1
+		for i := range g.Cases {
+			if g.Cases[i].IsElse || g.Cases[i].Kind == kind {
+				caseIndex = i
+				break
+			}
+		}
 		if caseIndex < 0 {
 			return nil, primaryErr
 		}

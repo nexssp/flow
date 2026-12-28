@@ -676,6 +676,10 @@ type projectionStaticTypeBuilder struct {
 	cache map[projectionStaticTypeKey]reflect.Type
 }
 
+// StructOf types remain in Go's runtime type table, so share a bounded cache
+// across analyses instead of rebuilding identical expression proxies per call.
+var projectionSharedStaticTypes = newBoundedLRU[projectionStaticTypeKey, reflect.Type](256)
+
 func projectionStaticType(valueType reflect.Type, selectorDepth int, builder *projectionStaticTypeBuilder) reflect.Type {
 	if valueType == nil {
 		return reflect.TypeFor[any]()
@@ -755,6 +759,10 @@ func projectionStaticStruct(valueType reflect.Type, pointerReceiver bool, select
 	if cached, ok := builder.cache[key]; ok {
 		return cached
 	}
+	if cached, ok := projectionSharedStaticTypes.Get(key); ok {
+		builder.cache[key] = cached
+		return cached
+	}
 
 	type staticField struct {
 		alias  string
@@ -809,6 +817,7 @@ func projectionStaticStruct(valueType reflect.Type, pointerReceiver bool, select
 		return valueType
 	}
 	builder.cache[key] = proxy
+	projectionSharedStaticTypes.Put(key, proxy)
 	return proxy
 }
 

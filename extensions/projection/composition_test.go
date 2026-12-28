@@ -283,6 +283,20 @@ func TestComposedProjectionRuntimeConflictPreflightRunsBeforeEmbeddedActions(t *
 	}
 }
 
+func TestComposedProjectionStillRejectsAmbiguousBindingWithUnusedFunction(t *testing.T) {
+	t.Parallel()
+	cfg, err := runner.BuildConfig(native.Bundles())
+	ktest.RequireNoError(t, err)
+	_, err = runner.Execute(t.Context(), cfg,
+		`@func probe.id(value int) int = value
+noop as tool -> { result: (tool.task) }`,
+		"projection-composed-shadowing-with-function.nflow",
+		map[string]any{"tool": map[string]any{"task": "payload"}, "task": "binding"},
+	)
+	ktest.RequireCondition(t, xerr.KindFrom(err) == xerr.KindConflict,
+		"composed projection with @func must still reject ambiguous binding, got %v", err)
+}
+
 func TestProjectionLocalLets(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

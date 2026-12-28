@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nexssp/kernel/xctx"
+
 	"github.com/nexssp/flow/compiler"
 	goactionscodegen "github.com/nexssp/flow/extensions/goactions/codegen"
 	"github.com/nexssp/flow/extensions/require"
@@ -29,6 +31,33 @@ import (
 // in-process, so the build stage must still mount those bundles as runtime-only
 // external imports in the generated binary.
 const ExternalPrecompiledEnv = "NFLOW_PRECOMPILED_EXTERNAL"
+
+// externalPrecompiledTag selects parser-free built-in registrations without
+// changing the build tags observed by third-party external bundles.
+const externalPrecompiledTag = "flow_external_precompiled"
+
+var externalPrecompiledBuildKey = xctx.NewKey[struct{}]("flow.build.external_precompiled")
+
+// WithExternalPrecompiledBuild marks an in-process build whose external
+// @require bundles were loaded by a harness. The marker is request-scoped; it
+// must not be installed in the process environment by a library caller.
+func WithExternalPrecompiledBuild(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return externalPrecompiledBuildKey.With(ctx, struct{}{})
+}
+
+func externalPrecompiledBuild(ctx context.Context) bool {
+	if os.Getenv(ExternalPrecompiledEnv) == "1" {
+		return true
+	}
+	if ctx == nil {
+		return false
+	}
+	_, marked := externalPrecompiledBuildKey.From(ctx)
+	return marked
+}
 
 type buildOptions struct {
 	output          string
@@ -98,7 +127,7 @@ func RunBuildWithCompiler(
 		return buildFail("requires", err)
 	}
 	printRequires(reqs)
-	opts.externalBundles = hasExternalPrecompiledRequirements(reqs) || os.Getenv(ExternalPrecompiledEnv) == "1"
+	opts.externalBundles = hasExternalPrecompiledRequirements(reqs) || externalPrecompiledBuild(ctx)
 	var generated *generatedKernelProgram
 	if opts.precompiled {
 		if compile == nil {
@@ -657,10 +686,14 @@ func buildArgs(binName string, opts buildOptions, ldflags string) []string {
 	// modules as part of the final build so Go follows only the generated
 	// program's import graph instead of tidying the driver's full graph.
 	args := []string{"build", "-p=" + strconv.Itoa(goBuildParallelism()), "-mod=mod"}
-	if opts.precompiled && !opts.externalBundles {
-		// External adapters are compiled with their normal build tags so
-		// third-party bundles without a flow_precompiled variant still link.
-		args = append(args, "-tags=flow_precompiled")
+	if opts.precompiled {
+		// Keep the tag for built-in registrations distinct from the normal tags
+		// visible to third-party bundles in external-precompiled builds.
+		tag := "flow_precompiled"
+		if opts.externalBundles {
+			tag = externalPrecompiledTag
+		}
+		args = append(args, "-tags="+strings.Join(mergeBuildTags(goflagsBuildTags(), tag), ","))
 	}
 
 	if !opts.noTrimpath {
@@ -674,6 +707,85 @@ func buildArgs(binName string, opts buildOptions, ldflags string) []string {
 
 	args = append(args, "-o", binName, ".")
 	return args
+}
+
+// goflagsBuildTags extracts user build tags from GOFLAGS. Passing -tags on the
+// command line replaces GOFLAGS' -tags value, so precompiled builds must carry
+// those tags forward explicitly.
+func goflagsBuildTags() []string {
+	fields := splitGOFLAGS(os.Getenv("GOFLAGS"))
+	tagValue := ""
+	for index := 0; index < len(fields); index++ {
+		field := fields[index]
+		switch {
+		case strings.HasPrefix(field, "-tags="):
+			tagValue = strings.TrimPrefix(field, "-tags=")
+		case strings.HasPrefix(field, "--tags="):
+			tagValue = strings.TrimPrefix(field, "--tags=")
+		case (field == "-tags" || field == "--tags") && index+1 < len(fields):
+			index++
+			tagValue = fields[index]
+		}
+	}
+	if tagValue == "" {
+		return nil
+	}
+	return strings.FieldsFunc(tagValue, func(current rune) bool {
+		return current == ','
+	})
+}
+
+func splitGOFLAGS(raw string) []string {
+	var fields []string
+	for raw != "" {
+		for raw != "" && isGOFLAGSpace(raw[0]) {
+			raw = raw[1:]
+		}
+		if raw == "" {
+			break
+		}
+		// Match cmd/internal/quoted.Split: quotes are syntax only at the
+		// beginning of a field, and an unterminated quoted field is invalid.
+		if raw[0] == '\'' || raw[0] == '"' {
+			quote := raw[0]
+			raw = raw[1:]
+			end := strings.IndexByte(raw, quote)
+			if end < 0 {
+				return nil
+			}
+			fields = append(fields, raw[:end])
+			raw = raw[end+1:]
+			continue
+		}
+		end := 0
+		for end < len(raw) && !isGOFLAGSpace(raw[end]) {
+			end++
+		}
+		fields = append(fields, raw[:end])
+		raw = raw[end:]
+	}
+	return fields
+}
+
+func isGOFLAGSpace(character byte) bool {
+	return character == ' ' || character == '\t' || character == '\n' || character == '\r'
+}
+
+func mergeBuildTags(existing []string, extra ...string) []string {
+	seen := make(map[string]struct{}, len(existing)+len(extra))
+	merged := make([]string, 0, len(existing)+len(extra))
+	for _, tag := range append(append([]string(nil), existing...), extra...) {
+		tag = strings.TrimSpace(tag)
+		if tag == "" {
+			continue
+		}
+		if _, exists := seen[tag]; exists {
+			continue
+		}
+		seen[tag] = struct{}{}
+		merged = append(merged, tag)
+	}
+	return merged
 }
 
 func linkerFlags(opts buildOptions, version, commit, builtAt string) string {

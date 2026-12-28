@@ -1,4 +1,4 @@
-//go:build !flow_precompiled
+//go:build !flow_precompiled && !flow_external_precompiled
 
 package symbols
 

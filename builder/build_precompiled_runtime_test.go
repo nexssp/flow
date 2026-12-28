@@ -144,20 +144,42 @@ func TestPrecompiledRuntimeBundlesRejectsMissingRuntimeConstructor(t *testing.T)
 
 func TestBuildArgsSelectRuntimeRegistrationsOnlyForPrecompiledBuilds(t *testing.T) {
 	for _, test := range []struct {
-		name        string
-		precompiled bool
-		wantTag     bool
+		name            string
+		precompiled     bool
+		externalBundles bool
+		wantTag         string
 	}{
-		{name: "source", precompiled: false, wantTag: false},
-		{name: "precompiled", precompiled: true, wantTag: true},
+		{name: "source", precompiled: false},
+		{name: "precompiled", precompiled: true, wantTag: "flow_precompiled"},
+		{name: "precompiled external bundles", precompiled: true, externalBundles: true, wantTag: externalPrecompiledTag},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			args := buildArgs("flow", buildOptions{precompiled: test.precompiled}, "")
-			hasTag := slices.Contains(args, "-tags=flow_precompiled")
-			if hasTag != test.wantTag {
-				t.Fatalf("build args = %#v, flow_precompiled tag present = %t, want %t", args, hasTag, test.wantTag)
+			args := buildArgs("flow", buildOptions{precompiled: test.precompiled, externalBundles: test.externalBundles}, "")
+			hasTag := test.wantTag != "" && slices.Contains(args, "-tags="+test.wantTag)
+			if hasTag != (test.wantTag != "") {
+				t.Fatalf("build args = %#v, tag %q present = %t, want %t", args, test.wantTag, hasTag, test.wantTag != "")
+			}
+			if test.wantTag == externalPrecompiledTag && slices.Contains(args, "-tags=flow_precompiled") {
+				t.Fatalf("external precompiled build args = %#v, must not set third-party-visible flow_precompiled", args)
 			}
 		})
+	}
+}
+
+func TestBuildArgsMergeGOFLAGSBuildTags(t *testing.T) {
+	t.Setenv("GOFLAGS", `"-tags=review_custom,other" -mod=mod`)
+	args := buildArgs("flow", buildOptions{precompiled: true, externalBundles: true}, "")
+	if !slices.Contains(args, "-tags=review_custom,other,"+externalPrecompiledTag) {
+		t.Fatalf("external precompiled build args = %#v, want user GOFLAGS tags merged with %s", args, externalPrecompiledTag)
+	}
+	args = buildArgs("flow", buildOptions{precompiled: true}, "")
+	if !slices.Contains(args, "-tags=review_custom,other,flow_precompiled") {
+		t.Fatalf("native precompiled build args = %#v, want user GOFLAGS tags merged with flow_precompiled", args)
+	}
+	t.Setenv("GOFLAGS", `-ldflags=-Xmain.x=O'Brien -tags=review_custom`)
+	args = buildArgs("flow", buildOptions{precompiled: true, externalBundles: true}, "")
+	if !slices.Contains(args, "-tags=review_custom,"+externalPrecompiledTag) {
+		t.Fatalf("apostrophe in unquoted GOFLAGS field broke tag extraction: %#v", args)
 	}
 }
 

@@ -125,41 +125,28 @@ func TestDispatchLooksUpCandidatesLazilyAndStopsAtFirstSuccess(t *testing.T) {
 	}
 }
 
-func TestDispatchContinuesCandidatesWithCanceledContext(t *testing.T) {
-	firstErr := errors.New("first candidate failed")
-	lastErr := errors.New("last candidate failed")
+func TestDispatchHonorsCanceledContext(t *testing.T) {
 	var calls int
-	makeTarget := func(err error) action.AnyAction {
-		return action.New("test.candidate", func(ctx context.Context, _ any) (any, error) {
-			calls++
-			if !errors.Is(ctx.Err(), context.Canceled) {
-				t.Errorf("candidate context error = %v, want context.Canceled", ctx.Err())
-			}
-			return nil, err
-		}).Build()
-	}
 	resolver := dispatchTestResolver{
-		"test.first": makeTarget(firstErr),
-		"test.last":  makeTarget(lastErr),
+		"test.first": action.New("test.first", func(context.Context, any) (any, error) {
+			calls++
+			return nil, nil
+		}).Build(),
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	ctx = contracts.WithActionResolver(ctx, resolver)
-	_, err := Dispatch.Do(ctx, DispatchReq{Members: []string{"test.first", "test.last"}})
-	if !errors.Is(err, lastErr) {
-		t.Fatalf("error = %v, want last candidate error %v", err, lastErr)
+	_, err := Dispatch.Do(ctx, DispatchReq{Members: []string{"test.first"}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
 	}
-	if got, want := err.Error(), "action dispatch.run execution failed: action test.candidate execution failed: last candidate failed"; got != want {
-		t.Fatalf("error = %q, want %q", got, want)
-	}
-	if calls != 2 {
-		t.Fatalf("candidate calls = %d, want both candidates", calls)
+	if calls != 0 {
+		t.Fatalf("candidate calls = %d, want none after cancellation", calls)
 	}
 }
 
-func TestDispatchContinuesFallbackWhenCandidateCancelsContext(t *testing.T) {
+func TestDispatchStopsWhenCandidateCancelsContext(t *testing.T) {
 	firstErr := errors.New("first candidate failed")
-	lastErr := errors.New("last candidate failed")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var calls int
@@ -169,21 +156,18 @@ func TestDispatchContinuesFallbackWhenCandidateCancelsContext(t *testing.T) {
 			cancel()
 			return nil, firstErr
 		}).Build(),
-		"test.last": action.New("test.last", func(ctx context.Context, _ any) (any, error) {
+		"test.last": action.New("test.last", func(_ context.Context, _ any) (any, error) {
 			calls++
-			if !errors.Is(ctx.Err(), context.Canceled) {
-				t.Errorf("second candidate context error = %v, want context.Canceled", ctx.Err())
-			}
-			return nil, lastErr
+			return "unexpected success", nil
 		}).Build(),
 	}
 	ctx = contracts.WithActionResolver(ctx, resolver)
 	_, err := Dispatch.Do(ctx, DispatchReq{Members: []string{"test.first", "test.last"}})
-	if !errors.Is(err, lastErr) {
-		t.Fatalf("error = %v, want last candidate error %v", err, lastErr)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled instead of %v", err, firstErr)
 	}
-	if calls != 2 {
-		t.Fatalf("candidate calls = %d, want both candidates", calls)
+	if calls != 1 {
+		t.Fatalf("candidate calls = %d, want only the first candidate", calls)
 	}
 }
 

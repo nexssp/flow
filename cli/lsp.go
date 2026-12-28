@@ -36,17 +36,18 @@ const (
 )
 
 type flowLanguageServer struct {
-	ctx             context.Context
-	inv             *invocation
-	rootPath        string
-	documents       map[string]string
-	documentVersion map[string]int
-	schemaCache     map[string]lspSchemaCacheEntry
-	initialized     bool
-	shutdown        bool
-	exitCode        int
-	out             io.Writer
-	writeMu         sync.Mutex
+	ctx                  context.Context
+	inv                  *invocation
+	rootPath             string
+	documents            map[string]string
+	documentVersion      map[string]int
+	schemaCache          map[string]lspSchemaCacheEntry
+	workspaceSymbolCache map[string]lspWorkspaceSymbolFile
+	initialized          bool
+	shutdown             bool
+	exitCode             int
+	out                  io.Writer
+	writeMu              sync.Mutex
 }
 
 type lspMessage struct {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/sha256"
 	"io/fs"
 	"log/slog"
 	"net/url"
@@ -23,7 +24,7 @@ func (s *flowLanguageServer) handleWorkspaceSymbol(message lspMessage) error {
 }
 
 func (s *flowLanguageServer) workspaceSymbols(query string) []map[string]any {
-	sources := s.workspaceSymbolSources()
+	documentSymbols := s.workspaceSymbolDocuments()
 	query = strings.ToLower(query)
 	type workspaceSymbol struct {
 		name       string
@@ -32,24 +33,13 @@ func (s *flowLanguageServer) workspaceSymbols(query string) []map[string]any {
 		rangeValue lspRange
 	}
 	symbols := make([]workspaceSymbol, 0)
-	uris := make([]string, 0, len(sources))
-	for uri := range sources {
+	uris := make([]string, 0, len(documentSymbols))
+	for uri := range documentSymbols {
 		uris = append(uris, uri)
 	}
 	sort.Strings(uris)
 	for _, uri := range uris {
-		var documentSymbols []map[string]any
-		if openSource, open := s.documents[uri]; open && openSource == sources[uri] {
-			entry := s.schemaCacheEntry(uri, openSource)
-			documentSymbols = lspDocumentSymbolsFromIndex(openSource, entry.sourceIndex)
-		} else {
-			index, _, _, _, err := s.sourceIndexAndMetadata(uri, sources[uri])
-			if err != nil {
-				slog.Debug("workspace symbol source index is partial", "uri", uri, "error", err)
-			}
-			documentSymbols = lspDocumentSymbolsFromIndex(sources[uri], index)
-		}
-		for _, symbol := range documentSymbols {
+		for _, symbol := range documentSymbols[uri] {
 			name, _ := symbol["name"].(string)
 			if !strings.Contains(strings.ToLower(name), query) {
 				continue
@@ -86,8 +76,13 @@ func (s *flowLanguageServer) workspaceSymbols(query string) []map[string]any {
 	return results
 }
 
-func (s *flowLanguageServer) workspaceSymbolSources() map[string]string {
-	sources := make(map[string]string, len(s.documents))
+type lspWorkspaceSymbolFile struct {
+	digest  [sha256.Size]byte
+	symbols []map[string]any
+}
+
+func (s *flowLanguageServer) workspaceSymbolDocuments() map[string][]map[string]any {
+	documents := make(map[string][]map[string]any, len(s.documents))
 	openByPath := make(map[string]struct{}, len(s.documents))
 	openURIs := make([]string, 0, len(s.documents))
 	for uri := range s.documents {
@@ -95,18 +90,21 @@ func (s *flowLanguageServer) workspaceSymbolSources() map[string]string {
 	}
 	sort.Strings(openURIs)
 	for _, uri := range openURIs {
-		sources[uri] = s.documents[uri]
+		source := s.documents[uri]
+		entry := s.schemaCacheEntry(uri, source)
+		documents[uri] = lspDocumentSymbolsFromIndex(source, entry.sourceIndex)
 		if path := lspFileURIPath(uri); path != "" {
 			openByPath[lspSchemaPathKey(path)] = struct{}{}
 		}
 	}
 	if s.rootPath != "" {
-		s.addWorkspaceSymbolFiles(s.rootPath, sources, openByPath)
+		s.addWorkspaceSymbolFiles(s.rootPath, documents, openByPath)
 	}
-	return sources
+	return documents
 }
 
-func (s *flowLanguageServer) addWorkspaceSymbolFiles(configuredRoot string, sources map[string]string, openByPath map[string]struct{}) {
+//nolint:gocyclo // Walks the workspace while applying the same filters as other LSP discovery.
+func (s *flowLanguageServer) addWorkspaceSymbolFiles(configuredRoot string, documents map[string][]map[string]any, openByPath map[string]struct{}) {
 	rootPath, err := filepath.Abs(configuredRoot)
 	if err != nil {
 		slog.Debug("workspace symbol root is unavailable", "path", configuredRoot, "error", err)
@@ -124,6 +122,10 @@ func (s *flowLanguageServer) addWorkspaceSymbolFiles(configuredRoot string, sour
 	}()
 
 	rootFS := root.FS()
+	if s.workspaceSymbolCache == nil {
+		s.workspaceSymbolCache = make(map[string]lspWorkspaceSymbolFile)
+	}
+	seen := make(map[string]struct{}, len(s.workspaceSymbolCache))
 	walkErr := fs.WalkDir(rootFS, ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			slog.Debug("workspace symbol path is unavailable", "path", path, "error", walkErr)
@@ -153,10 +155,32 @@ func (s *flowLanguageServer) addWorkspaceSymbolFiles(configuredRoot string, sour
 			return nil
 		}
 		uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(filePath)}).String()
-		sources[uri] = string(content)
+		digest := sha256.Sum256(content)
+		cached, cachedOK := s.workspaceSymbolCache[uri]
+		if cachedOK && cached.digest == digest {
+			documents[uri] = cached.symbols
+			seen[uri] = struct{}{}
+			return nil
+		}
+		source := string(content)
+		index, _, _, _, err := s.sourceIndexAndMetadata(uri, source)
+		if err != nil {
+			slog.Debug("workspace symbol source index is partial", "uri", uri, "error", err)
+		}
+		symbols := lspDocumentSymbolsFromIndex(source, index)
+		documents[uri] = symbols
+		s.workspaceSymbolCache[uri] = lspWorkspaceSymbolFile{
+			digest: digest, symbols: symbols,
+		}
+		seen[uri] = struct{}{}
 		return nil
 	})
 	if walkErr != nil {
 		slog.Debug("workspace symbol scan stopped", "path", rootPath, "error", walkErr)
+	}
+	for uri := range s.workspaceSymbolCache {
+		if _, exists := seen[uri]; !exists {
+			delete(s.workspaceSymbolCache, uri)
+		}
 	}
 }

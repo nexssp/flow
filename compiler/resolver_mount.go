@@ -254,6 +254,10 @@ func (o qualifiedOperator) Apply(up action.AnyStream) (action.AnyStream, error) 
 	return o.inner.Apply(up)
 }
 
+func (o qualifiedOperator) WithContext(ctx context.Context) action.StreamOperator {
+	return qualifiedOperator{inner: BindStreamOperatorContext(ctx, o.inner), name: o.name}
+}
+
 type qualifiedStream struct {
 	inner action.AnyStreamAction
 	name  string

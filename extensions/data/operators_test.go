@@ -1,12 +1,18 @@
 package data
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xtest/ktest"
+
+	"github.com/nexssp/flow/compiler"
 )
 
 func TestWhereFiltersRowsByExpression(t *testing.T) {
@@ -39,6 +45,42 @@ func TestWhereAcceptsNumericSeparators(t *testing.T) {
 	got, err := collect(Where(whereConfig{Expression: `age >= 1_000`})(sequence(map[string]any{"age": 1000})))
 	ktest.RequireNoError(t, err)
 	ktest.RequireEqual(t, len(got), 1)
+}
+
+func TestWhereNamedOperatorBindsCallerContextAndBudget(t *testing.T) {
+	named := WhereOperator()
+	built, err := named.Build(map[string]any{"expression": "true"})
+	ktest.RequireNoError(t, err)
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	bound := compiler.BindStreamOperatorContext(canceled, built)
+	output, err := bound.Apply(action.AnyStream(sequence(map[string]any{"id": "a"})))
+	ktest.RequireNoError(t, err)
+	var gotErr error
+	output(func(_ any, err error) bool {
+		if err != nil {
+			gotErr = err
+		}
+		return false
+	})
+	ktest.RequireCondition(t, errors.Is(gotErr, context.Canceled), "canceled where error = %v, want context.Canceled", gotErr)
+
+	built, err = named.Build(map[string]any{"expression": "map([1, 2, 3], #)"})
+	ktest.RequireNoError(t, err)
+	limited := compiler.WithExpressionMemoryBudget(t.Context(), 1)
+	bound = compiler.BindStreamOperatorContext(limited, built)
+	output, err = bound.Apply(action.AnyStream(sequence(map[string]any{"id": "a"})))
+	ktest.RequireNoError(t, err)
+	gotErr = nil
+	output(func(_ any, err error) bool {
+		if err != nil {
+			gotErr = err
+		}
+		return false
+	})
+	ktest.RequireCondition(t, gotErr != nil && strings.Contains(gotErr.Error(), "memory budget exceeded"),
+		"budget-limited where error = %v, want expression memory budget failure", gotErr)
 }
 
 func TestWhereReportsInputAndExpressionErrors(t *testing.T) {

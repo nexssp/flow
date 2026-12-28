@@ -13,10 +13,11 @@ import (
 )
 
 type scopedIdempotencyStore struct {
-	inner  action.IdempotencyStore
-	scope  string
-	mu     sync.Mutex
-	claims map[string]scopedIdempotencyClaim
+	inner        action.IdempotencyStore
+	scope        string
+	mu           sync.Mutex
+	claims       map[string]scopedIdempotencyClaim
+	claimSweepAt int
 }
 
 type scopedIdempotencyClaim struct {
@@ -76,6 +77,9 @@ func (s *scopedIdempotencyStore) Claim(ctx context.Context, key, requestHash str
 		return action.IdempotencyClaim{State: action.IdempotencyClaimCompleted, Entry: entry}, nil
 	}
 	now := time.Now()
+	maybeSweepExpiredClaims(s.claims, &s.claimSweepAt, now, func(claim scopedIdempotencyClaim) time.Time {
+		return claim.expiresAt
+	})
 	if claim, exists := s.claims[namespaced]; exists {
 		if now.Before(claim.expiresAt) {
 			if claim.requestHash != requestHash {
@@ -163,4 +167,26 @@ func (s *scopedIdempotencyStore) key(ctx context.Context, key string) string {
 		_, _ = h.Write([]byte(part))
 	}
 	return "flow-" + hex.EncodeToString(h.Sum(nil))
+}
+
+const idempotencyClaimSweepInterval = 64
+
+// maybeSweepExpiredClaims amortizes removal of abandoned lease claims. Without
+// it, a process that acquires many unique keys retains every expired claim for
+// its entire lifetime. A live (unexpired) claim is still never removed.
+func maybeSweepExpiredClaims[V any](
+	claims map[string]V,
+	nextSweep *int,
+	now time.Time,
+	expiresAt func(V) time.Time,
+) {
+	if len(claims) < *nextSweep {
+		return
+	}
+	for key, claim := range claims {
+		if !now.Before(expiresAt(claim)) {
+			delete(claims, key)
+		}
+	}
+	*nextSweep = len(claims) + idempotencyClaimSweepInterval
 }

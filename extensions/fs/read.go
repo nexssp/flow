@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"iter"
 	"path/filepath"
@@ -17,10 +18,11 @@ import (
 )
 
 const (
-	readBufferSize      = 64 * 1024
-	maxTextLineBytes    = 16 * 1024 * 1024
-	maxTextScannerBytes = maxTextLineBytes + 2 // allow the CRLF delimiter
-	maxTextFileBytes    = int64(256 << 20)
+	readBufferSize       = 64 * 1024
+	maxTextLineBytes     = 16 * 1024 * 1024
+	maxTextScannerBytes  = maxTextLineBytes + 2 // allow the CRLF delimiter
+	defaultTextFileBytes = int64(64 << 20)
+	maxTextFileBytes     = int64(256 << 20)
 )
 
 // readBufferPool amortizes the read buffer across Read invocations.
@@ -41,6 +43,9 @@ type FileContent struct {
 // ReadConfig controls fs.read.
 type ReadConfig struct {
 	RootDir string `json:"root_dir,omitempty"`
+	// MaxBytes bounds both the scanned file and the returned bytes. Zero uses
+	// the 64 MiB default; values above 256 MiB are rejected.
+	MaxBytes int64 `json:"max_bytes,omitempty"`
 	// Lines restricts the content to line ranges. Accepted forms:
 	//
 	//	"10"       single line
@@ -68,6 +73,19 @@ func Read(cfg ReadConfig) action.StreamOp[FileMeta, FileContent] {
 			}
 		}
 	}
+	limit := cfg.MaxBytes
+	if limit == 0 {
+		limit = defaultTextFileBytes
+	}
+	if limit < 0 || limit > maxTextFileBytes {
+		return func(iter.Seq2[FileMeta, error]) iter.Seq2[FileContent, error] {
+			return func(yield func(FileContent, error) bool) {
+				yield(FileContent{}, xerr.Validation(fmt.Sprintf(
+					"fs.read: max_bytes must be between 1 and %d", maxTextFileBytes,
+				)))
+			}
+		}
+	}
 
 	return func(up iter.Seq2[FileMeta, error]) iter.Seq2[FileContent, error] {
 		return func(yield func(FileContent, error) bool) {
@@ -81,6 +99,8 @@ func Read(cfg ReadConfig) action.StreamOp[FileMeta, FileContent] {
 			}
 			buf := *bufPtr
 			defer readBufferPool.Put(bufPtr)
+			roots := &readRootCache{}
+			defer func() { _ = roots.Close() }()
 
 			for meta, err := range up {
 				if err != nil {
@@ -92,7 +112,7 @@ func Read(cfg ReadConfig) action.StreamOp[FileMeta, FileContent] {
 				if meta.RootPath != "" {
 					path, rootDir = meta.RelPath, meta.RootPath
 				}
-				content, readErr := readFileContentAt(path, rootDir, ranges, buf)
+				content, readErr := readFileContentAtWithRoots(path, rootDir, ranges, buf, limit, roots)
 				if readErr != nil {
 					if !yield(FileContent{}, xerr.Internal("fs.read: "+meta.RelPath, readErr)) {
 						return
@@ -136,6 +156,16 @@ func readFileContent(path string, ranges []lineRange, scratch []byte) ([]byte, e
 }
 
 func readFileContentAt(path, trustedRoot string, ranges []lineRange, scratch []byte) ([]byte, error) {
+	return readFileContentAtWithRoots(path, trustedRoot, ranges, scratch, defaultTextFileBytes, nil)
+}
+
+func readFileContentAtWithRoots(
+	path, trustedRoot string,
+	ranges []lineRange,
+	scratch []byte,
+	limit int64,
+	roots *readRootCache,
+) ([]byte, error) {
 	rootDir, rel := trustedRoot, path
 	if rootDir == "" {
 		abs, e := filepath.Abs(path)
@@ -148,11 +178,63 @@ func readFileContentAt(path, trustedRoot string, ranges []lineRange, scratch []b
 	if err != nil {
 		return nil, err
 	}
+	var root *xfs.Root
+	if roots == nil {
+		root, err = xfs.OpenRoot(rootDir)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+	} else {
+		root, err = roots.open(rootDir)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return readFileContentFromRoot(root, clean, ranges, scratch, limit)
+}
+
+// readRootCache retains at most one rooted directory handle while a read stream
+// advances. File walks normally share one root; heterogeneous directory
+// streams close the previous root instead of accumulating open descriptors.
+type readRootCache struct {
+	key  string
+	root *xfs.Root
+}
+
+func (cache *readRootCache) open(rootDir string) (*xfs.Root, error) {
+	key := filepath.Clean(rootDir)
+	if cache.root != nil && cache.key == key {
+		return cache.root, nil
+	}
+	if cache.root != nil {
+		closeErr := cache.root.Close()
+		cache.root = nil
+		cache.key = ""
+		if closeErr != nil {
+			return nil, fmt.Errorf("close read root: %w", closeErr)
+		}
+	}
 	root, err := xfs.OpenRoot(rootDir)
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	cache.key = key
+	cache.root = root
+	return root, nil
+}
+
+func (cache *readRootCache) Close() error {
+	if cache == nil || cache.root == nil {
+		return nil
+	}
+	root := cache.root
+	cache.root = nil
+	cache.key = ""
+	return root.Close()
+}
+
+func readFileContentFromRoot(root *xfs.Root, clean string, ranges []lineRange, scratch []byte, limit int64) ([]byte, error) {
 	file, err := root.Open(clean)
 	if err != nil {
 		return nil, err
@@ -161,24 +243,24 @@ func readFileContentAt(path, trustedRoot string, ranges []lineRange, scratch []b
 
 	if len(ranges) == 0 {
 		if info, statErr := file.Stat(); statErr == nil && info.Size() <= int64(len(scratch)) {
-			content, readErr := readSmallFile(io.LimitReader(file, maxTextFileBytes+1), scratch)
+			content, readErr := readSmallFile(io.LimitReader(file, limit+1), scratch)
 			if readErr != nil {
 				return nil, readErr
 			}
-			if int64(len(content)) > maxTextFileBytes {
-				return nil, errors.New("file exceeds 256 MiB limit")
+			if int64(len(content)) > limit {
+				return nil, textFileLimitError("file", limit)
 			}
 			return content, nil
 		}
-		return readBounded(file, maxTextFileBytes)
+		return readBounded(file, limit)
 	}
 
 	var result bytes.Buffer
-	scanner, consumed := newBoundedScanner(file, maxTextFileBytes)
+	scanner, consumed := newBoundedScanner(file, limit)
 	lineNo := 0
 	for scanner.Scan() {
-		if consumed.bytes > maxTextFileBytes {
-			return nil, errors.New("file exceeds 256 MiB limit")
+		if consumed.bytes > limit {
+			return nil, textFileLimitError("file", limit)
 		}
 		lineNo++
 		line := scanner.Bytes()
@@ -186,8 +268,8 @@ func readFileContentAt(path, trustedRoot string, ranges []lineRange, scratch []b
 			return nil, err
 		}
 		if isLineIncluded(lineNo, ranges) {
-			if int64(result.Len())+int64(len(line))+1 > maxTextFileBytes {
-				return nil, errors.New("selected lines exceed 256 MiB limit")
+			if int64(result.Len())+int64(len(line))+1 > limit {
+				return nil, textFileLimitError("selected lines", limit)
 			}
 			result.Write(line)
 			result.WriteByte('\n')
@@ -196,8 +278,8 @@ func readFileContentAt(path, trustedRoot string, ranges []lineRange, scratch []b
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-	if consumed.bytes > maxTextFileBytes {
-		return nil, errors.New("file exceeds 256 MiB limit")
+	if consumed.bytes > limit {
+		return nil, textFileLimitError("file", limit)
 	}
 	return result.Bytes(), nil
 }
@@ -208,9 +290,13 @@ func readBounded(r io.Reader, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(b)) > limit {
-		return nil, errors.New("file exceeds 256 MiB limit")
+		return nil, textFileLimitError("file", limit)
 	}
 	return b, nil
+}
+
+func textFileLimitError(subject string, limit int64) error {
+	return fmt.Errorf("%s exceeds %d-byte limit", subject, limit)
 }
 
 type countedReader struct {

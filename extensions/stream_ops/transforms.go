@@ -3,6 +3,7 @@ package stream_ops
 import (
 	"context"
 	"iter"
+	"reflect"
 	"strings"
 
 	"github.com/expr-lang/expr"
@@ -27,27 +28,34 @@ type filterValue struct {
 // Map transforms each item by evaluating Expression and delegates iteration,
 // upstream-error propagation, and downstream stopping to Kernel's MapE.
 func Map(cfg ExpressionConfig) action.StreamOp[any, any] {
-	const operation = "stream.map"
-	program, err := compileTransform(operation, cfg.Expression)
+	program, err := compileTransform("stream.map", cfg.Expression)
 	if err != nil {
 		return transformError(err)
 	}
+	return mapStreamOp(context.Background(), program)
+}
+
+func mapStreamOp(ctx context.Context, program *vm.Program) action.StreamOp[any, any] {
+	const operation = "stream.map"
 	return stream.MapE[any, any](func(item any) (any, error) {
-		return evaluateTransform(operation, program, item)
+		return evaluateTransform(ctx, operation, program, item)
 	})
 }
 
 // Filter evaluates Expression as a boolean predicate. Kernel's MapE preserves
 // evaluation errors, Filter selects accepted items, and Map restores each item.
 func Filter(cfg ExpressionConfig) action.StreamOp[any, any] {
-	const operation = "stream.filter"
-	program, err := compileTransform(operation, cfg.Expression)
+	program, err := compileTransform("stream.filter", cfg.Expression)
 	if err != nil {
 		return transformError(err)
 	}
+	return filterStreamOp(context.Background(), program)
+}
 
+func filterStreamOp(ctx context.Context, program *vm.Program) action.StreamOp[any, any] {
+	const operation = "stream.filter"
 	evaluated := stream.MapE[any, filterValue](func(item any) (filterValue, error) {
-		result, err := evaluateTransform(operation, program, item)
+		result, err := evaluateTransform(ctx, operation, program, item)
 		if err != nil {
 			return filterValue{}, err
 		}
@@ -71,14 +79,17 @@ func Filter(cfg ExpressionConfig) action.StreamOp[any, any] {
 // FlatMap evaluates Expression to a []any for each item and expands it through
 // Kernel's FlatMap and StreamFromSlice, preserving order and downstream stops.
 func FlatMap(cfg ExpressionConfig) action.StreamOp[any, any] {
-	const operation = "stream.flatMap"
-	program, err := compileTransform(operation, cfg.Expression)
+	program, err := compileTransform("stream.flatMap", cfg.Expression)
 	if err != nil {
 		return transformError(err)
 	}
+	return flatMapStreamOp(context.Background(), program)
+}
 
+func flatMapStreamOp(ctx context.Context, program *vm.Program) action.StreamOp[any, any] {
+	const operation = "stream.flatMap"
 	mapped := stream.MapE[any, []any](func(item any) ([]any, error) {
-		result, err := evaluateTransform(operation, program, item)
+		result, err := evaluateTransform(ctx, operation, program, item)
 		if err != nil {
 			return nil, err
 		}
@@ -106,12 +117,49 @@ func compileTransform(operation, source string) (*vm.Program, error) {
 	return program, nil
 }
 
-func evaluateTransform(operation string, program *vm.Program, item any) (any, error) {
-	result, err := compiler.RunExpression(context.Background(), program, map[string]any{"item": item})
+func evaluateTransform(ctx context.Context, operation string, program *vm.Program, item any) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	result, err := compiler.RunExpression(ctx, program, map[string]any{"item": item})
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, xerr.BadRequest(operation + ": expression evaluation failed: " + err.Error())
 	}
 	return result, nil
+}
+
+func contextTransformOperator(
+	name string,
+	factory func(context.Context, *vm.Program) action.StreamOp[any, any],
+) action.NamedOperator {
+	return action.NamedOperator{
+		Name:       name,
+		InType:     reflect.TypeFor[any](),
+		OutType:    reflect.TypeFor[any](),
+		ConfigType: reflect.TypeFor[ExpressionConfig](),
+		Build: func(raw any) (action.StreamOperator, error) {
+			cfg, err := decodeOperatorConfig[ExpressionConfig](name, raw)
+			if err != nil {
+				return nil, err
+			}
+			program, compileErr := compileTransform(name, cfg.Expression)
+			return compiler.StreamOperatorBuilder{
+				OperatorName: name,
+				Bind: func(ctx context.Context) action.StreamOperator {
+					var operation action.StreamOp[any, any]
+					if compileErr != nil {
+						operation = transformError(compileErr)
+					} else {
+						operation = factory(ctx, program)
+					}
+					return action.NewTypedStreamOperator(name, operation)
+				},
+			}, nil
+		},
+	}
 }
 
 func transformError(err error) action.StreamOp[any, any] {

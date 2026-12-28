@@ -3,10 +3,7 @@ package projection
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
-	"sync"
-	"sync/atomic"
 
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/vm"
@@ -53,61 +50,57 @@ func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 		pipelineInputNames := compiler.ExpressionPipelineInputBindingNames(ctx)
 		bindingNames := projectionLexicalBindingNameSet(ctx)
 		environment := compiler.MergeSymbolNamespaces(ctx, buildEnv(req.Input))
+		visibleNames := projectionRuntimeVisibleNames(ctx)
+		for name := range environment {
+			visibleNames[name] = struct{}{}
+		}
+		for _, name := range compiler.ExpressionUnavailableBindingNames(ctx) {
+			// Failed `as` bindings remain lexical names. Keeping them visible lets
+			// source rewriting reach the dedicated unavailable-binding diagnostic.
+			visibleNames[name] = struct{}{}
+		}
 		var conflictRootBindings projectionRuntimeRootBindings
 		hasMapRoot := false
 		var rootSelection *expressionRootViewSelection
-		var selectionVisibleNames map[string]struct{}
-		var selectionProgramKey string
 		if root, ok := environment[expressionRootName].(expressionEnvironmentRoot); ok {
 			if rootMap, ok := root.value.(map[string]any); ok {
 				rootBindings, protectedRootBindings := expressionRootMapBindingSets(rootMap, bindingNames)
 				conflictRootBindings = projectionRuntimeRootBindings{visible: rootBindings, protected: protectedRootBindings}
 				hasMapRoot = true
-				selectionVisibleNames = projectionRuntimeVisibleNames(ctx)
-				for name := range environment {
+				selectionVisibleNames := make(map[string]struct{}, len(visibleNames)+len(rootBindings))
+				for name := range visibleNames {
 					selectionVisibleNames[name] = struct{}{}
 				}
 				for name := range rootBindings {
 					selectionVisibleNames[name] = struct{}{}
 				}
-				selectionProgramKey = projectionProgramCacheKey(body, selectionVisibleNames, pipelineInputNames)
-				rootSelection, _ = cache.rootViewSelectionWithBindings(body, selectionVisibleNames, pipelineInputNames, bindingNames, rootBindings, rootMap, selectionProgramKey)
+				rootSelection, _ = cache.rootViewSelectionWithBindings(body, selectionVisibleNames, pipelineInputNames, bindingNames, rootBindings, rootMap)
+				visibleNames = selectionVisibleNames
+			} else if rootBindings := expressionRootVisibleBindingNames(root.value, bindingNames); len(rootBindings) > 0 {
+				selectionVisibleNames := make(map[string]struct{}, len(visibleNames)+len(rootBindings))
+				for name := range visibleNames {
+					selectionVisibleNames[name] = struct{}{}
+				}
+				for name := range rootBindings {
+					selectionVisibleNames[name] = struct{}{}
+				}
+				visibleNames = selectionVisibleNames
 			}
 		}
 
-		var env map[string]any
-		if rootSelection != nil {
-			env = normalizeExpressionEnvironmentForProjectionWithRootSelection(ctx, environment, viewCache, body, rootSelection, bindingNames)
-		} else {
-			env = normalizeExpressionEnvironmentForProjection(ctx, environment, viewCache, body, bindingNames)
-		}
-		visibleNames := projectionRuntimeVisibleNames(ctx)
-		for name := range env {
-			visibleNames[name] = struct{}{}
-		}
-		if rootSelection != nil {
-			if projectionVisibleNamesSubset(visibleNames, selectionVisibleNames) {
-				visibleNames = selectionVisibleNames
-			} else {
-				env = normalizeExpressionEnvironmentForProjection(ctx, environment, viewCache, body, bindingNames)
-				visibleNames = projectionRuntimeVisibleNames(ctx)
-				for name := range env {
-					visibleNames[name] = struct{}{}
-				}
-			}
-		}
-		if err := rejectUnavailableProjectionBindings(body, compiler.ExpressionUnavailableBindingNames(ctx), env); err != nil {
-			return nil, xerr.Validation(err.Error())
-		}
-		var program *vm.Program
-		var err error
-		if selectionProgramKey != "" && sameProjectionVisibleNames(selectionVisibleNames, visibleNames) {
-			program, err = cache.compileScopedWithKeyAndBindings(body, visibleNames, pipelineInputNames, bindingNames, selectionProgramKey)
-		} else {
-			program, err = cache.compileScopedWithBindings(body, visibleNames, pipelineInputNames, bindingNames)
-		}
+		program, err := cache.compileScopedWithBindings(body, visibleNames, pipelineInputNames, bindingNames)
 		if err != nil {
 			return nil, err
+		}
+		referencedNames := expressionReferencedIdentifiers(program)
+		if referencedNames == nil {
+			rootSelection = nil
+		}
+		env := normalizeExpressionEnvironmentForProjectionWithRootSelectionAndNames(
+			ctx, environment, viewCache, body, rootSelection, referencedNames, bindingNames,
+		)
+		if validationErr := rejectUnavailableProjectionBindings(body, compiler.ExpressionUnavailableBindingNames(ctx), env); validationErr != nil {
+			return nil, xerr.Validation(validationErr.Error())
 		}
 		conflictInput := env[expressionRootName]
 		if hasMapRoot {
@@ -129,37 +122,20 @@ func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 }
 
 type programCache struct {
-	entries           sync.Map
-	entryCount        atomic.Int64
-	rootPathPlans     sync.Map
-	rootPathPlanCount atomic.Int64
+	entries       *boundedLRU[string, *vm.Program]
+	rootPathPlans *boundedLRU[string, projectionRootPathPlan]
 }
 
 // Dynamic projection bodies and input binding sets must not grow these
-// process-lifetime caches without bound. New entries compile normally after
-// the cap but are not retained.
+// process-lifetime caches without bound. At the cap the least recently used
+// entry is evicted, so later projections still compile and retain their program.
 const maxCachedProjectionEntries = 256
 
-func newProgramCache() *programCache { return &programCache{} }
-
-func loadOrStoreBounded(cache *sync.Map, count *atomic.Int64, key string, value any) any {
-	if cached, ok := cache.Load(key); ok {
-		return cached
+func newProgramCache() *programCache {
+	return &programCache{
+		entries:       newBoundedLRU[string, *vm.Program](maxCachedProjectionEntries),
+		rootPathPlans: newBoundedLRU[string, projectionRootPathPlan](maxCachedProjectionEntries),
 	}
-	for {
-		current := count.Load()
-		if current >= maxCachedProjectionEntries {
-			return value
-		}
-		if count.CompareAndSwap(current, current+1) {
-			break
-		}
-	}
-	actual, loaded := cache.LoadOrStore(key, value)
-	if loaded {
-		count.Add(-1)
-	}
-	return actual
 }
 
 func projectionRuntimeVisibleNames(ctx context.Context) map[string]struct{} {
@@ -192,15 +168,6 @@ func (c *programCache) compileScopedWithBindings(raw string, visibleNames, pipel
 	return c.compileWithOptions(raw, visibleNames, pipelineInputNames, bindingNames, nil, expr.AllowUndefinedVariables(), spreadMergeOption)
 }
 
-// compileScopedWithKey reuses a key built from the same visible-name sets.
-func (c *programCache) compileScopedWithKey(raw string, visibleNames, pipelineInputNames map[string]struct{}, key string) (*vm.Program, error) {
-	return c.compileScopedWithKeyAndBindings(raw, visibleNames, pipelineInputNames, pipelineInputNames, key)
-}
-
-func (c *programCache) compileScopedWithKeyAndBindings(raw string, visibleNames, pipelineInputNames, bindingNames map[string]struct{}, key string) (*vm.Program, error) {
-	return c.compileWithKey(raw, key, visibleNames, pipelineInputNames, bindingNames, nil, expr.AllowUndefinedVariables(), spreadMergeOption)
-}
-
 func (c *programCache) compileWithOptions(
 	raw string,
 	visibleNames map[string]struct{},
@@ -209,29 +176,6 @@ func (c *programCache) compileWithOptions(
 	sourceRewrite func(string) string,
 	options ...expr.Option,
 ) (*vm.Program, error) {
-	key := projectionProgramCacheKey(raw, visibleNames, pipelineInputNames, bindingNames)
-	return c.compileWithKey(raw, key, visibleNames, pipelineInputNames, bindingNames, sourceRewrite, options...)
-}
-
-func (c *programCache) compileWithKey(
-	raw string,
-	key string,
-	visibleNames map[string]struct{},
-	pipelineInputNames map[string]struct{},
-	bindingNames map[string]struct{},
-	sourceRewrite func(string) string,
-	options ...expr.Option,
-) (*vm.Program, error) {
-	if cached, ok := c.entries.Load(key); ok {
-		if program, ok := cached.(*vm.Program); ok {
-			return program, nil
-		}
-		// Cache corrupted or wrong type; fall through and recompile.
-		if c.entries.CompareAndDelete(key, cached) {
-			c.entryCount.Add(-1)
-		}
-	}
-
 	source, err := buildProgramSourceWithScopes(raw, visibleNames, bindingNames, pipelineInputNames)
 	if err != nil {
 		return nil, xerr.Validation(fmt.Sprintf("projection %q: %v", strings.TrimSpace(raw), err))
@@ -239,46 +183,29 @@ func (c *programCache) compileWithKey(
 	if sourceRewrite != nil {
 		source = sourceRewrite(source)
 	}
+	// Visible input keys only influence the generated source. Caching by that
+	// source means dynamic payload keys cannot create unique program entries or
+	// permanently disable the cache after enough distinct key shapes arrive.
+	if cached, exists := c.entries.Get(source); exists {
+		return cached, nil
+	}
 	program, err := compiler.CompileExpression(source, options...)
 	if err != nil {
 		return nil, xerr.Validation(fmt.Sprintf("projection %q: %v", strings.TrimSpace(raw), err))
 	}
 
-	loadOrStoreBounded(&c.entries, &c.entryCount, key, program)
+	c.entries.Put(source, program)
 	return program, nil
-}
-
-func projectionProgramCacheKey(raw string, visibleNames, pipelineInputNames map[string]struct{}, bindingNames ...map[string]struct{}) string {
-	if len(visibleNames) == 0 && len(pipelineInputNames) == 0 {
-		if len(bindingNames) == 0 || len(bindingNames[0]) == 0 {
-			return raw
-		}
-	}
-	names := make([]string, 0, len(visibleNames))
-	for name := range visibleNames {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	pipelineNames := make([]string, 0, len(pipelineInputNames))
-	for name := range pipelineInputNames {
-		pipelineNames = append(pipelineNames, name)
-	}
-	sort.Strings(pipelineNames)
-	bindings := make([]string, 0)
-	if len(bindingNames) > 0 {
-		for name := range bindingNames[0] {
-			bindings = append(bindings, name)
-		}
-		sort.Strings(bindings)
-	}
-	return raw + "\x00visible\x00" + strings.Join(names, "\x00") + "\x00typed-inputs\x00" + strings.Join(pipelineNames, "\x00") + "\x00bindings\x00" + strings.Join(bindings, "\x00")
 }
 
 func projectionLexicalBindingNameSet(ctx context.Context) map[string]struct{} {
 	names := compiler.ExpressionBindingNames(ctx)
-	set := make(map[string]struct{}, len(names))
-	for _, name := range names {
-		set[name] = struct{}{}
+	unavailable := compiler.ExpressionUnavailableBindingNames(ctx)
+	set := make(map[string]struct{}, len(names)+len(unavailable))
+	for _, group := range [][]string{names, unavailable} {
+		for _, name := range group {
+			set[name] = struct{}{}
+		}
 	}
 	return set
 }

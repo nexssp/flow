@@ -68,7 +68,8 @@ When stdin is piped, `run` waits at most `NFLOW_STDIN_WAIT` (default 250ms,
 `0s` waits indefinitely) for the first byte before continuing without stdin
 input; a notice is printed to stderr whenever input is skipped this way. Once
 a byte has arrived the read waits for EOF, so slow but live producers are
-never truncated. Environments that keep stdin open without sending data (some
+never truncated. Workflow stdin input, including `nflow fmt --stdin`, is capped
+at 64 MiB; larger inputs must be passed through files. Environments that keep stdin open without sending data (some
 CI runners, containers, editors) no longer stall the run.
 
 For local testing of an in-process stdio transport, use
@@ -700,9 +701,11 @@ compile stage through the cached harness, then mounted in the generated binary
 through `compiler.RuntimeBundleFromBundle`, which keeps only the runtime library,
 hooks, file resolvers, argument schemas, event specs, pipeline wrappers,
 services, and shutdowns while dropping compile-time directives, modifiers,
-primaries, operators, materializers, and fixtures. The `flow_precompiled` build
-tag is used only for native-only generated builds; external adapters are
-compiled with their normal build tags. The generated binary integration test checks that their
+primaries, operators, materializers, and fixtures. Native-only generated builds
+use the `flow_precompiled` build tag. External-precompiled builds instead set
+`flow_external_precompiled` for built-in registration files, leaving the normal
+build tags visible to third-party adapters unchanged. Any tags already set in
+`GOFLAGS` are merged into the explicit build-tag list. The generated binary integration test checks that their
 full `Bundle` factories and embedded fixture roots are absent from its symbol
 table; runner tests exercise the mounted runtime actions, stream sources,
 operators, and expression-backed stream configuration. The `symbols` wrapper

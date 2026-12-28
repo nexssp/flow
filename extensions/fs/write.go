@@ -35,9 +35,25 @@ func Write(cfg WriteConfig) action.StreamOp[FileContent, FileContent] {
 
 	return func(up iter.Seq2[FileContent, error]) iter.Seq2[FileContent, error] {
 		return func(yield func(FileContent, error) bool) {
+			var root *xfs.Root
+			closeRoot := func() error {
+				if root == nil {
+					return nil
+				}
+				closeErr := root.Close()
+				root = nil
+				return closeErr
+			}
+			defer func() { _ = closeRoot() }() //nolint:errcheck // Fallback cleanup; reported paths close explicitly.
+			fail := func(itemErr error) {
+				if closeErr := closeRoot(); closeErr != nil {
+					itemErr = errors.Join(itemErr, xerr.Internal("fs.write: close root", closeErr))
+				}
+				yield(FileContent{}, itemErr)
+			}
 			for item, err := range up {
 				if err != nil {
-					yield(FileContent{}, err)
+					fail(err)
 					return
 				}
 
@@ -48,18 +64,33 @@ func Write(cfg WriteConfig) action.StreamOp[FileContent, FileContent] {
 
 				clean, relErr := xfs.Rel(rel)
 				if relErr != nil {
-					yield(FileContent{}, xerr.Validation("fs.write: "+rel, relErr))
+					fail(xerr.Validation("fs.write: "+rel, relErr))
 					return
 				}
 
-				if writeErr := writeOne(cfg.Dir, clean, item.Content, os.FileMode(cfg.Mode), overwrite); writeErr != nil {
-					yield(FileContent{}, writeErr)
+				if root == nil {
+					if mkdirErr := os.MkdirAll(cfg.Dir, 0o755); mkdirErr != nil {
+						fail(xerr.Internal("fs.write: mkdir", mkdirErr))
+						return
+					}
+					root, err = xfs.OpenRoot(cfg.Dir)
+					if err != nil {
+						fail(xerr.Internal("fs.write: root", err))
+						return
+					}
+				}
+				if writeErr := writeOneRoot(root, clean, item.Content, os.FileMode(cfg.Mode), overwrite); writeErr != nil {
+					fail(writeErr)
 					return
 				}
 
 				if !yield(item, nil) {
+					_ = closeRoot() //nolint:errcheck // Iterator contract forbids yielding an error after downstream stopped.
 					return
 				}
+			}
+			if closeErr := closeRoot(); closeErr != nil {
+				yield(FileContent{}, xerr.Internal("fs.write: close root", closeErr))
 			}
 		}
 	}
@@ -69,21 +100,7 @@ func WriteOperator() action.NamedOperator {
 	return action.NewOperator("fs.write", Write)
 }
 
-func writeOne(dir, rel string, content []byte, mode os.FileMode, overwrite bool) (resultErr error) {
-	if mkdirErr := os.MkdirAll(dir, 0o755); mkdirErr != nil {
-		return xerr.Internal("fs.write: mkdir", mkdirErr)
-	}
-
-	root, rootErr := xfs.OpenRoot(dir)
-	if rootErr != nil {
-		return xerr.Internal("fs.write: root", rootErr)
-	}
-	defer func() {
-		if closeErr := root.Close(); closeErr != nil {
-			resultErr = errors.Join(resultErr, xerr.Internal("fs.write: close root", closeErr))
-		}
-	}()
-
+func writeOneRoot(root *xfs.Root, rel string, content []byte, mode os.FileMode, overwrite bool) error {
 	if parent := filepath.Dir(rel); parent != "." {
 		if mkdirErr := root.MkdirAll(parent, 0o755); mkdirErr != nil {
 			return xerr.Internal("fs.write: mkdir", mkdirErr)

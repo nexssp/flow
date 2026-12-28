@@ -75,16 +75,6 @@ func GeneratedCLIArgument(ctx context.Context, index int, fallback string) strin
 	return value
 }
 
-// GeneratedCLIHasFlag reports whether argv explicitly supplied a flag.
-func GeneratedCLIHasFlag(ctx context.Context, name string) bool {
-	values, ok := generatedCLIValuesKey.From(ctx)
-	if !ok {
-		return false
-	}
-	_, exists := values.Flags[name]
-	return exists
-}
-
 // MergeGeneratedCLIEnvironment installs runtime-resolved @config CLI values
 // into an expression environment using the placeholders emitted at build time.
 func MergeGeneratedCLIEnvironment(ctx context.Context, environment map[string]any) map[string]any {

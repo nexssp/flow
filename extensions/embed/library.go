@@ -179,9 +179,10 @@ func inheritScope(parentMeta, childMeta map[string]any) error {
 		inherited := make(map[string]map[string][]byte, len(directories))
 		for name, files := range directories {
 			copiedFiles := make(map[string][]byte, len(files))
-			for path, data := range files {
-				copiedFiles[path] = append([]byte(nil), data...)
-			}
+			// Embedded directory bytes are immutable for the lifetime of the
+			// compiled program. Share each value instead of copying a potentially
+			// large asset tree into every child pipeline scope.
+			maps.Copy(copiedFiles, files)
 			inherited[name] = copiedFiles
 		}
 		if current, ok := childMeta[directoriesMetaKey].(map[string]map[string][]byte); ok {

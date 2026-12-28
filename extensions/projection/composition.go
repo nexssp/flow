@@ -107,6 +107,7 @@ func (p *composedProjection) expressionOptions(contextName string) ([]expr.Optio
 	return append(options, functionOptions...), nil
 }
 
+//nolint:gocyclo // Compiles the projection once and assembles its runtime bindings.
 func (p *composedProjection) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.AnyAction, error) {
 	contextName := p.expressionContextName()
 	//nolint:contextcheck // Function callbacks receive the runtime context through a hidden expression argument.
@@ -149,19 +150,28 @@ func (p *composedProjection) Build(ctx context.Context, bCtx *compiler.BuildCont
 		}
 		pipelineInputNames := compiler.ExpressionPipelineInputBindingNames(callCtx)
 		bindingNames := projectionLexicalBindingNameSet(callCtx)
-		env := normalizeExpressionEnvironmentForProjection(callCtx, compiler.MergeSymbolNamespaces(callCtx, buildEnv(input)), viewCache, p.raw, bindingNames)
-		if conflictErr := rejectRuntimeProjectionBindingConflict(callCtx, p.raw, env[expressionRootName]); conflictErr != nil {
-			return nil, conflictErr
+		environment := compiler.MergeSymbolNamespaces(callCtx, buildEnv(input))
+		visibleNames := projectionRuntimeVisibleNames(callCtx)
+		for name := range environment {
+			visibleNames[name] = struct{}{}
 		}
-		if err := rejectUnavailableProjectionBindings(p.raw, compiler.ExpressionUnavailableBindingNames(callCtx), env); err != nil {
-			return nil, xerr.Validation(err.Error())
+		for _, name := range compiler.ExpressionUnavailableBindingNames(callCtx) {
+			visibleNames[name] = struct{}{}
+		}
+		var conflictRootBindings projectionRuntimeRootBindings
+		hasMapRoot := false
+		if root, ok := environment[expressionRootName].(expressionEnvironmentRoot); ok {
+			if rootMap, ok := root.value.(map[string]any); ok {
+				rootBindings, protectedRootBindings := expressionRootMapBindingSets(rootMap, bindingNames)
+				conflictRootBindings = projectionRuntimeRootBindings{visible: rootBindings, protected: protectedRootBindings}
+				hasMapRoot = true
+			}
+			for name := range expressionRootVisibleBindingNames(root.value, bindingNames) {
+				visibleNames[name] = struct{}{}
+			}
 		}
 		if contextName != "" {
-			env[contextName] = callCtx
-		}
-		visibleNames := projectionRuntimeVisibleNames(callCtx)
-		for name := range env {
-			visibleNames[name] = struct{}{}
+			visibleNames[contextName] = struct{}{}
 		}
 		program, compileErr := programs.compileWithOptions(
 			p.raw,
@@ -173,6 +183,23 @@ func (p *composedProjection) Build(ctx context.Context, bCtx *compiler.BuildCont
 		)
 		if compileErr != nil {
 			return nil, compileErr
+		}
+		referencedNames := expressionReferencedIdentifiers(program)
+		env := normalizeExpressionEnvironmentForProjectionWithRootSelectionAndNames(
+			callCtx, environment, viewCache, p.raw, nil, referencedNames, bindingNames,
+		)
+		if contextName != "" {
+			env[contextName] = callCtx
+		}
+		conflictInput := env[expressionRootName]
+		if hasMapRoot {
+			conflictInput = conflictRootBindings
+		}
+		if conflictErr := rejectRuntimeProjectionBindingConflict(callCtx, p.raw, conflictInput); conflictErr != nil {
+			return nil, conflictErr
+		}
+		if err := rejectUnavailableProjectionBindings(p.raw, compiler.ExpressionUnavailableBindingNames(callCtx), env); err != nil {
+			return nil, xerr.Validation(err.Error())
 		}
 		out, runErr := compiler.RunExpression(callCtx, program, env)
 		if runErr != nil {

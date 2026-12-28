@@ -52,6 +52,16 @@ func TestFitsTypeRequiresNominalSecretField(t *testing.T) {
 	}
 }
 
+func TestSecretTypeProjectionCachesResults(t *testing.T) {
+	target := reflect.TypeFor[testRequest]()
+	if got, again := WithoutSecrets(target), WithoutSecrets(target); got != again {
+		t.Fatalf("WithoutSecrets returned distinct types for one input: %v vs %v", got, again)
+	}
+	if got, again := WireType(target), WireType(target); got != again {
+		t.Fatalf("WireType returned distinct types for one input: %v vs %v", got, again)
+	}
+}
+
 func TestSanitizeWithSourcesRedactsTypedSecretAndEcho(t *testing.T) {
 	const token = "sensitive-canary"
 	input := map[string]any{"api_key": New(token)}
@@ -160,6 +170,25 @@ func TestSanitizeWithSecretValuesFailsClosedForUnmarshalableData(t *testing.T) {
 	cycle["cycle"] = cycle
 	if got := SanitizeWithSecretValues(cycle, token); got != Redacted {
 		t.Fatalf("unmarshalable secret-bearing payload = %#v, want redaction marker", got)
+	}
+}
+
+func TestSanitizeWithSecretValuesPreservesJSONNumberTypes(t *testing.T) {
+	const token = "typed-number-canary"
+	input := map[string]any{"body": "echo " + token, "count": 77}
+	sanitized, ok := SanitizeWithSecretValues(input, token).(map[string]any)
+	if !ok {
+		t.Fatalf("sanitized value type = %T, want map[string]any", SanitizeWithSecretValues(input, token))
+	}
+	if sanitized["count"] != 77 {
+		t.Fatalf("sanitized number = %#v (%T), want int 77", sanitized["count"], sanitized["count"])
+	}
+	body, isString := sanitized["body"].(string)
+	if !isString || body == input["body"] || !strings.Contains(body, Redacted) {
+		t.Fatalf("sanitized body = %#v, want echoed token redacted", sanitized["body"])
+	}
+	if input["body"] != "echo "+token {
+		t.Fatal("sanitizer mutated the input map")
 	}
 }
 

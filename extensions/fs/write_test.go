@@ -25,6 +25,25 @@ func TestWriteCreatesNestedFile(t *testing.T) {
 	ktest.RequireEqual(t, string(got), "written")
 }
 
+func TestWriteDoesNotCreateOutputDirectoryBeforeAnItem(t *testing.T) {
+	errStream := func(yield func(FileContent, error) bool) {
+		yield(FileContent{}, errors.New("upstream failed"))
+	}
+	for name, upstream := range map[string]func(func(FileContent, error) bool){
+		"empty":          func(func(FileContent, error) bool) {},
+		"upstream-error": errStream,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "must-not-exist")
+			for range Write(WriteConfig{Dir: root})(upstream) {
+			}
+			if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("fs.write created output directory for %s stream: %v", name, err)
+			}
+		})
+	}
+}
+
 func TestWriteOverwritePreservesExistingMode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not expose POSIX permission bits")

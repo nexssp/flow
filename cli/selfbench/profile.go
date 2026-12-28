@@ -10,7 +10,16 @@ import (
 	"github.com/nexssp/kernel/xctx"
 )
 
-var actionProfileSpanKey = xctx.NewKey[*actionSpan]("flow.selfbench.action-profile-span")
+type actionProfileFrame struct {
+	span *actionSpan
+}
+
+var actionProfileSpanKey = xctx.NewKey[*actionProfileFrame]("flow.selfbench.action-profile-span")
+
+// maxActionProfileSpans bounds retained span history in long profiling
+// windows. After the cap, completed spans remain measurable and new spans are
+// counted as dropped instead of growing the slice without limit.
+const maxActionProfileSpans = 250_000
 
 // ActionProfile aggregates one node in an action call tree across measured
 // runs. TotalMs is inclusive wall time; SelfMs subtracts the union of direct
@@ -46,13 +55,28 @@ type actionSpan struct {
 // to resolved actions and streams by runner.Config.Hooks, so nested executions
 // inherit parent spans through their context.
 type ActionProfiler struct {
-	mu      sync.Mutex
-	enabled bool
-	spans   []*actionSpan
+	mu       sync.Mutex
+	enabled  bool
+	spans    []*actionSpan
+	maxSpans int
+	dropped  int
 }
 
 // NewActionProfiler constructs a profiler ready to be attached to a runner.
-func NewActionProfiler() *ActionProfiler { return &ActionProfiler{} }
+func NewActionProfiler() *ActionProfiler {
+	return &ActionProfiler{maxSpans: maxActionProfileSpans}
+}
+
+// DroppedSpans reports action spans omitted after the profiler reached its
+// bounded retention limit.
+func (p *ActionProfiler) DroppedSpans() int {
+	if p == nil {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.dropped
+}
 
 // Hook returns the Kernel hook that records action start, completion, errors,
 // and retries. Install it in runner.Config.Hooks before compiling the workflow.
@@ -67,7 +91,21 @@ func (p *ActionProfiler) Hook() action.AnyHook {
 				p.mu.Unlock()
 				return ctx, nil
 			}
-			parent, _ := actionProfileSpanKey.From(ctx)
+			var parent *actionSpan
+			if frame, ok := actionProfileSpanKey.From(ctx); ok && frame != nil {
+				parent = frame.span
+			}
+			limit := p.maxSpans
+			if limit <= 0 {
+				limit = maxActionProfileSpans
+			}
+			if len(p.spans) >= limit {
+				p.dropped++
+				p.mu.Unlock()
+				// Shadow any parent frame so the dropped span's After hook does not
+				// rewrite an ancestor's end time or error status.
+				return actionProfileSpanKey.With(ctx, &actionProfileFrame{}), nil
+			}
 			name := ""
 			if meta != nil {
 				name = meta.Name
@@ -81,23 +119,25 @@ func (p *ActionProfiler) Hook() action.AnyHook {
 			}
 			p.spans = append(p.spans, span)
 			p.mu.Unlock()
-			return actionProfileSpanKey.With(ctx, span), nil
+			return actionProfileSpanKey.With(ctx, &actionProfileFrame{span: span}), nil
 		},
 		After: func(ctx context.Context, _, _ any, err error, _ *action.Meta) {
-			span, ok := actionProfileSpanKey.From(ctx)
-			if !ok || span == nil {
+			frame, ok := actionProfileSpanKey.From(ctx)
+			if !ok || frame == nil || frame.span == nil {
 				return
 			}
+			span := frame.span
 			p.mu.Lock()
 			span.ended = time.Now()
 			span.err = err != nil
 			p.mu.Unlock()
 		},
 		OnRetry: func(ctx context.Context, _ any, _ int, _ error, _ *action.Meta) {
-			span, ok := actionProfileSpanKey.From(ctx)
-			if !ok || span == nil {
+			frame, ok := actionProfileSpanKey.From(ctx)
+			if !ok || frame == nil || frame.span == nil {
 				return
 			}
+			span := frame.span
 			p.mu.Lock()
 			span.retries++
 			p.mu.Unlock()
@@ -113,6 +153,7 @@ func (p *ActionProfiler) Start() {
 	}
 	p.mu.Lock()
 	p.spans = p.spans[:0]
+	p.dropped = 0
 	p.enabled = true
 	p.mu.Unlock()
 }

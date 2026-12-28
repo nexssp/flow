@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"container/list"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -39,10 +41,12 @@ func Bundle(_ map[string]string) compiler.Bundle {
 			Name:    ID,
 			Actions: []action.AnyAction{WASM},
 		}},
+		Shutdowns: []compiler.ShutdownFunc{shutdownWASM},
 	}
 }
 
 type wasmEntry struct {
+	key      string
 	path     string
 	runtime  wazero.Runtime
 	compiled wazero.CompiledModule
@@ -151,8 +155,14 @@ func acquireWASM(ctx context.Context, path string) (*wasmEntry, error) {
 		return nil, xerr.Validation(fmt.Sprintf("wasm: resolve %q: %v", path, err))
 	}
 	path = absolutePath
+	data, err := readWASMModule(path)
+	if err != nil {
+		return nil, xerr.NotFound(fmt.Sprintf("wasm: read %q: %v", path, err))
+	}
+	digest := sha256.Sum256(data)
+	key := path + "\x00" + hex.EncodeToString(digest[:])
 	wasmMu.Lock()
-	if entry, ok := wasmCache[path]; ok {
+	if entry, ok := wasmCache[key]; ok {
 		entry.active++
 		wasmLRU.MoveToFront(entry.lru)
 		wasmMu.Unlock()
@@ -160,16 +170,14 @@ func acquireWASM(ctx context.Context, path string) (*wasmEntry, error) {
 	}
 	wasmMu.Unlock()
 
-	data, err := readWASMModule(path)
-	if err != nil {
-		return nil, xerr.NotFound(fmt.Sprintf("wasm: read %q: %v", path, err))
-	}
-
 	runtimeConfig := wazero.NewRuntimeConfig().
 		WithCloseOnContextDone(true).
 		WithMemoryLimitPages(2048) // 128 MiB per memory (64 KiB per page).
 	runtimeInstance := newWASMRuntime(ctx, runtimeConfig)
-	wasi_snapshot_preview1.MustInstantiate(ctx, runtimeInstance)
+	if _, initErr := wasi_snapshot_preview1.Instantiate(ctx, runtimeInstance); initErr != nil {
+		_ = runtimeInstance.Close(context.WithoutCancel(ctx))
+		return nil, xerr.Internal(fmt.Sprintf("wasm: initialize WASI for %q: %v", path, initErr))
+	}
 
 	compiled, err := runtimeInstance.CompileModule(ctx, data)
 	if err != nil {
@@ -177,9 +185,9 @@ func acquireWASM(ctx context.Context, path string) (*wasmEntry, error) {
 		return nil, xerr.Internal(fmt.Sprintf("wasm: compile %q: %v", path, err))
 	}
 
-	candidate := &wasmEntry{path: path, runtime: runtimeInstance, compiled: compiled, active: 1}
+	candidate := &wasmEntry{key: key, path: path, runtime: runtimeInstance, compiled: compiled, active: 1}
 	wasmMu.Lock()
-	if entry, ok := wasmCache[path]; ok {
+	if entry, ok := wasmCache[key]; ok {
 		entry.active++
 		wasmLRU.MoveToFront(entry.lru)
 		wasmMu.Unlock()
@@ -188,7 +196,7 @@ func acquireWASM(ctx context.Context, path string) (*wasmEntry, error) {
 	}
 	entry := candidate
 	entry.lru = wasmLRU.PushFront(entry)
-	wasmCache[path] = entry
+	wasmCache[key] = entry
 	var closeNow []*wasmEntry
 	for len(wasmCache) > wasmCacheMaxEntries {
 		oldest := wasmLRU.Back()
@@ -200,7 +208,7 @@ func acquireWASM(ctx context.Context, path string) (*wasmEntry, error) {
 			wasmLRU.Remove(oldest)
 			continue
 		}
-		delete(wasmCache, old.path)
+		delete(wasmCache, old.key)
 		wasmLRU.Remove(oldest)
 		old.lru = nil
 		old.retired = true
@@ -252,4 +260,31 @@ func releaseWASM(ctx context.Context, entry *wasmEntry) {
 	if closeNow {
 		_ = entry.runtime.Close(context.WithoutCancel(ctx))
 	}
+}
+
+// shutdownWASM disposes every cached runtime owned by the bundle. In-flight
+// invocations keep their leased runtime until releaseWASM drops the final lease.
+func shutdownWASM(ctx context.Context) error {
+	closeCtx := context.WithoutCancel(ctx)
+	var closeNow []*wasmEntry
+	wasmMu.Lock()
+	for key, entry := range wasmCache {
+		delete(wasmCache, key)
+		if entry.lru != nil {
+			wasmLRU.Remove(entry.lru)
+			entry.lru = nil
+		}
+		entry.retired = true
+		if entry.active == 0 {
+			closeNow = append(closeNow, entry)
+		}
+	}
+	wasmMu.Unlock()
+	var closeErrors []error
+	for _, entry := range closeNow {
+		if err := entry.runtime.Close(closeCtx); err != nil {
+			closeErrors = append(closeErrors, fmt.Errorf("wasm: close cached runtime %q: %w", entry.path, err))
+		}
+	}
+	return errors.Join(closeErrors...)
 }

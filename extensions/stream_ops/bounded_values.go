@@ -37,15 +37,6 @@ type streamValueMeasure struct {
 	stack     map[streamValueIdentity]struct{}
 }
 
-type jsonByteCounter struct {
-	written uint64
-}
-
-func (w *jsonByteCounter) Write(data []byte) (int, error) {
-	w.written += uint64(len(data))
-	return len(data), nil
-}
-
 func checkedStreamLength(length int) (uint64, bool) {
 	if length < 0 {
 		return 0, false
@@ -78,18 +69,9 @@ func prepareStreamItem(item any, remaining uint64) (detached any, accounted uint
 	if copyValue.IsValid() {
 		detached = copyValue.Interface()
 	}
-	counter := new(jsonByteCounter)
-	if err := json.NewEncoder(counter).Encode(detached); err != nil {
-		return nil, 0, fmt.Errorf("%w: stream item cannot be encoded as JSON: %w", errUnsupportedStreamValue, err)
-	}
-	if counter.written == 0 {
-		return nil, 0, fmt.Errorf("%w: stream item encoder produced no output", errUnsupportedStreamValue)
-	}
-	// Encoder.Encode appends one newline; account only for the JSON value itself.
-	encodedSize := counter.written - 1
-	if encodedSize > measure.jsonUpper {
-		return nil, 0, fmt.Errorf("%w: stream item exceeded its checked JSON size bound", errUnsupportedStreamValue)
-	}
+	// measure.value already proved structural JSON compatibility and computed an
+	// upper bound for the encoded bytes. Re-encoding the detached copy here would
+	// walk the complete value graph a third time per buffered item.
 	accounted = measure.logical + measure.jsonUpper
 	return detached, accounted, nil
 }

@@ -10,7 +10,6 @@
 package include
 
 import (
-	"context"
 	"embed"
 
 	"github.com/nexssp/kernel/action"
@@ -35,5 +34,3 @@ func Bundle(_ map[string]string) compiler.Bundle {
 		Fixtures:   fixturesFS,
 	}
 }
-
-var _ = context.Background

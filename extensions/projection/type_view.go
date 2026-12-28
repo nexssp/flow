@@ -247,7 +247,7 @@ func expressionMapView(value reflect.Value, state *expressionViewState, activeIn
 		}
 		return expressionStringAnyMapView(items, state, activeIndex)
 	}
-	out := make(map[string]any, value.Len()*2)
+	out := make(map[string]any, value.Len())
 	keys := make([]string, 0, value.Len())
 	iterator := value.MapRange()
 	for iterator.Next() {
@@ -284,6 +284,27 @@ type expressionMapAlias struct {
 func expressionStringAnyMapView(value map[string]any, state *expressionViewState, activeIndex int) any {
 	if value == nil {
 		return nil
+	}
+	needsView := false
+	for name, child := range value {
+		if !expressionValueViewIsScalar(child) {
+			needsView = true
+			break
+		}
+		if expressionMapKeyHasUppercase(name) {
+			alias := state.snakeCaseAlias(name)
+			if alias != name {
+				if _, exists := value[alias]; !exists {
+					needsView = true
+					break
+				}
+			}
+		}
+	}
+	if !needsView {
+		// Every key is already lowercase and every child is an immutable scalar,
+		// so the map is already a valid expression view.
+		return value
 	}
 	var smallAliases [32]expressionMapAlias
 	aliases := smallAliases[:0]
@@ -371,6 +392,14 @@ func (state *expressionViewState) snakeCaseAlias(name string) string {
 }
 
 func expressionSequenceView(value reflect.Value, state *expressionViewState, activeIndex int) any {
+	if value.Kind() == reflect.Slice && value.Type().Elem().Kind() == reflect.Uint8 {
+		// Byte payloads are treated as immutable. Copying a large @embed asset or
+		// file body merely to read it from an expression multiplies memory use.
+		if value.IsNil() {
+			return reflect.Zero(value.Type()).Interface()
+		}
+		return value.Interface()
+	}
 	if value.Type() == reflect.TypeFor[[]any]() {
 		items, ok := reflect.TypeAssert[[]any](value)
 		if !ok {
@@ -427,7 +456,7 @@ func expressionStructView(value, methodReceiver reflect.Value, state *expression
 	if len(fields) == 0 && methodReceiver.NumMethod() == 0 {
 		return value.Interface()
 	}
-	out := make(map[string]any, len(fields)*2+methodReceiver.NumMethod())
+	out := make(map[string]any, len(fields)+methodReceiver.NumMethod())
 	state.setActiveView(activeIndex, out)
 	type projectedField struct {
 		value any
@@ -486,6 +515,58 @@ func expressionStructView(value, methodReceiver reflect.Value, state *expression
 	return out
 }
 
+// expressionRootVisibleBindingNames returns the bare names a projection may
+// read from the current payload root without materializing the payload view.
+func expressionRootVisibleBindingNames(value any, protected map[string]struct{}) map[string]struct{} {
+	if root, ok := value.(map[string]any); ok {
+		visible, _ := expressionRootMapBindingSets(root, protected)
+		return visible
+	}
+	receiver := reflect.ValueOf(value)
+	current := receiver
+	for current.IsValid() && current.Kind() == reflect.Interface {
+		if current.IsNil() {
+			return nil
+		}
+		current = current.Elem()
+	}
+	for current.IsValid() && current.Kind() == reflect.Pointer {
+		if current.IsNil() {
+			return nil
+		}
+		current = current.Elem()
+	}
+	if !current.IsValid() || current.Kind() != reflect.Struct {
+		return nil
+	}
+	visible := make(map[string]struct{})
+	add := func(name string) {
+		if name == "" || name == expressionRootName || name == expressionStateName || name == expressionInputName ||
+			projectionFieldIsBuiltin(name) {
+			return
+		}
+		if _, isProtected := protected[name]; isProtected {
+			return
+		}
+		visible[name] = struct{}{}
+	}
+	fields := expressionViewFields(current.Type())
+	for index := range fields {
+		field := &fields[index]
+		add(field.Name)
+		add(field.ExpressionName)
+		add(field.JSONName)
+		add(field.SnakeName)
+		add(field.ExpressionSnake)
+	}
+	if receiver.IsValid() {
+		for method := range receiver.Type().Methods() {
+			add(method.Name)
+		}
+	}
+	return visible
+}
+
 func setExpressionAlias(out map[string]any, name string, value any) {
 	if name == "" {
 		return
@@ -517,6 +598,20 @@ func normalizeExpressionEnvironmentForProjectionWithRootSelection(ctx context.Co
 	return normalizeExpressionEnvironmentWithRootSelection(ctx, environment, typeCache, projectionSourceUsesOriginalInput(source), selection, protectedBindings...)
 }
 
+func normalizeExpressionEnvironmentForProjectionWithRootSelectionAndNames(
+	ctx context.Context,
+	environment map[string]any,
+	typeCache *expressionViewTypeCache,
+	source string,
+	selection *expressionRootViewSelection,
+	referencedNames map[string]struct{},
+	protectedBindings ...map[string]struct{},
+) map[string]any {
+	return normalizeExpressionEnvironmentWithRootSelectionAndNames(
+		ctx, environment, typeCache, projectionSourceUsesOriginalInput(source), selection, referencedNames, protectedBindings...,
+	)
+}
+
 func normalizeExpressionEnvironment(ctx context.Context, environment map[string]any, typeCache *expressionViewTypeCache, includeOriginalInput bool, protectedBindings ...map[string]struct{}) map[string]any {
 	return normalizeExpressionEnvironmentWithRootSelection(ctx, environment, typeCache, includeOriginalInput, nil, protectedBindings...)
 }
@@ -529,26 +624,71 @@ func expressionRootViewForNormalization(value any, typeCache *expressionViewType
 }
 
 func normalizeExpressionEnvironmentWithRootSelection(ctx context.Context, environment map[string]any, typeCache *expressionViewTypeCache, includeOriginalInput bool, rootSelection *expressionRootViewSelection, protectedBindings ...map[string]struct{}) map[string]any {
-	out := make(map[string]any, len(environment)+2)
+	return normalizeExpressionEnvironmentWithRootSelectionAndNames(
+		ctx, environment, typeCache, includeOriginalInput, rootSelection, nil, protectedBindings...,
+	)
+}
+
+//nolint:gocyclo // One normalization pass handles root, input, symbols, and binding filtering.
+func normalizeExpressionEnvironmentWithRootSelectionAndNames(
+	ctx context.Context,
+	environment map[string]any,
+	typeCache *expressionViewTypeCache,
+	includeOriginalInput bool,
+	rootSelection *expressionRootViewSelection,
+	referencedNames map[string]struct{},
+	protectedBindings ...map[string]struct{},
+) map[string]any {
+	capacity := len(environment) + 2
+	if referencedNames != nil {
+		capacity = len(referencedNames) + 2
+	}
+	out := make(map[string]any, capacity)
+	var protected map[string]struct{}
+	if len(protectedBindings) > 0 {
+		protected = protectedBindings[0]
+	}
+	root, hasInputRoot := environment[expressionRootName].(expressionEnvironmentRoot)
+	rootNeeded := hasInputRoot
+	if rootNeeded && referencedNames != nil {
+		rootNeeded = referencedNameRequested(referencedNames, expressionRootName) ||
+			referencedNameRequested(referencedNames, expressionStateName)
+		if !rootNeeded {
+			for name := range referencedNames {
+				if name == expressionInputName || projectionFieldIsBuiltin(name) {
+					continue
+				}
+				if _, isDirectBinding := environment[name]; isDirectBinding {
+					continue
+				}
+				// A non-builtin identifier without a direct symbol or lexical value
+				// may be a bare field of a map or typed-struct current root.
+				rootNeeded = true
+				break
+			}
+		}
+	}
 	var inputView any
 	hasInputView := false
-	if includeOriginalInput && ctx != nil {
+	if includeOriginalInput && ctx != nil && referencedNameRequested(referencedNames, expressionInputName) {
 		if _, hasInputBinding := environment[expressionInputName]; hasInputBinding {
 			inputView, hasInputView = compiler.CachedExpressionInputView(ctx, expressionInputViewCacheKey, func(input any) any {
 				return expressionValueViewWithCache(input, typeCache)
 			})
 		}
 	}
-	var protected map[string]struct{}
-	if len(protectedBindings) > 0 {
-		protected = protectedBindings[0]
-	}
-	root, hasInputRoot := environment[expressionRootName].(expressionEnvironmentRoot)
 	for name, value := range environment {
+		isRoot := name == expressionRootName && rootNeeded
+		if !isRoot && !referencedNameRequested(referencedNames, name) {
+			continue
+		}
 		if name == expressionInputName && !includeOriginalInput {
 			continue
 		}
 		if name == expressionRootName && hasInputRoot {
+			if !rootNeeded {
+				continue
+			}
 			out[name] = expressionRootViewForNormalization(root.value, typeCache, rootSelection)
 			continue
 		}
@@ -558,11 +698,12 @@ func normalizeExpressionEnvironmentWithRootSelection(ctx context.Context, enviro
 		}
 		out[name] = expressionValueViewWithCache(value, typeCache)
 	}
-	if hasInputRoot {
+	if rootNeeded {
 		rootView := out[expressionRootName]
 		if fields, ok := rootView.(map[string]any); ok {
 			for name, value := range fields {
-				if name != expressionRootName && name != expressionStateName && name != expressionInputName && !projectionFieldIsBuiltin(name) {
+				if name != expressionRootName && name != expressionStateName && name != expressionInputName &&
+					!projectionFieldIsBuiltin(name) && referencedNameRequested(referencedNames, name) {
 					if _, isProtected := protected[name]; !isProtected {
 						out[name] = value
 					}
@@ -570,9 +711,22 @@ func normalizeExpressionEnvironmentWithRootSelection(ctx context.Context, enviro
 			}
 		}
 		out[expressionRootName] = rootView
-		out[expressionStateName] = rootView
+		if referencedNameRequested(referencedNames, expressionStateName) {
+			out[expressionStateName] = rootView
+		}
+		if !referencedNameRequested(referencedNames, expressionRootName) {
+			delete(out, expressionRootName)
+		}
 	}
 	return out
+}
+
+func referencedNameRequested(referencedNames map[string]struct{}, name string) bool {
+	if referencedNames == nil {
+		return true
+	}
+	_, referenced := referencedNames[name]
+	return referenced
 }
 
 // projectionSourceUsesOriginalInput uses a conservative token scan: string

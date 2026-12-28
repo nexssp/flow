@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
+	"sync"
 
 	exprruntime "github.com/expr-lang/expr/vm/runtime"
 	"github.com/nexssp/kernel/action"
@@ -526,29 +526,55 @@ func generatedProjectionMatches(value, pattern any) (bool, error) {
 		return false, fmt.Errorf("matches requires a string pattern, got %T", pattern)
 	}
 	var matched bool
-	var err error
-	switch text := value.(type) {
-	case string:
-		matched, err = regexp.MatchString(patternText, text)
-	case []byte:
-		matched, err = regexp.Match(patternText, text)
-	default:
-		return false, fmt.Errorf("matches is not defined for %T", value)
-	}
+	regex, err := generatedProjectionRegexp(patternText)
 	if err != nil {
 		return false, err
+	}
+	switch text := value.(type) {
+	case string:
+		matched = regex.MatchString(text)
+	case []byte:
+		matched = regex.Match(text)
+	default:
+		return false, fmt.Errorf("matches is not defined for %T", value)
 	}
 	return matched, nil
 }
 
-// GeneratedProjectionBool applies Flow's strict boolean rule to logical
-// operands in generated projections.
-func GeneratedProjectionBool(value any, operator string) (bool, error) {
-	condition, ok := value.(bool)
-	if !ok {
-		return false, fmt.Errorf("operator %q requires bool, got %T", operator, value)
+const maxCachedProjectionRegexes = 256
+
+var projectionRegexCache struct {
+	sync.Mutex
+	entries map[string]*regexp.Regexp
+}
+
+func generatedProjectionRegexp(pattern string) (*regexp.Regexp, error) {
+	projectionRegexCache.Lock()
+	if compiled, ok := projectionRegexCache.entries[pattern]; ok {
+		projectionRegexCache.Unlock()
+		return compiled, nil
 	}
-	return condition, nil
+	projectionRegexCache.Unlock()
+
+	compiled, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	projectionRegexCache.Lock()
+	defer projectionRegexCache.Unlock()
+	if existing, ok := projectionRegexCache.entries[pattern]; ok {
+		return existing, nil
+	}
+	if projectionRegexCache.entries == nil {
+		projectionRegexCache.entries = make(map[string]*regexp.Regexp, 16)
+	}
+	if len(projectionRegexCache.entries) >= maxCachedProjectionRegexes {
+		// Pattern text can be dynamic. Clearing is a simple bounded policy that
+		// avoids retaining compiled regexp programs after the cap is reached.
+		projectionRegexCache.entries = make(map[string]*regexp.Regexp, 16)
+	}
+	projectionRegexCache.entries[pattern] = compiled
+	return compiled, nil
 }
 
 // GeneratedProjectionIndex converts a non-negative integer-like value for a
@@ -593,24 +619,6 @@ func GeneratedProjectionSum(value any) (result any, err error) {
 		result = exprruntime.Add(result, item)
 	}
 	return result, nil
-}
-
-// GeneratedProjectionCoalesce implements the null-coalescing operator.
-func GeneratedProjectionCoalesce(left, right any) any {
-	if left == nil {
-		return right
-	}
-	return left
-}
-
-// GeneratedProjectionParseIndex is used only for source-generated static index
-// operands and keeps the code generator independent of expression evaluation.
-func GeneratedProjectionParseIndex(value string) (int, error) {
-	index, err := strconv.Atoi(value)
-	if err != nil {
-		return 0, fmt.Errorf("invalid generated projection index %q: %w", value, err)
-	}
-	return index, nil
 }
 
 // GeneratedProjectionUnary evaluates unary operators with expr-compatible
@@ -870,11 +878,6 @@ func GeneratedProjectionTake(sequence, count any) ([]any, error) {
 		items = items[:limit]
 	}
 	return append([]any(nil), items...), nil
-}
-
-// GeneratedProjectionSortBy sorts a sequence by a compiled key expression.
-func GeneratedProjectionSortBy(sequence any, callback func(any, int) (any, error)) ([]any, error) {
-	return GeneratedProjectionSortByDirection(sequence, false, callback)
 }
 
 // GeneratedProjectionSortByDirection sorts a sequence by a compiled key

@@ -314,11 +314,13 @@ func retainDriverRequirements(ctx context.Context, buildDir, driverRoot string) 
 		// go.mod. Without a tidy pass there is nothing to restore or download.
 		return nil
 	}
+	editArgs := make([]string, 0, 2+len(retained))
+	editArgs = append(editArgs, "mod", "edit")
 	for _, requirement := range retained {
-		arg := "-require=" + requirement.path + "@" + requirement.version
-		if err := runGoContext(ctx, buildDir, "mod", "edit", arg); err != nil {
-			return fmt.Errorf("harness: retain driver module dependency %s: %w", requirement.path, err)
-		}
+		editArgs = append(editArgs, "-require="+requirement.path+"@"+requirement.version)
+	}
+	if err := runGoContext(ctx, buildDir, editArgs...); err != nil {
+		return fmt.Errorf("harness: retain %d driver module dependencies: %w", len(retained), err)
 	}
 	if err := runGoContext(ctx, buildDir, "mod", "download"); err != nil {
 		return fmt.Errorf("harness: download driver module dependencies: %w", err)
@@ -672,6 +674,9 @@ func runHarnessWithRequirementsContext(ctx context.Context, bin string, args []s
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.Env = append(os.Environ(), harnessEnv+"=1", harnessOptionsFileEnv+"="+optionsPath)
+	if externalPrecompiledBuild(ctx) {
+		cmd.Env = append(cmd.Env, ExternalPrecompiledEnv+"=1")
+	}
 
 	var harnessStep *progressTracker
 	if showProgress && !quiet {
@@ -1523,8 +1528,8 @@ func resolveRequirementPackages(reqs []require.Requirement, driverRoot string) (
 // checkRegisteredBundleIDConflictForPrecompiled skips the host-registry
 // conflict check inside a Stage 1 harness child, where external bundles are
 // intentionally registered in-process and must still be staged into Stage 2.
-func checkRegisteredBundleIDConflictForPrecompiled(r require.Requirement) error {
-	if os.Getenv(ExternalPrecompiledEnv) == "1" {
+func checkRegisteredBundleIDConflictForPrecompiled(ctx context.Context, r require.Requirement) error {
+	if externalPrecompiledBuild(ctx) {
 		return nil
 	}
 	return require.CheckRegisteredBundleIDConflict(r)
@@ -1540,7 +1545,7 @@ func resolveRequirementPackagesWithContext(ctx context.Context, reqs []require.R
 	var remoteIndexes []int
 	for i := range resolved {
 		r := &resolved[i]
-		if err := checkRegisteredBundleIDConflictForPrecompiled(*r); err != nil {
+		if err := checkRegisteredBundleIDConflictForPrecompiled(ctx, *r); err != nil {
 			return nil, err
 		}
 		if _, ok := compiler.Lookup(r.Import); ok {

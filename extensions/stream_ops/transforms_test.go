@@ -102,6 +102,95 @@ func TestStreamTransformsPropagateContextCancellation(t *testing.T) {
 	}
 }
 
+func TestStreamTransformsBindCallerContextForEvaluation(t *testing.T) {
+	tests := []struct {
+		name   string
+		config map[string]any
+	}{
+		{name: "stream.map", config: map[string]any{"expression": "item + 1"}},
+		{name: "stream.filter", config: map[string]any{"expression": "true"}},
+		{name: "stream.flatMap", config: map[string]any{"expression": "[item]"}},
+		{name: "stream.fold", config: map[string]any{"initial": 0, "expression": "acc + item"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			bound := compiler.BindStreamOperatorContext(ctx, buildStreamOperator(t, test.name, test.config))
+			output := applyStreamOperator(t, bound, testStream(1))
+			var gotErr error
+			output(func(_ any, err error) bool {
+				if err != nil {
+					gotErr = err
+				}
+				return false
+			})
+			if !errors.Is(gotErr, context.Canceled) {
+				t.Fatalf("bound operator error = %v, want context.Canceled", gotErr)
+			}
+		})
+	}
+}
+
+func TestStreamTransformsBindExpressionMemoryBudget(t *testing.T) {
+	tests := []struct {
+		name   string
+		config map[string]any
+	}{
+		{name: "stream.map", config: map[string]any{"expression": "map([1, 2, 3], #)"}},
+		{name: "stream.filter", config: map[string]any{"expression": "map([1, 2, 3], #)"}},
+		{name: "stream.flatMap", config: map[string]any{"expression": "map([1, 2, 3], #)"}},
+		{name: "stream.fold", config: map[string]any{"initial": 0, "expression": "map([1, 2, 3], #)"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := compiler.WithExpressionMemoryBudget(t.Context(), 1)
+			bound := compiler.BindStreamOperatorContext(ctx, buildStreamOperator(t, test.name, test.config))
+			output := applyStreamOperator(t, bound, testStream(1))
+			var gotErr error
+			output(func(_ any, err error) bool {
+				if err != nil {
+					gotErr = err
+				}
+				return false
+			})
+			if gotErr == nil || !strings.Contains(gotErr.Error(), "memory budget exceeded") {
+				t.Fatalf("bound operator error = %v, want expression memory budget failure", gotErr)
+			}
+		})
+	}
+}
+
+func TestStreamTransformRequiresContextThroughAliasedOperator(t *testing.T) {
+	resolver, err := compiler.NewDynamicResolver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resolver.MountWithAlias(stream_ops.Bundle(nil).Libraries[0], "probe"); err != nil {
+		t.Fatal(err)
+	}
+	named, ok := resolver.Operator("probe.map")
+	if !ok {
+		t.Fatal("probe.map was not mounted")
+	}
+	built, err := named.Build(map[string]any{"expression": "item + 1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	bound := compiler.BindStreamOperatorContext(ctx, built)
+	output := applyStreamOperator(t, bound, testStream(1))
+	var gotErr error
+	output(func(_ any, err error) bool {
+		gotErr = err
+		return false
+	})
+	if !errors.Is(gotErr, context.Canceled) {
+		t.Fatalf("aliased operator error = %v, want context.Canceled", gotErr)
+	}
+}
+
 func TestStreamTransformsHonorDownstreamBackpressure(t *testing.T) {
 	tests := []struct {
 		name   string

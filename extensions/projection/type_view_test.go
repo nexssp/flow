@@ -20,6 +20,102 @@ type promotedProjectionFields struct {
 	ID   string
 }
 
+func TestExpressionViewTreatsBytePayloadsAsImmutable(t *testing.T) {
+	t.Parallel()
+	source := []byte("embedded asset")
+	view, ok := expressionValueViewWithCache(source, newExpressionViewTypeCache()).([]byte)
+	if !ok {
+		t.Fatalf("byte view type = %T, want []byte", expressionValueViewWithCache(source, newExpressionViewTypeCache()))
+	}
+	if len(view) != len(source) || &view[0] != &source[0] {
+		t.Fatal("byte payload was copied instead of shared as an immutable view")
+	}
+}
+
+func TestProjectionStaticStructTypesAreReusedAcrossBuilders(t *testing.T) {
+	t.Parallel()
+	type staticCacheProbe struct {
+		Name string
+	}
+	valueType := reflect.TypeFor[staticCacheProbe]()
+	firstBuilder := &projectionStaticTypeBuilder{cache: make(map[projectionStaticTypeKey]reflect.Type)}
+	secondBuilder := &projectionStaticTypeBuilder{cache: make(map[projectionStaticTypeKey]reflect.Type)}
+	first := projectionStaticStruct(valueType, false, 1, firstBuilder)
+	second := projectionStaticStruct(valueType, false, 1, secondBuilder)
+	if first != second {
+		t.Fatalf("static projection struct types differ across builders: %v vs %v", first, second)
+	}
+}
+
+func TestExpressionMapViewAvoidsCopyForScalarLowercaseMaps(t *testing.T) {
+	t.Parallel()
+	source := map[string]any{"name": "value", "count": 2}
+	view, ok := expressionValueViewWithCache(source, newExpressionViewTypeCache()).(map[string]any)
+	if !ok {
+		t.Fatal("map view is not map[string]any")
+	}
+	view["name"] = "changed"
+	if source["name"] != "changed" {
+		t.Fatal("scalar lowercase map was needlessly cloned")
+	}
+}
+
+func TestProjectionEnvironmentNormalizesOnlyReferencedNames(t *testing.T) {
+	t.Parallel()
+	type unusedPayload struct {
+		CamelCase string
+	}
+	unused := &unusedPayload{CamelCase: "kept out"}
+	environment := map[string]any{
+		expressionRootName: expressionEnvironmentRoot{value: map[string]any{"answer": 42}},
+		"unused":           unused,
+	}
+	normalized := normalizeExpressionEnvironmentWithRootSelectionAndNames(
+		t.Context(), environment, newExpressionViewTypeCache(), false, nil,
+		map[string]struct{}{"answer": {}},
+	)
+	if _, exists := normalized["unused"]; exists {
+		t.Fatal("unreferenced environment value was normalized")
+	}
+	if got := normalized["answer"]; got != 42 {
+		t.Fatalf("referenced root field = %#v, want 42", got)
+	}
+}
+
+func TestProjectionFusedFilterMapRetainsReferencedRootFields(t *testing.T) {
+	t.Parallel()
+	got, err := NewExprEvaluator()(t.Context(), Request{
+		Raw:   "values: filter([1, 2], true) | map(# * scale)",
+		Input: map[string]any{"scale": 10},
+	})
+	if err != nil {
+		t.Fatalf("fused filter/map projection failed: %v", err)
+	}
+	output, ok := got.(map[string]any)
+	if !ok {
+		t.Fatalf("projection output type = %T, want map[string]any", got)
+	}
+	if want := []any{10, 20}; !reflect.DeepEqual(output["values"], want) {
+		t.Fatalf("values = %#v, want %#v", output["values"], want)
+	}
+}
+
+func TestProjectionWholeEnvironmentAccessDisablesNameFiltering(t *testing.T) {
+	t.Parallel()
+	ctx := compiler.WithExpressionScope(t.Context(), map[string]any{"id": 7})
+	if err := compiler.BindExpressionValue(ctx, "original", map[string]any{"id": 7}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := NewExprEvaluator()(ctx, Request{Raw: "value: $env.original.id", Input: map[string]any{}})
+	if err != nil {
+		t.Fatalf("$env projection failed: %v", err)
+	}
+	output, ok := got.(map[string]any)
+	if !ok || output["value"] != 7 {
+		t.Fatalf("$env projection = %#v, want value 7", got)
+	}
+}
+
 type directProjectionFields struct {
 	promotedProjectionFields
 	Name string

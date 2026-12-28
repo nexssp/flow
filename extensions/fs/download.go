@@ -70,7 +70,32 @@ type DownloadResult struct {
 	ReceiptPath      string               `json:"receipt_path,omitempty"`
 }
 
-var downloadHTTPClient = &http.Client{CheckRedirect: safeDownloadRedirect}
+const (
+	downloadDialTimeout           = 30 * time.Second
+	downloadTLSHandshakeTimeout   = 15 * time.Second
+	downloadResponseHeaderTimeout = 60 * time.Second
+)
+
+var downloadHTTPClient = &http.Client{
+	CheckRedirect: safeDownloadRedirect,
+	Transport:     newDownloadHTTPTransport(),
+}
+
+func newDownloadHTTPTransport() *http.Transport {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		transport = &http.Transport{}
+	} else {
+		transport = transport.Clone()
+	}
+	transport.DialContext = (&net.Dialer{
+		Timeout:   downloadDialTimeout,
+		KeepAlive: 30 * time.Second,
+	}).DialContext
+	transport.TLSHandshakeTimeout = downloadTLSHandshakeTimeout
+	transport.ResponseHeaderTimeout = downloadResponseHeaderTimeout
+	return transport
+}
 
 //nolint:gosec // G119: cross-origin redirects clear all headers before following and internal destinations are blocked.
 func safeDownloadRedirect(req *http.Request, via []*http.Request) error {

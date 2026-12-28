@@ -21,16 +21,16 @@ func TestEachItemsListKinds(t *testing.T) {
 		{name: "array", input: [2]string{"a", "b"}, want: []any{"a", "b"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := eachItems(tc.input)
+			got, err := EachItems(tc.input)
 			if err != nil {
-				t.Fatalf("eachItems: %v", err)
+				t.Fatalf("EachItems: %v", err)
 			}
 			if got == nil || len(got) != len(tc.want) {
-				t.Fatalf("eachItems = %#v, want non-nil list of length %d", got, len(tc.want))
+				t.Fatalf("EachItems = %#v, want non-nil list of length %d", got, len(tc.want))
 			}
 			for i := range tc.want {
 				if got[i] != tc.want[i] {
-					t.Errorf("eachItems[%d] = %#v, want %#v", i, got[i], tc.want[i])
+					t.Errorf("EachItems[%d] = %#v, want %#v", i, got[i], tc.want[i])
 				}
 			}
 		})
@@ -47,20 +47,20 @@ func TestEachItemsRejectsNilAndNilPointer(t *testing.T) {
 		{name: "nil pointer to slice", input: nilSlicePointer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := eachItems(tc.input)
+			_, err := EachItems(tc.input)
 			if got := xerr.KindFrom(err); got != xerr.KindValidation {
-				t.Fatalf("eachItems error kind = %s, want %s: %v", got, xerr.KindValidation, err)
+				t.Fatalf("EachItems error kind = %s, want %s: %v", got, xerr.KindValidation, err)
 			}
 		})
 	}
 }
 
 func TestEachItemsRejectsOversizedTypedSliceBeforeConversion(t *testing.T) {
-	_, err := eachItems(make([]int, 100_001))
+	_, err := EachItems(make([]int, 100_001))
 	if got := xerr.KindFrom(err); got != xerr.KindBadRequest {
 		t.Fatalf("eachItems error kind = %s, want %s: %v", got, xerr.KindBadRequest, err)
 	}
 	if err == nil || !strings.Contains(err.Error(), "100001 items exceeds limit of 100000") {
-		t.Fatalf("eachItems error = %v, want fanout item-count limit", err)
+		t.Fatalf("EachItems error = %v, want fanout item-count limit", err)
 	}
 }

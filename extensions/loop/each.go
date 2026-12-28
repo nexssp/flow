@@ -188,7 +188,7 @@ func (e *EachExpr) Build(ctx context.Context, bCtx *compiler.BuildContext) (acti
 	}).Tag("control", "each_item").Build()
 
 	program := action.New("each.map", func(runCtx context.Context, input any) (any, error) {
-		items, err := eachItems(input)
+		items, err := EachItems(input)
 		if err != nil {
 			return nil, err
 		}
@@ -214,7 +214,8 @@ func (e *EachExpr) Build(ctx context.Context, bCtx *compiler.BuildContext) (acti
 	return compiler.TrackActionComposition(bCtx, program, composition), nil
 }
 
-func eachItems(input any) ([]any, error) {
+// EachItems materializes the bounded fan-out input accepted by `each`.
+func EachItems(input any) ([]any, error) {
 	if items, ok := input.([]any); ok {
 		if items == nil {
 			return []any{}, nil

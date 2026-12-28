@@ -229,10 +229,7 @@ func withBuildHarness(ctx context.Context, inv *invocation, args []string, inPro
 	if !requirementsNeedExternalHarness(inv, reqs) {
 		return inProcess(ctx, inv, args)
 	}
-	if err := os.Setenv(builder.ExternalPrecompiledEnv, "1"); err != nil {
-		return fatalf("set external precompiled marker: %v", err)
-	}
-	defer func() { _ = os.Unsetenv(builder.ExternalPrecompiledEnv) }()
+	ctx = builder.WithExternalPrecompiledBuild(ctx)
 	return withHarnessRequirementsAndGoActions(ctx, inv, "build", target, reqs, false, args, inProcess)
 }
 
@@ -797,10 +794,18 @@ func stdinWait() time.Duration {
 // so producers that are slow but live are never truncated. A bounded read
 // requires deadline support; file-backed stdin uses an OS readiness check when
 // the file does not support deadlines. wait <= 0 waits indefinitely.
+//
+//nolint:gocyclo // Handles deadline, regular-file, and first-byte reader variants explicitly.
 func readStdinBounded(stdin io.Reader, wait time.Duration) (data []byte, timedOut bool, err error) {
 	if wait <= 0 {
-		data, err = io.ReadAll(stdin)
-		return data, false, err
+		data, exceeded, readErr := readInputBounded(stdin, maxCLIInputBytes)
+		if readErr != nil {
+			return nil, false, readErr
+		}
+		if exceeded {
+			return nil, false, stdinTooLargeError()
+		}
+		return data, false, nil
 	}
 	if file, ok := stdin.(*os.File); ok {
 		info, statErr := file.Stat()
@@ -808,8 +813,14 @@ func readStdinBounded(stdin io.Reader, wait time.Duration) (data []byte, timedOu
 			return nil, false, fmt.Errorf("stat stdin: %w", statErr)
 		}
 		if info.Mode().IsRegular() {
-			data, err = io.ReadAll(stdin)
-			return data, false, err
+			data, exceeded, readErr := readInputBounded(stdin, maxCLIInputBytes)
+			if readErr != nil {
+				return nil, false, readErr
+			}
+			if exceeded {
+				return nil, false, stdinTooLargeError()
+			}
+			return data, false, nil
 		}
 	}
 	deadlineReader, ok := stdin.(interface{ SetReadDeadline(time.Time) error })
@@ -848,9 +859,12 @@ func readStdinBounded(stdin io.Reader, wait time.Duration) (data []byte, timedOu
 		// Immediate EOF: empty stdin, consumed without a timeout.
 		return []byte{}, false, nil
 	}
-	rest, restErr := io.ReadAll(stdin)
+	rest, exceeded, restErr := readInputBounded(stdin, maxCLIInputBytes-int64(n))
 	if restErr != nil {
 		return nil, false, restErr
+	}
+	if exceeded {
+		return nil, false, stdinTooLargeError()
 	}
 	return append(first[:n], rest...), false, nil
 }

@@ -56,10 +56,10 @@ func readLines(ctx context.Context, req ReadLinesRequest) (out []string, err err
 	}()
 
 	lines := make([]string, 0)
-	scanner, consumed := newBoundedScanner(file, maxTextFileBytes)
+	scanner, consumed := newBoundedScanner(file, defaultTextFileBytes)
 	for scanner.Scan() {
-		if consumed.bytes > maxTextFileBytes {
-			return nil, xerr.Internal("fs.read_lines: could not scan file", errors.New("file exceeds 256 MiB limit"))
+		if consumed.bytes > defaultTextFileBytes {
+			return nil, xerr.Internal("fs.read_lines: could not scan file", errors.New("file exceeds 64 MiB limit"))
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -80,8 +80,8 @@ func readLines(ctx context.Context, req ReadLinesRequest) (out []string, err err
 	if scanErr := scanner.Err(); scanErr != nil {
 		return nil, xerr.Internal("fs.read_lines: could not scan file", scanErr)
 	}
-	if consumed.bytes > maxTextFileBytes {
-		return nil, xerr.Internal("fs.read_lines: could not scan file", errors.New("file exceeds 256 MiB limit"))
+	if consumed.bytes > defaultTextFileBytes {
+		return nil, xerr.Internal("fs.read_lines: could not scan file", errors.New("file exceeds 64 MiB limit"))
 	}
 	return lines, nil
 }

@@ -522,6 +522,9 @@ Filesystem, stdout, clipboard, and rendering actions remain domain capabilities.
 `fs.read_lines` and `fs.read` when selecting line ranges support lines up to
 16 MiB; longer scanned lines return an error. Whole-file `fs.read` does not
 scan by line, so this per-line bound does not apply to an unfiltered read.
+`fs.read` bounds each file and selected output to 64 MiB by default. Set
+`max_bytes` to raise that limit up to 256 MiB, or lower it for a tighter
+per-file budget. `fs.read_lines` uses the 64 MiB default.
 `io.stdin` accepts lines up to 16 MiB. It checks cancellation before and after
 each scan, but a context cannot interrupt a generic `io.Reader` blocked inside
 its `Read` method; the host must close or cancel the underlying reader to unblock

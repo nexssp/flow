@@ -28,8 +28,7 @@ func TestProjectionRootViewSelectionMatchesFullViewForStaticPaths(t *testing.T) 
 	for name := range rootBindings {
 		visibleNames[name] = struct{}{}
 	}
-	programKey := projectionProgramCacheKey(raw, visibleNames, pipelineInputNames)
-	selection, safe := newProgramCache().rootViewSelection(raw, visibleNames, pipelineInputNames, rootBindings, input, programKey)
+	selection, safe := newProgramCache().rootViewSelection(raw, visibleNames, pipelineInputNames, rootBindings, input)
 	if !safe {
 		t.Fatal("static root path was not selected")
 	}
@@ -108,8 +107,7 @@ func TestProjectionRootViewSelectionPreservesExactKeyOverAlias(t *testing.T) {
 	for name := range rootBindings {
 		visibleNames[name] = struct{}{}
 	}
-	programKey := projectionProgramCacheKey(raw, visibleNames, pipelineInputNames)
-	selection, safe := newProgramCache().rootViewSelection(raw, visibleNames, pipelineInputNames, rootBindings, input, programKey)
+	selection, safe := newProgramCache().rootViewSelection(raw, visibleNames, pipelineInputNames, rootBindings, input)
 	if !safe || len(selection.topLevelFields) != 1 {
 		t.Fatalf("selection = %#v, safe = %t; want exact-key-only selection", selection, safe)
 	}
@@ -158,8 +156,7 @@ func TestProjectionRootViewSelectionDoesNotStealProtectedPipelineBinding(t *test
 	for name := range rootBindings {
 		visibleNames[name] = struct{}{}
 	}
-	programKey := projectionProgramCacheKey(raw, visibleNames, pipelineInputNames)
-	selection, safe := newProgramCache().rootViewSelection(raw, visibleNames, pipelineInputNames, rootBindings, input, programKey)
+	selection, safe := newProgramCache().rootViewSelection(raw, visibleNames, pipelineInputNames, rootBindings, input)
 	if !safe || len(selection.topLevelFields) != 0 {
 		t.Fatalf("selection = %#v, safe = %t; want no current-root fields", selection, safe)
 	}
@@ -204,15 +201,14 @@ func TestProjectionRootViewSelectionFallsBackForUnsupportedUses(t *testing.T) {
 		"value: .http_server.profile_name",
 	} {
 		t.Run(raw, func(t *testing.T) {
-			programKey := projectionProgramCacheKey(raw, visibleNames, pipelineInputNames)
-			if selection, safe := newProgramCache().rootViewSelection(raw, visibleNames, pipelineInputNames, rootBindings, input, programKey); safe || selection != nil {
+			if selection, safe := newProgramCache().rootViewSelection(raw, visibleNames, pipelineInputNames, rootBindings, input); safe || selection != nil {
 				t.Fatalf("selection = %#v, safe = %t; want conservative full-view fallback", selection, safe)
 			}
 		})
 	}
 }
 
-func TestProjectionRootSelectionAndProgramShareCacheKey(t *testing.T) {
+func TestProjectionProgramCacheReusesCompiledProjection(t *testing.T) {
 	const raw = "value: .field"
 	visibleNames := map[string]struct{}{
 		expressionInputName: {},
@@ -223,22 +219,21 @@ func TestProjectionRootSelectionAndProgramShareCacheKey(t *testing.T) {
 	pipelineInputNames := map[string]struct{}{}
 	rootBindings := map[string]struct{}{"field": {}}
 	root := map[string]any{"field": "value"}
-	programKey := projectionProgramCacheKey(raw, visibleNames, pipelineInputNames)
 	cache := newProgramCache()
 
-	if _, safe := cache.rootViewSelection(raw, visibleNames, pipelineInputNames, rootBindings, root, programKey); !safe {
+	if _, safe := cache.rootViewSelection(raw, visibleNames, pipelineInputNames, rootBindings, root); !safe {
 		t.Fatal("static root path was not selected")
 	}
-	program, err := cache.compileScopedWithKey(raw, visibleNames, pipelineInputNames, programKey)
+	program, err := cache.compileScoped(raw, visibleNames, pipelineInputNames)
 	if err != nil {
-		t.Fatalf("compile with precomputed key: %v", err)
+		t.Fatalf("compile projection: %v", err)
 	}
 	cachedProgram, err := cache.compileScoped(raw, visibleNames, pipelineInputNames)
 	if err != nil {
 		t.Fatalf("compile with computed key: %v", err)
 	}
 	if program != cachedProgram {
-		t.Fatal("precomputed and computed keys did not address the same program cache entry")
+		t.Fatal("repeated compilation did not reuse the cached program")
 	}
 }
 
