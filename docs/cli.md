@@ -1027,7 +1027,11 @@ platform from GitHub Releases, verifies it against the published SHA-256
 checksum manifest, and atomically replaces the running `nflow`
 executable (`--force` reinstalls even when already up to date).
 Development, dirty, or pseudo-version builds are always installed
-because they cannot be compared reliably. Use `nflow version check` to
+because they cannot be compared reliably. Progress is reported on
+stderr, for example `updating nflow v0.139.0 -> v0.139.1...` followed by
+`✓ updated nflow: v0.139.0 -> v0.139.1 (<path>)`, or
+`nflow v0.139.1 is already up to date (latest v0.139.1).` when nothing
+needs to change. Use `nflow version check` to
 only report availability. During development, pass `--from-source` to
 rebuild from the local source tree with VCS metadata embedded (`$GOBIN`
 or `$GOPATH/bin`).

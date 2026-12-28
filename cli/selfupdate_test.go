@@ -177,6 +177,100 @@ func TestIsNewerStableRelease(t *testing.T) {
 	}
 }
 
+func TestPlanSelfUpdate(t *testing.T) {
+	cases := []struct {
+		name    string
+		current string
+		commit  string
+		latest  string
+		force   bool
+		want    selfUpdateAction
+	}{
+		{"older release installs", "v0.139.0", "abc123", "v0.139.1", false, selfUpdateInstall},
+		{"same release is up to date", "v0.139.1", "abc123", "v0.139.1", false, selfUpdateUpToDate},
+		{"newer release is up to date", "v0.139.2", "abc123", "v0.139.1", false, selfUpdateUpToDate},
+		{"force reinstalls same release", "v0.139.1", "abc123", "v0.139.1", true, selfUpdateReinstall},
+		{"force still upgrades older release", "v0.139.0", "abc123", "v0.139.1", true, selfUpdateInstall},
+		{"dev build always installs", "dev", "unknown", "v0.139.1", false, selfUpdateInstall},
+		{"dirty release build always installs", "v0.139.1", "abc123-dirty", "v0.139.1", false, selfUpdateInstall},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := planSelfUpdate(tc.current, tc.commit, tc.latest, tc.force); got != tc.want {
+				t.Fatalf("planSelfUpdate(%q, %q, %q, %v) = %v, want %v", tc.current, tc.commit, tc.latest, tc.force, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSelfUpdateMessages(t *testing.T) {
+	cases := []struct {
+		name       string
+		action     selfUpdateAction
+		current    string
+		latest     string
+		executable string
+		wantBefore string
+		wantAfter  string
+	}{
+		{
+			name:       "update",
+			action:     selfUpdateInstall,
+			current:    "v0.139.0",
+			latest:     "v0.139.1",
+			executable: `J:\go\bin\nflow.exe`,
+			wantBefore: "updating nflow v0.139.0 -> v0.139.1...\n",
+			wantAfter:  "✓ updated nflow: v0.139.0 -> v0.139.1 (J:\\go\\bin\\nflow.exe)\n",
+		},
+		{
+			name:       "dev build",
+			action:     selfUpdateInstall,
+			current:    "dev",
+			latest:     "v0.139.1",
+			executable: "/usr/local/bin/nflow",
+			wantBefore: "updating nflow dev -> v0.139.1...\n",
+			wantAfter:  "✓ updated nflow: dev -> v0.139.1 (/usr/local/bin/nflow)\n",
+		},
+		{
+			name:       "dirty build of same release",
+			action:     selfUpdateInstall,
+			current:    "v0.139.1",
+			latest:     "v0.139.1",
+			executable: "/usr/local/bin/nflow",
+			wantBefore: "reinstalling nflow v0.139.1 (latest v0.139.1)...\n",
+			wantAfter:  "✓ reinstalled nflow v0.139.1 (/usr/local/bin/nflow)\n",
+		},
+		{
+			name:       "reinstall",
+			action:     selfUpdateReinstall,
+			current:    "v0.139.1",
+			latest:     "v0.139.1",
+			executable: "/usr/local/bin/nflow",
+			wantBefore: "reinstalling nflow v0.139.1 (latest v0.139.1)...\n",
+			wantAfter:  "✓ reinstalled nflow v0.139.1 (/usr/local/bin/nflow)\n",
+		},
+		{
+			name:       "up to date",
+			action:     selfUpdateUpToDate,
+			current:    "v0.139.1",
+			latest:     "v0.139.1",
+			wantBefore: "nflow v0.139.1 is already up to date (latest v0.139.1).\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := describeSelfUpdate(tc.action, tc.current, tc.latest); got != tc.wantBefore {
+				t.Fatalf("describeSelfUpdate() = %q, want %q", got, tc.wantBefore)
+			}
+			if tc.wantAfter != "" {
+				if got := selfUpdateSuccessMessage(tc.action, tc.current, tc.latest, tc.executable); got != tc.wantAfter {
+					t.Fatalf("selfUpdateSuccessMessage() = %q, want %q", got, tc.wantAfter)
+				}
+			}
+		})
+	}
+}
+
 func TestParseSelfUpArgs(t *testing.T) {
 	opts, ok := parseSelfUpArgs([]string{"--from-source", "--force"})
 	if !ok || !opts.FromSource || !opts.Force {

@@ -270,6 +270,59 @@ func installSelfUpdateBinary(ctx context.Context, target string) (string, error)
 	return version, nil
 }
 
+// selfUpdateAction describes what `nflow self up` will do with the running
+// build relative to the latest stable release.
+type selfUpdateAction int
+
+const (
+	selfUpdateInstall selfUpdateAction = iota
+	selfUpdateReinstall
+	selfUpdateUpToDate
+)
+
+// planSelfUpdate compares the running build with the latest stable release.
+// Development or dirty builds never compare as up to date, so they are always
+// replaced; --force reinstalls even when the release is already installed.
+func planSelfUpdate(current, commit, latest string, force bool) selfUpdateAction {
+	compareCurrent := current
+	if strings.HasSuffix(commit, "-dirty") {
+		compareCurrent += "-dirty"
+	}
+	if normalizeComparableRelease(compareCurrent) == "" || isNewerStableRelease(compareCurrent, latest) {
+		return selfUpdateInstall
+	}
+	if force {
+		return selfUpdateReinstall
+	}
+	return selfUpdateUpToDate
+}
+
+// describeSelfUpdate returns the line printed before `self up` downloads or
+// replaces anything.
+func describeSelfUpdate(action selfUpdateAction, current, latest string) string {
+	switch action {
+	case selfUpdateUpToDate:
+		return fmt.Sprintf("nflow %s is already up to date (latest %s).\n", current, latest)
+	case selfUpdateReinstall:
+		return fmt.Sprintf("reinstalling nflow %s (latest %s)...\n", current, latest)
+	case selfUpdateInstall:
+		if releaseVersion(current) == latest {
+			return fmt.Sprintf("reinstalling nflow %s (latest %s)...\n", current, latest)
+		}
+		return fmt.Sprintf("updating nflow %s -> %s...\n", current, latest)
+	}
+	return ""
+}
+
+// selfUpdateSuccessMessage returns the confirmation printed once the new
+// binary is in place.
+func selfUpdateSuccessMessage(action selfUpdateAction, current, latest, executable string) string {
+	if action == selfUpdateReinstall || releaseVersion(current) == latest {
+		return fmt.Sprintf("✓ reinstalled nflow %s (%s)\n", latest, executable)
+	}
+	return fmt.Sprintf("✓ updated nflow: %s -> %s (%s)\n", current, latest, executable)
+}
+
 // selfUpdate replaces the running nflow binary with the latest stable release.
 // It returns (currentVersion, targetVersion, installed).
 func selfUpdate(ctx context.Context, out io.Writer, force bool) (current, target string, installed bool, err error) {
@@ -279,12 +332,9 @@ func selfUpdate(ctx context.Context, out io.Writer, force bool) (current, target
 	if err != nil {
 		return current, "", false, err
 	}
-	compareCurrent := current
-	if strings.HasSuffix(commit, "-dirty") {
-		compareCurrent += "-dirty"
-	}
-	if !force && !isNewerStableRelease(compareCurrent, version) && normalizeComparableRelease(compareCurrent) != "" {
-		fmt.Fprintf(out, "nflow %s is already up to date (latest %s).\n", current, version)
+	action := planSelfUpdate(current, commit, version, force)
+	fmt.Fprint(out, describeSelfUpdate(action, current, version))
+	if action == selfUpdateUpToDate {
 		return current, version, false, nil
 	}
 	binary, err := downloadVerifiedReleaseBinary(ctx, fetcher, release, version)
@@ -298,6 +348,7 @@ func selfUpdate(ctx context.Context, out io.Writer, force bool) (current, target
 	if err := replaceExecutable(ctx, executable, binary); err != nil {
 		return current, version, false, fmt.Errorf("install %s into %s: %w", version, executable, err)
 	}
+	fmt.Fprint(out, selfUpdateSuccessMessage(action, current, version, executable))
 	return current, version, true, nil
 }
 
