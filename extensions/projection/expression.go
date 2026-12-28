@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	compiler "github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/internal/identifier"
 )
 
 // projectionLocalBinding is one declaration at the beginning of a projection.
@@ -1566,9 +1567,9 @@ func projectionObjectEntryKeyAt(raw string, position int) (key string, next int,
 }
 
 func isProjectionIdentifierStart(c byte) bool {
-	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	return identifier.IsStartByte(c)
 }
 
 func isProjectionIdentifierContinue(c byte) bool {
-	return isProjectionIdentifierStart(c) || c >= '0' && c <= '9'
+	return identifier.IsContinueByte(c)
 }

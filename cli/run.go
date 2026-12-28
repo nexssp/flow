@@ -588,7 +588,7 @@ func runPreparedSource(ctx context.Context, cfg runner.Config, src, name string,
 		defer closeJournal()
 	}
 
-	verbosity := countVerbosity(flags)
+	verbosity := runner.CountVerbosity(flags)
 	extraAsserts := flagsToAsserts(flags)
 	var asserts []string
 	var positions []compiler.Position
@@ -1027,23 +1027,6 @@ func splitArgsWithMode(args []string, consumeTarget, parseJSONPayload bool) (tar
 		}
 	}
 	return
-}
-
-func countVerbosity(flags []string) int {
-	n := 0
-	for _, f := range flags {
-		if f == "--verbose" {
-			n++
-			continue
-		}
-		if strings.HasPrefix(f, "-") && !strings.HasPrefix(f, "--") {
-			vCount := strings.Count(f, "v")
-			if vCount > 0 && vCount == len(f)-1 {
-				n += vCount
-			}
-		}
-	}
-	return n
 }
 
 func flagsToAsserts(flags []string) []string {

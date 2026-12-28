@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	compiler "github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/internal/identifier"
 )
 
 // profilesKey is the meta slot where @profile declarations live.
@@ -195,25 +196,5 @@ func quotedAt(quoted []bool, index int) bool {
 }
 
 func isValidProfileName(name string) bool {
-	if name == "" {
-		return false
-	}
-	if name[0] != '_' && !isASCIILetter(name[0]) {
-		return false
-	}
-	for i := 1; i < len(name); i++ {
-		c := name[i]
-		if c != '_' && !isASCIILetter(c) && !isASCIIDigit(c) {
-			return false
-		}
-	}
-	return true
-}
-
-func isASCIILetter(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-}
-
-func isASCIIDigit(c byte) bool {
-	return c >= '0' && c <= '9'
+	return identifier.IsValid(name)
 }

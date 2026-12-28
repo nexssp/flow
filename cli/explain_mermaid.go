@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/internal/identifier"
 )
 
 const (
@@ -409,7 +410,7 @@ func staticProjectionFieldSummary(raw string) (projectionFieldSummary, bool) {
 		}
 		key, value, found := strings.Cut(part, ":")
 		key = strings.TrimSpace(key)
-		if !found || !isSimpleProjectionIdentifier(key) {
+		if !found || !identifier.IsValid(key) {
 			return projectionFieldSummary{}, false
 		}
 		if _, duplicate := seenOutputs[key]; duplicate {
@@ -442,28 +443,9 @@ func directProjectionFieldPath(value string) (string, bool) {
 		return "", false
 	}
 	for _, part := range parts {
-		if !isSimpleProjectionIdentifier(part) {
+		if !identifier.IsValid(part) {
 			return "", false
 		}
 	}
 	return strings.Join(parts, "."), true
-}
-
-func isSimpleProjectionIdentifier(value string) bool {
-	if value == "" {
-		return false
-	}
-	for i := range len(value) {
-		c := value[i]
-		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-		digit := c >= '0' && c <= '9'
-		if i == 0 {
-			if !letter && c != '_' {
-				return false
-			}
-		} else if !letter && !digit && c != '_' {
-			return false
-		}
-	}
-	return true
 }

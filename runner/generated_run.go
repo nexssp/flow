@@ -65,9 +65,9 @@ func RunGeneratedProgram(ctx context.Context, cfg GeneratedConfig, program Gener
 		return 2
 	}
 
-	var observer *generatedObserver
+	var observer *Observer
 	if opts.Verbosity >= 1 || generatedAssertionsNeedActionHistory(generatedAssertions) {
-		observer = newGeneratedObserver(verboseOutput, opts.Verbosity)
+		observer = NewObserver(verboseOutput, opts.Verbosity)
 		cfg.Hooks = append(cfg.Hooks, observe.Hook(observer))
 	}
 	ex, err := ExecuteGeneratedProgram(ctx, cfg, program, payload)
@@ -90,7 +90,7 @@ func generatedAssertionsNeedActionHistory(assertions []GeneratedAssertion) bool 
 	return false
 }
 
-func runGeneratedAssertionsAfterSuccess(ctx context.Context, ex Execution, stderr io.Writer, observer *generatedObserver, assertions []GeneratedAssertion, verbosity int, meta map[string]any) int {
+func runGeneratedAssertionsAfterSuccess(ctx context.Context, ex Execution, stderr io.Writer, observer *Observer, assertions []GeneratedAssertion, verbosity int, meta map[string]any) int {
 	var actions []string
 	actionHistoryComplete := true
 	if observer != nil {
@@ -101,7 +101,7 @@ func runGeneratedAssertionsAfterSuccess(ctx context.Context, ex Execution, stder
 	return RunGeneratedAssertionsContext(ctx, stderr, ex.Output, total.Milliseconds(), actions, actionHistoryComplete, assertions, verbosity, compiler.SymbolsFromMeta(meta))
 }
 
-func printRunGeneratedSuccess(ex Execution, stdout, verboseOutput io.Writer, verbosity int, verboseToStderr bool, observer *generatedObserver) {
+func printRunGeneratedSuccess(ex Execution, stdout, verboseOutput io.Writer, verbosity int, verboseToStderr bool, observer *Observer) {
 	var summary runSummaryObserver
 	if observer != nil {
 		summary = observer

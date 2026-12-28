@@ -230,28 +230,14 @@ func filterExternalRequiresForPrecompiled(reqs []require.Requirement) []require.
 		nativeIDs[nativeBundles[i].ID] = struct{}{}
 		nativeImports[nativeBundles[i].ID] = struct{}{}
 	}
-	out := make([]require.Requirement, 0, len(reqs))
-	seen := make(map[string]bool, len(reqs))
-	for i := range reqs {
-		r := &reqs[i]
-		if !r.IsLocal() {
-			_, nativeID := nativeIDs[require.NormalizeID(r.Import)]
-			_, nativeImport := nativeImports[r.Import]
-			if nativeID || nativeImport {
-				continue
-			}
+	return filterRequirements(reqs, func(r *require.Requirement) bool {
+		if r.IsLocal() {
+			return false
 		}
-		key := r.Import + "@" + r.Version
-		if r.Alias != "" {
-			key += "#" + r.Alias
-		}
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		out = append(out, *r)
-	}
-	return out
+		_, nativeID := nativeIDs[require.NormalizeID(r.Import)]
+		_, nativeImport := nativeImports[r.Import]
+		return nativeID || nativeImport
+	})
 }
 
 func resolveBuildOutputPath(nflowPath, out string) (string, error) {
@@ -1044,7 +1030,7 @@ func runtimeBundleConstructor(packagePath string) string {
 }
 
 func goStringMapLiteral(values map[string]string) string {
-	if len(values) == 0 {
+	if values == nil {
 		return "nil"
 	}
 

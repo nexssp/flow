@@ -21,6 +21,7 @@ import (
 	"github.com/nexssp/kernel/xfile"
 
 	"github.com/nexssp/flow/compiler/secret"
+	"github.com/nexssp/flow/internal/identifier"
 	"github.com/nexssp/flow/internal/maputil"
 )
 
@@ -719,7 +720,7 @@ func (c *configuredSource) DoStreamAny(ctx context.Context, req any) (action.Any
 	merged := make(map[string]any, len(c.cfg)+8)
 	maps.Copy(merged, c.cfg)
 	if req != nil {
-		requestFields, err := configuredSourceRequestFields(req)
+		requestFields, err := ConfiguredSourceRequestFields(req)
 		if err != nil {
 			return nil, xerr.Validation("configured stream source request: "+err.Error(), err)
 		}
@@ -728,7 +729,9 @@ func (c *configuredSource) DoStreamAny(ctx context.Context, req any) (action.Any
 	return c.inner.DoStreamAny(ctx, merged)
 }
 
-func configuredSourceRequestFields(req any) (map[string]any, error) {
+// ConfiguredSourceRequestFields normalizes a configured source request into
+// JSON-style fields shared by source execution and generated programs.
+func ConfiguredSourceRequestFields(req any) (map[string]any, error) {
 	if fields, ok := req.(map[string]any); ok {
 		return fields, nil
 	}
@@ -1546,12 +1549,12 @@ func rejectUnavailableExpressionBinding(ctx context.Context, source string, inpu
 		// The AST keeps string literals and map keys separate from identifiers.
 		references := make(map[string]struct{})
 		ast.Find(tree.Node, func(node ast.Node) bool {
-			identifier, ok := node.(*ast.IdentifierNode)
+			identifierNode, ok := node.(*ast.IdentifierNode)
 			if !ok {
 				return false
 			}
-			if _, failed := failedBindings[identifier.Value]; failed {
-				references[identifier.Value] = struct{}{}
+			if _, failed := failedBindings[identifierNode.Value]; failed {
+				references[identifierNode.Value] = struct{}{}
 			}
 			return false
 		})
@@ -1813,9 +1816,9 @@ func writePreprocessedDot(src string, index int, extraRoots map[string]struct{},
 		out.WriteByte('.')
 		return index + 1
 	}
-	if index+1 < len(src) && isDotIdentStart(src[index+1]) {
+	if index+1 < len(src) && identifier.IsStartByte(src[index+1]) {
 		end := index + 2
-		for end < len(src) && (isDotIdentStart(src[end]) || src[end] >= '0' && src[end] <= '9') {
+		for end < len(src) && identifier.IsContinueByte(src[end]) {
 			end++
 		}
 		// Use the installed expr version's registry, not a drifting hand-written list.
@@ -1856,10 +1859,6 @@ func isDotMemberAccess(prev byte) bool {
 		return true
 	}
 	return false
-}
-
-func isDotIdentStart(c byte) bool {
-	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 func injectConfigIntoParams(params map[string]any, target any, cfg map[string]string) (map[string]any, error) {

@@ -12,6 +12,7 @@ import (
 
 	compiler "github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/match"
+	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
 )
 
 type ErrorGuardCase struct {
@@ -156,7 +157,7 @@ func (g *ErrorGuardExpr) Build(ctx context.Context, buildCtx *compiler.BuildCont
 	}
 
 	program := action.CatchAny("on_error.guard", protected, func(execCtx context.Context, request any, primaryErr error) (any, error) {
-		if terminalErr := terminalRecoveryError(execCtx, primaryErr); terminalErr != nil {
+		if terminalErr := onerruntime.TerminalRecoveryError(execCtx, primaryErr); terminalErr != nil {
 			return nil, terminalErr
 		}
 
@@ -172,7 +173,7 @@ func (g *ErrorGuardExpr) Build(ctx context.Context, buildCtx *compiler.BuildCont
 			return nil, primaryErr
 		}
 
-		handlerInput := recoveryActionEnvironment(request, primaryErr)
+		handlerInput := onerruntime.RecoveryActionEnvironment(request, primaryErr)
 		result, handlerErr := action.InvokeAny(execCtx, recoveryActions[caseIndex], handlerInput)
 		if handlerErr != nil {
 			both := errors.Join(primaryErr, handlerErr)

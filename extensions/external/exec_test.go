@@ -15,6 +15,8 @@ import (
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
 	"github.com/nexssp/kernel/xtest/ktest"
+
+	"github.com/nexssp/flow/extensions/external/internal/support"
 )
 
 func runExec(tb testing.TB, in map[string]any) (ExecResult, error) {
@@ -244,7 +246,7 @@ func TestInputBytes(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			ktest.RequireEqual(t, string(inputBytes(c.in)), c.want)
+			ktest.RequireEqual(t, string(support.InputBytes(c.in)), c.want)
 		})
 	}
 }
@@ -265,7 +267,7 @@ func TestDecodeJSON(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			ktest.RequireEqual(t, decodeJSON(c.in), c.want)
+			ktest.RequireEqual(t, support.DecodeJSON(c.in), c.want)
 		})
 	}
 }
@@ -273,7 +275,7 @@ func TestDecodeJSON(t *testing.T) {
 func TestReadStringField(t *testing.T) {
 	t.Parallel()
 	in := map[string]any{"cmd": "x", "command": "y"}
-	ktest.RequireEqual(t, readStringField(in, "cmd"), "x")
-	ktest.RequireEqual(t, readStringField(in, "command", "cmd"), "y")
-	ktest.RequireEqual(t, readStringField(in, "missing"), "")
+	ktest.RequireEqual(t, support.ReadStringField(in, "cmd"), "x")
+	ktest.RequireEqual(t, support.ReadStringField(in, "command", "cmd"), "y")
+	ktest.RequireEqual(t, support.ReadStringField(in, "missing"), "")
 }

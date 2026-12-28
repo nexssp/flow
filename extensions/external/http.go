@@ -18,6 +18,8 @@ import (
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler/secret"
+	"github.com/nexssp/flow/extensions/external/internal/support"
+	"github.com/nexssp/flow/internal/httpstatus"
 )
 
 // HTTPResult carries the status and the decoded body. JSON responses
@@ -102,12 +104,12 @@ const httpResponseMaxBytes = 16 << 20
 // The response body is always returned, even on error, so a fallback
 // pipeline can inspect it.
 var HTTPRequest = action.New("http.request", func(ctx context.Context, in map[string]any) (HTTPResult, error) {
-	reqURL := readStringField(in, "url")
+	reqURL := support.ReadStringField(in, "url")
 	if reqURL == "" {
 		return HTTPResult{}, xerr.BadRequest("http.request: 'url' parameter is required")
 	}
 
-	method := strings.ToUpper(readStringField(in, "method"))
+	method := strings.ToUpper(support.ReadStringField(in, "method"))
 	if method == "" {
 		method = http.MethodGet
 	}
@@ -281,29 +283,5 @@ func decodeBody(raw []byte) any {
 // retry and circuit-breaker policies can react correctly.
 func errorFromStatus(status int, method, requestURL string) error {
 	msg := fmt.Sprintf("http.request: %s %s returned %d", method, safeHTTPErrorURL(requestURL), status)
-	switch status {
-	case http.StatusBadRequest:
-		return xerr.BadRequest(msg)
-	case http.StatusUnauthorized:
-		return xerr.Unauthorized(msg)
-	case http.StatusForbidden:
-		return xerr.Forbidden(msg)
-	case http.StatusNotFound:
-		return xerr.NotFound(msg)
-	case http.StatusMethodNotAllowed:
-		return xerr.MethodNotAllowed(msg)
-	case http.StatusConflict:
-		return xerr.Conflict(msg)
-	case http.StatusTooManyRequests:
-		return xerr.TooManyRequests(msg)
-	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
-		return xerr.Timeout(msg)
-	case http.StatusBadGateway, http.StatusServiceUnavailable:
-		return xerr.Unavailable(msg)
-	default:
-		if status >= 500 && status < 600 {
-			return xerr.Unavailable(msg)
-		}
-		return xerr.BadRequest(msg)
-	}
+	return httpstatus.Error(status, msg)
 }

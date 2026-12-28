@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"regexp"
 	"strings"
+
+	"github.com/nexssp/flow/internal/identifier"
 )
 
 var compositeSecretRegex = regexp.MustCompile(
@@ -242,24 +244,16 @@ func isCodeLikeUnquotedValue(src []byte, start, end int) bool {
 		return false
 	}
 	for part := range bytes.SplitSeq(value, []byte(".")) {
-		if len(part) == 0 || !isIdentifierStart(part[0]) {
+		if len(part) == 0 || !identifier.IsStartByte(part[0]) {
 			return false
 		}
 		for _, ch := range part[1:] {
-			if !isIdentifierContinue(ch) {
+			if !identifier.IsContinueByte(ch) {
 				return false
 			}
 		}
 	}
 	return true
-}
-
-func isIdentifierStart(ch byte) bool {
-	return ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z'
-}
-
-func isIdentifierContinue(ch byte) bool {
-	return isIdentifierStart(ch) || ch >= '0' && ch <= '9'
 }
 
 func hasSecretTokenBoundaries(src []byte, start, end int) bool {

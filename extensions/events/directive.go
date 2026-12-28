@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/internal/identifier"
 )
 
 const routesMetadataKey = "flow.event.routes"
@@ -133,24 +134,11 @@ func validEventSymbol(name string) bool {
 		return false
 	}
 	for part := range strings.SplitSeq(name, ".") {
-		if part == "" || !eventIdentifierStart(part[0]) {
+		if !identifier.IsValid(part) {
 			return false
-		}
-		for index := 1; index < len(part); index++ {
-			if !eventIdentifierContinue(part[index]) {
-				return false
-			}
 		}
 	}
 	return true
-}
-
-func eventIdentifierStart(char byte) bool {
-	return char == '_' || char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z'
-}
-
-func eventIdentifierContinue(char byte) bool {
-	return eventIdentifierStart(char) || char >= '0' && char <= '9'
 }
 
 // splitRouteSegments separates only at top-level newlines or commas, leaving

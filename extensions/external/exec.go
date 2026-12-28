@@ -24,7 +24,7 @@ type outputCapture = support.OutputCapture
 // Exec runs cmd through the platform shell, or executes cmd directly with args
 // when an argument array is supplied.
 var Exec = action.New("external.exec", func(ctx context.Context, in map[string]any) (ExecResult, error) {
-	command := readStringField(in, "cmd", "command")
+	command := support.ReadStringField(in, "cmd", "command")
 	if command == "" {
 		return ExecResult{}, xerr.BadRequest("exec: 'cmd' parameter is required")
 	}
@@ -43,7 +43,7 @@ var Exec = action.New("external.exec", func(ctx context.Context, in map[string]a
 	configureExecProcess(cmd)
 
 	if input, ok := in["input"]; ok && input != nil {
-		cmd.Stdin = bytes.NewReader(inputBytes(input))
+		cmd.Stdin = bytes.NewReader(support.InputBytes(input))
 	}
 
 	var stdout, stderr outputCapture
@@ -56,12 +56,12 @@ var Exec = action.New("external.exec", func(ctx context.Context, in map[string]a
 		Stderr:   stderr.String(),
 		ExitCode: 0,
 		OK:       runErr == nil,
-		Output:   decodeJSON(stdout.String()),
+		Output:   support.DecodeJSON(stdout.String()),
 	}
 
 	if runErr == nil {
 		if stdout.Truncated() || stderr.Truncated() {
-			return result, outputTruncatedError("exec", stdout.Truncated(), stderr.Truncated())
+			return result, support.OutputTruncatedError("exec", stdout.Truncated(), stderr.Truncated())
 		}
 		return result, nil
 	}
@@ -85,7 +85,7 @@ var Exec = action.New("external.exec", func(ctx context.Context, in map[string]a
 
 	truncation := ""
 	if stdout.Truncated() || stderr.Truncated() {
-		truncation = "; " + outputTruncatedError("exec", stdout.Truncated(), stderr.Truncated()).Error()
+		truncation = "; " + support.OutputTruncatedError("exec", stdout.Truncated(), stderr.Truncated()).Error()
 	}
 	return result, xerr.Internal(fmt.Sprintf(
 		"exec %q failed with exit code %d: %s%s",
@@ -94,18 +94,6 @@ var Exec = action.New("external.exec", func(ctx context.Context, in map[string]a
 	Description("Execute external shell/CLI command").
 	Tag("external", "exec", "os").
 	Build()
-
-func outputTruncatedError(kind string, stdout, stderr bool) error {
-	return support.OutputTruncatedError(kind, stdout, stderr)
-}
-
-func inputBytes(input any) []byte { return support.InputBytes(input) }
-
-func decodeJSON(s string) any { return support.DecodeJSON(s) }
-
-func readStringField(in map[string]any, keys ...string) string {
-	return support.ReadStringField(in, keys...)
-}
 
 func readStringArgs(value any) ([]string, bool) {
 	switch args := value.(type) {

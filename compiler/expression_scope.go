@@ -12,6 +12,8 @@ import (
 	"github.com/expr-lang/expr/builtin"
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xctx"
+
+	"github.com/nexssp/flow/internal/identifier"
 )
 
 type expressionScope struct {
@@ -67,11 +69,11 @@ func ExpressionBuiltinCollision(name string) (kind string, collides bool) {
 }
 
 func isExpressionIdentStart(char byte) bool {
-	return char == '_' || char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z'
+	return identifier.IsStartByte(char)
 }
 
 func isExpressionIdentContinue(char byte) bool {
-	return isExpressionIdentStart(char) || char >= '0' && char <= '9'
+	return identifier.IsContinueByte(char)
 }
 
 // WithExpressionScope starts a new pipeline-local expression scope. The

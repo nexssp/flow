@@ -2,14 +2,14 @@ package runner
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/nexssp/kernel/action"
+
+	"github.com/nexssp/flow/internal/requestkey"
 )
 
 // GeneratedModifier carries one compile-time-resolved modifier for a
@@ -45,11 +45,11 @@ func NewGeneratedModifierAction(target action.AnyAction, modifiers []GeneratedMo
 		case "concurrency":
 			builder = builder.ConcurrencyLimit(modifier.Int32Value)
 		case "cache":
-			builder = builder.Cache(time.Duration(modifier.DurationNanos), generatedModifierDefaultKey)
+			builder = builder.Cache(time.Duration(modifier.DurationNanos), requestkey.Default)
 		case "coalesce":
-			builder = builder.Coalesce(action.NewCoalescer(), generatedModifierDefaultKey)
+			builder = builder.Coalesce(action.NewCoalescer(), requestkey.Default)
 		case "dedup":
-			builder = builder.Dedup(generatedModifierDefaultKey)
+			builder = builder.Dedup(requestkey.Default)
 		case "idempotent":
 			builder = builder.Idempotent()
 		case "rate_limit":
@@ -115,16 +115,4 @@ func generatedModifierErrorAction(message string) action.AnyAction {
 	return action.New("generated.modifier", func(context.Context, any) (any, error) {
 		return nil, fmt.Errorf("%s", message)
 	}).Build()
-}
-
-func generatedModifierDefaultKey(request any) string {
-	if request == nil {
-		return ""
-	}
-	data, err := json.Marshal(request)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:16])
 }

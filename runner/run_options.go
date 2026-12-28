@@ -68,7 +68,7 @@ func parseRunOptions(
 		i = next
 	}
 	if mode == RunOptionsSource {
-		options.Opts.Verbosity = countRunVerbosity(options.Flags)
+		options.Opts.Verbosity = CountVerbosity(options.Flags)
 	}
 	if mode == RunOptionsGenerated && binder != nil && !options.Help && !options.Opts.Info {
 		values, err := binder.Finish()
@@ -286,7 +286,8 @@ func parseSourceRunOption(args []string, index int, options *RunOptions) (next i
 	}
 }
 
-func countRunVerbosity(flags []string) int {
+// CountVerbosity counts --verbose and clustered -v flags in parsed run flags.
+func CountVerbosity(flags []string) int {
 	n := 0
 	for _, f := range flags {
 		if f == "--verbose" {

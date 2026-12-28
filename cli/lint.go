@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -122,7 +121,7 @@ func runLintInInvocation(ctx context.Context, inv *invocation, args []string) in
 	if len(options.targets) == 0 {
 		return fatalf("usage: nflow lint <file.nflow | directory | ./...>")
 	}
-	ctx, rootErr := withLintSourceRoot(ctx, options)
+	ctx, rootErr := withSourceRoot(ctx, options.sourceRoot)
 	if rootErr != nil {
 		fmt.Fprintf(os.Stderr, "nflow lint: %v\n", rootErr)
 		return 2
@@ -139,7 +138,7 @@ func runLintInInvocation(ctx context.Context, inv *invocation, args []string) in
 	if err != nil {
 		return fatalf("%v", err)
 	}
-	if validationErr := validateLintSourceRootFiles(options.sourceRoot, files); validationErr != nil {
+	if validationErr := validateSourceRootFiles(options.sourceRoot, files); validationErr != nil {
 		fmt.Fprintf(os.Stderr, "nflow lint: %v\n", validationErr)
 		return 2
 	}
@@ -174,72 +173,21 @@ func parseLintOptions(args []string) (lintOptions, error) {
 	sourceRootSeen := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		switch arg {
-		case "--source-root":
-			if sourceRootSeen {
-				return lintOptions{}, errors.New("--source-root may only be supplied once")
-			}
-			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
-				return lintOptions{}, errors.New("--source-root requires a directory")
-			}
-			sourceRootSeen = true
-			options.sourceRoot = args[i+1]
-			i++
-		default:
-			if value, ok := strings.CutPrefix(arg, "--source-root="); ok {
-				if sourceRootSeen {
-					return lintOptions{}, errors.New("--source-root may only be supplied once")
-				}
-				if value == "" {
-					return lintOptions{}, errors.New("--source-root requires a directory")
-				}
-				sourceRootSeen = true
-				options.sourceRoot = value
-				continue
-			}
-			if strings.HasPrefix(arg, "-") {
-				return lintOptions{}, fmt.Errorf("unknown flag %q", arg)
-			}
-			options.targets = append(options.targets, arg)
+		value, consumed, matched, sourceRootErr := parseSourceRootFlag(args, i, &sourceRootSeen)
+		if sourceRootErr != nil {
+			return lintOptions{}, sourceRootErr
 		}
+		if matched {
+			options.sourceRoot = value
+			i += consumed - 1
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			return lintOptions{}, fmt.Errorf("unknown flag %q", arg)
+		}
+		options.targets = append(options.targets, arg)
 	}
 	return options, nil
-}
-
-func withLintSourceRoot(ctx context.Context, options lintOptions) (context.Context, error) {
-	if options.sourceRoot == "" {
-		return ctx, nil
-	}
-	return compiler.WithFilesystemSourceRoot(ctx, options.sourceRoot)
-}
-
-func validateLintSourceRootFiles(sourceRoot string, files []string) error {
-	if sourceRoot == "" {
-		return nil
-	}
-	root, err := filepath.Abs(sourceRoot)
-	if err != nil {
-		return fmt.Errorf("resolve filesystem source root %q: %w", sourceRoot, err)
-	}
-	root, err = filepath.EvalSymlinks(root)
-	if err != nil {
-		return fmt.Errorf("resolve filesystem source root %q: %w", sourceRoot, err)
-	}
-	for _, path := range files {
-		absolute, err := filepath.Abs(path)
-		if err != nil {
-			return fmt.Errorf("resolve source file %q: %w", path, err)
-		}
-		resolved, err := filepath.EvalSymlinks(absolute)
-		if err != nil {
-			return fmt.Errorf("resolve source file %q: %w", path, err)
-		}
-		relative, err := filepath.Rel(root, resolved)
-		if err != nil || !filepath.IsLocal(relative) {
-			return fmt.Errorf("source file %q is outside source root %q", path, sourceRoot)
-		}
-	}
-	return nil
 }
 
 func shouldLintSingleTarget(args []string) bool {
@@ -416,7 +364,7 @@ func runLintInProcess(ctx context.Context, inv *invocation, args []string) int {
 	if len(options.targets) < 1 {
 		return fatalf("usage: nflow lint <file.nflow>")
 	}
-	ctx, rootErr := withLintSourceRoot(ctx, options)
+	ctx, rootErr := withSourceRoot(ctx, options.sourceRoot)
 	if rootErr != nil {
 		return fatalf("nflow lint: %v", rootErr)
 	}
@@ -583,7 +531,7 @@ func toolchainLintContext(ctx context.Context, args []string) (context.Context, 
 	if err != nil {
 		return ctx, 0, false
 	}
-	ctx, err = withLintSourceRoot(ctx, options)
+	ctx, err = withSourceRoot(ctx, options.sourceRoot)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nflow lint: %v\n", err)
 		return ctx, 2, true

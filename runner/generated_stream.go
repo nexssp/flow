@@ -1,9 +1,7 @@
 package runner
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"iter"
 	"maps"
@@ -56,7 +54,7 @@ func NewGeneratedStreamAction(
 			merged := make(map[string]any, len(sourceParamsValue)+8)
 			maps.Copy(merged, sourceParamsValue)
 			if input != nil {
-				fields, err := generatedStreamRequestFields(input)
+				fields, err := compiler.ConfiguredSourceRequestFields(input)
 				if err != nil {
 					return nil, xerr.Validation("configured stream source request: "+err.Error(), err)
 				}
@@ -114,21 +112,4 @@ func NewGeneratedStreamAction(
 		}
 		return items, nil
 	}).Tag("stream").Build()
-}
-
-func generatedStreamRequestFields(req any) (map[string]any, error) {
-	if fields, ok := req.(map[string]any); ok {
-		return fields, nil
-	}
-	data, err := json.Marshal(req)
-	if err != nil {
-		return nil, fmt.Errorf("marshal request %T: %w", req, err)
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var fields map[string]any
-	if err := decoder.Decode(&fields); err != nil {
-		return nil, fmt.Errorf("request type %T must encode as a JSON object: %w", req, err)
-	}
-	return fields, nil
 }

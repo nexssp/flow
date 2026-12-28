@@ -8,6 +8,7 @@ import (
 	"github.com/nexssp/kernel/action"
 
 	compiler "github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/internal/requestkey"
 )
 
 func rateLimitModifier() compiler.Modifier {
@@ -60,19 +61,19 @@ func Modifiers() []compiler.Modifier {
 
 		kernel(compiler.WithInheritable(compiler.WithUnique(
 			compiler.Duration("cache", func(b *action.Builder[any, any], ttl time.Duration) *action.Builder[any, any] {
-				return b.Cache(ttl, defaultKey)
+				return b.Cache(ttl, requestkey.Default)
 			}),
 		))),
 
 		kernel(compiler.WithInheritable(
 			compiler.Flag("coalesce", func(b *action.Builder[any, any]) *action.Builder[any, any] {
-				return b.Coalesce(action.NewCoalescer(), defaultKey)
+				return b.Coalesce(action.NewCoalescer(), requestkey.Default)
 			}),
 		)),
 
 		kernel(compiler.WithInheritable(
 			compiler.Flag("dedup", func(b *action.Builder[any, any]) *action.Builder[any, any] {
-				return b.Dedup(defaultKey)
+				return b.Dedup(requestkey.Default)
 			}),
 		)),
 

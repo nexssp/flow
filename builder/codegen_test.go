@@ -335,7 +335,7 @@ func TestGeneratedFactoryPreservesAllowedDirectiveMetadata(t *testing.T) {
 		`compileMeta["version"] = "1.2.3"`,
 		`compileMeta["nflow_version"] = ">=0.133.0"`,
 		`compileMeta["require"] = []map[string]any{`,
-		`"Options": map[string]string{"a":"first","z":"last",}`,
+		`"Options": map[string]string{"a": "first","z": "last",}`,
 		`compiler.SetSourceLines(compileMeta, []compiler.SourceLine{`,
 		`{File: "workflow.nflow", Line: 5, Col: 1},`,
 	} {

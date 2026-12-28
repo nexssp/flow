@@ -70,7 +70,10 @@ func runBenchmark(ctx context.Context, resolver contracts.ActionResolver, req Be
 		if err := ctx.Err(); err != nil {
 			return BenchRunRes{}, err
 		}
-		invokeOnce(ctx, target, req.Payload) //nolint:errcheck // warmup errors are not counted
+		_ = invokeSafely(ctx, func(ctx context.Context) error { //nolint:errcheck // warmup errors are not counted
+			_, err := action.InvokeAny(ctx, target, req.Payload)
+			return err
+		})
 	}
 
 	res, err := Measure(ctx, req.Iterations, func(ctx context.Context) error {
@@ -83,12 +86,6 @@ func runBenchmark(ctx context.Context, resolver contracts.ActionResolver, req Be
 	res.Action = req.Action
 	res.Warmup = req.Warmup
 	return res, nil
-}
-
-func invokeOnce(ctx context.Context, target action.AnyAction, payload any) (err error) {
-	defer recoverPanicAsError(&err)
-	_, err = action.InvokeAny(ctx, target, payload)
-	return err
 }
 
 // Measure invokes callback iterations times and reports the latency distribution.

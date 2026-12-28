@@ -14,6 +14,7 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/compiler/secret"
+	"github.com/nexssp/flow/internal/identifier"
 )
 
 const (
@@ -749,5 +750,5 @@ func projectionSourceUsesOriginalInput(source string) bool {
 }
 
 func expressionIdentifierByte(char byte) bool {
-	return char == '_' || char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9'
+	return identifier.IsContinueByte(char)
 }

@@ -34,6 +34,7 @@ import (
 	flowschema "github.com/nexssp/flow/extensions/schema"
 	schemaruntime "github.com/nexssp/flow/extensions/schema/runtime"
 	flowsyntax "github.com/nexssp/flow/extensions/syntax"
+	"github.com/nexssp/flow/internal/identifier"
 	"github.com/nexssp/flow/internal/maputil"
 	"github.com/nexssp/flow/runner"
 )
@@ -1559,16 +1560,16 @@ func generatedPrefixImportedPipelineSource(source, namespace string) string {
 			}
 			continue
 		}
-		if generatedIdentStart(current) {
+		if identifier.IsStartByte(current) {
 			start := i
 			i++
-			for i < len(source) && generatedIdentContinue(source[i]) {
+			for i < len(source) && identifier.IsContinueByte(source[i]) {
 				i++
 			}
 			end := i
-			for end < len(source) && source[end] == '.' && end+1 < len(source) && generatedIdentStart(source[end+1]) {
+			for end < len(source) && source[end] == '.' && end+1 < len(source) && identifier.IsStartByte(source[end+1]) {
 				end++
-				for end < len(source) && generatedIdentContinue(source[end]) {
+				for end < len(source) && identifier.IsContinueByte(source[end]) {
 					end++
 				}
 			}
@@ -1600,14 +1601,6 @@ func generatedImportedActionChain(chain, namespace string) bool {
 		}
 	}
 	return false
-}
-
-func generatedIdentStart(value byte) bool {
-	return value == '_' || value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z'
-}
-
-func generatedIdentContinue(value byte) bool {
-	return generatedIdentStart(value) || value >= '0' && value <= '9'
 }
 
 func generatedExpressionContainsAtom(expr compiler.Expr) bool {
@@ -3262,7 +3255,7 @@ func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompi
 			fmt.Fprintf(&source, "\t\t{\"Import\": %s, \"PackagePath\": %s, \"Alias\": %s, \"Version\": %s, \"ResolvedVersion\": %s, \"ModulePath\": %s, \"IsLoose\": %t, \"LooseID\": %s, \"Options\": %s},\n",
 				strconv.Quote(requirement.Import), strconv.Quote(requirement.PackagePath), strconv.Quote(requirement.Alias),
 				strconv.Quote(requirement.Version), strconv.Quote(requirement.ResolvedVersion), strconv.Quote(requirement.ModulePath),
-				requirement.IsLoose, strconv.Quote(requirement.LooseID), generatedStringMapLiteral(requirement.Options))
+				requirement.IsLoose, strconv.Quote(requirement.LooseID), goStringMapLiteral(requirement.Options))
 		}
 		source.WriteString("\t}\n")
 	}
@@ -3376,24 +3369,6 @@ func generatedCompileMetadataFrom(meta map[string]any, sourceName string) (gener
 		out.hooks = append([]string(nil), hooks...)
 	}
 	return out, nil
-}
-
-func generatedStringMapLiteral(values map[string]string) string {
-	if values == nil {
-		return "nil"
-	}
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	var source strings.Builder
-	source.WriteString("map[string]string{")
-	for _, key := range keys {
-		fmt.Fprintf(&source, "%s:%s,", strconv.Quote(key), strconv.Quote(values[key]))
-	}
-	source.WriteByte('}')
-	return source.String()
 }
 
 func generatedProgramSource(program generatedKernelProgram, artifactHash string) string {

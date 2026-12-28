@@ -195,7 +195,7 @@ func formatGeneratedErrorTrace(err error) string {
 	return trace.String()
 }
 
-func reportRunGeneratedError(ex Execution, err error, stderr io.Writer, observer *generatedObserver, verbosity int) int {
+func reportRunGeneratedError(ex Execution, err error, stderr io.Writer, observer *Observer, verbosity int) int {
 	var summary runSummaryObserver
 	if observer != nil {
 		summary = observer

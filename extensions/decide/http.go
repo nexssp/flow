@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/nexssp/kernel/xerr"
+
+	"github.com/nexssp/flow/internal/httpstatus"
 )
 
 const (
@@ -115,27 +117,9 @@ func truncateErrorBody(body []byte) []byte {
 // 429 is its own transient kind.
 func errorFromStatus(status int, endpoint string, body []byte) error {
 	msg := fmt.Sprintf("decide/http: %s returned %d: %s", endpoint, status, body)
-	switch status {
-	case http.StatusBadRequest:
-		return xerr.BadRequest(msg)
-	case http.StatusUnauthorized:
-		return xerr.Unauthorized(msg)
-	case http.StatusForbidden:
-		return xerr.Forbidden(msg)
-	case http.StatusNotFound:
-		return xerr.NotFound(msg)
-	case http.StatusConflict:
-		return xerr.Conflict(msg)
-	case http.StatusTooManyRequests:
-		return xerr.TooManyRequests(msg)
-	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
-		return xerr.Timeout(msg)
-	case http.StatusBadGateway, http.StatusServiceUnavailable:
-		return xerr.Unavailable(msg)
-	default:
-		if status >= 500 && status < 600 {
-			return xerr.Unavailable(msg)
-		}
+	if status == http.StatusMethodNotAllowed {
+		// Preserve decide/http's existing BadRequest classification for 405.
 		return xerr.BadRequest(msg)
 	}
+	return httpstatus.Error(status, msg)
 }

@@ -24,6 +24,7 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	fileext "github.com/nexssp/flow/extensions/files"
+	"github.com/nexssp/flow/internal/identifier"
 )
 
 const (
@@ -711,7 +712,7 @@ func scanExpression(text string, index int, validate func(string) error) (int, e
 }
 
 func expressionReferenceStart(text string, index int) (int, bool) {
-	if index > 0 && isIdentifierByte(text[index-1]) {
+	if index > 0 && identifier.IsContinueByte(text[index-1]) {
 		return 0, false
 	}
 	if _, ok := strings.CutPrefix(text[index:], "embed."); !ok {
@@ -721,11 +722,11 @@ func expressionReferenceStart(text string, index int) (int, bool) {
 }
 
 func identifierEnd(text string, start int) int {
-	if start >= len(text) || !isIdentifierStart(text[start]) {
+	if start >= len(text) || !identifier.IsStartByte(text[start]) {
 		return start
 	}
 	end := start + 1
-	for end < len(text) && isIdentifierByte(text[end]) {
+	for end < len(text) && identifier.IsContinueByte(text[end]) {
 		end++
 	}
 	return end
@@ -755,6 +756,3 @@ func skipComment(text string, start int) int {
 	}
 	return start
 }
-
-func isIdentifierStart(b byte) bool { return b == '_' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' }
-func isIdentifierByte(b byte) bool  { return isIdentifierStart(b) || b >= '0' && b <= '9' }

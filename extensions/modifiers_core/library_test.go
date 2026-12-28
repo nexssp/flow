@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/nexssp/kernel/xtest/ktest"
+
+	"github.com/nexssp/flow/internal/requestkey"
 )
 
 func TestBundle_WiresModifiers(t *testing.T) {
@@ -27,13 +29,13 @@ func TestBundle_WiresModifiers(t *testing.T) {
 
 func TestDefaultKey_DeterministicAndOrderInsensitive(t *testing.T) {
 	t.Parallel()
-	a := defaultKey(map[string]any{"b": 2, "a": 1})
-	b := defaultKey(map[string]any{"a": 1, "b": 2})
+	a := requestkey.Default(map[string]any{"b": 2, "a": 1})
+	b := requestkey.Default(map[string]any{"a": 1, "b": 2})
 	ktest.RequireEqual(t, a, b)
 	ktest.RequireCondition(t, a != "", "empty key for non-nil input")
 }
 
 func TestDefaultKey_NilInput(t *testing.T) {
 	t.Parallel()
-	ktest.RequireEqual(t, defaultKey(nil), "")
+	ktest.RequireEqual(t, requestkey.Default(nil), "")
 }

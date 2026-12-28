@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nexssp/flow/internal/identifier"
 	"github.com/nexssp/flow/internal/lexical"
 )
 
@@ -686,11 +687,11 @@ func (b *braceScanner) hashStartsCommentAt(position int) bool {
 }
 
 func isFunctionIdentifierStart(value byte) bool {
-	return value == '_' || value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z'
+	return identifier.IsStartByte(value)
 }
 
 func isFunctionIdentifierContinue(value byte) bool {
-	return isFunctionIdentifierStart(value) || value >= '0' && value <= '9'
+	return identifier.IsContinueByte(value)
 }
 
 func isFunctionWhitespace(value byte) bool {

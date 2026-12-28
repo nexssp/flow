@@ -1,6 +1,10 @@
 package lexical
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/nexssp/flow/internal/identifier"
+)
 
 // IsHashLineComment distinguishes a line-leading expression comment from an
 // iterator placeholder followed by a selector or operator.
@@ -154,8 +158,7 @@ func hashWordAt(source string, index int, word string) bool {
 }
 
 func hashIdentifierContinue(character byte) bool {
-	return character == '_' || character >= 'a' && character <= 'z' ||
-		character >= 'A' && character <= 'Z' || character >= '0' && character <= '9'
+	return identifier.IsContinueByte(character)
 }
 
 // HashStartsComment reports whether source[index] starts a # line comment,

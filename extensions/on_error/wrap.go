@@ -21,7 +21,7 @@ func wrapFromMeta(meta map[string]any, inner action.AnyAction) (action.AnyAction
 func wrapWithExpressionCompiler(name string, protected action.AnyAction, cfg Config, expressionCompiler compiler.ExpressionCompiler) action.AnyAction {
 	conditions := compileRulesWithExpressionCompiler(cfg, expressionCompiler)
 	return onerruntime.Wrap(name, protected, func(ctx context.Context, req any, err error) string {
-		env := pipelineErrorEnvironment(ctx, req, err)
+		env := onerruntime.PipelineErrorEnvironment(ctx, req, err)
 		return resolveTargetWithConditionsContext(ctx, cfg, env, conditions)
 	})
 }
@@ -36,7 +36,7 @@ func recoverFn(
 	if terminalErr := onerruntime.TerminalRecoveryError(ctx, err); terminalErr != nil {
 		return nil, terminalErr
 	}
-	env := pipelineErrorEnvironment(ctx, req, err)
+	env := onerruntime.PipelineErrorEnvironment(ctx, req, err)
 	target := resolveTargetWithConditionsContext(ctx, cfg, env, conditions)
 	return onerruntime.Recover(ctx, req, err, target)
 }

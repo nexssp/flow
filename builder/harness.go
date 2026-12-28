@@ -480,11 +480,19 @@ func flowDirectory(path string) string {
 }
 
 func filterExternalRequires(reqs []require.Requirement) []require.Requirement {
+	return filterRequirements(reqs, func(r *require.Requirement) bool {
+		return require.IsRegisteredInProcessRequirement(*r)
+	})
+}
+
+// filterRequirements removes skipped declarations and deduplicates the rest by
+// import, version, and alias while preserving their original order.
+func filterRequirements(reqs []require.Requirement, skip func(*require.Requirement) bool) []require.Requirement {
 	out := make([]require.Requirement, 0, len(reqs))
 	seen := make(map[string]bool, len(reqs))
 	for i := range reqs {
 		r := &reqs[i]
-		if require.IsRegisteredInProcessRequirement(*r) {
+		if skip != nil && skip(r) {
 			continue
 		}
 
@@ -1938,7 +1946,7 @@ func prepareBundleImports(directory string, requirements []require.Requirement) 
 			alias:    fmt.Sprintf("nflowbundle%d", i),
 			path:     importPath,
 			target:   r.Import,
-			options:  optionsLiteral(r.Options),
+			options:  goStringMapLiteral(r.Options),
 			version:  r.Version,
 			reqAlias: r.Alias,
 		})
@@ -2462,28 +2470,6 @@ func tailSegment(path string) string {
 		return path[i+1:]
 	}
 	return path
-}
-
-func optionsLiteral(opts map[string]string) string {
-	if len(opts) == 0 {
-		return "nil"
-	}
-	keys := make([]string, 0, len(opts))
-	for k := range opts {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
-	var b strings.Builder
-	b.WriteString("map[string]string{")
-	for i, k := range keys {
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		fmt.Fprintf(&b, "%q: %q", k, opts[k])
-	}
-	b.WriteString("}")
-	return b.String()
 }
 
 func defaultHarnessGoDirective() string {

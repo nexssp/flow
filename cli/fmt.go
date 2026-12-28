@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/nexssp/kernel/xfs"
 
 	"github.com/nexssp/flow/builder"
-	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/require"
 	flowformatter "github.com/nexssp/flow/formatter"
 )
@@ -46,12 +44,12 @@ func runFmt(ctx context.Context, inv *invocation, args []string) int {
 		fmt.Fprintf(os.Stderr, "nflow fmt: %v\n", validationErr)
 		return 2
 	}
-	ctx, rootErr := withFmtSourceRoot(ctx, options)
+	ctx, rootErr := withSourceRoot(ctx, options.sourceRoot)
 	if rootErr != nil {
 		fmt.Fprintf(os.Stderr, "nflow fmt: %v\n", rootErr)
 		return 2
 	}
-	if err := validateFmtSourceRootFiles(options); err != nil {
+	if err := validateSourceRootFiles(options.sourceRoot, options.files); err != nil {
 		fmt.Fprintf(os.Stderr, "nflow fmt: %v\n", err)
 		return 2
 	}
@@ -121,26 +119,14 @@ func parseFmtOptions(args []string) (fmtOptions, error) {
 			options.checkMode = true
 		case "--stdin":
 			options.stdinMode = true
-		case "--source-root":
-			if sourceRootSeen {
-				return fmtOptions{}, errors.New("--source-root may only be supplied once")
-			}
-			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
-				return fmtOptions{}, errors.New("--source-root requires a directory")
-			}
-			sourceRootSeen = true
-			options.sourceRoot = args[i+1]
-			i++
 		default:
-			if value, ok := strings.CutPrefix(arg, "--source-root="); ok {
-				if sourceRootSeen {
-					return fmtOptions{}, errors.New("--source-root may only be supplied once")
-				}
-				if value == "" {
-					return fmtOptions{}, errors.New("--source-root requires a directory")
-				}
-				sourceRootSeen = true
+			value, consumed, matched, sourceRootErr := parseSourceRootFlag(args, i, &sourceRootSeen)
+			if sourceRootErr != nil {
+				return fmtOptions{}, sourceRootErr
+			}
+			if matched {
 				options.sourceRoot = value
+				i += consumed - 1
 				continue
 			}
 			if strings.HasPrefix(arg, "-") && arg != "-" {
@@ -171,42 +157,6 @@ func validateFmtOptions(options fmtOptions) error {
 	}
 }
 
-func withFmtSourceRoot(ctx context.Context, options fmtOptions) (context.Context, error) {
-	if options.sourceRoot == "" {
-		return ctx, nil
-	}
-	return compiler.WithFilesystemSourceRoot(ctx, options.sourceRoot)
-}
-
-func validateFmtSourceRootFiles(options fmtOptions) error {
-	if options.sourceRoot == "" {
-		return nil
-	}
-	root, err := filepath.Abs(options.sourceRoot)
-	if err != nil {
-		return fmt.Errorf("resolve filesystem source root %q: %w", options.sourceRoot, err)
-	}
-	root, err = filepath.EvalSymlinks(root)
-	if err != nil {
-		return fmt.Errorf("resolve filesystem source root %q: %w", options.sourceRoot, err)
-	}
-	for _, path := range options.files {
-		absolute, err := filepath.Abs(path)
-		if err != nil {
-			return fmt.Errorf("resolve source file %q: %w", path, err)
-		}
-		resolved, err := filepath.EvalSymlinks(absolute)
-		if err != nil {
-			return fmt.Errorf("resolve source file %q: %w", path, err)
-		}
-		relative, err := filepath.Rel(root, resolved)
-		if err != nil || !filepath.IsLocal(relative) {
-			return fmt.Errorf("source file %q is outside source root %q", path, options.sourceRoot)
-		}
-	}
-	return nil
-}
-
 func toolchainFmtContext(ctx context.Context, args []string) (context.Context, int, bool) {
 	if len(args) == 0 || args[0] != "fmt" {
 		return ctx, 0, false
@@ -215,7 +165,7 @@ func toolchainFmtContext(ctx context.Context, args []string) (context.Context, i
 	if err != nil || validateFmtOptions(options) != nil {
 		return ctx, 0, false
 	}
-	ctx, err = withFmtSourceRoot(ctx, options)
+	ctx, err = withSourceRoot(ctx, options.sourceRoot)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "nflow fmt: %v\n", err)
 		return ctx, 2, true

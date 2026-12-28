@@ -21,6 +21,7 @@ import (
 	"github.com/nexssp/kernel/xfs"
 
 	flowfiles "github.com/nexssp/flow/extensions/files"
+	"github.com/nexssp/flow/internal/httpstatus"
 )
 
 // DownloadFile is one HTTP resource in a generic download manifest. Path is
@@ -787,29 +788,7 @@ func inspectDownloadResponse(response *http.Response, file DownloadFile, offset,
 
 func downloadHTTPStatusError(status int, body string) error {
 	message := fmt.Sprintf("fs.download: HTTP %d: %s", status, body)
-	switch status {
-	case http.StatusUnauthorized:
-		return xerr.Unauthorized(message)
-	case http.StatusForbidden:
-		return xerr.Forbidden(message)
-	case http.StatusNotFound:
-		return xerr.NotFound(message)
-	case http.StatusMethodNotAllowed:
-		return xerr.MethodNotAllowed(message)
-	case http.StatusConflict:
-		return xerr.Conflict(message)
-	case http.StatusTooManyRequests:
-		return xerr.TooManyRequests(message)
-	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
-		return xerr.Timeout(message)
-	case http.StatusBadGateway, http.StatusServiceUnavailable:
-		return xerr.Unavailable(message)
-	default:
-		if status >= 500 && status < 600 {
-			return xerr.Unavailable(message)
-		}
-		return xerr.BadRequest(message)
-	}
+	return httpstatus.Error(status, message)
 }
 
 func validateDownloadContentRange(header string, offset, expectedTotal int64) (bodyBytes, declaredTotal int64, err error) {
