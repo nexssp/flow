@@ -18,3 +18,14 @@ func TestExternalPrecompiledBuildMarkerIsRequestScoped(t *testing.T) {
 		t.Fatal("precompiled build marker leaked into an unrelated context")
 	}
 }
+
+func TestResolveDriverInfoUsesInjectedHarnessRoot(t *testing.T) {
+	previous := harnessDriverRoot
+	harnessDriverRoot = t.TempDir()
+	t.Cleanup(func() { harnessDriverRoot = previous })
+
+	root, version := resolveDriverInfo()
+	if root != harnessDriverRoot || version != "" {
+		t.Fatalf("resolveDriverInfo = %q, %q; want injected root %q and empty version", root, version, harnessDriverRoot)
+	}
+}

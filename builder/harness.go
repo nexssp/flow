@@ -224,7 +224,13 @@ func buildAndInstallHarnessRunner(ctx context.Context, plan harnessBuildPlan, di
 		buildStep.Complete("failed")
 		return "", err
 	}
-	buildErr := runGoContext(ctx, buildDir, "build", "-p="+strconv.Itoa(goBuildParallelism()), "-mod=mod", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", tmp, ".")
+	harnessLdflags := "-s -w"
+	if plan.driverRoot != "" {
+		harnessLdflags += " -X " + strconv.Quote("github.com/nexssp/flow/builder.harnessDriverRoot="+plan.driverRoot)
+	} else if usableDriverVersion(plan.driverVersion) {
+		harnessLdflags += " -X " + strconv.Quote("github.com/nexssp/flow/builder.Version="+plan.driverVersion)
+	}
+	buildErr := runGoContext(ctx, buildDir, "build", "-p="+strconv.Itoa(goBuildParallelism()), "-mod=mod", "-trimpath", "-buildvcs=false", "-ldflags="+harnessLdflags, "-o", tmp, ".")
 	if buildErr != nil {
 		buildStep.Complete("failed")
 		return "", explainBuildError(buildErr, plan.external)
@@ -793,6 +799,7 @@ func harnessKeyForDriverWithBuildConfig(reqs []require.Requirement, goworkPath, 
 
 	h := sha256.New()
 	fmt.Fprintln(h, "resolver=go-package-provider-v1")
+	fmt.Fprintln(h, "harness-binary=2")
 	fingerprintedRoots := make(map[string]struct{}, len(sorted)+1)
 	for i := range sorted {
 		r := &sorted[i]
@@ -2967,7 +2974,16 @@ func isRelPath(s string) bool {
 	return strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../")
 }
 
+// harnessDriverRoot is linker-injected into generated harness binaries when
+// they were built from a Flow source checkout. Harness executables live under
+// the cache directory, outside that checkout, so walking the executable path
+// cannot recover the development driver root by itself.
+var harnessDriverRoot string
+
 func resolveDriverInfo() (root, version string) {
+	if harnessDriverRoot != "" {
+		return harnessDriverRoot, ""
+	}
 	if r, err := selfModuleRoot(); err == nil {
 		return r, ""
 	}

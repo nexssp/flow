@@ -23,9 +23,9 @@ import (
 type PreprocessContributions struct {
 	Primaries   []PrimaryExtension
 	CompileOpts []CompileOption
-	// PrecompiledBareActionSafe marks contributed parser primaries as inert or
-	// explicitly preserved by the generated bare-action subset. It must remain
-	// false when the primary can add syntax that generated code does not represent.
+	// PrecompiledBareActionSafe is retained for source compatibility. Parser
+	// primaries are accepted by generated builds, whose lowering rejects any AST
+	// node type that the bare-action subset cannot represent.
 	PrecompiledBareActionSafe bool
 }
 

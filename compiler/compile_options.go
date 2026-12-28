@@ -64,17 +64,18 @@ type CompileOption func(*compileConfig)
 // ValidateGeneratedBareActionOptions rejects compile-time transformations that
 // cannot be represented by the generated bare-action Kernel graph. Advisors
 // must be explicitly classified by their bundles or by a dedicated safe option,
-// and preprocessing may not add wrappers or parser primaries without approval.
+// and preprocessing may not add wrappers without approval. Parser primaries are
+// allowed: they only affect parsing, and generated lowering rejects any AST node
+// type it cannot faithfully reproduce. This keeps unused primaries from external
+// bundles (for example language-runner syntax) from blocking unrelated flows.
 func ValidateGeneratedBareActionOptions(opts []CompileOption, contributions PreprocessContributions) error {
-	if len(contributions.Primaries) != 0 && !contributions.PrecompiledBareActionSafe {
-		return errors.New("precompiled build does not support preprocess-contributed parser primaries")
-	}
+	const embeddedBuildHint = "; use nflow build --embedded"
 	base := applyCompileOptions(opts)
 	if len(base.generatedUnsupportedTransforms) != 0 {
-		return fmt.Errorf("precompiled build cannot preserve compiler transformations from bundle(s): %s", strings.Join(base.generatedUnsupportedTransforms, ", "))
+		return fmt.Errorf("precompiled build cannot preserve compiler transformations from bundle(s): %s%s", strings.Join(base.generatedUnsupportedTransforms, ", "), embeddedBuildHint)
 	}
 	if len(base.advisors) != base.generatedSafeAdvisorCount {
-		return errors.New("precompiled build cannot preserve unclassified atom advisers; mark a bundle safe only if its adviser is inert for bare actions")
+		return errors.New("precompiled build cannot preserve unclassified atom advisers; mark a bundle safe only if its adviser is inert for bare actions" + embeddedBuildHint)
 	}
 
 	combinedOpts := make([]CompileOption, 0, len(opts)+len(contributions.CompileOpts))
@@ -82,13 +83,13 @@ func ValidateGeneratedBareActionOptions(opts []CompileOption, contributions Prep
 	combinedOpts = append(combinedOpts, contributions.CompileOpts...)
 	combined := applyCompileOptions(combinedOpts)
 	if len(combined.advisors) != len(base.advisors) && len(combined.advisors) != combined.generatedSafeAdvisorCount {
-		return errors.New("precompiled build cannot preserve atom advisers contributed during preprocessing")
+		return errors.New("precompiled build cannot preserve atom advisers contributed during preprocessing" + embeddedBuildHint)
 	}
 	if len(combined.advisors) != combined.generatedSafeAdvisorCount {
-		return errors.New("precompiled build cannot preserve unclassified atom advisers contributed during preprocessing")
+		return errors.New("precompiled build cannot preserve unclassified atom advisers contributed during preprocessing" + embeddedBuildHint)
 	}
 	if len(combined.wrappers) != len(base.wrappers) {
-		return errors.New("precompiled build cannot preserve pipeline wrappers contributed during preprocessing")
+		return errors.New("precompiled build cannot preserve pipeline wrappers contributed during preprocessing" + embeddedBuildHint)
 	}
 	return nil
 }

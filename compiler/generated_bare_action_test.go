@@ -40,11 +40,6 @@ func TestValidateGeneratedBareActionOptionsRejectsPreprocessExtensions(t *testin
 		want          string
 	}{
 		{
-			name:          "parser primary",
-			contributions: PreprocessContributions{Primaries: []PrimaryExtension{nil}},
-			want:          "preprocess-contributed parser primaries",
-		},
-		{
 			name:          "atom adviser",
 			contributions: PreprocessContributions{CompileOpts: []CompileOption{WithAtomAdvisors(adviser)}},
 			want:          "atom advisers contributed during preprocessing",
@@ -66,6 +61,11 @@ func TestValidateGeneratedBareActionOptionsRejectsPreprocessExtensions(t *testin
 		PrecompiledBareActionSafe: true,
 	}); err != nil {
 		t.Fatalf("classified inert parser primary validation error = %v", err)
+	}
+	if err := ValidateGeneratedBareActionOptions(base, PreprocessContributions{
+		Primaries: []PrimaryExtension{nil},
+	}); err != nil {
+		t.Fatalf("unused parser primary validation error = %v", err)
 	}
 	if err := ValidateGeneratedBareActionOptions(base, PreprocessContributions{
 		CompileOpts: []CompileOption{WithPrecompiledSafeAtomAdvisors(adviser)},
