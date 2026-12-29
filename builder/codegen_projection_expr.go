@@ -35,10 +35,29 @@ func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sour
 	if err != nil {
 		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot parse projection expression: %v; use nflow build --embedded", err)
 	}
-	code, err := generatedProjectionNodeCodeWithFunctions(tree.Node, "environment", state.functions)
-	if err != nil {
-		position := generatedExpressionPosition(node, sourceName)
-		return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", err)
+	var projectionBody string
+	switch root := tree.Node.(type) {
+	case *exprast.MapNode:
+		body, bodyErr := generatedProjectionMapBody(root, "environment", state.functions, true)
+		if bodyErr != nil {
+			position := generatedExpressionPosition(node, sourceName)
+			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", bodyErr)
+		}
+		projectionBody = body
+	case *exprast.ArrayNode:
+		body, bodyErr := generatedProjectionArrayBody(root, "environment", state.functions, true)
+		if bodyErr != nil {
+			position := generatedExpressionPosition(node, sourceName)
+			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", bodyErr)
+		}
+		projectionBody = body
+	default:
+		code, codeErr := generatedProjectionNodeCodeWithFunctions(tree.Node, "environment", state.functions)
+		if codeErr != nil {
+			position := generatedExpressionPosition(node, sourceName)
+			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", codeErr)
+		}
+		projectionBody = "return " + code
 	}
 	functions, err := generatedProjectionFunctionsCode(state.functions)
 	if err != nil {
@@ -65,13 +84,13 @@ func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sour
 			fmt.Fprintf(&literal, "%s:%s,", strconv.Quote(name), flowValues[name])
 		}
 		literal.WriteString("}")
-		return fmt.Sprintf("runner.NewGeneratedProjectionWithFunctionsAndValues(%s, nil, %s, %s, func(environment map[string]any) (any, error) { return %s }%s)",
-			generatedPosition(node.Pos, sourceName), functions, literal.String(), code, bindingArgs.String()), nil
+		return fmt.Sprintf("runner.NewGeneratedProjectionWithFunctionsAndValues(%s, nil, %s, %s, func(environment map[string]any) (any, error) { %s }%s)",
+			generatedPosition(node.Pos, sourceName), functions, literal.String(), projectionBody, bindingArgs.String()), nil
 	}
 	if constructor == "runner.NewGeneratedProjection" {
-		return fmt.Sprintf("%s(%s, nil, func(environment map[string]any) (any, error) { return %s }%s)", constructor, generatedPosition(node.Pos, sourceName), code, bindingArgs.String()), nil
+		return fmt.Sprintf("%s(%s, nil, func(environment map[string]any) (any, error) { %s }%s)", constructor, generatedPosition(node.Pos, sourceName), projectionBody, bindingArgs.String()), nil
 	}
-	return fmt.Sprintf("%s(%s, nil, %s, func(environment map[string]any) (any, error) { return %s }%s)", constructor, generatedPosition(node.Pos, sourceName), functions, code, bindingArgs.String()), nil
+	return fmt.Sprintf("%s(%s, nil, %s, func(environment map[string]any) (any, error) { %s }%s)", constructor, generatedPosition(node.Pos, sourceName), functions, projectionBody, bindingArgs.String()), nil
 }
 
 func generatedProjectionReferencedBindings(raw string, bindingNames map[string]struct{}) []string {
@@ -317,6 +336,14 @@ func generatedProjectionConditionalCode(node *exprast.ConditionalNode, environme
 }
 
 func generatedProjectionArrayCode(node *exprast.ArrayNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
+	body, err := generatedProjectionArrayBody(node, environment, functions, false)
+	if err != nil {
+		return "", err
+	}
+	return generatedProjectionWrap(body), nil
+}
+
+func generatedProjectionArrayBody(node *exprast.ArrayNode, environment string, functions map[string]flowprojection.FunctionDefinition, charge bool) (string, error) {
 	var body strings.Builder
 	body.WriteString("values := make([]any, 0, " + strconv.Itoa(len(node.Nodes)) + ");")
 	for index, child := range node.Nodes {
@@ -326,11 +353,23 @@ func generatedProjectionArrayCode(node *exprast.ArrayNode, environment string, f
 		}
 		fmt.Fprintf(&body, "value%d, err := %s; if err != nil { return nil, err }; values = append(values, value%d);", index, valueCode, index)
 	}
-	body.WriteString("return values, nil")
-	return generatedProjectionWrap(body.String()), nil
+	if charge {
+		body.WriteString("return runner.GeneratedProjectionMeter(" + environment + ").Charge(values, nil)")
+	} else {
+		body.WriteString("return values, nil")
+	}
+	return body.String(), nil
 }
 
 func generatedProjectionMapCode(node *exprast.MapNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
+	body, err := generatedProjectionMapBody(node, environment, functions, false)
+	if err != nil {
+		return "", err
+	}
+	return generatedProjectionWrap(body), nil
+}
+
+func generatedProjectionMapBody(node *exprast.MapNode, environment string, functions map[string]flowprojection.FunctionDefinition, charge bool) (string, error) {
 	var body strings.Builder
 	body.WriteString("values := make(map[string]any, " + strconv.Itoa(len(node.Pairs)) + ");")
 	for index, item := range node.Pairs {
@@ -348,8 +387,12 @@ func generatedProjectionMapCode(node *exprast.MapNode, environment string, funct
 		}
 		fmt.Fprintf(&body, "key%d, err := %s; if err != nil { return nil, err }; keyText%d, err := runner.GeneratedProjectionStringKey(key%d); if err != nil { return nil, err }; value%d, err := %s; if err != nil { return nil, err }; values[keyText%d] = value%d;", index, keyCode, index, index, index, valueCode, index, index)
 	}
-	body.WriteString("return values, nil")
-	return generatedProjectionWrap(body.String()), nil
+	if charge {
+		body.WriteString("return runner.GeneratedProjectionMeter(" + environment + ").Charge(values, nil)")
+	} else {
+		body.WriteString("return values, nil")
+	}
+	return body.String(), nil
 }
 
 func generatedProjectionSequenceCode(node *exprast.SequenceNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
