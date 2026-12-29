@@ -1,10 +1,12 @@
 package compiler
 
+import "github.com/nexssp/flow/flowruntime"
+
 const (
 	// ExpressionInputName is the expression environment key for the original input.
-	ExpressionInputName = "input"
+	ExpressionInputName = flowruntime.ExpressionInputName
 	// ExpressionRootName is the expression environment key for the current root.
-	ExpressionRootName = "__root__"
+	ExpressionRootName = flowruntime.ExpressionRootName
 	// ExpressionStateName is the expression environment key for the current state.
-	ExpressionStateName = "__state__"
+	ExpressionStateName = flowruntime.ExpressionStateName
 )
