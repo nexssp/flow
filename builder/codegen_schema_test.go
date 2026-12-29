@@ -28,9 +28,11 @@ func TestGenerateKernelProgramEmitsStaticSchemaValidator(t *testing.T) {
 	if !program.needsSchemaRuntime {
 		t.Fatal("generated program does not request the parser-free schema runtime")
 	}
+	generated := generatedProgramSource(program, strings.Repeat("a", 64))
 	for _, want := range []string{
 		"runner.NewGeneratedBoundAction(\"Inputs.validate\"",
-		"schemaruntime.NewValidateAction(schemaruntime.Schema{",
+		`schemaruntime.NewValidateAction(generatedSchemaRegistry()["Inputs"])`,
+		"var generatedSchemaRegistryData = map[string]schemaruntime.Schema{",
 		"Name:\"Name\",JSONName:\"name\",Kind:schemaruntime.KindString,Slice:false,Nested:nil,Required:true",
 		"Name:\"Timeout\",JSONName:\"timeout\",Kind:schemaruntime.KindDuration",
 		"Default:time.Duration(1500000000)",
@@ -39,7 +41,7 @@ func TestGenerateKernelProgramEmitsStaticSchemaValidator(t *testing.T) {
 		"Default:true",
 		`Default:map[string]any{"enabled":true,}`,
 	} {
-		if !strings.Contains(program.graphSource, want) {
+		if !strings.Contains(generated, want) {
 			t.Errorf("generated schema graph lacks %q:\n%s", want, program.graphSource)
 		}
 	}
@@ -47,7 +49,6 @@ func TestGenerateKernelProgramEmitsStaticSchemaValidator(t *testing.T) {
 		t.Fatal("generated duration schema default does not request the time import")
 	}
 
-	generated := generatedProgramSource(program, strings.Repeat("a", 64))
 	if _, err := parser.ParseFile(token.NewFileSet(), "program_generated.go", generated, parser.AllErrors); err != nil {
 		t.Fatalf("generated schema Go is not syntactically valid: %v\n%s", err, generated)
 	}
@@ -81,16 +82,16 @@ func TestGenerateKernelProgramEmitsNestedSliceSchemaDescriptors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generateKernelProgram: %v", err)
 	}
+	generated := generatedProgramSource(program, strings.Repeat("b", 64))
 	for _, want := range []string{
 		"Name:\"Lines\",JSONName:\"lines\",Kind:schemaruntime.KindObject,Slice:true,Nested:&schemaruntime.Schema{Name:\"InvoiceLine\"",
 		"Name:\"Product\",JSONName:\"product\",Kind:schemaruntime.KindObject,Slice:false,Nested:&schemaruntime.Schema{Name:\"Product\"",
 		"Name:\"Name\",JSONName:\"name\",Kind:schemaruntime.KindString,Slice:false,Nested:nil",
 	} {
-		if !strings.Contains(program.graphSource, want) {
+		if !strings.Contains(generated, want) {
 			t.Errorf("generated schema graph lacks %q:\n%s", want, program.graphSource)
 		}
 	}
-	generated := generatedProgramSource(program, strings.Repeat("b", 64))
 	if _, err := parser.ParseFile(token.NewFileSet(), "invoice_generated.go", generated, parser.AllErrors); err != nil {
 		t.Fatalf("generated nested schema Go is not syntactically valid: %v\n%s", err, generated)
 	}
@@ -133,10 +134,10 @@ func TestGenerateKernelProgramEmitsStringSliceSchemaAtFieldPosition(t *testing.T
 	if err != nil {
 		t.Fatalf("generateKernelProgram: %v", err)
 	}
-	if !strings.Contains(program.graphSource, "Name:\"Labels\",JSONName:\"labels\",Kind:schemaruntime.KindString,Slice:true,Nested:nil") {
+	generated := generatedProgramSource(program, strings.Repeat("c", 64))
+	if !strings.Contains(generated, "Name:\"Labels\",JSONName:\"labels\",Kind:schemaruntime.KindString,Slice:true,Nested:nil") {
 		t.Fatalf("generated schema descriptor omitted typed []string metadata:\n%s", program.graphSource)
 	}
-	generated := generatedProgramSource(program, strings.Repeat("c", 64))
 	if _, err := parser.ParseFile(token.NewFileSet(), "string_slice_generated.go", generated, parser.AllErrors); err != nil {
 		t.Fatalf("generated string-slice schema Go is not syntactically valid: %v\n%s", err, generated)
 	}

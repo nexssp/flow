@@ -464,8 +464,8 @@ func TestGenerateKernelProgramLowersDynamicConditionToDirectGo(t *testing.T) {
 		`[]string{"__root__", "input"}`,
 		`runner.GeneratedProjectionLookup(env, "__root__")`,
 		`runner.GeneratedProjectionLookup(env, "input")`,
-		`runner.GeneratedProjectionBinary("==", left, right)`,
-		"if !condition { return false, nil }",
+		`runner.GeneratedProjectionBinary("==", generatedExpressionResultRightLeft, generatedExpressionResultRightRight)`,
+		`runner.GeneratedProjectionCondition(generatedExpressionResultLeft)`,
 	} {
 		if !strings.Contains(program.graphSource, want) {
 			t.Errorf("generated dynamic-if graph lacks %q:\n%s", want, program.graphSource)
@@ -485,7 +485,7 @@ runtime.noop -> { values: uniq(input.values) }`
 	if err != nil {
 		t.Fatalf("generateKernelProgram: %v", err)
 	}
-	if !strings.Contains(program.graphSource, "runner.GeneratedProjectionUniq(value)") {
+	if !strings.Contains(program.graphSource, "runner.GeneratedProjectionUniq(generatedProjectionResultEntry0Argument)") {
 		t.Fatalf("generated projection did not lower uniq to its runtime helper:\n%s", program.graphSource)
 	}
 	generatedSource := generatedProgramSource(program, strings.Repeat("d", 64))
@@ -516,7 +516,7 @@ func TestGenerateKernelProgramLowersInterpolatedDynamicCondition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generateKernelProgram: %v", err)
 	}
-	if !strings.Contains(program.graphSource, "runner.NewGeneratedDynamicIfReferencing(") || !strings.Contains(program.graphSource, "runner.GeneratedProjectionString(value)") || !strings.Contains(program.graphSource, `runner.GeneratedProjectionBinary("==", left, right)`) {
+	if !strings.Contains(program.graphSource, "runner.NewGeneratedDynamicIfReferencing(") || !strings.Contains(program.graphSource, "runner.GeneratedProjectionString(generatedExpressionResultLeftArgument)") || !strings.Contains(program.graphSource, `runner.GeneratedProjectionBinary("==", generatedExpressionResultLeft, generatedExpressionResultRight)`) {
 		t.Fatalf("generated interpolated condition was not lowered to direct Go:\n%s", program.graphSource)
 	}
 }
@@ -573,7 +573,7 @@ func TestGenerateKernelProgramLowersInlineAssertDotPathLikeSource(t *testing.T) 
 	for _, want := range []string{
 		`runner.NewGeneratedInlineAssert(`,
 		`runner.GeneratedProjectionLookup(environment, "amount")`,
-		`runner.GeneratedProjectionBinary(">", left, right)`,
+		`runner.GeneratedProjectionBinary(">", generatedExpressionResultLeft, generatedExpressionResultRight)`,
 	} {
 		if !strings.Contains(program.graphSource, want) {
 			t.Fatalf("generated inline assert graph lacks %q:\n%s", want, program.graphSource)
