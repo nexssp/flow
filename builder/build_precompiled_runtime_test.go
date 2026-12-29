@@ -41,14 +41,29 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 		{id: "approval", pkg: "github.com/nexssp/flow/extensions/approval"},
 		{id: "pool", pkg: "github.com/nexssp/flow/extensions/pool"},
 		{id: "hook", pkg: "github.com/nexssp/flow/extensions/hook"},
+		{id: "bytes", pkg: "github.com/nexssp/flow/extensions/bytes"},
+		{id: "config_yaml", pkg: "github.com/nexssp/flow/extensions/config_yaml"},
+		{id: "decide", pkg: "github.com/nexssp/flow/extensions/decide"},
+		{id: "template", pkg: "github.com/nexssp/flow/extensions/template"},
+		{id: "render", pkg: "github.com/nexssp/flow/extensions/render"},
+		{id: "nodes_bench", pkg: "github.com/nexssp/flow/extensions/nodes_bench"},
+		{id: "nodes_dispatch", pkg: "github.com/nexssp/flow/extensions/nodes_dispatch"},
+		{id: "nodes_distribute", pkg: "github.com/nexssp/flow/extensions/nodes_distribute"},
+		{id: "realtime", pkg: "github.com/nexssp/flow/extensions/realtime"},
 	}
 
 	runtimeBundles, err := precompiledRuntimeBundles(bundles, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runtimeBundles) != 11 || runtimeBundles[0].id != "runtime" || runtimeBundles[1].id != "goactions" || runtimeBundles[2].id != "progress" || runtimeBundles[3].id != "console" || runtimeBundles[4].id != "fs" || runtimeBundles[5].id != "external" || runtimeBundles[6].id != "io" || runtimeBundles[7].id != "stream_ops" || runtimeBundles[8].id != "on_error" || runtimeBundles[9].id != "symbols" || runtimeBundles[10].id != "hook" {
-		t.Fatalf("runtime bundles = %#v, want runtime, goactions, progress, console, fs, external, io, stream_ops, on_error, symbols, and hook runtime bundles", runtimeBundles)
+	wantRuntimeBundles := []string{"runtime", "goactions", "progress", "console", "fs", "external", "io", "stream_ops", "on_error", "symbols", "hook", "bytes", "config_yaml", "decide", "template", "render", "nodes_bench", "nodes_dispatch", "nodes_distribute", "realtime"}
+	if len(runtimeBundles) != len(wantRuntimeBundles) {
+		t.Fatalf("runtime bundles = %#v, want %d runtime bundles", runtimeBundles, len(wantRuntimeBundles))
+	}
+	for i, want := range wantRuntimeBundles {
+		if runtimeBundles[i].id != want {
+			t.Fatalf("runtime bundle %d = %q, want %q", i, runtimeBundles[i].id, want)
+		}
 	}
 
 	mainSource, err := buildGeneratedMain(runtimeBundles, nil, "sample.nflow", true)
@@ -110,6 +125,15 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 		{index: 8, pkg: "github.com/nexssp/flow/extensions/on_error"},
 		{index: 9, pkg: "github.com/nexssp/flow/extensions/symbols"},
 		{index: 10, pkg: "github.com/nexssp/flow/extensions/hook"},
+		{index: 11, pkg: "github.com/nexssp/flow/extensions/bytes"},
+		{index: 12, pkg: "github.com/nexssp/flow/extensions/config_yaml"},
+		{index: 13, pkg: "github.com/nexssp/flow/extensions/decide"},
+		{index: 14, pkg: "github.com/nexssp/flow/extensions/template"},
+		{index: 15, pkg: "github.com/nexssp/flow/extensions/render"},
+		{index: 16, pkg: "github.com/nexssp/flow/extensions/nodes_bench"},
+		{index: 17, pkg: "github.com/nexssp/flow/extensions/nodes_dispatch"},
+		{index: 18, pkg: "github.com/nexssp/flow/extensions/nodes_distribute"},
+		{index: 19, pkg: "github.com/nexssp/flow/extensions/realtime"},
 	} {
 		if !strings.Contains(mainSource, test.pkg) || !strings.Contains(mainSource, fmt.Sprintf("native%d.RuntimeBundle(nil)", test.index)) {
 			t.Errorf("generated main omits runtime constructor/import for %q", test.pkg)

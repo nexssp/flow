@@ -59,3 +59,20 @@ func TestNewGeneratedModifierActionAppliesKernelMetadataAndPolicies(t *testing.T
 		t.Fatalf("authorization metadata = %#v", meta)
 	}
 }
+
+func TestGeneratedCircuitBreakerModifierRunsWithGraphRegistry(t *testing.T) {
+	t.Parallel()
+	called := false
+	target := action.New("test.breaker", func(context.Context, any) (any, error) {
+		called = true
+		return "ok", nil
+	}).Build()
+	registry := action.NewCircuitBreakerRegistry()
+	modified := NewGeneratedModifierActionWithRegistry(target, []GeneratedModifier{{
+		Name: "circuit_breaker", StringValue: "test-shared",
+	}}, registry)
+	got, err := modified.DoAny(t.Context(), nil)
+	if err != nil || got != "ok" || !called {
+		t.Fatalf("generated breaker run = (%v, %v), target called=%t", got, err, called)
+	}
+}

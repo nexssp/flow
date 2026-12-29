@@ -64,12 +64,13 @@ func bundleWithConfig(cfg Config, registry *action.CircuitBreakerRegistry) compi
 	}
 	configErr := cfg.validate()
 	return compiler.Bundle{
-		ID:              ID,
-		Libraries:       []action.Library{{Name: ID}},
-		Build:           compiler.BuildExtension{Modifiers: []string{"retry", "circuit_breaker"}, Replaces: []string{retry.ID}},
-		Fixtures:        fixturesFS,
-		Modifiers:       Modifiers(),
-		AcceptedOptions: append([]string(nil), acceptedOptions...),
+		ID:                        ID,
+		Libraries:                 []action.Library{{Name: ID}},
+		Build:                     compiler.BuildExtension{Modifiers: []string{"retry", "circuit_breaker"}, Replaces: []string{retry.ID}},
+		Fixtures:                  fixturesFS,
+		Modifiers:                 Modifiers(),
+		PrecompiledBareActionSafe: true,
+		AcceptedOptions:           append([]string(nil), acceptedOptions...),
 		ValidateOptions: func() error {
 			if configErr != nil {
 				return fmt.Errorf("resilience configuration: %w", configErr)

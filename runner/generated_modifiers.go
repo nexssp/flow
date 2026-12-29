@@ -29,11 +29,20 @@ type GeneratedModifier struct {
 //
 //nolint:gocyclo // Flat dispatch over the supported Kernel modifier vocabulary.
 func NewGeneratedModifierAction(target action.AnyAction, modifiers []GeneratedModifier) action.AnyAction {
+	return NewGeneratedModifierActionWithRegistry(target, modifiers, action.NewCircuitBreakerRegistry())
+}
+
+// NewGeneratedModifierActionWithRegistry applies modifiers while sharing breaker state
+// only with actions in the same generated program graph.
+func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers []GeneratedModifier, breakers *action.CircuitBreakerRegistry) action.AnyAction {
 	if target == nil {
 		return generatedModifierErrorAction("generated modifier target is nil")
 	}
 	if len(modifiers) == 0 {
 		return target
+	}
+	if breakers == nil {
+		return generatedModifierErrorAction("generated circuit-breaker registry is nil")
 	}
 	builder := action.Dynamic(target)
 	for _, modifier := range modifiers {
@@ -44,6 +53,22 @@ func NewGeneratedModifierAction(target action.AnyAction, modifiers []GeneratedMo
 			builder = builder.Retry(modifier.IntValue, action.ExponentialJitter(10*time.Millisecond, 2*time.Second))
 		case "concurrency":
 			builder = builder.ConcurrencyLimit(modifier.Int32Value)
+		case "circuit_breaker":
+			key := strings.TrimSpace(modifier.StringValue)
+			if key == "" {
+				meta := builder.Describe()
+				if meta == nil || strings.TrimSpace(meta.Name) == "" {
+					return generatedModifierErrorAction("generated :circuit_breaker requires an action name when no key is supplied")
+				}
+				key = strings.TrimSpace(meta.Name)
+			}
+			state, err := breakers.GetOrCreate(key, action.CircuitBreakerConfig{}.Normalized())
+			if err != nil {
+				return generatedModifierErrorAction(fmt.Sprintf("generated :circuit_breaker %q: %v", key, err))
+			}
+			if err := builder.ApplyResilience(action.ResilienceConfig{CircuitBreaker: state}); err != nil {
+				return generatedModifierErrorAction(fmt.Sprintf("generated :circuit_breaker: %v", err))
+			}
 		case "cache":
 			builder = builder.Cache(time.Duration(modifier.DurationNanos), requestkey.Default)
 		case "coalesce":

@@ -9,7 +9,7 @@ vars:
   BASE:
     sh: git merge-base HEAD origin/main 2>/dev/null || echo HEAD
   CENTRAL_REF: 'main'
-  GOTEST: '{{.GOTEST | default "go test"}}'
+  GOTEST: '{{.GOTEST | default "go test -p=3"}}'
 
 tasks:
   default: { cmds: [task --list --sort none], silent: true }

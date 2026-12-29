@@ -15,10 +15,6 @@ var fixturesFS embed.FS
 
 const ID = "realtime"
 
-func init() {
-	compiler.Register(ID, Bundle)
-}
-
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{
 		ID:        ID,

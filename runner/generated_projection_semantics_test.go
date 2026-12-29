@@ -95,6 +95,32 @@ func TestGeneratedProjectionSumAndUnaryPreserveLargeIntegers(t *testing.T) {
 	}
 }
 
+func TestGeneratedProjectionUniqMatchesExprEqualityAndOrder(t *testing.T) {
+	t.Parallel()
+
+	input := []any{
+		1,
+		int64(1),
+		[]any{"nested", 2},
+		[]any{"nested", 2},
+		map[string]any{"id": "a"},
+		map[string]any{"id": "a"},
+		"last",
+		"last",
+	}
+	got, err := GeneratedProjectionUniq(input)
+	if err != nil {
+		t.Fatalf("GeneratedProjectionUniq: %v", err)
+	}
+	want := []any{1, []any{"nested", 2}, map[string]any{"id": "a"}, "last"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("GeneratedProjectionUniq = %#v, want %#v", got, want)
+	}
+	if _, err := GeneratedProjectionUniq(42); err == nil {
+		t.Fatal("GeneratedProjectionUniq accepted a non-collection")
+	}
+}
+
 func TestGeneratedProjectionLetSurvivesChildPayloadNameCollision(t *testing.T) {
 	t.Parallel()
 

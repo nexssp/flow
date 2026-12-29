@@ -616,7 +616,7 @@ func generatedProjectionCharged(environment, code string, err error) (string, er
 func generatedProjectionBuiltinCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
 	code, err := generatedProjectionUnchargedBuiltinCode(name, arguments, environment, functions)
 	switch name {
-	case "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge":
+	case "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge", "uniq":
 		return generatedProjectionCharged(environment, code, err)
 	default:
 		return code, err
@@ -666,6 +666,15 @@ func generatedProjectionUnchargedBuiltinCode(name string, arguments []exprast.No
 		return generatedProjectionSortByBuiltin(arguments, environment, functions)
 	case "merge":
 		return generatedProjectionMergeBuiltin(arguments, environment, functions)
+	case "uniq":
+		if len(arguments) != 1 {
+			return "", errors.New("uniq expects one argument")
+		}
+		argument, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
+		if err != nil {
+			return "", err
+		}
+		return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return runner.GeneratedProjectionUniq(value) }()", nil
 	default:
 		return "", fmt.Errorf("function %q is not in the generated subset", name)
 	}

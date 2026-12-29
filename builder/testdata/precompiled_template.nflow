@@ -1,0 +1,3 @@
+@require github.com/nexssp/flow/extensions/template
+
+template.render (template: "Hello {{.name}}", variables: { name: "Flow" })

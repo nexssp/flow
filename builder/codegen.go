@@ -878,6 +878,9 @@ func validateGeneratedRequirements(meta map[string]any) error {
 	}
 	for i := range requirements {
 		requirement := &requirements[i]
+		if (requirement.Import == "resilience" || strings.HasSuffix(requirement.PackagePath, "/extensions/resilience")) && len(requirement.Options) != 0 {
+			return fmt.Errorf("precompiled build cannot preserve custom resilience @require options; use nflow build --embedded")
+		}
 		for _, target := range []string{requirement.Import, requirement.PackagePath} {
 			if target == "projection" || strings.HasSuffix(target, "/extensions/projection") {
 				return fmt.Errorf("precompiled build does not yet support explicit @require %q because the projection runtime has no parser-free constructor; use nflow build --embedded", target)
@@ -1182,6 +1185,8 @@ func generatedParseModifierInstruction(name, raw string) (generatedModifierInstr
 			return instruction, fmt.Errorf("modifier :%s: parse int32: %w", name, err)
 		}
 		instruction.Int32Value = int32(value)
+	case "circuit_breaker":
+		instruction.StringValue = strings.TrimSpace(raw)
 	case "rate_limit":
 		value, err := strconv.Atoi(raw)
 		if err != nil {
@@ -1294,7 +1299,7 @@ func generatedMergeModifierInstructions(inherited, local []generatedModifierInst
 
 func generatedModifierIsInheritable(name string) bool {
 	switch name {
-	case "timeout", "retry", "concurrency", "cache", "coalesce", "dedup", "idempotent", "rate_limit":
+	case "timeout", "retry", "concurrency", "circuit_breaker", "cache", "coalesce", "dedup", "idempotent", "rate_limit":
 		return true
 	}
 	return false
@@ -1361,7 +1366,7 @@ func generatedExpressionAction(
 		if len(modifiers) == 0 {
 			return inner, nil
 		}
-		return fmt.Sprintf("runner.NewGeneratedModifierAction(%s, %s)", inner, generatedModifierInstructionsExpression(modifiers)), nil
+		return fmt.Sprintf("runner.NewGeneratedModifierActionWithRegistry(%s, %s, generatedCircuitBreakers)", inner, generatedModifierInstructionsExpression(modifiers)), nil
 	case *compiler.LiteralExpr:
 		return generatedLiteralActionExpression(node, sourceName)
 	case *compiler.ProjectionExpr:
@@ -1469,10 +1474,10 @@ func generatedPipelineCallActionExpression(
 		return "", err
 	}
 	if len(inheritedModifiers) != 0 && !generatedExpressionContainsAtom(bodyAST) {
-		inner = fmt.Sprintf("runner.NewGeneratedModifierAction(%s, %s)", inner, generatedModifierInstructionsExpression(inheritedModifiers))
+		inner = fmt.Sprintf("runner.NewGeneratedModifierActionWithRegistry(%s, %s, generatedCircuitBreakers)", inner, generatedModifierInstructionsExpression(inheritedModifiers))
 	}
 	if len(wrapperModifiers) != 0 {
-		inner = fmt.Sprintf("runner.NewGeneratedModifierAction(%s, %s)", inner, generatedModifierInstructionsExpression(wrapperModifiers))
+		inner = fmt.Sprintf("runner.NewGeneratedModifierActionWithRegistry(%s, %s, generatedCircuitBreakers)", inner, generatedModifierInstructionsExpression(wrapperModifiers))
 	}
 	options, err := generatedPipelineOptionsExpression(position, definition, schemas, state)
 	if err != nil {
@@ -1488,7 +1493,7 @@ func generatedPipelineCallActionExpression(
 		expression = fmt.Sprintf("runner.NewGeneratedExplicitPayloadAction(%s, %s, %s)", expression, generatedPosition(position, sourceName), factory)
 	}
 	if len(callModifiers) != 0 {
-		expression = fmt.Sprintf("runner.NewGeneratedModifierAction(%s, %s)", expression, generatedModifierInstructionsExpression(callModifiers))
+		expression = fmt.Sprintf("runner.NewGeneratedModifierActionWithRegistry(%s, %s, generatedCircuitBreakers)", expression, generatedModifierInstructionsExpression(callModifiers))
 	}
 	return expression, nil
 }
@@ -1742,7 +1747,7 @@ func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schem
 			return "", generationErr
 		}
 		if len(modifiers) != 0 {
-			actionExpr = fmt.Sprintf("runner.NewGeneratedModifierAction(%s, %s)", actionExpr, generatedModifierInstructionsExpression(modifiers))
+			actionExpr = fmt.Sprintf("runner.NewGeneratedModifierActionWithRegistry(%s, %s, generatedCircuitBreakers)", actionExpr, generatedModifierInstructionsExpression(modifiers))
 		}
 		return actionExpr, nil
 	}
@@ -1752,7 +1757,7 @@ func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schem
 			strconv.Quote(node.Name), generatedPosition(node.Pos, sourceName),
 			strconv.Quote(declaration.Name), strconv.Quote(declaration.Role), strconv.Quote(declaration.Reason), int64(declaration.Expires))
 		if len(modifiers) != 0 {
-			actionExpr = fmt.Sprintf("runner.NewGeneratedModifierAction(%s, %s)", actionExpr, generatedModifierInstructionsExpression(modifiers))
+			actionExpr = fmt.Sprintf("runner.NewGeneratedModifierActionWithRegistry(%s, %s, generatedCircuitBreakers)", actionExpr, generatedModifierInstructionsExpression(modifiers))
 		}
 		return actionExpr, nil
 	}
@@ -1775,7 +1780,7 @@ func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schem
 		actionExpr := fmt.Sprintf("runner.NewGeneratedBoundActionWithDynamicArguments(%s, %s, %s, %s)",
 			strconv.Quote(node.Name), generatedPosition(node.Pos, sourceName), inner, factory)
 		if len(modifiers) != 0 {
-			actionExpr = fmt.Sprintf("runner.NewGeneratedModifierAction(%s, %s)", actionExpr, generatedModifierInstructionsExpression(modifiers))
+			actionExpr = fmt.Sprintf("runner.NewGeneratedModifierActionWithRegistry(%s, %s, generatedCircuitBreakers)", actionExpr, generatedModifierInstructionsExpression(modifiers))
 		}
 		return actionExpr, nil
 	}
@@ -1798,7 +1803,7 @@ func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schem
 	state.needsMath = state.needsMath || usesMath || actionNeedsMath
 	state.needsTime = state.needsTime || actionNeedsTime || usesTime
 	if len(modifiers) != 0 {
-		actionExpr = fmt.Sprintf("runner.NewGeneratedModifierAction(%s, %s)", actionExpr, generatedModifierInstructionsExpression(modifiers))
+		actionExpr = fmt.Sprintf("runner.NewGeneratedModifierActionWithRegistry(%s, %s, generatedCircuitBreakers)", actionExpr, generatedModifierInstructionsExpression(modifiers))
 	}
 	return actionExpr, nil
 }
@@ -3271,6 +3276,12 @@ func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompi
 		source.WriteString("\t})\n")
 	}
 	source.WriteString("\treturn compileMeta\n}\n\nfunc generatedKernelProgram() action.AnyAction {\n")
+	for _, step := range steps {
+		if strings.Contains(step.actionExpr, "generatedCircuitBreakers") {
+			source.WriteString("\tgeneratedCircuitBreakers := action.NewCircuitBreakerRegistry()\n")
+			break
+		}
+	}
 	for i, step := range steps {
 		if i == 0 {
 			fmt.Fprintf(&source, "\tvar program action.AnyAction = %s\n", step.actionExpr)

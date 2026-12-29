@@ -779,6 +779,29 @@ func GeneratedProjectionFilter(sequence any, callback func(any, int) (any, error
 	return result, nil
 }
 
+// GeneratedProjectionUniq preserves first-seen order and Expr equality
+// semantics for generated projection expressions.
+func GeneratedProjectionUniq(sequence any) ([]any, error) {
+	items, err := generatedProjectionItems(sequence)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]any, 0, len(items))
+	for _, item := range items {
+		duplicate := false
+		for _, existing := range result {
+			if exprruntime.Equal(existing, item) {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			result = append(result, item)
+		}
+	}
+	return result, nil
+}
+
 type generatedProjectionPredicateMode uint8
 
 const (

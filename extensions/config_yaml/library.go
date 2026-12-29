@@ -21,10 +21,6 @@ const ID = "config_yaml"
 //go:embed nflows
 var fixturesFS embed.FS
 
-func init() {
-	compiler.Register(ID, Bundle)
-}
-
 func Bundle(_ map[string]string) compiler.Bundle {
 	config.RegisterYAMLLoader(unmarshal)
 	return compiler.Bundle{

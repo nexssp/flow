@@ -30,17 +30,27 @@ type precompiledParityFailure struct {
 }
 
 // TestPrecompiledSelftestLoweringParity reports how many self-test features
-// that compile normally under the shipped native bundle set can be lowered to
-// a syntactically valid precompiled Go program. Features that need
-// selftest-only bundles are reported separately and excluded from the
-// denominator. Runtime parity for supported scenarios is covered by the
-// focused TestRunBuildPrecompiled* tests.
+// supported by shipped and parser-free optional runtime bundles can be lowered
+// to syntactically valid precompiled Go. selftestkit is available only to this
+// test's source compiler so fixtures can use cov.*; production runtime bundle
+// selection still excludes it. Bundles with unsupported compile-time
+// transformations remain outside this compiler configuration.
 func TestPrecompiledSelftestLoweringParity(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping precompiled selftest parity sweep in short mode")
 	}
 	discoveryBundles := native.SelftestBundles()
-	config, err := runner.BuildConfig(native.Bundles())
+	compileTimeOnly := map[string]struct{}{
+		"data":             {},
+		"nodes_supervisor": {},
+	}
+	parityBundles := make([]compiler.Bundle, 0, len(discoveryBundles))
+	for _, bundle := range discoveryBundles {
+		if _, excluded := compileTimeOnly[bundle.ID]; !excluded {
+			parityBundles = append(parityBundles, bundle)
+		}
+	}
+	config, err := runner.BuildConfig(parityBundles)
 	if err != nil {
 		t.Fatalf("runner.BuildConfig: %v", err)
 	}

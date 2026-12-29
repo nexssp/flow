@@ -34,10 +34,6 @@ const ID = "template"
 //go:embed nflows
 var fixturesFS embed.FS
 
-func init() {
-	compiler.Register(ID, Bundle)
-}
-
 // Bundle exposes the template.render action to Flow.
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{

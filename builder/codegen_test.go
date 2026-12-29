@@ -462,6 +462,23 @@ func TestGenerateKernelProgramLowersDynamicConditionToDirectGo(t *testing.T) {
 	}
 }
 
+func TestGenerateKernelProgramLowersProjectionUniq(t *testing.T) {
+	const source = `@require runtime
+runtime.noop -> { values: uniq(input.values) }`
+	compiled := compileCodegenSource(t, source)
+	program, err := generateKernelProgram(source, compiled, "projection-uniq.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
+	}
+	if !strings.Contains(program.graphSource, "runner.GeneratedProjectionUniq(value)") {
+		t.Fatalf("generated projection did not lower uniq to its runtime helper:\n%s", program.graphSource)
+	}
+	generatedSource := generatedProgramSource(program, strings.Repeat("d", 64))
+	if _, err := parser.ParseFile(token.NewFileSet(), "projection_uniq_generated.go", generatedSource, parser.AllErrors); err != nil {
+		t.Fatalf("generated projection Go is not syntactically valid: %v\n%s", err, generatedSource)
+	}
+}
+
 func TestGenerateKernelProgramDoesNotEmbedUnusedFunctionsInDynamicCondition(t *testing.T) {
 	const source = `@require runtime
 @func rules.isPositive(value int) bool = value > 0
