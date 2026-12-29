@@ -746,6 +746,27 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 				return statements, err
 			}
 		}
+		if name, ok := generatedProjectionStaticCalleeName(current.Callee); ok {
+			if _, exists := functions[name]; exists {
+				arguments := make([]string, 0, len(current.Arguments))
+				var code strings.Builder
+				code.WriteString("{\n")
+				for index, argument := range current.Arguments {
+					argumentTarget := fmt.Sprintf("generatedFunctionArgument%d", index)
+					statements, err := generatedProjectionAssignStatements(argument, environment, functions, argumentTarget)
+					if err != nil {
+						return "", fmt.Errorf("@func %s argument %d: %w", name, index, err)
+					}
+					code.WriteString("var " + argumentTarget + " any\n" + statements + "\n")
+					arguments = append(arguments, argumentTarget)
+				}
+				code.WriteString("var generatedFunctionErr error\n" + target + ", generatedFunctionErr = runner.GeneratedProjectionCallNamed(" +
+					environment + ", " + strconv.Quote(name) + ", []any{")
+				code.WriteString(strings.Join(arguments, ", "))
+				code.WriteString("})\nif generatedFunctionErr != nil { return nil, generatedFunctionErr }\n}")
+				return code.String(), nil
+			}
+		}
 	case *exprast.SequenceNode:
 		if len(current.Nodes) == 0 {
 			return "", errors.New("empty expression sequence")
