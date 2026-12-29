@@ -1577,6 +1577,9 @@ func generatedPrefixImportedPipelineSource(source, namespace string, functions m
 	if source == "" || namespace == "" {
 		return source
 	}
+	if rewritten, err := compiler.RewriteInterpolatedStrings(source); err == nil {
+		source = rewritten
+	}
 	var out strings.Builder
 	out.Grow(len(source) + 16)
 	for i := 0; i < len(source); {
