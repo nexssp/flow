@@ -678,7 +678,10 @@ type projectionStaticTypeBuilder struct {
 
 // StructOf types remain in Go's runtime type table, so share a bounded cache
 // across analyses instead of rebuilding identical expression proxies per call.
-var projectionSharedStaticTypes = newBoundedLRU[projectionStaticTypeKey, reflect.Type](256)
+var (
+	projectionSharedStaticTypes = newBoundedLRU[projectionStaticTypeKey, reflect.Type](256)
+	projectionSharedStructTypes = newBoundedLRU[string, reflect.Type](1024)
+)
 
 func projectionStaticType(valueType reflect.Type, selectorDepth int, builder *projectionStaticTypeBuilder) reflect.Type {
 	if valueType == nil {
@@ -1134,11 +1137,26 @@ func projectionSchemaFields(valueType reflect.Type) ([]reflect.StructField, bool
 }
 
 func makeProjectionStructType(fields []reflect.StructField) (result reflect.Type, err error) {
+	var signature strings.Builder
+	for _, field := range fields {
+		signature.WriteString(field.Name)
+		signature.WriteByte(0)
+		signature.WriteString(field.Type.String())
+		signature.WriteByte(0)
+		signature.WriteString(string(field.Tag))
+		signature.WriteByte(0)
+	}
+	key := signature.String()
+	if cached, ok := projectionSharedStructTypes.Get(key); ok {
+		return cached, nil
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			result = nil
 			err = fmt.Errorf("projection static type: %v", recovered)
 		}
 	}()
-	return reflect.StructOf(fields), nil
+	proxy := reflect.StructOf(fields)
+	projectionSharedStructTypes.Put(key, proxy)
+	return proxy, nil
 }
