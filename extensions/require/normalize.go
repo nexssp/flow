@@ -58,7 +58,7 @@ func BundleImportPath(r Requirement) string {
 	}
 	// Flow's own extension packages expose Bundle at the package root. They are
 	// not third-party repositories using the /nexssflow adapter convention.
-	if strings.HasPrefix(base, flowExtensionPrefix) && len(base) > len(flowExtensionPrefix) {
+	if r.Version != "" && strings.HasPrefix(base, flowExtensionPrefix) && len(base) > len(flowExtensionPrefix) {
 		return base
 	}
 	if r.IsLocal() {
