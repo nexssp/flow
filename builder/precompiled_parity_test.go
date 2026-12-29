@@ -41,8 +41,7 @@ func TestPrecompiledSelftestLoweringParity(t *testing.T) {
 	}
 	discoveryBundles := native.SelftestBundles()
 	compileTimeOnly := map[string]struct{}{
-		"data":             {},
-		"nodes_supervisor": {},
+		"data": {},
 	}
 	parityBundles := make([]compiler.Bundle, 0, len(discoveryBundles))
 	for _, bundle := range discoveryBundles {
@@ -96,7 +95,7 @@ func TestPrecompiledSelftestLoweringParity(t *testing.T) {
 	logModifierBlockers(t, loweringFailures)
 	logPrecompiledParityFailures(t, "not lowered", loweringFailures)
 	logPrecompiledParityFailures(t, "source-ineligible", sourceFailures)
-	const loweringParityFloor = 344
+	const loweringParityFloor = 349
 	if lowered < loweringParityFloor {
 		t.Fatalf("precompiled lowering parity regressed to %d features, below the baseline of %d", lowered, loweringParityFloor)
 	}

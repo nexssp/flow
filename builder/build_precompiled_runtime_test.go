@@ -51,13 +51,14 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 		{id: "nodes_dispatch", pkg: "github.com/nexssp/flow/extensions/nodes_dispatch"},
 		{id: "nodes_distribute", pkg: "github.com/nexssp/flow/extensions/nodes_distribute"},
 		{id: "realtime", pkg: "github.com/nexssp/flow/extensions/realtime"},
+		{id: "nodes_supervisor", pkg: "github.com/nexssp/flow/extensions/nodes_supervisor"},
 	}
 
 	runtimeBundles, err := precompiledRuntimeBundles(bundles, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantRuntimeBundles := []string{"runtime", "goactions", "progress", "console", "fs", "external", "io", "stream_ops", "on_error", "symbols", "hook", "bytes", "config_yaml", "decide", "template", "render", "nodes_bench", "nodes_dispatch", "nodes_distribute", "realtime"}
+	wantRuntimeBundles := []string{"runtime", "goactions", "progress", "console", "fs", "external", "io", "stream_ops", "on_error", "symbols", "hook", "bytes", "config_yaml", "decide", "template", "render", "nodes_bench", "nodes_dispatch", "nodes_distribute", "realtime", "nodes_supervisor"}
 	if len(runtimeBundles) != len(wantRuntimeBundles) {
 		t.Fatalf("runtime bundles = %#v, want %d runtime bundles", runtimeBundles, len(wantRuntimeBundles))
 	}
@@ -135,6 +136,7 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 		{index: 17, pkg: "github.com/nexssp/flow/extensions/nodes_dispatch"},
 		{index: 18, pkg: "github.com/nexssp/flow/extensions/nodes_distribute"},
 		{index: 19, pkg: "github.com/nexssp/flow/extensions/realtime"},
+		{index: 20, pkg: "github.com/nexssp/flow/extensions/nodes_supervisor"},
 	} {
 		if !strings.Contains(mainSource, test.pkg) || !strings.Contains(mainSource, fmt.Sprintf("native%d.RuntimeBundle(nil)", test.index)) {
 			t.Errorf("generated main omits runtime constructor/import for %q", test.pkg)

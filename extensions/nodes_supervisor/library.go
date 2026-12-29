@@ -28,16 +28,13 @@ var fixturesFS embed.FS
 
 const ID = "nodes_supervisor"
 
-func init() {
-	compiler.Register(ID, Bundle)
-}
-
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{
-		ID:         ID,
-		Libraries:  []action.Library{{Name: ID, Actions: []action.AnyAction{Supervisor, Serve}}},
-		Fixtures:   fixturesFS,
-		AtomAdvise: adviseServe,
+		ID:                        ID,
+		Libraries:                 []action.Library{{Name: ID, Actions: []action.AnyAction{Supervisor, Serve}}},
+		Fixtures:                  fixturesFS,
+		PrecompiledBareActionSafe: true,
+		AtomAdvise:                adviseServe,
 		OnPreprocess: func(map[string]any) compiler.PreprocessContributions {
 			return compiler.PreprocessContributions{CompileOpts: []compiler.CompileOption{
 				compiler.WithAtomValueNormalizers(preserveStaticServiceReferences),

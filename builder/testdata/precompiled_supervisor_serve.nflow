@@ -1,0 +1,8 @@
+@description "Precompiled supervisor.serve resolves its static service list"
+@require nodes_supervisor
+@require runtime
+@assert: result == "recovered"
+supervisor.serve ( services: [
+  { id: "service", action: runtime.noop }
+] )
+|| "recovered"
