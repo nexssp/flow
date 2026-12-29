@@ -687,6 +687,24 @@ func GeneratedProjectionBind(environment map[string]any, name string, value any)
 	return child
 }
 
+// GeneratedProjectionBindMutable adds a local binding to an environment map
+// already owned by a generated let sequence. It avoids copying the environment
+// once per declaration while still cloning any shared lexical-name set.
+func GeneratedProjectionBindMutable(environment map[string]any, name string, value any) {
+	environment[name] = value
+	lexical, _ := environment["__projection_lexical_names__"].(map[string]struct{})
+	if _, exists := lexical[name]; exists {
+		return
+	}
+	if lexical == nil {
+		lexical = make(map[string]struct{}, 1)
+	} else {
+		lexical = maps.Clone(lexical)
+	}
+	lexical[name] = struct{}{}
+	environment["__projection_lexical_names__"] = lexical
+}
+
 // GeneratedProjectionCondition applies the strict bool rule used by Flow
 // expressions and returns a positioned action error at the projection boundary.
 func GeneratedProjectionCondition(value any) (bool, error) {

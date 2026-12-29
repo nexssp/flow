@@ -836,7 +836,7 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 			if err != nil {
 				return "", fmt.Errorf("let %q: %w", declaration.Name, err)
 			}
-			code.WriteString("var " + letTarget + " any\n" + letValue + "\nlocalEnvironment = runner.GeneratedProjectionBind(localEnvironment, " + strconv.Quote(declaration.Name) + ", " + letTarget + ")\n")
+			code.WriteString("var " + letTarget + " any\n" + letValue + "\nrunner.GeneratedProjectionBindMutable(localEnvironment, " + strconv.Quote(declaration.Name) + ", " + letTarget + ")\n")
 		}
 		const resultTarget = "generatedSequenceResult"
 		last, err := generatedProjectionAssignStatements(current.Nodes[len(current.Nodes)-1], "localEnvironment", functions, resultTarget)
