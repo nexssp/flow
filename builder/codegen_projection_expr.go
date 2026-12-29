@@ -527,8 +527,7 @@ func generatedProjectionMapStatements(node *exprast.MapNode, environment string,
 
 func generatedProjectionCanFlattenBinary(node *exprast.BinaryNode) bool {
 	return node != nil && node.Operator != "|" &&
-		generatedProjectionBinaryOperatorSupported(node.Operator) &&
-		!generatedProjectionIsLogicalOperator(node.Operator)
+		generatedProjectionBinaryOperatorSupported(node.Operator)
 }
 
 // generatedProjectionAssignStatements lowers a supported eager node into
@@ -553,6 +552,33 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 		left, err := generatedProjectionAssignStatements(current.Left, environment, functions, leftTarget)
 		if err != nil {
 			return "", err
+		}
+		if generatedProjectionIsLogicalOperator(current.Operator) {
+			right, rightErr := generatedProjectionAssignStatements(current.Right, environment, functions, rightTarget)
+			if rightErr != nil {
+				return "", rightErr
+			}
+			var code strings.Builder
+			code.WriteString("{\nvar " + leftTarget + " any\n" + left + "\n")
+			if current.Operator == "??" {
+				code.WriteString("if !runner.GeneratedProjectionIsNil(" + leftTarget + ") {\n" + target + " = " + leftTarget +
+					"\n} else {\nvar " + rightTarget + " any\n" + right + "\n" + target + " = " + rightTarget + "\n}\n}")
+				return code.String(), nil
+			}
+			code.WriteString("var generatedLeftCondition bool\nvar generatedBinaryErr error\ngeneratedLeftCondition, generatedBinaryErr = runner.GeneratedProjectionCondition(" +
+				leftTarget + ")\nif generatedBinaryErr != nil { return nil, generatedBinaryErr }\n")
+			if current.Operator == "and" || current.Operator == "&&" {
+				code.WriteString(target + " = false\nif generatedLeftCondition {\nvar " + rightTarget + " any\n" + right +
+					"\nvar generatedRightCondition bool\ngeneratedRightCondition, generatedBinaryErr = runner.GeneratedProjectionCondition(" +
+					rightTarget + ")\nif generatedBinaryErr != nil { return nil, generatedBinaryErr }\n" + target +
+					" = generatedRightCondition\n}\n}")
+			} else {
+				code.WriteString(target + " = true\nif !generatedLeftCondition {\nvar " + rightTarget + " any\n" + right +
+					"\nvar generatedRightCondition bool\ngeneratedRightCondition, generatedBinaryErr = runner.GeneratedProjectionCondition(" +
+					rightTarget + ")\nif generatedBinaryErr != nil { return nil, generatedBinaryErr }\n" + target +
+					" = generatedRightCondition\n}\n}")
+			}
+			return code.String(), nil
 		}
 		right, err := generatedProjectionAssignStatements(current.Right, environment, functions, rightTarget)
 		if err != nil {
