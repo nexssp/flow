@@ -335,12 +335,13 @@ func generatedProjectionGet(from, key any) (any, error) {
 
 // GeneratedProjectionCount counts sequence items whose predicate is truthy.
 func GeneratedProjectionCount(sequence any, callback func(any, int) (any, error)) (int, error) {
-	items, err := generatedProjectionItems(sequence)
+	items, err := generatedProjectionSequenceOf(sequence)
 	if err != nil {
 		return 0, err
 	}
 	count := 0
-	for index, item := range items {
+	for index := range items.Len() {
+		item := items.At(index)
 		result, err := callback(item, index)
 		if err != nil {
 			return 0, err

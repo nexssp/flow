@@ -748,12 +748,13 @@ func GeneratedProjectionChildEnvironment(parent map[string]any, item any, index 
 
 // GeneratedProjectionMap applies a compiled callback to a sequence.
 func GeneratedProjectionMap(sequence any, callback func(any, int) (any, error)) ([]any, error) {
-	items, err := generatedProjectionItems(sequence)
+	items, err := generatedProjectionSequenceOf(sequence)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]any, len(items))
-	for index, item := range items {
+	result := make([]any, items.Len())
+	for index := range items.Len() {
+		item := items.At(index)
 		result[index], err = callback(item, index)
 		if err != nil {
 			return nil, fmt.Errorf("map item %d: %w", index, err)
@@ -764,12 +765,13 @@ func GeneratedProjectionMap(sequence any, callback func(any, int) (any, error)) 
 
 // GeneratedProjectionFilter applies a compiled predicate to a sequence.
 func GeneratedProjectionFilter(sequence any, callback func(any, int) (any, error)) ([]any, error) {
-	items, err := generatedProjectionItems(sequence)
+	items, err := generatedProjectionSequenceOf(sequence)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]any, 0, len(items))
-	for index, item := range items {
+	result := make([]any, 0, items.Len())
+	for index := range items.Len() {
+		item := items.At(index)
 		value, callErr := callback(item, index)
 		if callErr != nil {
 			return nil, fmt.Errorf("filter item %d: %w", index, callErr)
@@ -788,12 +790,13 @@ func GeneratedProjectionFilter(sequence any, callback func(any, int) (any, error
 // GeneratedProjectionUniq preserves first-seen order and Expr equality
 // semantics for generated projection expressions.
 func GeneratedProjectionUniq(sequence any) ([]any, error) {
-	items, err := generatedProjectionItems(sequence)
+	items, err := generatedProjectionSequenceOf(sequence)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]any, 0, len(items))
-	for _, item := range items {
+	result := make([]any, 0, items.Len())
+	for index := range items.Len() {
+		item := items.At(index)
 		duplicate := false
 		for _, existing := range result {
 			if exprruntime.Equal(existing, item) {
@@ -842,12 +845,13 @@ func GeneratedProjectionOne(sequence any, callback func(any, int) (any, error)) 
 }
 
 func generatedProjectionPredicate(mode generatedProjectionPredicateMode, name string, sequence any, callback func(any, int) (any, error)) (bool, error) {
-	items, err := generatedProjectionItems(sequence)
+	items, err := generatedProjectionSequenceOf(sequence)
 	if err != nil {
 		return false, err
 	}
 	matches := 0
-	for index, item := range items {
+	for index := range items.Len() {
+		item := items.At(index)
 		value, callErr := callback(item, index)
 		if callErr != nil {
 			return false, fmt.Errorf("%s item %d: %w", name, index, callErr)
@@ -892,7 +896,7 @@ func generatedProjectionPredicate(mode generatedProjectionPredicateMode, name st
 
 // GeneratedProjectionTake returns at most count items from the front of a sequence.
 func GeneratedProjectionTake(sequence, count any) ([]any, error) {
-	items, err := generatedProjectionItems(sequence)
+	items, err := generatedProjectionSequenceOf(sequence)
 	if err != nil {
 		return nil, err
 	}
@@ -903,16 +907,20 @@ func GeneratedProjectionTake(sequence, count any) ([]any, error) {
 	if limit < 0 {
 		return nil, fmt.Errorf("take count must not be negative: %d", limit)
 	}
-	if limit < len(items) {
-		items = items[:limit]
+	if limit > items.Len() {
+		limit = items.Len()
 	}
-	return append([]any(nil), items...), nil
+	result := make([]any, limit)
+	for index := range limit {
+		result[index] = items.At(index)
+	}
+	return result, nil
 }
 
 // GeneratedProjectionSortByDirection sorts a sequence by a compiled key
 // expression, optionally in descending order.
 func GeneratedProjectionSortByDirection(sequence any, descending bool, callback func(any, int) (any, error)) ([]any, error) {
-	items, err := generatedProjectionItems(sequence)
+	items, err := generatedProjectionSequenceOf(sequence)
 	if err != nil {
 		return nil, err
 	}
@@ -920,8 +928,9 @@ func GeneratedProjectionSortByDirection(sequence any, descending bool, callback 
 		item any
 		key  any
 	}
-	keyed := make([]keyedItem, len(items))
-	for index, item := range items {
+	keyed := make([]keyedItem, items.Len())
+	for index := range items.Len() {
+		item := items.At(index)
 		keyed[index].item = item
 		keyed[index].key, err = callback(item, index)
 		if err != nil {
@@ -985,4 +994,32 @@ func generatedProjectionItems(sequence any) ([]any, error) {
 		items[index] = value.Index(index).Interface()
 	}
 	return items, nil
+}
+
+type generatedProjectionSequence struct {
+	values    []any
+	reflected reflect.Value
+	length    int
+}
+
+func generatedProjectionSequenceOf(sequence any) (generatedProjectionSequence, error) {
+	if values, ok := sequence.([]any); ok {
+		return generatedProjectionSequence{values: values, length: len(values)}, nil
+	}
+	value := reflect.ValueOf(sequence)
+	if !value.IsValid() || value.Kind() != reflect.Array && value.Kind() != reflect.Slice {
+		return generatedProjectionSequence{}, fmt.Errorf("collection operation requires an array or slice, got %T", sequence)
+	}
+	return generatedProjectionSequence{reflected: value, length: value.Len()}, nil
+}
+
+func (sequence generatedProjectionSequence) Len() int {
+	return sequence.length
+}
+
+func (sequence generatedProjectionSequence) At(index int) any {
+	if sequence.values != nil {
+		return sequence.values[index]
+	}
+	return sequence.reflected.Index(index).Interface()
 }
