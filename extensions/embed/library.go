@@ -178,14 +178,10 @@ func inheritScope(parentMeta, childMeta map[string]any) error {
 	}
 	if directories, ok := parentMeta[directoriesMetaKey].(map[string]map[string][]byte); ok {
 		inherited := make(map[string]map[string][]byte, len(directories))
-		for name, files := range directories {
-			copiedFiles := make(map[string][]byte, len(files))
-			// Embedded directory bytes are immutable for the lifetime of the
-			// compiled program. Share each value instead of copying a potentially
-			// large asset tree into every child pipeline scope.
-			maps.Copy(copiedFiles, files)
-			inherited[name] = copiedFiles
-		}
+		// Embedded directory bytes are immutable for the lifetime of the
+		// compiled program. Share each file map instead of rebuilding it for
+		// every child pipeline scope.
+		maps.Copy(inherited, directories)
 		if current, ok := childMeta[directoriesMetaKey].(map[string]map[string][]byte); ok {
 			maps.Copy(inherited, current)
 		}
