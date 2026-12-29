@@ -109,3 +109,39 @@ func TestGeneratedProjectionCoalesceUsesNilAwareCheck(t *testing.T) {
 		t.Fatalf("generated nil-coalescing still uses interface-only nil comparison:\n%s", code)
 	}
 }
+
+func TestGenerateKernelProgramLowersAdditionalProjectionBuiltins(t *testing.T) {
+	expressions := []string{
+		`fromJSON(toJSON({ ok: true }))`,
+		`concat([1], [2])`,
+		`flatten([[1], [2]])`,
+		`reverse([1, 2])`,
+		`sort([2, 1])`,
+		`max(1, 2)`,
+		`count([1, 2, 3], # > 1)`,
+		`now()`,
+		`get({ a: 1 }, "a")`,
+		`first([1])`,
+		`last([1])`,
+		`keys({ a: 1 })`,
+		`values({ a: 1 })`,
+		`toPairs({ a: 1 })`,
+		`fromPairs([["a", 1]])`,
+		`toBase64("x")`,
+		`fromBase64("eA==")`,
+	}
+	for _, expression := range expressions {
+		t.Run(expression, func(t *testing.T) {
+			source := "@require runtime\nruntime.noop -> { value: " + expression + " } -> runtime.noop"
+			compiled := compileCodegenSource(t, source)
+			program, err := generateKernelProgram(source, compiled, "projection-builtins.nflow")
+			if err != nil {
+				t.Fatalf("generateKernelProgram: %v", err)
+			}
+			generated := generatedProgramSource(program, strings.Repeat("f", 64))
+			if _, err := parser.ParseFile(token.NewFileSet(), "projection_builtins_generated.go", generated, parser.AllErrors); err != nil {
+				t.Fatalf("generated projection builtin Go is not syntactically valid: %v\n%s", err, generated)
+			}
+		})
+	}
+}

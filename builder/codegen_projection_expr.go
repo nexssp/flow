@@ -482,7 +482,9 @@ func generatedProjectionStaticCalleeName(node exprast.Node) (string, bool) {
 func generatedProjectionIsBuiltin(name string) bool {
 	switch name {
 	case "len", "sum", "type", "int", "float", "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge",
-		"all", "any", "none", "one",
+		"all", "any", "none", "one", "count",
+		"toJSON", "fromJSON", "concat", "flatten", "get", "max", "min", "now", "reverse", "sort",
+		"first", "last", "keys", "values", "toPairs", "fromPairs", "toBase64", "fromBase64",
 		"upper", "lower", "trim", "trimPrefix", "trimSuffix", "replace", "split", "splitAfter", "repeat", "join", "indexOf", "lastIndexOf", "hasPrefix", "hasSuffix":
 		return true
 	default:
@@ -616,13 +618,15 @@ func generatedProjectionCharged(environment, code string, err error) (string, er
 func generatedProjectionBuiltinCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
 	code, err := generatedProjectionUnchargedBuiltinCode(name, arguments, environment, functions)
 	switch name {
-	case "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge", "uniq":
+	case "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge", "uniq",
+		"concat", "flatten", "reverse", "sort", "keys", "values", "toPairs", "fromPairs":
 		return generatedProjectionCharged(environment, code, err)
 	default:
 		return code, err
 	}
 }
 
+//nolint:gocyclo // Flat dispatch over the generated projection builtin subset.
 func generatedProjectionUnchargedBuiltinCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
 	switch name {
 	case "len", "sum":
@@ -656,8 +660,11 @@ func generatedProjectionUnchargedBuiltinCode(name string, arguments []exprast.No
 		return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return runner.GeneratedProjectionConvert(value, " + strconv.Quote(name) + ") }()", nil
 	case "map", generatedProjectionFilterBuiltin:
 		return generatedProjectionMapFilterBuiltin(name, arguments, environment, functions)
-	case "all", "any", "none", "one":
+	case "all", "any", "none", "one", "count":
 		return generatedProjectionCollectionPredicateBuiltin(name, arguments, environment, functions)
+	case "toJSON", "fromJSON", "concat", "flatten", "get", "max", "min", "now", "reverse", "sort",
+		"first", "last", "keys", "values", "toPairs", "fromPairs", "toBase64", "fromBase64":
+		return generatedProjectionGenericBuiltinCode(name, arguments, environment, functions)
 	case "upper", "lower", "trim", "trimPrefix", "trimSuffix", "replace", "split", "splitAfter", "repeat", "join", "indexOf", "lastIndexOf", "hasPrefix", "hasSuffix":
 		return generatedProjectionStringBuiltinCode(name, arguments, environment, functions)
 	case "take":
@@ -693,6 +700,20 @@ func generatedProjectionSingleArgumentBuiltin(name string, arguments []exprast.N
 		helper = "GeneratedProjectionSum"
 	}
 	return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return runner." + helper + "(value) }()", nil
+}
+
+func generatedProjectionGenericBuiltinCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
+	var body strings.Builder
+	fmt.Fprintf(&body, "arguments := make([]any, 0, %d);", len(arguments))
+	for index, argument := range arguments {
+		value, err := generatedProjectionNodeCodeWithFunctions(argument, environment, functions)
+		if err != nil {
+			return "", fmt.Errorf("%s argument %d: %w", name, index+1, err)
+		}
+		fmt.Fprintf(&body, "argument%d, err := %s; if err != nil { return nil, err }; arguments = append(arguments, argument%d);", index, value, index)
+	}
+	fmt.Fprintf(&body, "return runner.GeneratedProjectionBuiltin(%s, arguments...)", strconv.Quote(name))
+	return generatedProjectionWrap(body.String()), nil
 }
 
 func generatedProjectionMapFilterBuiltin(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {

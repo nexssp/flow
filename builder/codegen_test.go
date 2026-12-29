@@ -890,7 +890,7 @@ func TestGenerateKernelProgramPrefixesImportedPipelineLocalFunctions(t *testing.
 	files := map[string]string{
 		"child.nflow": "@func math.double(value int) int = value * 2\n" +
 			"@pipeline compute\n" +
-			"  { text: f\"value ${math.double(2)}\" }\n" +
+			"  { text: f\"value ${math.double(2)}\", decoded: fromJSON(\"{\\\"value\\\":1}\").value }\n" +
 			"@end\n",
 	}
 	compiled, _ := compileCodegenFiles(t, root, files)
