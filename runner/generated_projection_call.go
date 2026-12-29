@@ -262,7 +262,8 @@ func GeneratedProjectionCallNamedOrValue(environment map[string]any, name string
 // parameters and access to the source-local generated function table.
 func GeneratedProjectionFunctionEnvironment(environment map[string]any) map[string]any {
 	functions, _ := environment[generatedProjectionFunctionsKey].(map[string]GeneratedProjectionFunction)
-	local := map[string]any{generatedProjectionFunctionsKey: functions}
+	local := make(map[string]any, 2)
+	local[generatedProjectionFunctionsKey] = functions
 	// @func bodies share the caller's budget.
 	if budget, ok := environment[generatedProjectionBudgetKey]; ok {
 		local[generatedProjectionBudgetKey] = budget
