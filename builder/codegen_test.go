@@ -885,6 +885,20 @@ func TestGenerateKernelProgramSupportsIncludedDescriptionAndFunc(t *testing.T) {
 	}
 }
 
+func TestGenerateKernelProgramPrefixesImportedPipelineLocalFunctions(t *testing.T) {
+	const root = "@include \"child.nflow\" AS child\n{ value: 1 } -> child.pipeline.compute"
+	files := map[string]string{
+		"child.nflow": "@func math.double(value int) int = value * 2\n" +
+			"@pipeline compute\n" +
+			"  { value: math.double(2) }\n" +
+			"@end\n",
+	}
+	compiled, _ := compileCodegenFiles(t, root, files)
+	if _, err := generateKernelProgram(root, compiled, "root.nflow"); err != nil {
+		t.Fatalf("generateKernelProgram rejected imported pipeline-local @func call: %v", err)
+	}
+}
+
 func TestBuildGeneratedMainIsValidAndDoesNotEmbedFlowSource(t *testing.T) {
 	mainSource, err := buildGeneratedMain(nil, nil, "codegen.nflow", false)
 	if err != nil {

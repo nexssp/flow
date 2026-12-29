@@ -1495,7 +1495,7 @@ func generatedPipelineCallActionExpression(
 	}
 	fragmentSource := definition.Source
 	if definition.Namespace != "" {
-		fragmentSource = generatedPrefixImportedPipelineSource(fragmentSource, definition.Namespace)
+		fragmentSource = generatedPrefixImportedPipelineSource(fragmentSource, definition.Namespace, state.functions)
 	}
 	inputType, err := flowpipeline.InputDescriptor(
 		state.pipelineSchemas,
@@ -1573,7 +1573,7 @@ func generatedNamespacedActionName(name, namespace string) string {
 }
 
 //nolint:gocyclo // Lexically scans literals, comments, and dotted action chains.
-func generatedPrefixImportedPipelineSource(source, namespace string) string {
+func generatedPrefixImportedPipelineSource(source, namespace string, functions map[string]flowprojection.FunctionDefinition) string {
 	if source == "" || namespace == "" {
 		return source
 	}
@@ -1642,7 +1642,7 @@ func generatedPrefixImportedPipelineSource(source, namespace string) string {
 				}
 			}
 			chain := source[start:end]
-			if generatedImportedActionChain(chain, namespace) {
+			if generatedImportedActionChain(chain, namespace, functions) {
 				out.WriteString(namespace)
 			}
 			out.WriteString(chain)
@@ -1655,9 +1655,12 @@ func generatedPrefixImportedPipelineSource(source, namespace string) string {
 	return out.String()
 }
 
-func generatedImportedActionChain(chain, namespace string) bool {
+func generatedImportedActionChain(chain, namespace string, functions map[string]flowprojection.FunctionDefinition) bool {
 	if strings.HasPrefix(chain, namespace) {
 		return false
+	}
+	if _, exists := functions[namespace+chain]; exists {
+		return true
 	}
 	segments := strings.Split(chain, ".")
 	if len(segments) < 2 {
