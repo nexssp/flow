@@ -292,6 +292,10 @@ func generatedProjectionCompositeCode(node exprast.Node, environment string, fun
 }
 
 func generatedProjectionWrap(body string) string {
+	if strings.HasPrefix(body, "return ") && strings.HasSuffix(body, ", nil") && !strings.ContainsAny(body, ";\n") {
+		value := strings.TrimSuffix(strings.TrimPrefix(body, "return "), ", nil")
+		return "runner.GeneratedProjectionValue(" + value + ")"
+	}
 	return "func() (any, error) { " + body + " }()"
 }
 
@@ -495,15 +499,15 @@ func generatedProjectionIsBuiltin(name string) bool {
 func generatedProjectionConstantCode(value any) (string, error) {
 	switch current := value.(type) {
 	case nil:
-		return "func() (any, error) { return nil, nil }()", nil
+		return "runner.GeneratedProjectionValue(nil)", nil
 	case string:
-		return "func() (any, error) { return " + strconv.Quote(current) + ", nil }()", nil
+		return "runner.GeneratedProjectionValue(" + strconv.Quote(current) + ")", nil
 	case bool:
-		return "func() (any, error) { return " + strconv.FormatBool(current) + ", nil }()", nil
+		return "runner.GeneratedProjectionValue(" + strconv.FormatBool(current) + ")", nil
 	case int:
-		return "func() (any, error) { return int64(" + strconv.Itoa(current) + "), nil }()", nil
+		return "runner.GeneratedProjectionValue(int64(" + strconv.Itoa(current) + "))", nil
 	case float64:
-		return "func() (any, error) { return float64(" + strconv.FormatFloat(current, 'g', -1, 64) + "), nil }()", nil
+		return "runner.GeneratedProjectionValue(float64(" + strconv.FormatFloat(current, 'g', -1, 64) + "))", nil
 	default:
 		return "", fmt.Errorf("constant type %T is unsupported", value)
 	}

@@ -314,6 +314,12 @@ func GeneratedProjectionIsNil(value any) bool {
 	return exprruntime.IsNil(value)
 }
 
+// GeneratedProjectionValue returns a non-erroring generated expression result
+// without introducing a nested closure at the expression node.
+func GeneratedProjectionValue(value any) (any, error) {
+	return value, nil
+}
+
 // GeneratedProjectionMember reads a dynamic member or index without compiling
 // or interpreting expression source.
 func GeneratedProjectionMember(value, property any, optional bool) (any, error) {

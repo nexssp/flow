@@ -125,26 +125,26 @@ func generatedDynamicArgumentsFactory(atom *compiler.Atom, sourceName string, st
 //nolint:gocyclo // Flat dispatch over the supported Flow value kinds.
 func generatedDynamicValueExpression(value *compiler.Value, sourceName string, state *generatedLoweringState) (string, error) {
 	if value == nil {
-		return "func() (any, error) { return nil, nil }()", nil
+		return "runner.GeneratedProjectionValue(nil)", nil
 	}
 	if value.Kind == compiler.ValueString {
 		if reference, ok := generatedCLIReferenceFromString(value.Str); ok {
-			return fmt.Sprintf("func() (any, error) { return %s, nil }()", state.cliReferenceExpression(reference)), nil
+			return fmt.Sprintf("runner.GeneratedProjectionValue(%s)", state.cliReferenceExpression(reference)), nil
 		}
 	}
 	switch value.Kind {
 	case compiler.ValueString:
-		return fmt.Sprintf("func() (any, error) { return %s, nil }()", strconv.Quote(value.Str)), nil
+		return fmt.Sprintf("runner.GeneratedProjectionValue(%s)", strconv.Quote(value.Str)), nil
 	case compiler.ValueNumber:
 		expression, err := generatedFloatExpression(value.Num)
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("func() (any, error) { return %s, nil }()", expression), nil
+		return fmt.Sprintf("runner.GeneratedProjectionValue(%s)", expression), nil
 	case compiler.ValueBool:
-		return fmt.Sprintf("func() (any, error) { return %t, nil }()", value.Bool), nil
+		return fmt.Sprintf("runner.GeneratedProjectionValue(%t)", value.Bool), nil
 	case compiler.ValueNull:
-		return "func() (any, error) { return nil, nil }()", nil
+		return "runner.GeneratedProjectionValue(nil)", nil
 	case compiler.ValueTyped:
 		expression, usesMath, usesTime, err := generatedNativeValueExpression(value.Typed)
 		if err != nil {
@@ -152,7 +152,7 @@ func generatedDynamicValueExpression(value *compiler.Value, sourceName string, s
 		}
 		state.needsMath = state.needsMath || usesMath
 		state.needsTime = state.needsTime || usesTime
-		return fmt.Sprintf("func() (any, error) { return %s, nil }()", expression), nil
+		return fmt.Sprintf("runner.GeneratedProjectionValue(%s)", expression), nil
 	case compiler.ValueBare:
 		if symbol, found := generatedResolveSymbolDeclaration(state.meta, value.Str); found {
 			expression, usesMath, usesTime, err := generatedNativeValueExpression(compiler.RuntimeSymbolValue(symbol))
@@ -161,20 +161,20 @@ func generatedDynamicValueExpression(value *compiler.Value, sourceName string, s
 			}
 			state.needsMath = state.needsMath || usesMath
 			state.needsTime = state.needsTime || usesTime
-			return fmt.Sprintf("func() (any, error) { return %s, nil }()", expression), nil
+			return fmt.Sprintf("runner.GeneratedProjectionValue(%s)", expression), nil
 		}
-		return fmt.Sprintf("func() (any, error) { return %s, nil }()", strconv.Quote(value.Str)), nil
+		return fmt.Sprintf("runner.GeneratedProjectionValue(%s)", strconv.Quote(value.Str)), nil
 	case compiler.ValueRef:
 		if reference, ok := generatedCLIReferenceFromRef(value.Ref); ok {
-			return fmt.Sprintf("func() (any, error) { return %s, nil }()", state.cliReferenceExpression(reference)), nil
+			return fmt.Sprintf("runner.GeneratedProjectionValue(%s)", state.cliReferenceExpression(reference)), nil
 		}
-		return fmt.Sprintf("func() (any, error) { return runner.GeneratedValuePath(input, %s), nil }()", strconv.Quote(value.Ref)), nil
+		return fmt.Sprintf("runner.GeneratedProjectionValue(runner.GeneratedValuePath(input, %s))", strconv.Quote(value.Ref)), nil
 	case compiler.ValueExpression:
 		code, err := generatedAssertionExpressionCode(value.Expression, state.functions, state.pipelineInputNames)
 		if err != nil {
 			return "", fmt.Errorf("expression %q: %w", value.Expression, err)
 		}
-		return fmt.Sprintf("func() (any, error) { return (%s)(environment) }()", code), nil
+		return fmt.Sprintf("(%s)(environment)", code), nil
 	case compiler.ValueMap:
 		return generatedDynamicMapExpression(value, sourceName, state)
 	case compiler.ValueSlice:
