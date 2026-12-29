@@ -52,7 +52,7 @@ func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sour
 			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", bodyErr)
 		}
 		projectionBody = body
-	case *exprast.UnaryNode, *exprast.MemberNode, *exprast.ConditionalNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode, *exprast.SequenceNode:
+	case *exprast.UnaryNode, *exprast.MemberNode, *exprast.ConditionalNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode, *exprast.BuiltinNode, *exprast.SequenceNode:
 		const target = "generatedProjectionResult"
 		statements, bodyErr := generatedProjectionAssignStatements(root, "environment", state.functions, target)
 		if bodyErr != nil {
@@ -411,7 +411,7 @@ func generatedProjectionArrayStatements(node *exprast.ArrayNode, environment str
 			body.WriteString("var " + valueVar + " any; " + statements + "; ")
 			body.WriteString("values = append(values, " + valueVar + "); ")
 			continue
-		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode, *exprast.SequenceNode:
+		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode, *exprast.BuiltinNode, *exprast.SequenceNode:
 			statements, err := generatedProjectionAssignStatements(child, environment, functions, valueVar)
 			if err != nil {
 				return "", fmt.Errorf("array item %d: %w", index, err)
@@ -487,7 +487,7 @@ func generatedProjectionMapStatements(node *exprast.MapNode, environment string,
 				return "", fmt.Errorf("object value %d: %w", index, err)
 			}
 			body.WriteString("var " + valueVar + " any; " + block + "; ")
-		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode, *exprast.SequenceNode:
+		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode, *exprast.BuiltinNode, *exprast.SequenceNode:
 			statements, err := generatedProjectionAssignStatements(nested, environment, functions, valueVar)
 			if err != nil {
 				return "", fmt.Errorf("object value %d: %w", index, err)
@@ -766,6 +766,37 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 				code.WriteString("})\nif generatedFunctionErr != nil { return nil, generatedFunctionErr }\n}")
 				return code.String(), nil
 			}
+		}
+		calleeTarget := target + "Callee"
+		callee, err := generatedProjectionAssignStatements(current.Callee, environment, functions, calleeTarget)
+		if err != nil {
+			return "", fmt.Errorf("call target: %w", err)
+		}
+		argumentTargets := make([]string, len(current.Arguments))
+		var call strings.Builder
+		call.WriteString("{\nvar " + calleeTarget + " any\n" + callee + "\n")
+		for index, argument := range current.Arguments {
+			argumentTargets[index] = fmt.Sprintf("generatedCallArgument%d", index)
+			statements, err := generatedProjectionAssignStatements(argument, environment, functions, argumentTargets[index])
+			if err != nil {
+				return "", fmt.Errorf("call argument %d: %w", index, err)
+			}
+			call.WriteString("var " + argumentTargets[index] + " any\n" + statements + "\n")
+		}
+		call.WriteString("var generatedCallErr error\n")
+		if identifier, ok := current.Callee.(*exprast.IdentifierNode); ok {
+			call.WriteString(target + ", generatedCallErr = runner.GeneratedProjectionCallNamedOrValue(" + environment + ", " +
+				strconv.Quote(identifier.Value) + ", " + calleeTarget + ", []any{" + strings.Join(argumentTargets, ", ") + "})\n")
+		} else {
+			call.WriteString(target + ", generatedCallErr = runner.GeneratedProjectionCall(" + calleeTarget + ", []any{" +
+				strings.Join(argumentTargets, ", ") + "})\n")
+		}
+		call.WriteString("if generatedCallErr != nil { return nil, generatedCallErr }\n}")
+		return call.String(), nil
+	case *exprast.BuiltinNode:
+		statements, handled, err := generatedProjectionBuiltinCallStatements(current.Name, current.Arguments, environment, functions, target)
+		if handled || err != nil {
+			return statements, err
 		}
 	case *exprast.SequenceNode:
 		if len(current.Nodes) == 0 {
