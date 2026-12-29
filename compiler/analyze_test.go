@@ -282,6 +282,25 @@ func TestRequireCompatibleAllowsGuaranteedStructuralCoercions(t *testing.T) {
 	}
 }
 
+func TestRequireProjectionShapeCompatibleExplainsDynamicFields(t *testing.T) {
+	t.Parallel()
+	produced := reflect.StructOf([]reflect.StructField{{
+		Name: "User", Type: reflect.TypeFor[any](), Tag: `json:"user"`,
+	}})
+	consumed := reflect.StructOf([]reflect.StructField{{
+		Name: "User", Type: reflect.TypeFor[string](), Tag: `json:"user"`,
+	}})
+	err := requireProjectionShapeCompatible(
+		TypeDescriptor{Type: produced},
+		TypeDescriptor{Type: consumed},
+		"ai.prompt",
+	)
+	ktest.RequireErrorContains(t, err, `field "user"`)
+	ktest.RequireErrorContains(t, err, "dynamic type interface {}")
+	ktest.RequireErrorContains(t, err, "typed @schema/@pipeline input")
+	ktest.RequireErrorContains(t, err, "string(...)")
+}
+
 func TestRequireCompatibleUsesJSONFieldSelection(t *testing.T) {
 	t.Parallel()
 

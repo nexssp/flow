@@ -582,7 +582,8 @@ func requireCompatible(produced, consumed TypeDescriptor, producer, consumer str
 		return xerr.Validation(
 			"contract mismatch " + producer + " -> " + consumer +
 				": dynamic output type " + produced.Type.String() +
-				" is not guaranteed compatible with " + consumed.Type.String())
+				" is not guaranteed compatible with " + consumed.Type.String() +
+				"; declare a typed input schema or convert the value explicitly")
 	}
 	if err := valueDependentCoercion(produced.Type, consumed.Type); err != nil {
 		return xerr.Validation(
@@ -632,6 +633,20 @@ func requireProjectionShapeCompatible(produced, consumed TypeDescriptor, consume
 	)
 	if mismatch == nil {
 		return nil
+	}
+	if mismatch.produced.Kind() == reflect.Interface {
+		field := "pipeline value"
+		if mismatch.field != "" {
+			field = fmt.Sprintf("field %q", mismatch.field)
+		}
+		hint := "convert it explicitly"
+		if mismatch.consumed.Kind() == reflect.String {
+			hint = "convert it explicitly (for example string(...))"
+		}
+		return xerr.Validation(fmt.Sprintf(
+			"contract mismatch pipeline value -> %s: %s has dynamic type %s, so Flow cannot guarantee it is %s; declare a typed @schema/@pipeline input or %s",
+			consumer, field, mismatch.produced, mismatch.consumed, hint,
+		))
 	}
 	detail := fmt.Sprintf("JSON value type %s is not compatible with %s", mismatch.produced, mismatch.consumed)
 	if mismatch.field != "" {
