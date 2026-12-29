@@ -1,0 +1,14 @@
+@description "Precompiled @pipeline input keeps a scalar schema field concrete"
+@schema StringInput {
+  value string
+}
+
+@pipeline consume_string(request: !StringInput)
+  runtime.noop
+@end
+
+@pipeline project_string(request: !StringInput)
+  { value: .value } -> pipeline.consume_string
+@end
+
+pipeline.project_string

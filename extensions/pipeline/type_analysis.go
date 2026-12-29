@@ -65,6 +65,41 @@ func pipelineContractDescriptor(boundary *schemaBoundaryContract, strict, isRequ
 	return descriptor
 }
 
+// InputDescriptor computes the canonical static-analysis input
+// descriptor for a pipeline's declared request schema selection. It uses the
+// same schema resolution, reflected analysis type, secret tracking, and object
+// contract construction as source pipeline materialization.
+//
+// namespace is the enclosing @include prefix (with its trailing dot) of an
+// imported pipeline. When the selection names a schema local to that module,
+// the qualified name is resolved from the top-level visible schema registry.
+func InputDescriptor(
+	schemaMap map[string]schemaext.Schema,
+	pipelineName, namespace string,
+	selection compiler.PipelineSchemaSelection,
+) (compiler.TypeDescriptor, error) {
+	if selection.Name == "" {
+		return compiler.TypeDescriptor{}, nil
+	}
+	selected := schemaSelection{
+		name:         selection.Name,
+		strict:       selection.Strict,
+		array:        selection.Array,
+		modifierName: "request-schema",
+	}
+	if namespace != "" && !schemaext.IsScalarTypeName(selected.name) {
+		qualified := namespace + selected.name
+		if _, exists := schemaMap[qualified]; exists {
+			selected.name = qualified
+		}
+	}
+	resolved, err := resolvePipelineSchemasWithMap(schemaMap, pipelineName, pipelineSignature{input: &selected})
+	if err != nil {
+		return compiler.TypeDescriptor{}, err
+	}
+	return pipelineContractDescriptor(resolved.requestSchema, resolved.requestSelection.strict, true), nil
+}
+
 func objectContractFromBoundary(boundary *schemaBoundaryContract, strict, isRequest bool, visiting map[string]bool) *compiler.ObjectContract {
 	if boundary == nil {
 		return nil

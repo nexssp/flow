@@ -1,9 +1,10 @@
 package config_yaml
 
 import (
+	"github.com/nexssp/kernel/action"
+
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/config"
-	"github.com/nexssp/kernel/action"
 )
 
 // RuntimeBundle exposes only parser-free runtime capabilities to generated builds.

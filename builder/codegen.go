@@ -28,6 +28,7 @@ import (
 	flowmatch "github.com/nexssp/flow/extensions/match"
 	flowonerror "github.com/nexssp/flow/extensions/on_error"
 	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
+	flowpipeline "github.com/nexssp/flow/extensions/pipeline"
 	flowpool "github.com/nexssp/flow/extensions/pool"
 	flowprojection "github.com/nexssp/flow/extensions/projection"
 	flowrequire "github.com/nexssp/flow/extensions/require"
@@ -159,7 +160,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	cli.collectConfigFlags(compiled.Meta)
 	cli.collectCommands(pipelines)
 	if compiled.AST != nil {
-		steps, needs, err = generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet, compiled.Resolver, pipelines, pipelineSchemas, compiled.Meta, compiled.CompileFragment, &cli)
+		steps, needs, err = generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet, compiled.Resolver, pipelines, pipelineSchemas, compiled.Meta, compiled.CompileFragmentWithInputType, &cli)
 		if err != nil {
 			return generatedKernelProgram{}, err
 		}
@@ -879,7 +880,7 @@ func validateGeneratedRequirements(meta map[string]any) error {
 	for i := range requirements {
 		requirement := &requirements[i]
 		if (requirement.Import == "resilience" || strings.HasSuffix(requirement.PackagePath, "/extensions/resilience")) && len(requirement.Options) != 0 {
-			return fmt.Errorf("precompiled build cannot preserve custom resilience @require options; use nflow build --embedded")
+			return errors.New("precompiled build cannot preserve custom resilience @require options; use nflow build --embedded")
 		}
 		for _, target := range []string{requirement.Import, requirement.PackagePath} {
 			if target == "projection" || strings.HasSuffix(target, "/extensions/projection") {
@@ -899,7 +900,7 @@ func generatedPipelineSteps(
 	pipelines map[string]generatedPipelineDefinition,
 	pipelineSchemas map[string]flowschema.Schema,
 	meta map[string]any,
-	compileFragment func(source, name, inputBinding string) (compiler.Expr, error),
+	compileFragment func(source, name, inputBinding string, inputType compiler.TypeDescriptor) (compiler.Expr, error),
 	cli *generatedCLIProgram,
 ) (generated []generatedKernelStep, needs generatedPipelineNeeds, generationErr error) {
 	nodes := flattenGeneratedPipe(expr)
@@ -986,7 +987,7 @@ type generatedLoweringState struct {
 	pipelineSchemas     map[string]flowschema.Schema
 	meta                map[string]any
 	pipelineStack       map[string]struct{}
-	compileFragment     func(source, name, inputBinding string) (compiler.Expr, error)
+	compileFragment     func(source, name, inputBinding string, inputType compiler.TypeDescriptor) (compiler.Expr, error)
 	inheritedModifiers  []generatedModifierInstruction
 	pipelineInputNames  map[string]struct{}
 	pipelineNamespace   string
@@ -1443,7 +1444,16 @@ func generatedPipelineCallActionExpression(
 	if definition.Namespace != "" {
 		fragmentSource = generatedPrefixImportedPipelineSource(fragmentSource, definition.Namespace)
 	}
-	bodyAST, err := state.compileFragment(fragmentSource, definition.CanonicalName, definition.Signature.InputName)
+	inputType, err := flowpipeline.InputDescriptor(
+		state.pipelineSchemas,
+		definition.CanonicalName,
+		definition.Namespace,
+		definition.Signature.Input,
+	)
+	if err != nil {
+		return "", compiler.SourceError(position, "precompiled build cannot lower @pipeline %q input type: %v", definition.CanonicalName, err)
+	}
+	bodyAST, err := state.compileFragment(fragmentSource, definition.CanonicalName, definition.Signature.InputName, inputType)
 	if err != nil {
 		return "", compiler.SourceError(position, "precompiled build cannot compile @pipeline %q: %v; use nflow build --embedded", definition.CanonicalName, err)
 	}
@@ -1675,7 +1685,7 @@ func appendGeneratedPipelineBoundaryOptions(
 		return nil
 	}
 	selectionName := selection.Name
-	if namespace != "" && !strings.Contains(selectionName, ".") && !isGeneratedSchemaScalarTypeName(selectionName) {
+	if namespace != "" && !isGeneratedSchemaScalarTypeName(selectionName) {
 		qualified := namespace + selectionName
 		if _, exists := schemas[qualified]; exists {
 			selectionName = qualified

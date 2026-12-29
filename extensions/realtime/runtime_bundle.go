@@ -1,8 +1,9 @@
 package realtime
 
 import (
-	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/kernel/action"
+
+	"github.com/nexssp/flow/compiler"
 )
 
 // RuntimeBundle exposes only parser-free runtime capabilities to generated builds.

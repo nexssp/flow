@@ -1,0 +1,10 @@
+@description "An incompatible typed pipeline projection must still fail compilation"
+@schema DynamicValueInput {
+  value any
+}
+
+@pipeline project_incompatible(request: !DynamicValueInput)
+  { template: "Hello {{.name}}", variables: .value } -> template.render
+@end
+
+pipeline.project_incompatible

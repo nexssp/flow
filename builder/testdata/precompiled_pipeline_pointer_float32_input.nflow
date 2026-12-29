@@ -1,0 +1,17 @@
+@description "Precompiled @pipeline input keeps an optional float32 projection concrete"
+@schema PointerScoreInput {
+  score *float32
+}
+@schema FloatScoreInput {
+  score float32
+}
+
+@pipeline consume_float(request: !FloatScoreInput)
+  runtime.noop
+@end
+
+@pipeline project_pointer_float32(request: !PointerScoreInput)
+  { score: .score } -> pipeline.consume_float
+@end
+
+pipeline.project_pointer_float32

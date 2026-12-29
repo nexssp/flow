@@ -48,7 +48,7 @@ type Compilation struct {
 	sourceName          string
 	sourceHash          string
 	precompiledEligible bool
-	compileFragment     func(source, name, inputBinding string) (compiler.Expr, error)
+	compileFragment     func(source, name, inputBinding string, inputType compiler.TypeDescriptor) (compiler.Expr, error)
 }
 
 type executionProgram struct {
@@ -70,12 +70,21 @@ func (c Compilation) SourceIdentity() (name, sha256Hex string) {
 func (c Compilation) PrecompiledKernelEligible() bool { return c.precompiledEligible }
 
 // CompileFragment compiles a Flow fragment, such as a @pipeline body, with
-// this compilation's compiler options, metadata, and bundled primaries.
+// this compilation's compiler options, metadata, and bundled primaries. The
+// named input keeps the dynamic RuntimeInput behavior used by callers that do
+// not have a declared schema descriptor.
 func (c Compilation) CompileFragment(source, name, inputBinding string) (compiler.Expr, error) {
+	return c.CompileFragmentWithInputType(source, name, inputBinding, compiler.TypeDescriptor{})
+}
+
+// CompileFragmentWithInputType compiles a Flow fragment with a declared input
+// type descriptor. The descriptor seeds both the initial TypeAnalysisInput and
+// the named input binding, mirroring source pipeline materialization.
+func (c Compilation) CompileFragmentWithInputType(source, name, inputBinding string, inputType compiler.TypeDescriptor) (compiler.Expr, error) {
 	if c.compileFragment == nil {
 		return nil, errors.New("runner: compilation does not support compiling Flow fragments")
 	}
-	return c.compileFragment(source, name, inputBinding)
+	return c.compileFragment(source, name, inputBinding, inputType)
 }
 
 func topLevelDurableStep(journal action.Journal, meta map[string]any, sourceName, entryName string) (string, bool) {
@@ -530,16 +539,17 @@ func compileSourceWithCache(ctx context.Context, cfg Config, prepared *compiler.
 	return compiled, nil
 }
 
-func newCompilationFragmentCompiler(ctx context.Context, cfg Config, resolver compiler.CapabilityResolver, meta map[string]any, topContribs compiler.PreprocessContributions) func(source, name, inputBinding string) (compiler.Expr, error) {
-	return func(fragmentSource, fragmentName, inputBinding string) (compiler.Expr, error) {
+func newCompilationFragmentCompiler(ctx context.Context, cfg Config, resolver compiler.CapabilityResolver, meta map[string]any, topContribs compiler.PreprocessContributions) func(source, name, inputBinding string, inputType compiler.TypeDescriptor) (compiler.Expr, error) {
+	return func(fragmentSource, fragmentName, inputBinding string, inputType compiler.TypeDescriptor) (compiler.Expr, error) {
 		fragmentOpts := append([]compiler.CompileOption(nil), cfg.CompileOpts...)
 		fragmentOpts = append(fragmentOpts, topContribs.CompileOpts...)
 		var bindings map[string]compiler.TypeDescriptor
 		var pipelineInputBindings map[string]struct{}
 		if inputBinding != "" {
-			bindings = map[string]compiler.TypeDescriptor{
-				inputBinding: {RuntimeInput: true},
+			if inputType.Type == nil && inputType.Object == nil {
+				inputType = compiler.TypeDescriptor{RuntimeInput: true}
 			}
+			bindings = map[string]compiler.TypeDescriptor{inputBinding: inputType}
 			pipelineInputBindings = map[string]struct{}{inputBinding: {}}
 		}
 		res, err := compiler.CompileAction(
@@ -550,6 +560,7 @@ func newCompilationFragmentCompiler(ctx context.Context, cfg Config, resolver co
 			Name:                              fragmentName,
 			InheritedPrimaries:                topContribs.Primaries,
 			InheritedMeta:                     meta,
+			TypeAnalysisInput:                 inputType,
 			TypeAnalysisBindings:              bindings,
 			TypeAnalysisPipelineInputBindings: pipelineInputBindings,
 		})

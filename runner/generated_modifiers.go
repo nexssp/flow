@@ -26,14 +26,14 @@ type GeneratedModifier struct {
 
 // NewGeneratedModifierAction applies a precompiled action's Kernel modifiers
 // through the same Builder methods as the source bundles.
-//
-//nolint:gocyclo // Flat dispatch over the supported Kernel modifier vocabulary.
 func NewGeneratedModifierAction(target action.AnyAction, modifiers []GeneratedModifier) action.AnyAction {
 	return NewGeneratedModifierActionWithRegistry(target, modifiers, action.NewCircuitBreakerRegistry())
 }
 
 // NewGeneratedModifierActionWithRegistry applies modifiers while sharing breaker state
 // only with actions in the same generated program graph.
+//
+//nolint:gocyclo // Flat dispatch over the supported Kernel modifier vocabulary.
 func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers []GeneratedModifier, breakers *action.CircuitBreakerRegistry) action.AnyAction {
 	if target == nil {
 		return generatedModifierErrorAction("generated modifier target is nil")
