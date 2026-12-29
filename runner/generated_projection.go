@@ -981,21 +981,6 @@ func GeneratedProjectionMerge(values ...any) (map[string]any, error) {
 	return result, nil
 }
 
-func generatedProjectionItems(sequence any) ([]any, error) {
-	if values, ok := sequence.([]any); ok {
-		return values, nil
-	}
-	value := reflect.ValueOf(sequence)
-	if !value.IsValid() || value.Kind() != reflect.Array && value.Kind() != reflect.Slice {
-		return nil, fmt.Errorf("collection operation requires an array or slice, got %T", sequence)
-	}
-	items := make([]any, value.Len())
-	for index := range value.Len() {
-		items[index] = value.Index(index).Interface()
-	}
-	return items, nil
-}
-
 type generatedProjectionSequence struct {
 	values    []any
 	reflected reflect.Value

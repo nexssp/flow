@@ -25,7 +25,7 @@ func GeneratedProjectionBuiltin(name string, arguments ...any) (any, error) {
 		}
 		return fmt.Errorf("%s: invalid number of arguments (expected %v, got %d)", name, expected, len(arguments))
 	}
-	sequence := generatedProjectionItems
+	sequence := generatedProjectionSequenceOf
 	switch name {
 	case "toJSON":
 		if err := requireCount(1); err != nil {
@@ -59,7 +59,9 @@ func GeneratedProjectionBuiltin(name string, arguments ...any) (any, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s: argument %d: %w", name, index+1, err)
 			}
-			out = append(out, items...)
+			for itemIndex := range items.Len() {
+				out = append(out, items.At(itemIndex))
+			}
 		}
 		return out, nil
 	case "flatten":
@@ -174,9 +176,9 @@ func GeneratedProjectionBuiltin(name string, arguments ...any) (any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reverse: %w", err)
 		}
-		out := make([]any, len(items))
-		for index := range items {
-			out[len(items)-1-index] = items[index]
+		out := make([]any, items.Len())
+		for index := range items.Len() {
+			out[items.Len()-1-index] = items.At(index)
 		}
 		return out, nil
 	case "sort":
@@ -195,7 +197,10 @@ func GeneratedProjectionBuiltin(name string, arguments ...any) (any, error) {
 			}
 			descending = order == "desc"
 		}
-		out := append([]any(nil), items...)
+		out := make([]any, items.Len())
+		for index := range items.Len() {
+			out[index] = items.At(index)
+		}
 		sort.SliceStable(out, func(left, right int) bool {
 			if descending {
 				return exprruntime.More(out[left], out[right])
@@ -211,13 +216,13 @@ func GeneratedProjectionBuiltin(name string, arguments ...any) (any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		if len(items) == 0 {
+		if items.Len() == 0 {
 			return nil, nil //nolint:nilnil // Empty sequence has a nil endpoint in expr.
 		}
 		if name == "first" {
-			return items[0], nil
+			return items.At(0), nil
 		}
-		return items[len(items)-1], nil
+		return items.At(items.Len() - 1), nil
 	case "keys", "values":
 		if err := requireCount(1); err != nil {
 			return nil, err
@@ -258,16 +263,17 @@ func GeneratedProjectionBuiltin(name string, arguments ...any) (any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("fromPairs: %w", err)
 		}
-		out := make(map[any]any, len(items))
-		for index, item := range items {
-			pair, err := sequence(item)
-			if err != nil || len(pair) != 2 {
+		out := make(map[any]any, items.Len())
+		for index := range items.Len() {
+			pair, err := sequence(items.At(index))
+			if err != nil || pair.Len() != 2 {
 				return nil, fmt.Errorf("fromPairs: item %d must contain exactly two values", index)
 			}
-			if pair[0] != nil && !reflect.TypeOf(pair[0]).Comparable() {
+			key, value := pair.At(0), pair.At(1)
+			if key != nil && !reflect.TypeOf(key).Comparable() {
 				return nil, fmt.Errorf("fromPairs: item %d key is not comparable", index)
 			}
-			out[pair[0]] = pair[1]
+			out[key] = value
 		}
 		return out, nil
 	case "toBase64":
