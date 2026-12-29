@@ -809,9 +809,102 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 	return "{ generatedAssigned, err := " + code + "; if err != nil { return nil, err }; " + target + " = generatedAssigned }", nil
 }
 
-//nolint:goconst // Builtin name sets mirror the generated lowering dispatch.
+//nolint:goconst,gocyclo // Builtin name sets mirror the generated lowering dispatch.
 func generatedProjectionBuiltinCallStatements(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition, target string) (statements string, handled bool, err error) {
 	switch name {
+	case "map", generatedProjectionFilterBuiltin, "all", "any", "none", "one", "count":
+		if len(arguments) != 2 {
+			return "", false, nil
+		}
+		sequenceTarget := target + "Sequence"
+		sequence, err := generatedProjectionAssignStatements(arguments[0], environment, functions, sequenceTarget)
+		if err != nil {
+			return "", true, err
+		}
+		body, err := generatedProjectionCallbackExpression(arguments[1], functions)
+		if err != nil {
+			return "", true, err
+		}
+		helper := "GeneratedProjectionMap"
+		switch name {
+		case generatedProjectionFilterBuiltin:
+			helper = "GeneratedProjectionFilter"
+		case "all", "any", "none", "one", "count":
+			helper = "GeneratedProjection" + strings.ToUpper(name[:1]) + name[1:]
+		}
+		callback := "func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironment(" + environment + ", item, index); return " + body + " }"
+		return "{\nvar " + sequenceTarget + " any\n" + sequence + "\nvar generatedBuiltinErr error\n" + target +
+			", generatedBuiltinErr = runner." + helper + "(" + sequenceTarget + ", " + callback +
+			")\nif generatedBuiltinErr != nil { return nil, generatedBuiltinErr }\n}", true, nil
+	case "take":
+		if len(arguments) != 2 {
+			return "", false, nil
+		}
+		sequenceTarget, countTarget := target+"Sequence", target+"Count"
+		sequence, err := generatedProjectionAssignStatements(arguments[0], environment, functions, sequenceTarget)
+		if err != nil {
+			return "", true, err
+		}
+		count, err := generatedProjectionAssignStatements(arguments[1], environment, functions, countTarget)
+		if err != nil {
+			return "", true, err
+		}
+		return "{\nvar " + sequenceTarget + " any\n" + sequence + "\nvar " + countTarget + " any\n" + count +
+			"\nvar generatedBuiltinErr error\n" + target + ", generatedBuiltinErr = runner.GeneratedProjectionTake(" +
+			sequenceTarget + ", " + countTarget + ")\nif generatedBuiltinErr != nil { return nil, generatedBuiltinErr }\n}", true, nil
+	case "sortBy":
+		if len(arguments) != 2 && len(arguments) != 3 {
+			return "", false, nil
+		}
+		descending := false
+		if len(arguments) == 3 {
+			direction, ok := arguments[2].(*exprast.StringNode)
+			if !ok || direction.Value != "asc" && direction.Value != "desc" {
+				return "", false, nil
+			}
+			descending = direction.Value == "desc"
+		}
+		sequenceTarget := target + "Sequence"
+		sequence, err := generatedProjectionAssignStatements(arguments[0], environment, functions, sequenceTarget)
+		if err != nil {
+			return "", true, err
+		}
+		key, err := generatedProjectionCallbackExpression(arguments[1], functions)
+		if err != nil {
+			return "", true, err
+		}
+		callback := "func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironment(" + environment + ", item, index); return " + key + " }"
+		return "{\nvar " + sequenceTarget + " any\n" + sequence + "\nvar generatedBuiltinErr error\n" + target +
+			", generatedBuiltinErr = runner.GeneratedProjectionSortByDirection(" + sequenceTarget + ", " +
+			strconv.FormatBool(descending) + ", " + callback +
+			")\nif generatedBuiltinErr != nil { return nil, generatedBuiltinErr }\n}", true, nil
+	case "merge":
+		var code strings.Builder
+		code.WriteString("{\n")
+		argumentTargets := make([]string, len(arguments))
+		for index, argument := range arguments {
+			argumentTargets[index] = fmt.Sprintf("generatedMergeArgument%d", index)
+			statements, err := generatedProjectionAssignStatements(argument, environment, functions, argumentTargets[index])
+			if err != nil {
+				return "", true, err
+			}
+			code.WriteString("var " + argumentTargets[index] + " any\n" + statements + "\n")
+		}
+		code.WriteString("var generatedBuiltinErr error\n" + target + ", generatedBuiltinErr = runner.GeneratedProjectionMerge(" +
+			strings.Join(argumentTargets, ", ") + ")\nif generatedBuiltinErr != nil { return nil, generatedBuiltinErr }\n}")
+		return code.String(), true, nil
+	case "uniq":
+		if len(arguments) != 1 {
+			return "", false, nil
+		}
+		argumentTarget := target + "Argument"
+		argument, err := generatedProjectionAssignStatements(arguments[0], environment, functions, argumentTarget)
+		if err != nil {
+			return "", true, err
+		}
+		return "{\nvar " + argumentTarget + " any\n" + argument + "\nvar generatedBuiltinErr error\n" + target +
+			", generatedBuiltinErr = runner.GeneratedProjectionUniq(" + argumentTarget +
+			")\nif generatedBuiltinErr != nil { return nil, generatedBuiltinErr }\n}", true, nil
 	case "len", "sum", "type", "int", "float", generatedProjectionStringBuiltin:
 		if len(arguments) != 1 {
 			return "", false, nil
