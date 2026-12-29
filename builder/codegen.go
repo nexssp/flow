@@ -573,7 +573,7 @@ func generatedAssertionExpressionCode(expression string, functions map[string]fl
 	if err != nil {
 		return "", err
 	}
-	valueCode, err := generatedProjectionNodeCodeWithFunctions(tree.Node, "environment", functions)
+	valueCode, err := generatedProjectionAssignStatements(tree.Node, "environment", functions, "generatedExpressionResult")
 	if err != nil {
 		return "", err
 	}
@@ -582,9 +582,9 @@ func generatedAssertionExpressionCode(expression string, functions map[string]fl
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("func(environment map[string]any) (any, error) { runner.GeneratedProjectionSetFunctions(environment, %s); return %s }", functionsCode, valueCode), nil
+		return fmt.Sprintf("func(environment map[string]any) (any, error) { runner.GeneratedProjectionSetFunctions(environment, %s); var generatedExpressionResult any; %s; return generatedExpressionResult, nil }", functionsCode, valueCode), nil
 	}
-	return fmt.Sprintf("func(environment map[string]any) (any, error) { return %s }", valueCode), nil
+	return fmt.Sprintf("func(environment map[string]any) (any, error) { var generatedExpressionResult any; %s; return generatedExpressionResult, nil }", valueCode), nil
 }
 
 func lowerGeneratedOnErrorCondition(condition string) (xerr.Kind, error) {
@@ -2367,17 +2367,17 @@ func generatedIfConditionCode(node *flowsyntax.IfExpr, sourceName string, functi
 		condition := literal.Value
 		return "", nil, &condition, nil
 	}
-	valueCode, err := generatedProjectionNodeCodeWithFunctions(tree.Node, "env", functions)
+	valueCode, err := generatedProjectionAssignStatements(tree.Node, "env", functions, "generatedExpressionResult")
 	if err != nil {
 		return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower this if condition: %v; use nflow build --embedded", err)
 	}
-	conditionExpression := fmt.Sprintf("func(env map[string]any) (any, error) { return %s }", valueCode)
+	conditionExpression := fmt.Sprintf("func(env map[string]any) (any, error) { var generatedExpressionResult any; %s; return generatedExpressionResult, nil }", valueCode)
 	if generatedProjectionUsesFunction(tree.Node, functions) {
 		functionsCode, err := generatedProjectionFunctionsCode(functions)
 		if err != nil {
 			return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower @func declarations used by this if condition: %v; use nflow build --embedded", err)
 		}
-		conditionExpression = fmt.Sprintf("func(env map[string]any) (any, error) { runner.GeneratedProjectionSetFunctions(env, %s); return %s }", functionsCode, valueCode)
+		conditionExpression = fmt.Sprintf("func(env map[string]any) (any, error) { runner.GeneratedProjectionSetFunctions(env, %s); var generatedExpressionResult any; %s; return generatedExpressionResult, nil }", functionsCode, valueCode)
 	}
 	return conditionExpression, generatedIfConditionReferencedNames(tree.Node), nil, nil
 }

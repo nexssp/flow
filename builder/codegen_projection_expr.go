@@ -152,7 +152,7 @@ func generatedProjectionFunctionsCode(functions map[string]flowprojection.Functi
 		if err != nil {
 			return "", compiler.SourceError(definition.Position, "@func %s: cannot parse body: %v", name, err)
 		}
-		body, err := generatedProjectionNodeCodeWithFunctions(tree.Node, "localEnvironment", functions)
+		body, err := generatedProjectionAssignStatements(tree.Node, "localEnvironment", functions, "generatedFunctionResult")
 		if err != nil {
 			return "", compiler.SourceError(definition.Position, "@func %s: cannot lower body: %v", name, err)
 		}
@@ -161,7 +161,7 @@ func generatedProjectionFunctionsCode(functions map[string]flowprojection.Functi
 		for index, parameter := range definition.Parameters {
 			fmt.Fprintf(&function, "argument%d, err := runner.GeneratedProjectionCoerceFunctionValue(arguments[%d], %s); if err != nil { return nil, err }; localEnvironment[%s] = argument%d;", index, index, strconv.Quote(parameter.Type), strconv.Quote(parameter.Name), index)
 		}
-		fmt.Fprintf(&function, "result, err := %s; if err != nil { return nil, err }; return runner.GeneratedProjectionCoerceFunctionValue(result, %s) })", body, strconv.Quote(definition.Result))
+		fmt.Fprintf(&function, "var generatedFunctionResult any\n%s\nreturn runner.GeneratedProjectionCoerceFunctionValue(generatedFunctionResult, %s) })", body, strconv.Quote(definition.Result))
 		fmt.Fprintf(&output, "%s:%s,", strconv.Quote(name), function.String())
 	}
 	output.WriteString("}")
@@ -526,8 +526,7 @@ func generatedProjectionMapStatements(node *exprast.MapNode, environment string,
 }
 
 func generatedProjectionCanFlattenBinary(node *exprast.BinaryNode) bool {
-	return node != nil && node.Operator != "|" &&
-		generatedProjectionBinaryOperatorSupported(node.Operator)
+	return node != nil && (node.Operator == "|" || generatedProjectionBinaryOperatorSupported(node.Operator))
 }
 
 // generatedProjectionAssignStatements lowers a supported eager node into
@@ -542,6 +541,26 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 	case *exprast.ArrayNode:
 		return generatedProjectionArrayStatements(current, environment, functions, target, true)
 	case *exprast.BinaryNode:
+		if current.Operator == "|" {
+			switch right := current.Right.(type) {
+			case *exprast.BuiltinNode:
+				arguments := append([]exprast.Node{current.Left}, right.Arguments...)
+				statements, handled, err := generatedProjectionBuiltinCallStatements(right.Name, arguments, environment, functions, target)
+				if err != nil {
+					return "", err
+				}
+				if !handled {
+					return "", fmt.Errorf("function %q is not in the generated subset", right.Name)
+				}
+				return statements, nil
+			case *exprast.CallNode:
+				clone := *right
+				clone.Arguments = append([]exprast.Node{current.Left}, right.Arguments...)
+				return generatedProjectionAssignStatements(&clone, environment, functions, target)
+			default:
+				return "", fmt.Errorf("pipeline right side %T is unsupported", current.Right)
+			}
+		}
 		if !generatedProjectionCanFlattenBinary(current) {
 			break
 		}
@@ -852,7 +871,7 @@ func generatedProjectionBuiltinCallStatements(name string, arguments []exprast.N
 		if err != nil {
 			return "", true, err
 		}
-		body, err := generatedProjectionCallbackExpression(arguments[1], functions)
+		callback, err := generatedProjectionCallbackFunction(arguments[1], environment, functions)
 		if err != nil {
 			return "", true, err
 		}
@@ -863,7 +882,6 @@ func generatedProjectionBuiltinCallStatements(name string, arguments []exprast.N
 		case "all", "any", "none", "one", "count":
 			helper = "GeneratedProjection" + strings.ToUpper(name[:1]) + name[1:]
 		}
-		callback := "func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironment(" + environment + ", item, index); return " + body + " }"
 		return "{\nvar " + sequenceTarget + " any\n" + sequence + "\nvar generatedBuiltinErr error\n" + target +
 			", generatedBuiltinErr = runner." + helper + "(" + sequenceTarget + ", " + callback +
 			")\nif generatedBuiltinErr != nil { return nil, generatedBuiltinErr }\n}", true, nil
@@ -900,11 +918,10 @@ func generatedProjectionBuiltinCallStatements(name string, arguments []exprast.N
 		if err != nil {
 			return "", true, err
 		}
-		key, err := generatedProjectionCallbackExpression(arguments[1], functions)
+		callback, err := generatedProjectionCallbackFunction(arguments[1], environment, functions)
 		if err != nil {
 			return "", true, err
 		}
-		callback := "func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironment(" + environment + ", item, index); return " + key + " }"
 		return "{\nvar " + sequenceTarget + " any\n" + sequence + "\nvar generatedBuiltinErr error\n" + target +
 			", generatedBuiltinErr = runner.GeneratedProjectionSortByDirection(" + sequenceTarget + ", " +
 			strconv.FormatBool(descending) + ", " + callback +
@@ -1385,7 +1402,7 @@ func generatedProjectionMapFilterBuiltin(name string, arguments []exprast.Node, 
 	if err != nil {
 		return "", err
 	}
-	body, err := generatedProjectionCallbackExpression(arguments[1], functions)
+	callback, err := generatedProjectionCallbackFunction(arguments[1], environment, functions)
 	if err != nil {
 		return "", err
 	}
@@ -1393,15 +1410,20 @@ func generatedProjectionMapFilterBuiltin(name string, arguments []exprast.Node, 
 	if name == generatedProjectionFilterBuiltin {
 		helper = "GeneratedProjectionFilter"
 	}
-	callback := "func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironment(" + environment + ", item, index); return " + body + " }"
 	return "func() (any, error) { sequence, err := " + sequence + "; if err != nil { return nil, err }; return runner." + helper + "(sequence, " + callback + ") }()", nil
 }
 
-func generatedProjectionCallbackExpression(expression exprast.Node, functions map[string]flowprojection.FunctionDefinition) (string, error) {
+func generatedProjectionCallbackFunction(expression exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
 	if wrapper, ok := expression.(*exprast.PredicateNode); ok {
 		expression = wrapper.Node
 	}
-	return generatedProjectionNodeCodeWithFunctions(expression, "itemEnvironment", functions)
+	const target = "generatedCallbackResult"
+	statements, err := generatedProjectionAssignStatements(expression, "itemEnvironment", functions, target)
+	if err != nil {
+		return "", err
+	}
+	return "func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironment(" +
+		environment + ", item, index); var " + target + " any; " + statements + "; return " + target + ", nil }", nil
 }
 
 func generatedProjectionCollectionPredicateBuiltin(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
@@ -1412,12 +1434,11 @@ func generatedProjectionCollectionPredicateBuiltin(name string, arguments []expr
 	if err != nil {
 		return "", err
 	}
-	body, err := generatedProjectionCallbackExpression(arguments[1], functions)
+	callback, err := generatedProjectionCallbackFunction(arguments[1], environment, functions)
 	if err != nil {
 		return "", err
 	}
 	helper := "GeneratedProjection" + strings.ToUpper(name[:1]) + name[1:]
-	callback := "func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironment(" + environment + ", item, index); return " + body + " }"
 	return "func() (any, error) { sequence, err := " + sequence + "; if err != nil { return nil, err }; return runner." + helper + "(sequence, " + callback + ") }()", nil
 }
 
@@ -1466,11 +1487,10 @@ func generatedProjectionSortByBuiltin(arguments []exprast.Node, environment stri
 	if err != nil {
 		return "", err
 	}
-	key, err := generatedProjectionCallbackExpression(arguments[1], functions)
+	callback, err := generatedProjectionCallbackFunction(arguments[1], environment, functions)
 	if err != nil {
 		return "", err
 	}
-	callback := "func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironment(" + environment + ", item, index); return " + key + " }"
 	return "func() (any, error) { sequence, err := " + sequence + "; if err != nil { return nil, err }; return runner.GeneratedProjectionSortByDirection(sequence, " + strconv.FormatBool(descending) + ", " + callback + ") }()", nil
 }
 
