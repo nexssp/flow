@@ -1,0 +1,3 @@
+@description "Precompiled local include preserves child @require declarations"
+@include ./precompiled_include_require--child.nflow AS child
+{ value: "ok" } -> child.pipeline.echo

@@ -1,0 +1,4 @@
+@require selftestkit
+@pipeline echo
+  cov.echo
+@end

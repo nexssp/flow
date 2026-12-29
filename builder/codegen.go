@@ -303,11 +303,11 @@ func validateGeneratedIncludedDirectives(source, sourceName string) error {
 			continue
 		}
 		switch fields[0] {
-		case "symbols", schemaExtensionName, "go", "macro", pipelineExtensionName, descriptionExtensionName, "func", "profile", "const", "const.load", "config.load", "enum", scopeExtensionName, generatedApprovalName, embedExtensionName, "pool", "include", "end":
+		case "symbols", schemaExtensionName, "go", "macro", pipelineExtensionName, descriptionExtensionName, "func", "profile", "const", "const.load", "config.load", "enum", scopeExtensionName, generatedApprovalName, embedExtensionName, "pool", "include", "require", "end":
 			continue
 		}
 		position := generatedTokenPosition(source, sourceName, token)
-		return compiler.SourceError(position, "precompiled build only supports @symbols, @schema, and @go declarations in local @include child modules; @%s is unsupported there; use nflow build --embedded", fields[0])
+		return compiler.SourceError(position, "precompiled build only supports @symbols, @schema, @go, and @require declarations in local @include child modules; @%s is unsupported there; use nflow build --embedded", fields[0])
 	}
 	return nil
 }
