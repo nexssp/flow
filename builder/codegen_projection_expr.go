@@ -52,7 +52,7 @@ func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sour
 			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", bodyErr)
 		}
 		projectionBody = body
-	case *exprast.UnaryNode, *exprast.MemberNode, *exprast.ConditionalNode, *exprast.SliceNode:
+	case *exprast.UnaryNode, *exprast.MemberNode, *exprast.ConditionalNode, *exprast.SliceNode, *exprast.ChainNode:
 		const target = "generatedProjectionResult"
 		statements, bodyErr := generatedProjectionAssignStatements(root, "environment", state.functions, target)
 		if bodyErr != nil {
@@ -411,7 +411,7 @@ func generatedProjectionArrayStatements(node *exprast.ArrayNode, environment str
 			body.WriteString("var " + valueVar + " any; " + statements + "; ")
 			body.WriteString("values = append(values, " + valueVar + "); ")
 			continue
-		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode:
+		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode:
 			statements, err := generatedProjectionAssignStatements(child, environment, functions, valueVar)
 			if err != nil {
 				return "", fmt.Errorf("array item %d: %w", index, err)
@@ -487,7 +487,7 @@ func generatedProjectionMapStatements(node *exprast.MapNode, environment string,
 				return "", fmt.Errorf("object value %d: %w", index, err)
 			}
 			body.WriteString("var " + valueVar + " any; " + block + "; ")
-		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode:
+		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode:
 			statements, err := generatedProjectionAssignStatements(nested, environment, functions, valueVar)
 			if err != nil {
 				return "", fmt.Errorf("object value %d: %w", index, err)
@@ -644,6 +644,74 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 			baseTarget + ", " + fromValue + ", " + strconv.FormatBool(current.From != nil) + ", " +
 			toValue + ", " + strconv.FormatBool(current.To != nil) + ", " + strconv.FormatBool(current.Optional) +
 			")\nif generatedSliceErr != nil { return nil, generatedSliceErr }\n}")
+		return code.String(), nil
+	case *exprast.ChainNode:
+		type chainStep struct {
+			optional bool
+			member   *exprast.MemberNode
+			slice    *exprast.SliceNode
+		}
+		var steps []chainStep
+		base := current.Node
+	collect:
+		for {
+			switch node := base.(type) {
+			case *exprast.MemberNode:
+				steps = append(steps, chainStep{optional: node.Optional, member: node})
+				base = node.Node
+			case *exprast.SliceNode:
+				steps = append(steps, chainStep{optional: node.Optional, slice: node})
+				base = node.Node
+			default:
+				break collect
+			}
+		}
+		var code strings.Builder
+		code.WriteString("{\nvar generatedChainValue any\n")
+		baseStatements, err := generatedProjectionAssignStatements(base, environment, functions, "generatedChainValue")
+		if err != nil {
+			return "", err
+		}
+		code.WriteString(baseStatements + "\nvar generatedChainDone bool\nvar generatedChainErr error\n")
+		for index, step := range slices.Backward(steps) {
+			if step.optional {
+				code.WriteString("if !generatedChainDone && runner.GeneratedProjectionIsNil(generatedChainValue) { " + target + " = nil; generatedChainDone = true }\n")
+			}
+			code.WriteString("if !generatedChainDone {\n")
+			if step.member != nil {
+				propertyTarget := fmt.Sprintf("generatedChainProperty%d", index)
+				property, err := generatedProjectionAssignStatements(step.member.Property, environment, functions, propertyTarget)
+				if err != nil {
+					return "", err
+				}
+				code.WriteString("var " + propertyTarget + " any\n" + property + "\n")
+				fmt.Fprintf(&code, "generatedChainValue, generatedChainErr = runner.GeneratedProjectionMember(generatedChainValue, %s, %t)\n", propertyTarget, step.member.Optional)
+			} else {
+				fromTarget := fmt.Sprintf("generatedChainFrom%d", index)
+				toTarget := fmt.Sprintf("generatedChainTo%d", index)
+				fromValue, toValue := "nil", "nil"
+				if step.slice.From != nil {
+					fromStatements, err := generatedProjectionAssignStatements(step.slice.From, environment, functions, fromTarget)
+					if err != nil {
+						return "", err
+					}
+					code.WriteString("var " + fromTarget + " any\n" + fromStatements + "\n")
+					fromValue = fromTarget
+				}
+				if step.slice.To != nil {
+					toStatements, err := generatedProjectionAssignStatements(step.slice.To, environment, functions, toTarget)
+					if err != nil {
+						return "", err
+					}
+					code.WriteString("var " + toTarget + " any\n" + toStatements + "\n")
+					toValue = toTarget
+				}
+				fmt.Fprintf(&code, "generatedChainValue, generatedChainErr = runner.GeneratedProjectionSlice(generatedChainValue, %s, %t, %s, %t, %t)\n",
+					fromValue, step.slice.From != nil, toValue, step.slice.To != nil, step.slice.Optional)
+			}
+			code.WriteString("if generatedChainErr != nil { return nil, generatedChainErr }\n}\n")
+		}
+		code.WriteString("if !generatedChainDone { " + target + " = generatedChainValue }\n}")
 		return code.String(), nil
 	default:
 		code, err := generatedProjectionNodeCodeWithFunctions(node, environment, functions)
