@@ -51,6 +51,23 @@ func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sour
 			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", bodyErr)
 		}
 		projectionBody = body
+	case *exprast.BinaryNode:
+		if generatedProjectionCanFlattenBinary(root) {
+			const target = "generatedProjectionResult"
+			statements, bodyErr := generatedProjectionAssignStatements(root, "environment", state.functions, target)
+			if bodyErr != nil {
+				position := generatedExpressionPosition(node, sourceName)
+				return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", bodyErr)
+			}
+			projectionBody = "var " + target + " any; " + statements + "; return " + target + ", nil"
+			break
+		}
+		code, codeErr := generatedProjectionNodeCodeWithFunctions(tree.Node, "environment", state.functions)
+		if codeErr != nil {
+			position := generatedExpressionPosition(node, sourceName)
+			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", codeErr)
+		}
+		projectionBody = "return " + code
 	default:
 		code, codeErr := generatedProjectionNodeCodeWithFunctions(tree.Node, "environment", state.functions)
 		if codeErr != nil {
@@ -372,6 +389,17 @@ func generatedProjectionArrayStatements(node *exprast.ArrayNode, environment str
 				return "", fmt.Errorf("array item %d: %w", index, err)
 			}
 			body.WriteString("var " + valueVar + " any; " + block + "; ")
+			body.WriteString("values = append(values, " + valueVar + "); ")
+			continue
+		case *exprast.BinaryNode:
+			if !generatedProjectionCanFlattenBinary(nested) {
+				break
+			}
+			statements, err := generatedProjectionAssignStatements(nested, environment, functions, valueVar)
+			if err != nil {
+				return "", fmt.Errorf("array item %d: %w", index, err)
+			}
+			body.WriteString("var " + valueVar + " any; " + statements + "; ")
 			body.WriteString("values = append(values, " + valueVar + "); ")
 			continue
 		}
