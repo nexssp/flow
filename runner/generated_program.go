@@ -38,7 +38,6 @@ func (generatedPipelineCompiler) CompilePipeline(string) (action.Executable, err
 
 func withGeneratedExecutionContext(ctx context.Context, cfg GeneratedConfig, resolver compiler.CapabilityResolver, meta map[string]any) context.Context {
 	ctx = compiler.WithExpressionMemoryBudget(ctx, cfg.ExpressionMemoryBudget)
-	ctx = flowevents.InstallPublisher(ctx, meta)
 	if compiler.IsStrictConfig(meta) {
 		ctx = compiler.WithStrict(ctx)
 	}
@@ -47,6 +46,7 @@ func withGeneratedExecutionContext(ctx context.Context, cfg GeneratedConfig, res
 	}
 	ctx = contracts.WithCompiler(ctx, generatedPipelineCompiler{})
 	ctx = contracts.WithActionResolver(ctx, resolver)
+	ctx = flowevents.InstallPublisher(ctx, meta, cfg.EventSpecs)
 	return contracts.WithFileResolver(ctx, cfg.FileResolver)
 }
 

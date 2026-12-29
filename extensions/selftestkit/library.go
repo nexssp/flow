@@ -35,19 +35,43 @@ func init() {
 
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{
-		ID:        ID,
-		Libraries: []action.Library{library()},
-		Events: []compiler.EventSpec{{
-			Name:        "selftestkit.events.fixture_ready",
-			Subject:     "events.fixture_ready",
-			Description: "Self-test event for typed route fixtures",
-			PayloadType: reflect.TypeFor[fixtureReadyEvent](),
-		}},
+		ID:              ID,
+		Libraries:       []action.Library{library()},
+		Events:          fixtureEventSpecs(),
 		Fixtures:        fixturesFS,
 		SourceModules:   fixturesFS,
 		ExportedModules: []string{"nflows/bundle_source--module.nflow"},
 		SelfTest:        bundleSourceErrorSelfTests,
 	}
+}
+
+// RuntimeBundle exposes the parser-free coverage fixtures to generated builds.
+func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	events := fixtureEventSpecs()
+	specs := make([]compiler.MountedEventSpec, 0, len(events))
+	for _, event := range events {
+		specs = append(specs, compiler.MountedEventSpec{
+			Name:        event.Name,
+			Subject:     event.Subject,
+			BundleID:    ID,
+			Description: event.Description,
+			PayloadType: event.PayloadType,
+		})
+	}
+	return compiler.RuntimeBundle{
+		ID:         ID,
+		Libraries:  []action.Library{library()},
+		EventSpecs: specs,
+	}
+}
+
+func fixtureEventSpecs() []compiler.EventSpec {
+	return []compiler.EventSpec{{
+		Name:        "selftestkit.events.fixture_ready",
+		Subject:     "events.fixture_ready",
+		Description: "Self-test event for typed route fixtures",
+		PayloadType: reflect.TypeFor[fixtureReadyEvent](),
+	}}
 }
 
 func bundleSourceErrorSelfTests() []compiler.SelfTestSection {

@@ -159,7 +159,7 @@ func TestPrecompiledRuntimeBundlesRejectAllBundles(t *testing.T) {
 }
 
 func TestPrecompiledRuntimeBundlesRejectsMissingRuntimeConstructor(t *testing.T) {
-	for _, id := range []string{"events"} {
+	for _, id := range []string{"data"} {
 		t.Run(id, func(t *testing.T) {
 			_, err := precompiledRuntimeBundles([]nativeBundleInfo{{id: id}}, false)
 			if err == nil || !strings.Contains(err.Error(), "no parser-free runtime constructor") {

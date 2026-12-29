@@ -12,6 +12,7 @@ import (
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/compiler/contracts"
 )
 
 const compiledRoutesMetadataKey = "flow.event.compiled_routes"
@@ -28,6 +29,7 @@ type compiledRoute struct {
 
 type compiledRouteSet struct {
 	bySubject map[string]compiledRoute
+	err       error
 }
 
 var (
@@ -205,9 +207,22 @@ func requestSchemaSelector(handler action.AnyAction) (string, bool) {
 // supplied by the host. The host publisher receives the original payload and
 // context; it may retain the caller-owned payload. No pooled or shared payload
 // state is used by the route table.
-func InstallPublisher(ctx context.Context, meta map[string]any) context.Context {
+func InstallPublisher(ctx context.Context, meta map[string]any, eventSpecs ...[]compiler.MountedEventSpec) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if _, compiled := meta[compiledRoutesMetadataKey]; !compiled {
+		if generated, ok := meta[GeneratedRoutesMetadataKey].([]GeneratedRoute); ok && len(generated) > 0 {
+			var specs []compiler.MountedEventSpec
+			if len(eventSpecs) > 0 {
+				specs = eventSpecs[0]
+			}
+			routeSet, err := materializeGeneratedRoutes(generated, specs, contracts.ActionResolverFromContext(ctx))
+			if err != nil {
+				routeSet = &compiledRouteSet{err: err}
+			}
+			meta[compiledRoutesMetadataKey] = routeSet
+		}
 	}
 	routes, ok := meta[compiledRoutesMetadataKey].(*compiledRouteSet)
 	if !ok || routes == nil || len(routes.bySubject) == 0 {
@@ -266,6 +281,9 @@ func (publisher routedPublisher) PublishEventFromBundle(ctx context.Context, bun
 func (publisher routedPublisher) publishEventFromBundle(ctx context.Context, bundleID, subject string, payload any, routeHandled bool) error {
 	if ctx == nil {
 		return xerr.BadRequest("event publisher context is nil")
+	}
+	if publisher.routes.err != nil {
+		return publisher.routes.err
 	}
 	route, hasRoute := publisher.routes.bySubject[subject]
 	var routeErr error

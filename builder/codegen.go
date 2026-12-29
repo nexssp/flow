@@ -65,6 +65,7 @@ type generatedKernelProgram struct {
 	schemaRegistrySource string
 	needsApproval        bool
 	needsEach            bool
+	needsEvents          bool
 	cli                  generatedCLIProgram
 	goActions            goactionscodegen.Generated
 	embeddedAssets       map[string][]byte
@@ -89,6 +90,7 @@ type generatedCompileMetadata struct {
 	hasSourceLines  bool
 	onErrorRouting  generatedOnErrorPlan
 	hasOnError      bool
+	eventRoutes     []generatedEventRoute
 	strict          bool
 	config          map[string]string
 	symbolsExpr     string
@@ -176,6 +178,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 		return generatedKernelProgram{}, err
 	}
 	compileMeta.assertions = assertions
+	compileMeta.eventRoutes = needs.eventRoutes
 	compileMeta.symbolsExpr = symbolMetadata.expression
 	compileMeta.hasSymbols = len(symbolMetadata.namespaces) != 0
 	compileMeta.configCLI = cli.configDefaults()
@@ -213,6 +216,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 		schemaRegistrySource: schemaRegistrySource,
 		needsApproval:        len(compileMeta.approvals) > 0,
 		needsEach:            needs.each,
+		needsEvents:          len(needs.eventRoutes) > 0,
 		cli:                  cli,
 		goActions:            goActions,
 		embeddedAssets:       embeddedAssets,
@@ -346,7 +350,7 @@ func generatedSourceBuildHash(rootHash string, meta map[string]any) (string, err
 var generatedAllowedDirectiveNames = map[string]struct{}{
 	"require": {}, "version": {}, descriptionExtensionName: {}, "nflow_version": {}, schemaExtensionName: {},
 	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, generatedCLIKindConfig: {}, "config.load": {}, "macro": {}, "assert": {}, pipelineExtensionName: {}, "hook": {},
-	"profile": {}, "const": {}, "const.load": {}, "enum": {}, scopeExtensionName: {}, generatedApprovalName: {}, embedExtensionName: {}, "pool": {},
+	"profile": {}, "const": {}, "const.load": {}, "enum": {}, scopeExtensionName: {}, generatedApprovalName: {}, embedExtensionName: {}, "pool": {}, "events": {},
 }
 
 func generatedDeclaredMacroNames(meta map[string]any) map[string]struct{} {
@@ -932,6 +936,10 @@ func generatedPipelineSteps(
 			steps[i] = generatedKernelStep{name: generatedStepName(node), actionExpr: actionExpr}
 		}
 	}
+	eventRoutes, err := generatedEventRoutes(sourceName, schemas, &state)
+	if err != nil {
+		return nil, generatedPipelineNeeds{}, err
+	}
 	return steps, generatedPipelineNeeds{
 		schemaRuntime:  state.needsSchemaRuntime,
 		math:           state.needsMath,
@@ -939,6 +947,7 @@ func generatedPipelineSteps(
 		context:        state.needsContext,
 		schemaRegistry: state.needsSchemaRegistry,
 		each:           state.needsEach,
+		eventRoutes:    eventRoutes,
 	}, nil
 }
 
@@ -949,6 +958,13 @@ type generatedPipelineNeeds struct {
 	context        bool
 	schemaRegistry bool
 	each           bool
+	eventRoutes    []generatedEventRoute
+}
+
+type generatedEventRoute struct {
+	EventName      string
+	SinkName       string
+	PipelineAction string
 }
 
 func generatedExpressionBindingNames(root compiler.Expr) map[string]struct{} {
@@ -3323,6 +3339,18 @@ func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompi
 		}
 		source.WriteString("\t}\n")
 	}
+	if len(meta.eventRoutes) > 0 {
+		source.WriteString("\tcompileMeta[flowevents.GeneratedRoutesMetadataKey] = []flowevents.GeneratedRoute{\n")
+		for _, route := range meta.eventRoutes {
+			if route.PipelineAction != "" {
+				fmt.Fprintf(&source, "\t\t{EventName:%s, SinkName:%s, Pipeline:%s},\n",
+					strconv.Quote(route.EventName), strconv.Quote(route.SinkName), route.PipelineAction)
+				continue
+			}
+			fmt.Fprintf(&source, "\t\t{EventName:%s, SinkName:%s},\n", strconv.Quote(route.EventName), strconv.Quote(route.SinkName))
+		}
+		source.WriteString("\t}\n")
+	}
 	if meta.hasSourceLines {
 		source.WriteString("\tcompiler.SetSourceLines(compileMeta, []compiler.SourceLine{\n")
 		for _, line := range meta.sourceLines {
@@ -3335,12 +3363,6 @@ func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompi
 		source.WriteString("\t})\n")
 	}
 	source.WriteString("\treturn compileMeta\n}\n\nfunc generatedKernelProgram() action.AnyAction {\n")
-	for _, step := range steps {
-		if strings.Contains(step.actionExpr, "generatedCircuitBreakers") {
-			source.WriteString("\tgeneratedCircuitBreakers := action.NewCircuitBreakerRegistry()\n")
-			break
-		}
-	}
 	for i, step := range steps {
 		if i == 0 {
 			fmt.Fprintf(&source, "\tvar program action.AnyAction = %s\n", step.actionExpr)
@@ -3467,6 +3489,9 @@ import (
 	if program.needsOnErrorRuntime {
 		source.WriteString("\tonerruntime \"github.com/nexssp/flow/extensions/on_error/runtime\"\n")
 	}
+	if program.needsEvents {
+		source.WriteString("\tflowevents \"github.com/nexssp/flow/extensions/events\"\n")
+	}
 	if program.needsOnErrorContext || program.needsContext {
 		source.WriteString("\t\"context\"\n")
 	}
@@ -3474,6 +3499,9 @@ import (
 )
 
 `)
+	if strings.Contains(program.graphSource, "generatedCircuitBreakers") {
+		source.WriteString("var generatedCircuitBreakers = action.NewCircuitBreakerRegistry()\n\n")
+	}
 	source.WriteString(program.graphSource)
 	if program.schemaRegistrySource != "" {
 		source.WriteString(program.schemaRegistrySource)
