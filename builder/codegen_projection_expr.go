@@ -435,6 +435,14 @@ func generatedProjectionMapStatements(node *exprast.MapNode, environment string,
 			}
 			body.WriteString("var " + valueVar + " any; " + block + "; ")
 		default:
+			if binary, ok := pair.Value.(*exprast.BinaryNode); ok && generatedProjectionCanFlattenBinary(binary) {
+				statements, err := generatedProjectionAssignStatements(binary, environment, functions, valueVar)
+				if err != nil {
+					return "", fmt.Errorf("object value %d: %w", index, err)
+				}
+				body.WriteString("var " + valueVar + " any; " + statements + "; ")
+				break
+			}
 			valueCode, err := generatedProjectionNodeCodeWithFunctions(pair.Value, environment, functions)
 			if err != nil {
 				return "", fmt.Errorf("object value %d: %w", index, err)
@@ -450,6 +458,55 @@ func generatedProjectionMapStatements(node *exprast.MapNode, environment string,
 	}
 	body.WriteString("}")
 	return body.String(), nil
+}
+
+func generatedProjectionCanFlattenBinary(node *exprast.BinaryNode) bool {
+	return node != nil && node.Operator != "|" &&
+		generatedProjectionBinaryOperatorSupported(node.Operator) &&
+		!generatedProjectionIsLogicalOperator(node.Operator)
+}
+
+// generatedProjectionAssignStatements lowers a supported eager node into
+// statements assigning an already-declared target variable. It is used by
+// structured projection lowering to avoid another nested closure.
+func generatedProjectionAssignStatements(node exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition, target string) (string, error) {
+	switch current := node.(type) {
+	case *exprast.MapNode:
+		return generatedProjectionMapStatements(current, environment, functions, target, true)
+	case *exprast.ArrayNode:
+		return generatedProjectionArrayStatements(current, environment, functions, target, true)
+	case *exprast.BinaryNode:
+		if !generatedProjectionCanFlattenBinary(current) {
+			break
+		}
+		if err := generatedProjectionValidatePattern(current); err != nil {
+			return "", err
+		}
+		leftTarget, rightTarget := target+"Left", target+"Right"
+		left, err := generatedProjectionAssignStatements(current.Left, environment, functions, leftTarget)
+		if err != nil {
+			return "", err
+		}
+		right, err := generatedProjectionAssignStatements(current.Right, environment, functions, rightTarget)
+		if err != nil {
+			return "", err
+		}
+		return "{\nvar " + leftTarget + " any\n" + left + "\nvar " + rightTarget + " any\n" + right +
+			"\nvar generatedBinaryErr error\n" + target + ", generatedBinaryErr = runner.GeneratedProjectionBinary(" +
+			strconv.Quote(current.Operator) + ", " + leftTarget + ", " + rightTarget +
+			")\nif generatedBinaryErr != nil { return nil, generatedBinaryErr }\n}", nil
+	default:
+		code, err := generatedProjectionNodeCodeWithFunctions(node, environment, functions)
+		if err != nil {
+			return "", err
+		}
+		return "{ generatedAssigned, err := " + code + "; if err != nil { return nil, err }; " + target + " = generatedAssigned }", nil
+	}
+	code, err := generatedProjectionNodeCodeWithFunctions(node, environment, functions)
+	if err != nil {
+		return "", err
+	}
+	return "{ generatedAssigned, err := " + code + "; if err != nil { return nil, err }; " + target + " = generatedAssigned }", nil
 }
 
 func generatedProjectionSequenceCode(node *exprast.SequenceNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
