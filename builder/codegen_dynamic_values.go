@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -121,7 +122,7 @@ func generatedDynamicArgumentsFactory(atom *compiler.Atom, sourceName string, st
 }
 
 //nolint:gocyclo // Flat dispatch over the supported Flow value kinds.
-func generatedDynamicValueExpression(value *compiler.Value, sourceName string, state *generatedLoweringState) (string, error) {
+func generatedDynamicValueExpression(value *compiler.Value, _ string, state *generatedLoweringState) (string, error) {
 	if value == nil {
 		return "runner.GeneratedProjectionValue(nil)", nil
 	}
@@ -173,56 +174,11 @@ func generatedDynamicValueExpression(value *compiler.Value, sourceName string, s
 			return "", fmt.Errorf("expression %q: %w", value.Expression, err)
 		}
 		return fmt.Sprintf("(%s)(environment)", code), nil
-	case compiler.ValueMap:
-		return generatedDynamicMapExpression(value, sourceName, state)
-	case compiler.ValueSlice:
-		return generatedDynamicSliceExpression(value, sourceName, state)
+	case compiler.ValueMap, compiler.ValueSlice:
+		return "", errors.New("collection values must be lowered through generatedDynamicValueStatements")
 	default:
 		return "", fmt.Errorf("value kind %d is outside the supported generated subset", value.Kind)
 	}
-}
-
-func generatedDynamicMapExpression(value *compiler.Value, sourceName string, state *generatedLoweringState) (string, error) {
-	var source strings.Builder
-	source.WriteString("func() (any, error) {\n")
-	fmt.Fprintf(&source, "value := make(map[string]any, %d)\n", len(value.Map))
-	for index, spread := range value.Spreads {
-		expression, err := generatedDynamicValueExpression(spread, sourceName, state)
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&source, "spread%d, err := %s\n", index, expression)
-		source.WriteString("if err != nil { return nil, err }\n")
-		fmt.Fprintf(&source, "if err := runner.GeneratedValueMergeObject(value, spread%d); err != nil { return nil, err }\n", index)
-	}
-	for index, entry := range value.Map {
-		expression, err := generatedDynamicValueExpression(entry.Value, sourceName, state)
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&source, "entry%d, err := %s\n", index, expression)
-		source.WriteString("if err != nil { return nil, err }\n")
-		fmt.Fprintf(&source, "value[%s] = entry%d\n", strconv.Quote(entry.Key), index)
-	}
-	source.WriteString("return value, nil\n}()")
-	return source.String(), nil
-}
-
-func generatedDynamicSliceExpression(value *compiler.Value, sourceName string, state *generatedLoweringState) (string, error) {
-	var source strings.Builder
-	source.WriteString("func() (any, error) {\n")
-	fmt.Fprintf(&source, "value := make([]any, 0, %d)\n", len(value.Slice))
-	for index, item := range value.Slice {
-		expression, err := generatedDynamicValueExpression(item, sourceName, state)
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&source, "item%d, err := %s\n", index, expression)
-		source.WriteString("if err != nil { return nil, err }\n")
-		fmt.Fprintf(&source, "value = append(value, item%d)\n", index)
-	}
-	source.WriteString("return value, nil\n}()")
-	return source.String(), nil
 }
 
 func generatedDynamicAtomActionExpression(atom *compiler.Atom, sourceName string, state *generatedLoweringState) (string, error) {
@@ -364,22 +320,20 @@ func generatedStreamParamsFactory(atom *compiler.Atom, sourceName string, state 
 	}
 	sort.Strings(argKeys)
 	for index, key := range argKeys {
-		expression, err := generatedDynamicValueExpression(atom.Args[key], sourceName, state)
+		statements, err := generatedDynamicValueStatements(atom.Args[key], sourceName, state, fmt.Sprintf("argument%d", index))
 		if err != nil {
 			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream argument %q on %q: %v; use nflow build --embedded", key, atom.Name, err)
 		}
 		fmt.Fprintf(&source, "\tif _, exists := params[%s]; !exists {\n", strconv.Quote(key))
-		fmt.Fprintf(&source, "\t\targument%d, err := %s\n", index, expression)
-		source.WriteString("\t\tif err != nil { return nil, err }\n")
+		source.WriteString(statements)
 		fmt.Fprintf(&source, "\t\tparams[%s] = argument%d\n\t}\n", strconv.Quote(key), index)
 	}
 	for index, spread := range atom.ArgSpreads {
-		expression, err := generatedDynamicValueExpression(spread, sourceName, state)
+		statements, err := generatedDynamicValueStatements(spread, sourceName, state, fmt.Sprintf("spread%d", index))
 		if err != nil {
 			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower stream spread %d on %q: %v; use nflow build --embedded", index+1, atom.Name, err)
 		}
-		fmt.Fprintf(&source, "\tspread%d, err := %s\n", index, expression)
-		source.WriteString("\tif err != nil { return nil, err }\n")
+		source.WriteString(statements)
 		fmt.Fprintf(&source, "\tif err := runner.GeneratedValueMergeMissingArguments(params, spread%d); err != nil { return nil, err }\n", index)
 	}
 	source.WriteString("\treturn params, nil\n}")
