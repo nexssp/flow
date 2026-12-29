@@ -2885,18 +2885,18 @@ func generatedSchemaRegistrySource(schemas map[string]schemaruntime.Schema) (sou
 	}
 	sort.Strings(names)
 	var source strings.Builder
-	source.WriteString("func generatedSchemaRegistry() map[string]schemaruntime.Schema {\n\treturn map[string]schemaruntime.Schema{\n")
+	source.WriteString("var generatedSchemaRegistryData = map[string]schemaruntime.Schema{\n")
 	needsMath, needsTime := false, false
 	for _, name := range names {
 		expression, usesMath, usesTime, err := generatedSchemaDescriptorExpression(schemas[name])
 		if err != nil {
 			return "", false, false, compiler.SourceError(compiler.Position{File: name}, "precompiled build cannot emit schema registry entry %q: %v", name, err)
 		}
-		fmt.Fprintf(&source, "\t\t%s: %s,\n", strconv.Quote(name), expression)
+		fmt.Fprintf(&source, "\t%s: %s,\n", strconv.Quote(name), expression)
 		needsMath = needsMath || usesMath
 		needsTime = needsTime || usesTime
 	}
-	source.WriteString("\t}\n}\n")
+	source.WriteString("}\n\nfunc generatedSchemaRegistry() map[string]schemaruntime.Schema {\n\treturn generatedSchemaRegistryData\n}\n")
 	return source.String(), needsMath, needsTime, nil
 }
 
