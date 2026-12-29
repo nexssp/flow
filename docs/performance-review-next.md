@@ -1,7 +1,7 @@
 # Performance review — next steps
 
-Status after the 2026-12-29 session. The performance review is mostly complete;
-the lightweight runtime split is the main remaining objective item.
+Status after the 2026-12-29 session. The performance review work is complete;
+remaining items below are follow-up hardening/optimization opportunities.
 
 ## Completed and guarded by tests
 
@@ -15,16 +15,18 @@ the lightweight runtime split is the main remaining objective item.
 - Allocation/caching reductions in projection sequences, builtins, dynamic
   collections, generated environments, lexical binding, parallel-input cloning,
   embedded asset scopes, and symbol/scope merging.
-- First slice of the runtime split: `flowruntime` now owns `Position`,
-  `SourceLine`, `SymbolNamespace`, `TypedSymbolValue`, and source-line metadata
-  helpers; `compiler` aliases them for compatibility.
+- Runtime type split: `flowruntime` now owns `Position`, `SourceLine`,
+  `SymbolNamespace`, `TypedSymbolValue`, source-line metadata helpers, the
+  expression scope runtime/context helpers, and expression name constants;
+  `compiler` aliases or forwards them for compatibility.
+- Fixed nested dynamic map/slice statement target names so nested generated
+  payloads cannot shadow each other.
 
-## Next (continue tomorrow)
+## Follow-up hardening / optional next steps
 
-1. Finish moving runtime-only helpers out of `compiler` into `flowruntime`
-   (expression scope/actions context, environment building, symbol namespace
-   merge, generated runtime metadata access), leaving `compiler` aliases where
-   compatibility requires them.
+1. Optionally move the remaining runtime-only helpers (environment building,
+   symbol namespace merge, generated runtime metadata access) out of `compiler`
+   into `flowruntime`, leaving compatibility wrappers where needed.
 2. Remove remaining `compiler` imports from runtime `runner` files so generated
    binaries do not link the expr parser/checker/VM.
 3. Continue allocation review only where measurable; run benchmarks before
@@ -41,4 +43,4 @@ the lightweight runtime split is the main remaining objective item.
 
 ## Release note
 
-Release tag cut after this session: `v0.139.14`.
+Release tags cut during this session: `v0.139.14` and the follow-up patch tag.
