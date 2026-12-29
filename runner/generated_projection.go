@@ -673,13 +673,15 @@ func generatedProjectionIsNumber(value any) bool {
 func GeneratedProjectionBind(environment map[string]any, name string, value any) map[string]any {
 	child := make(map[string]any, len(environment)+1)
 	maps.Copy(child, environment)
-	lexical := make(map[string]struct{})
-	if existing, ok := environment["__projection_lexical_names__"].(map[string]struct{}); ok {
-		for key := range existing {
-			lexical[key] = struct{}{}
+	lexical, _ := environment["__projection_lexical_names__"].(map[string]struct{})
+	if _, exists := lexical[name]; !exists {
+		if lexical == nil {
+			lexical = make(map[string]struct{}, 1)
+		} else {
+			lexical = maps.Clone(lexical)
 		}
+		lexical[name] = struct{}{}
 	}
-	lexical[name] = struct{}{}
 	child[name] = value
 	child["__projection_lexical_names__"] = lexical
 	return child
