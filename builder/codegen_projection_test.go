@@ -162,3 +162,26 @@ func TestGenerateKernelProgramLowersAdditionalProjectionBuiltins(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerateKernelProgramHasNoImmediateExpressionClosures(t *testing.T) {
+	const source = `@func checks.double(value int) int = value * 2
+@assert: sum([1, 2, 3]) == 6
+{ items: [1, 2, 3], nested: { active: true } }
+-> {
+  total: sum(.items),
+  doubled: map(.items, checks.double(#)),
+  active: .nested.active && true,
+  label: f"${.nested.active}:${len(.items)}",
+  picked: (.items | filter(# > 1) | map(# * 2)),
+  fallback: .missing ?? "none",
+  slice: .items[1:]
+}`
+	compiled := compileCodegenSource(t, source)
+	program, err := generateKernelProgram(source, compiled, "codegen.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
+	}
+	if strings.Contains(program.graphSource, "func() (any, error)") {
+		t.Fatalf("generated expressions still contain immediately-invoked closures:\n%s", program.graphSource)
+	}
+}
