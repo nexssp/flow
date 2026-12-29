@@ -267,9 +267,6 @@ func validateGeneratedSourceImports(imports []compiler.SourceImport) error {
 			return compiler.SourceError(position, "precompiled build cannot preserve @include metadata without its prepared child source; use nflow build --embedded")
 		}
 		child := imported.Source
-		if strings.HasPrefix(child.SourceName(), "bundle://") {
-			return compiler.SourceError(position, "precompiled build supports only local filesystem @include child modules; bundle-qualified source modules are not supported; use nflow build --embedded")
-		}
 		childText := child.SourceText()
 		if err := validateGeneratedIncludedDirectives(childText, child.SourceName()); err != nil {
 			return err
