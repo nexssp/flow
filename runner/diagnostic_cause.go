@@ -25,8 +25,10 @@ func diagnosticCause(err error, message string) string {
 	}
 	var parts []string
 	for cause := appErr.Cause; cause != nil; {
-		text, next := "", error(nil)
-		if wrapped, ok := cause.(*xerr.AppError); ok && wrapped != nil {
+		var wrapped *xerr.AppError
+		var text string
+		var next error
+		if errors.As(cause, &wrapped) && wrapped != nil {
 			text, next = wrapped.Message, wrapped.Cause
 		} else {
 			text = cause.Error()

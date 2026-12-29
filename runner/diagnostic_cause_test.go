@@ -10,12 +10,12 @@ import (
 )
 
 func TestFormatErrorDetailShowsTransportCause(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		panic(http.ErrAbortHandler) // close the connection without a response
 	}))
 	defer server.Close()
 
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/api/chat?key=hidden", nil)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/api/chat?key=hidden", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
