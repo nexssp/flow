@@ -2777,12 +2777,13 @@ func generatedStringListLiteral(values []string) string {
 	return source.String()
 }
 
+//nolint:unparam // Imports are now tracked by the hoisted schema registry; flags remain for the shared action helper shape.
 func generatedSchemaActionExpression(atom *compiler.Atom, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (expression string, includesSchemaRuntime, importsMath, importsTime bool, generationErr error) {
 	schemaName, isValidateAction := strings.CutSuffix(atom.Name, ".validate")
 	if !isValidateAction {
 		return "", false, false, false, nil
 	}
-	schema, exists := schemas[schemaName]
+	_, exists := schemas[schemaName]
 	if !exists && state != nil {
 		lookupName := schemaName
 		if state.pipelineNamespace != "" {
@@ -2797,7 +2798,7 @@ func generatedSchemaActionExpression(atom *compiler.Atom, sourceName string, sch
 				return "", true, false, false, compiler.SourceError(atom.Pos, "precompiled build cannot emit schema validation action %q: %v", atom.Name, err)
 			}
 			schemas[schemaName] = lowered
-			schema, exists = lowered, true
+			exists = true
 		}
 	}
 	if !exists {
@@ -2806,12 +2807,12 @@ func generatedSchemaActionExpression(atom *compiler.Atom, sourceName string, sch
 	if atom.DirectInput != nil || len(atom.Args) != 0 || len(atom.Params) != 0 || len(atom.ParamValues) != 0 {
 		return "", true, false, false, compiler.SourceError(atom.Pos, "precompiled build does not support direct input or arguments on schema validation action %q; use nflow build --embedded", atom.Name)
 	}
-	descriptor, usesMath, usesTime, err := generatedSchemaDescriptorExpression(schema)
-	if err != nil {
-		return "", true, false, false, compiler.SourceError(atom.Pos, "precompiled build cannot emit schema validation action %q: %v", atom.Name, err)
+	if state != nil {
+		state.needsSchemaRuntime = true
+		state.needsSchemaRegistry = true
 	}
-	return fmt.Sprintf("runner.NewGeneratedBoundAction(%s, %s, schemaruntime.NewValidateAction(%s))",
-		strconv.Quote(atom.Name), generatedPosition(atom.Pos, sourceName), descriptor), true, usesMath, usesTime, nil
+	return fmt.Sprintf("runner.NewGeneratedBoundAction(%s, %s, schemaruntime.NewValidateAction(generatedSchemaRegistry()[%s]))",
+		strconv.Quote(atom.Name), generatedPosition(atom.Pos, sourceName), strconv.Quote(schemaName)), true, false, false, nil
 }
 
 func generatedSchemaValidateActionExpression(atom *compiler.Atom, sourceName string, state *generatedLoweringState, modifiers []generatedModifierInstruction) (string, error) {
