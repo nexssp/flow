@@ -207,7 +207,7 @@ func ensureHarnessRunner(ctx context.Context, plan harnessBuildPlan, key string,
 }
 
 func buildAndInstallHarnessRunner(ctx context.Context, plan harnessBuildPlan, dir, bin, key string, mode harnessMode, prepareDuration time.Duration) (string, error) {
-	logHarnessPreparation(plan.external)
+	logHarnessPreparation(plan.external, plan.flowDir)
 	buildDir, err := os.MkdirTemp("", "nflow-harness-")
 	if err != nil {
 		return "", fmt.Errorf("harness: temp dir: %w", err)
@@ -285,13 +285,13 @@ func reportHarnessTiming(mode harnessMode, key string, prepare, build time.Durat
 	)
 }
 
-func logHarnessPreparation(external []require.Requirement) {
+func logHarnessPreparation(external []require.Requirement, baseDir string) {
 	fmt.Fprintf(os.Stderr, "📦 nflow: preparing harness for %d external module(s)\n", len(external))
 	for i := range external {
 		r := &external[i]
 		switch {
 		case r.IsLoose:
-			fmt.Fprintf(os.Stderr, "   • loose package: %s (auto-bundling as %s)\n", r.LocalPath, r.LooseID)
+			fmt.Fprintf(os.Stderr, "   • loose package: %s (auto-bundling as %s)\n", displayHarnessPath(r.LocalPath, baseDir), r.LooseID)
 		case r.IsLocal():
 			fmt.Fprintf(os.Stderr, "   • local module: %s (root: %s)\n", r.Import, r.ModuleRoot)
 		case r.Version == "" && r.ModulePath != "":
@@ -300,6 +300,24 @@ func logHarnessPreparation(external []require.Requirement) {
 			fmt.Fprintf(os.Stderr, "   • remote module: %s@%s\n", r.Import, r.Version)
 		}
 	}
+}
+
+func displayHarnessPath(value, baseDir string) string {
+	if value == "" {
+		return value
+	}
+	if baseDir == "" {
+		var err error
+		baseDir, err = os.Getwd()
+		if err != nil {
+			return value
+		}
+	}
+	relative, err := filepath.Rel(baseDir, value)
+	if err != nil {
+		return value
+	}
+	return relative
 }
 
 func retainDriverRequirements(ctx context.Context, buildDir, driverRoot string) error {

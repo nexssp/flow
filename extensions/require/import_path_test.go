@@ -30,6 +30,11 @@ func TestBundleImportPath(t *testing.T) {
 			want: "github.com/acme/retry/nexssflow",
 		},
 		{
+			name: "flow in-tree extension keeps its root package",
+			req:  Requirement{Import: "github.com/nexssp/flow/extensions/nodes_supervisor", Version: "v0.139.15"},
+			want: "github.com/nexssp/flow/extensions/nodes_supervisor",
+		},
+		{
 			name: "resolved package path takes precedence",
 			req:  Requirement{Import: "github.com/acme/retry", PackagePath: "example.com/nested/retry"},
 			want: "example.com/nested/retry",

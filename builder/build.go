@@ -196,7 +196,7 @@ func printRequires(reqs []require.Requirement) {
 		r := &reqs[i]
 		switch {
 		case r.IsLoose:
-			fmt.Fprintf(os.Stderr, "   • loose package: %s\n", r.LocalPath)
+			fmt.Fprintf(os.Stderr, "   • loose package: %s\n", displayHarnessPath(r.LocalPath, ""))
 		case r.IsLocal():
 			fmt.Fprintf(os.Stderr, "   • local module: %s\n", r.Import)
 		default:
