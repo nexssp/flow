@@ -397,14 +397,15 @@ func mergeExpressionScope(ctx context.Context, env map[string]any) map[string]an
 		mergeExpressionFrame(env, scope)
 		return env
 	}
-	var frames []*expressionScope
-	for current := scope; current != nil; current = current.parent {
-		frames = append(frames, current)
-	}
-	for _, frame := range slices.Backward(frames) {
-		mergeExpressionFrame(env, frame)
-	}
+	mergeExpressionScopeFrames(env, scope)
 	return env
+}
+
+func mergeExpressionScopeFrames(env map[string]any, scope *expressionScope) {
+	if scope.parent != nil {
+		mergeExpressionScopeFrames(env, scope.parent)
+	}
+	mergeExpressionFrame(env, scope)
 }
 
 func mergeExpressionFrame(env map[string]any, frame *expressionScope) {
