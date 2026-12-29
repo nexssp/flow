@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"reflect"
 
@@ -14,7 +13,13 @@ import (
 
 const generatedProjectionBudgetKey = "__generated_projection_budget__"
 
-var errGeneratedProjectionBudget = errors.New("memory budget exceeded")
+type generatedProjectionBudgetError struct{}
+
+func (generatedProjectionBudgetError) Error() string { return "memory budget exceeded" }
+
+func (generatedProjectionBudgetError) FlowDiagnosticSuppressCause() bool { return true }
+
+var errGeneratedProjectionBudget error = generatedProjectionBudgetError{}
 
 // GeneratedProjectionBudget applies runner.Config.ExpressionMemoryBudget to one
 // evaluation of a generated projection. Like expr's VM meter it counts created

@@ -34,6 +34,10 @@ func (projectionMemoryBudgetError) FlowDiagnosticHint() string {
 	return projectionMemoryBudgetHint
 }
 
+func (projectionMemoryBudgetError) FlowDiagnosticSuppressCause() bool {
+	return true
+}
+
 func isProjectionMemoryBudgetError(err error) bool {
 	if err == nil {
 		return false
