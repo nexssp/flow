@@ -58,6 +58,7 @@ func (ifKeyword) Parse(p *compiler.Parser) (compiler.Expr, error) {
 	}, nil
 }
 
+//nolint:gocritic // Positional returns keep this parser helper concise.
 func parseIfCondition(p *compiler.Parser) (string, compiler.Position, error) {
 	if p.Current().Type != compiler.TokLParen {
 		return "", compiler.Position{}, p.Fail(p.Current().Line, "if: expected '(' before condition")

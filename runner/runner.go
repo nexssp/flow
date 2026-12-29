@@ -312,6 +312,8 @@ func formatSourceInfoError(err error, src, name string) string {
 }
 
 // CollectAsserts combines source assertions with caller-supplied assertions and positions.
+//
+//nolint:gocritic // Positional slice returns keep this assertion helper concise.
 func CollectAsserts(meta map[string]any, extra []string) ([]string, []compiler.Position) {
 	var out []string
 	var positions []compiler.Position

@@ -80,6 +80,7 @@ func (depth *letDelimiterDepth) consume(tokenType compiler.TokenType) {
 	}
 }
 
+//nolint:gocritic // Positional returns keep this parser helper concise.
 func parseLetValue(p *compiler.Parser) (string, compiler.Position, error) {
 	if p.Current().Type == compiler.TokEOF || p.Current().Type == compiler.TokArrow {
 		return "", compiler.Position{}, p.Fail(p.Current().Line, "let: expected an expression after '='")

@@ -473,6 +473,7 @@ func generatedBlankSourceLine(line string) string {
 	return string(bytes)
 }
 
+//nolint:gocritic // Positional returns keep this internal diagnostic helper concise.
 func generatedOnErrorRouting(meta map[string]any) (generatedOnErrorPlan, bool, compiler.Position, error) {
 	value, exists := meta["on_error"]
 	if !exists {
