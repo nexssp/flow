@@ -23,18 +23,24 @@ const ID = "data"
 //go:embed nflows
 var fixturesFS embed.FS
 
-func init() {
-	compiler.Register(ID, Bundle)
-}
-
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{
-		ID:           ID,
-		Libraries:    []action.Library{Library()},
-		Directives:   []compiler.Directive{DataDirective, DataUseDirective},
-		InheritScope: inheritDatasetScope,
-		WrapPipeline: wrapPipeline,
-		Fixtures:     fixturesFS,
+		ID:                        ID,
+		Libraries:                 []action.Library{Library()},
+		Directives:                []compiler.Directive{DataDirective, DataUseDirective},
+		InheritScope:              inheritDatasetScope,
+		WrapPipeline:              wrapPipeline,
+		Fixtures:                  fixturesFS,
+		PrecompiledBareActionSafe: true,
+	}
+}
+
+// RuntimeBundle exposes the parser-free dataset stream and operators to generated builds.
+func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	return compiler.RuntimeBundle{
+		ID:               ID,
+		Libraries:        []action.Library{Library()},
+		PipelineWrappers: []compiler.PipelineWrapFunc{wrapPipeline},
 	}
 }
 

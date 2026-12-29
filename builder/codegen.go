@@ -66,6 +66,7 @@ type generatedKernelProgram struct {
 	needsApproval        bool
 	needsEach            bool
 	needsEvents          bool
+	needsData            bool
 	cli                  generatedCLIProgram
 	goActions            goactionscodegen.Generated
 	embeddedAssets       map[string][]byte
@@ -91,6 +92,7 @@ type generatedCompileMetadata struct {
 	onErrorRouting  generatedOnErrorPlan
 	hasOnError      bool
 	eventRoutes     []generatedEventRoute
+	datasets        []generatedDataDataset
 	strict          bool
 	config          map[string]string
 	symbolsExpr     string
@@ -179,6 +181,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	}
 	compileMeta.assertions = assertions
 	compileMeta.eventRoutes = needs.eventRoutes
+	compileMeta.datasets = generatedDataDatasets(compiled.Meta)
 	compileMeta.symbolsExpr = symbolMetadata.expression
 	compileMeta.hasSymbols = len(symbolMetadata.namespaces) != 0
 	compileMeta.configCLI = cli.configDefaults()
@@ -217,6 +220,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 		needsApproval:        len(compileMeta.approvals) > 0,
 		needsEach:            needs.each,
 		needsEvents:          len(needs.eventRoutes) > 0,
+		needsData:            len(compileMeta.datasets) > 0,
 		cli:                  cli,
 		goActions:            goActions,
 		embeddedAssets:       embeddedAssets,
@@ -351,6 +355,7 @@ var generatedAllowedDirectiveNames = map[string]struct{}{
 	"require": {}, "version": {}, descriptionExtensionName: {}, "nflow_version": {}, schemaExtensionName: {},
 	"on_error": {}, "symbols": {}, "include": {}, "go": {}, "func": {}, "end": {}, generatedCLIKindConfig: {}, "config.load": {}, "macro": {}, "assert": {}, pipelineExtensionName: {}, "hook": {},
 	"profile": {}, "const": {}, "const.load": {}, "enum": {}, scopeExtensionName: {}, generatedApprovalName: {}, embedExtensionName: {}, "pool": {}, "events": {},
+	"data": {}, "datause": {},
 }
 
 func generatedDeclaredMacroNames(meta map[string]any) map[string]struct{} {
@@ -3351,6 +3356,14 @@ func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompi
 		}
 		source.WriteString("\t}\n")
 	}
+	if len(meta.datasets) > 0 {
+		source.WriteString("\tcompileMeta[flowdata.DatasetsMetadataKey] = map[string]flowdata.Dataset{\n")
+		for _, dataset := range meta.datasets {
+			fmt.Fprintf(&source, "\t\t%s: {Name:%s, Source:%s},\n",
+				strconv.Quote(dataset.Name), strconv.Quote(dataset.Name), strconv.Quote(dataset.Source))
+		}
+		source.WriteString("\t}\n")
+	}
 	if meta.hasSourceLines {
 		source.WriteString("\tcompiler.SetSourceLines(compileMeta, []compiler.SourceLine{\n")
 		for _, line := range meta.sourceLines {
@@ -3491,6 +3504,9 @@ import (
 	}
 	if program.needsEvents {
 		source.WriteString("\tflowevents \"github.com/nexssp/flow/extensions/events\"\n")
+	}
+	if program.needsData {
+		source.WriteString("\tflowdata \"github.com/nexssp/flow/extensions/data\"\n")
 	}
 	if program.needsOnErrorContext || program.needsContext {
 		source.WriteString("\t\"context\"\n")

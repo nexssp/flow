@@ -33,23 +33,13 @@ type precompiledParityFailure struct {
 // supported by shipped and parser-free optional runtime bundles can be lowered
 // to syntactically valid precompiled Go. selftestkit is available only to this
 // test's source compiler so fixtures can use cov.*; production runtime bundle
-// selection still excludes it. Bundles with unsupported compile-time
-// transformations remain outside this compiler configuration.
+// selection still excludes it.
 func TestPrecompiledSelftestLoweringParity(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping precompiled selftest parity sweep in short mode")
 	}
 	discoveryBundles := native.SelftestBundles()
-	compileTimeOnly := map[string]struct{}{
-		"data": {},
-	}
-	parityBundles := make([]compiler.Bundle, 0, len(discoveryBundles))
-	for _, bundle := range discoveryBundles {
-		if _, excluded := compileTimeOnly[bundle.ID]; !excluded {
-			parityBundles = append(parityBundles, bundle)
-		}
-	}
-	config, err := runner.BuildConfig(parityBundles)
+	config, err := runner.BuildConfig(discoveryBundles)
 	if err != nil {
 		t.Fatalf("runner.BuildConfig: %v", err)
 	}
@@ -95,7 +85,7 @@ func TestPrecompiledSelftestLoweringParity(t *testing.T) {
 	logModifierBlockers(t, loweringFailures)
 	logPrecompiledParityFailures(t, "not lowered", loweringFailures)
 	logPrecompiledParityFailures(t, "source-ineligible", sourceFailures)
-	const loweringParityFloor = 351
+	const loweringParityFloor = 352
 	if lowered < loweringParityFloor {
 		t.Fatalf("precompiled lowering parity regressed to %d features, below the baseline of %d", lowered, loweringParityFloor)
 	}

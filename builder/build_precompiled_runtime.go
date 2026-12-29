@@ -25,7 +25,7 @@ func precompiledRuntimeBundles(bundles []nativeBundleInfo, allBundles bool) ([]n
 		case "summary":
 			return nil, fmt.Errorf("precompiled build does not support bundle %q because it parses Flow source at runtime; remove @require summary or use nflow build --embedded", bundle.id)
 		case "runtime", "goactions", "progress", "console", "fs", "external", "io", "stream_ops", "on_error", "symbols", "hook", "events",
-			"bytes", "config_yaml", "decide", "template", "render", "nodes_bench", "nodes_dispatch", "nodes_distribute", "realtime", "nodes_supervisor", "selftestkit":
+			"bytes", "config_yaml", "decide", "template", "render", "nodes_bench", "nodes_dispatch", "nodes_distribute", "realtime", "nodes_supervisor", "selftestkit", "data":
 			runtimeBundles = append(runtimeBundles, bundle)
 		default:
 			return nil, fmt.Errorf("precompiled build does not yet support bundle %q because it has no parser-free runtime constructor; use nflow build --embedded", bundle.id)

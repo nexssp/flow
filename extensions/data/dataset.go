@@ -25,11 +25,21 @@ const (
 	maxJSONLRecordSize = 16 << 20
 )
 
+// DatasetsMetadataKey identifies dataset descriptors retained in prepared
+// metadata and generated runtime metadata.
+const DatasetsMetadataKey = datasetMetaKey
+
 // Dataset describes a JSONL source during preprocessing. Rows are decoded
 // incrementally when the compiled source executes.
 type Dataset struct {
 	Name   string
 	Source string
+}
+
+// DatasetsFromMeta returns declared dataset descriptors from prepared metadata.
+func DatasetsFromMeta(meta map[string]any) map[string]Dataset {
+	datasets, _ := meta[datasetMetaKey].(map[string]Dataset)
+	return maps.Clone(datasets)
 }
 
 type rowsConfig struct {

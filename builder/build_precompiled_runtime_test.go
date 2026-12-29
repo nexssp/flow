@@ -52,13 +52,14 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 		{id: "nodes_distribute", pkg: "github.com/nexssp/flow/extensions/nodes_distribute"},
 		{id: "realtime", pkg: "github.com/nexssp/flow/extensions/realtime"},
 		{id: "nodes_supervisor", pkg: "github.com/nexssp/flow/extensions/nodes_supervisor"},
+		{id: "data", pkg: "github.com/nexssp/flow/extensions/data"},
 	}
 
 	runtimeBundles, err := precompiledRuntimeBundles(bundles, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantRuntimeBundles := []string{"runtime", "goactions", "progress", "console", "fs", "external", "io", "stream_ops", "on_error", "symbols", "hook", "bytes", "config_yaml", "decide", "template", "render", "nodes_bench", "nodes_dispatch", "nodes_distribute", "realtime", "nodes_supervisor"}
+	wantRuntimeBundles := []string{"runtime", "goactions", "progress", "console", "fs", "external", "io", "stream_ops", "on_error", "symbols", "hook", "bytes", "config_yaml", "decide", "template", "render", "nodes_bench", "nodes_dispatch", "nodes_distribute", "realtime", "nodes_supervisor", "data"}
 	if len(runtimeBundles) != len(wantRuntimeBundles) {
 		t.Fatalf("runtime bundles = %#v, want %d runtime bundles", runtimeBundles, len(wantRuntimeBundles))
 	}
@@ -137,6 +138,7 @@ func TestPrecompiledRuntimeBundlesExcludeCompileTimeExtensions(t *testing.T) {
 		{index: 18, pkg: "github.com/nexssp/flow/extensions/nodes_distribute"},
 		{index: 19, pkg: "github.com/nexssp/flow/extensions/realtime"},
 		{index: 20, pkg: "github.com/nexssp/flow/extensions/nodes_supervisor"},
+		{index: 21, pkg: "github.com/nexssp/flow/extensions/data"},
 	} {
 		if !strings.Contains(mainSource, test.pkg) || !strings.Contains(mainSource, fmt.Sprintf("native%d.RuntimeBundle(nil)", test.index)) {
 			t.Errorf("generated main omits runtime constructor/import for %q", test.pkg)
@@ -159,7 +161,7 @@ func TestPrecompiledRuntimeBundlesRejectAllBundles(t *testing.T) {
 }
 
 func TestPrecompiledRuntimeBundlesRejectsMissingRuntimeConstructor(t *testing.T) {
-	for _, id := range []string{"data"} {
+	for _, id := range []string{"nodes_log"} {
 		t.Run(id, func(t *testing.T) {
 			_, err := precompiledRuntimeBundles([]nativeBundleInfo{{id: id}}, false)
 			if err == nil || !strings.Contains(err.Error(), "no parser-free runtime constructor") {
