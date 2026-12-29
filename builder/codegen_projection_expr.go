@@ -52,7 +52,7 @@ func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sour
 			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", bodyErr)
 		}
 		projectionBody = body
-	case *exprast.UnaryNode, *exprast.MemberNode, *exprast.ConditionalNode:
+	case *exprast.UnaryNode, *exprast.MemberNode, *exprast.ConditionalNode, *exprast.SliceNode:
 		const target = "generatedProjectionResult"
 		statements, bodyErr := generatedProjectionAssignStatements(root, "environment", state.functions, target)
 		if bodyErr != nil {
@@ -411,7 +411,7 @@ func generatedProjectionArrayStatements(node *exprast.ArrayNode, environment str
 			body.WriteString("var " + valueVar + " any; " + statements + "; ")
 			body.WriteString("values = append(values, " + valueVar + "); ")
 			continue
-		case *exprast.UnaryNode, *exprast.MemberNode:
+		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode:
 			statements, err := generatedProjectionAssignStatements(child, environment, functions, valueVar)
 			if err != nil {
 				return "", fmt.Errorf("array item %d: %w", index, err)
@@ -487,7 +487,7 @@ func generatedProjectionMapStatements(node *exprast.MapNode, environment string,
 				return "", fmt.Errorf("object value %d: %w", index, err)
 			}
 			body.WriteString("var " + valueVar + " any; " + block + "; ")
-		case *exprast.UnaryNode, *exprast.MemberNode:
+		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode:
 			statements, err := generatedProjectionAssignStatements(nested, environment, functions, valueVar)
 			if err != nil {
 				return "", fmt.Errorf("object value %d: %w", index, err)
@@ -534,6 +534,8 @@ func generatedProjectionCanFlattenBinary(node *exprast.BinaryNode) bool {
 // generatedProjectionAssignStatements lowers a supported eager node into
 // statements assigning an already-declared target variable. It is used by
 // structured projection lowering to avoid another nested closure.
+//
+//nolint:gocyclo // Flat dispatch over statement-flattenable projection node types.
 func generatedProjectionAssignStatements(node exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition, target string) (string, error) {
 	switch current := node.(type) {
 	case *exprast.MapNode:
@@ -603,6 +605,46 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 			"generatedCondition, generatedConditionErr = runner.GeneratedProjectionCondition(" + conditionTarget + ")\n" +
 			"if generatedConditionErr != nil { return nil, generatedConditionErr }\n" +
 			"if generatedCondition {\n" + thenStatements + "\n} else {\n" + elseStatements + "\n}\n}", nil
+	case *exprast.SliceNode:
+		baseTarget := target + "Base"
+		base, err := generatedProjectionAssignStatements(current.Node, environment, functions, baseTarget)
+		if err != nil {
+			return "", err
+		}
+		fromTarget, toTarget := target+"From", target+"To"
+		fromStatements, toStatements := "", ""
+		if current.From != nil {
+			fromStatements, err = generatedProjectionAssignStatements(current.From, environment, functions, fromTarget)
+			if err != nil {
+				return "", fmt.Errorf("slice start: %w", err)
+			}
+		}
+		if current.To != nil {
+			toStatements, err = generatedProjectionAssignStatements(current.To, environment, functions, toTarget)
+			if err != nil {
+				return "", fmt.Errorf("slice end: %w", err)
+			}
+		}
+		var code strings.Builder
+		code.WriteString("{\nvar " + baseTarget + " any\n" + base + "\n")
+		if current.From != nil {
+			code.WriteString("var " + fromTarget + " any\n" + fromStatements + "\n")
+		}
+		if current.To != nil {
+			code.WriteString("var " + toTarget + " any\n" + toStatements + "\n")
+		}
+		fromValue, toValue := "nil", "nil"
+		if current.From != nil {
+			fromValue = fromTarget
+		}
+		if current.To != nil {
+			toValue = toTarget
+		}
+		code.WriteString("var generatedSliceErr error\n" + target + ", generatedSliceErr = runner.GeneratedProjectionSlice(" +
+			baseTarget + ", " + fromValue + ", " + strconv.FormatBool(current.From != nil) + ", " +
+			toValue + ", " + strconv.FormatBool(current.To != nil) + ", " + strconv.FormatBool(current.Optional) +
+			")\nif generatedSliceErr != nil { return nil, generatedSliceErr }\n}")
+		return code.String(), nil
 	default:
 		code, err := generatedProjectionNodeCodeWithFunctions(node, environment, functions)
 		if err != nil {
