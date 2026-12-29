@@ -16,12 +16,18 @@ import (
 // precompiled action. Values are parsed by the builder so generated code never
 // needs Flow's modifier registry or parser.
 type GeneratedModifier struct {
-	Name          string
-	StringValue   string
-	StringValues  []string
-	IntValue      int
-	Int32Value    int32
-	DurationNanos int64
+	Name                     string
+	StringValue              string
+	StringValues             []string
+	IntValue                 int
+	Int32Value               int32
+	DurationNanos            int64
+	RetryBackoff             string
+	RetryMinBackoffNanos     int64
+	RetryMaxBackoffNanos     int64
+	RetryAll                 bool
+	CircuitFailureThreshold  int
+	CircuitResetTimeoutNanos int64
 }
 
 // NewGeneratedModifierAction applies a precompiled action's Kernel modifiers
@@ -45,12 +51,18 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 		return generatedModifierErrorAction("generated circuit-breaker registry is nil")
 	}
 	builder := action.Dynamic(target)
-	for _, modifier := range modifiers {
+	for i := range modifiers {
+		modifier := &modifiers[i]
 		switch modifier.Name {
 		case "timeout":
 			builder = builder.Timeout(time.Duration(modifier.DurationNanos))
 		case "retry":
-			builder = builder.Retry(modifier.IntValue, action.ExponentialJitter(10*time.Millisecond, 2*time.Second))
+			backoff := generatedRetryBackoff(modifier)
+			if modifier.RetryAll {
+				builder = builder.RetryIf(modifier.IntValue, backoff, action.AlwaysRetryPredicate)
+			} else {
+				builder = builder.Retry(modifier.IntValue, backoff)
+			}
 		case "concurrency":
 			builder = builder.ConcurrencyLimit(modifier.Int32Value)
 		case "circuit_breaker":
@@ -62,7 +74,11 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 				}
 				key = strings.TrimSpace(meta.Name)
 			}
-			state, err := breakers.GetOrCreate(key, action.CircuitBreakerConfig{}.Normalized())
+			config := action.CircuitBreakerConfig{
+				FailureThreshold: modifier.CircuitFailureThreshold,
+				ResetTimeout:     time.Duration(modifier.CircuitResetTimeoutNanos),
+			}.Normalized()
+			state, err := breakers.GetOrCreate(key, config)
 			if err != nil {
 				return generatedModifierErrorAction(fmt.Sprintf("generated :circuit_breaker %q: %v", key, err))
 			}
@@ -134,6 +150,22 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 		}
 	}
 	return builder.Build()
+}
+
+func generatedRetryBackoff(modifier *GeneratedModifier) func(attempt int) time.Duration {
+	if modifier.RetryBackoff == "" {
+		return action.ExponentialJitter(10*time.Millisecond, 2*time.Second)
+	}
+	minimum := time.Duration(modifier.RetryMinBackoffNanos)
+	maximum := time.Duration(modifier.RetryMaxBackoffNanos)
+	switch modifier.RetryBackoff {
+	case "constant":
+		return action.ConstantBackoff(minimum)
+	case "exponential":
+		return action.ExponentialBackoff(minimum, maximum)
+	default:
+		return action.ExponentialJitter(minimum, maximum)
+	}
 }
 
 func generatedModifierErrorAction(message string) action.AnyAction {

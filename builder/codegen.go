@@ -46,6 +46,8 @@ const (
 	scopeExtensionName       = "scope"
 	pipelineExtensionName    = "pipeline"
 	embedExtensionName       = "embed"
+	retryExtensionName       = "retry"
+	resilienceExtensionName  = "resilience"
 )
 
 type generatedKernelProgram struct {
@@ -879,9 +881,6 @@ func validateGeneratedRequirements(meta map[string]any) error {
 	}
 	for i := range requirements {
 		requirement := &requirements[i]
-		if (requirement.Import == "resilience" || strings.HasSuffix(requirement.PackagePath, "/extensions/resilience")) && len(requirement.Options) != 0 {
-			return errors.New("precompiled build cannot preserve custom resilience @require options; use nflow build --embedded")
-		}
 		for _, target := range []string{requirement.Import, requirement.PackagePath} {
 			if target == "projection" || strings.HasSuffix(target, "/extensions/projection") {
 				return fmt.Errorf("precompiled build does not yet support explicit @require %q because the projection runtime has no parser-free constructor; use nflow build --embedded", target)
@@ -1053,12 +1052,18 @@ func generatedPipelinesFromMeta(meta map[string]any) map[string]generatedPipelin
 }
 
 type generatedModifierInstruction struct {
-	Name          string
-	StringValue   string
-	StringValues  []string
-	IntValue      int
-	Int32Value    int32
-	DurationNanos int64
+	Name                     string
+	StringValue              string
+	StringValues             []string
+	IntValue                 int
+	Int32Value               int32
+	DurationNanos            int64
+	RetryBackoff             string
+	RetryMinBackoffNanos     int64
+	RetryMaxBackoffNanos     int64
+	RetryAll                 bool
+	CircuitFailureThreshold  int
+	CircuitResetTimeoutNanos int64
 }
 
 func generatedModifierInstructionsForAtom(atom *compiler.Atom, meta map[string]any) ([]generatedModifierInstruction, error) {
@@ -1094,6 +1099,10 @@ func generatedModifierInstructionsFromValues(values []compiler.ModifierValue, me
 	if len(values) == 0 {
 		return nil, nil
 	}
+	settings, err := generatedResilienceSettingsFromMeta(meta)
+	if err != nil {
+		return nil, err
+	}
 	instructions := make([]generatedModifierInstruction, 0, len(values))
 	for _, value := range values {
 		raw := value.Raw
@@ -1116,7 +1125,7 @@ func generatedModifierInstructionsFromValues(values []compiler.ModifierValue, me
 				}
 			}
 		}
-		instruction, err := generatedParseModifierInstruction(name, rawValue)
+		instruction, err := generatedParseModifierInstruction(name, rawValue, settings)
 		if err != nil {
 			return nil, err
 		}
@@ -1161,7 +1170,7 @@ func generatedModifierNativeText(value any) string {
 }
 
 //nolint:gocyclo // Flat dispatch over the supported Kernel modifier vocabulary.
-func generatedParseModifierInstruction(name, raw string) (generatedModifierInstruction, error) {
+func generatedParseModifierInstruction(name, raw string, settings generatedResilienceSettings) (generatedModifierInstruction, error) {
 	instruction := generatedModifierInstruction{Name: name}
 	switch name {
 	case "timeout", "cache":
@@ -1170,16 +1179,20 @@ func generatedParseModifierInstruction(name, raw string) (generatedModifierInstr
 			return instruction, fmt.Errorf("modifier :%s: parse duration: %w", name, err)
 		}
 		instruction.DurationNanos = int64(duration)
-	case "retry":
+	case retryExtensionName:
 		if raw == "" {
-			instruction.IntValue = 3
-			break
+			instruction.IntValue = settings.retryDefaultMax
+		} else {
+			value, err := strconv.Atoi(raw)
+			if err != nil || value < 0 {
+				return instruction, fmt.Errorf("modifier :%s: retry expects a positive attempt count, got %q", name, raw)
+			}
+			instruction.IntValue = value
 		}
-		value, err := strconv.Atoi(raw)
-		if err != nil || value < 0 {
-			return instruction, fmt.Errorf("modifier :%s: retry expects a positive attempt count, got %q", name, raw)
-		}
-		instruction.IntValue = value
+		instruction.RetryBackoff = settings.retryBackoff
+		instruction.RetryMinBackoffNanos = int64(settings.retryMinBackoff)
+		instruction.RetryMaxBackoffNanos = int64(settings.retryMaxBackoff)
+		instruction.RetryAll = settings.retryAll
 	case "concurrency":
 		value, err := strconv.ParseInt(raw, 10, 32)
 		if err != nil {
@@ -1188,6 +1201,8 @@ func generatedParseModifierInstruction(name, raw string) (generatedModifierInstr
 		instruction.Int32Value = int32(value)
 	case "circuit_breaker":
 		instruction.StringValue = strings.TrimSpace(raw)
+		instruction.CircuitFailureThreshold = settings.breakerFailureThreshold
+		instruction.CircuitResetTimeoutNanos = int64(settings.breakerResetTimeout)
 	case "rate_limit":
 		value, err := strconv.Atoi(raw)
 		if err != nil {
@@ -1251,7 +1266,8 @@ func generatedModifierInstructionsExpression(instructions []generatedModifierIns
 	}
 	var source strings.Builder
 	source.WriteString("[]runner.GeneratedModifier{")
-	for _, instruction := range instructions {
+	for i := range instructions {
+		instruction := &instructions[i]
 		source.WriteString("runner.GeneratedModifier{Name:")
 		source.WriteString(strconv.Quote(instruction.Name))
 		if instruction.StringValue != "" {
@@ -1274,6 +1290,24 @@ func generatedModifierInstructionsExpression(instructions []generatedModifierIns
 		if instruction.DurationNanos != 0 {
 			fmt.Fprintf(&source, ",DurationNanos:%d", instruction.DurationNanos)
 		}
+		if instruction.RetryBackoff != "" {
+			fmt.Fprintf(&source, ",RetryBackoff:%s", strconv.Quote(instruction.RetryBackoff))
+		}
+		if instruction.RetryMinBackoffNanos != 0 {
+			fmt.Fprintf(&source, ",RetryMinBackoffNanos:%d", instruction.RetryMinBackoffNanos)
+		}
+		if instruction.RetryMaxBackoffNanos != 0 {
+			fmt.Fprintf(&source, ",RetryMaxBackoffNanos:%d", instruction.RetryMaxBackoffNanos)
+		}
+		if instruction.RetryAll {
+			source.WriteString(",RetryAll:true")
+		}
+		if instruction.CircuitFailureThreshold != 0 {
+			fmt.Fprintf(&source, ",CircuitFailureThreshold:%d", instruction.CircuitFailureThreshold)
+		}
+		if instruction.CircuitResetTimeoutNanos != 0 {
+			fmt.Fprintf(&source, ",CircuitResetTimeoutNanos:%d", instruction.CircuitResetTimeoutNanos)
+		}
 		source.WriteString("},")
 	}
 	source.WriteString("}")
@@ -1285,22 +1319,22 @@ func generatedMergeModifierInstructions(inherited, local []generatedModifierInst
 		return local
 	}
 	localNames := make(map[string]struct{}, len(local))
-	for _, instruction := range local {
-		localNames[instruction.Name] = struct{}{}
+	for i := range local {
+		localNames[local[i].Name] = struct{}{}
 	}
 	merged := make([]generatedModifierInstruction, 0, len(inherited)+len(local))
-	for _, instruction := range inherited {
-		if _, overridden := localNames[instruction.Name]; overridden {
+	for i := range inherited {
+		if _, overridden := localNames[inherited[i].Name]; overridden {
 			continue
 		}
-		merged = append(merged, instruction)
+		merged = append(merged, inherited[i])
 	}
 	return append(merged, local...)
 }
 
 func generatedModifierIsInheritable(name string) bool {
 	switch name {
-	case "timeout", "retry", "concurrency", "circuit_breaker", "cache", "coalesce", "dedup", "idempotent", "rate_limit":
+	case "timeout", retryExtensionName, "concurrency", "circuit_breaker", "cache", "coalesce", "dedup", "idempotent", "rate_limit":
 		return true
 	}
 	return false
@@ -1427,11 +1461,12 @@ func generatedPipelineCallActionExpression(
 		return "", compiler.SourceError(position, "precompiled build cannot lower modifiers on @pipeline %q: %v; use nflow build --embedded", definition.CanonicalName, err)
 	}
 	var inheritedModifiers, wrapperModifiers []generatedModifierInstruction
-	for _, modifier := range pipelineModifiers {
+	for i := range pipelineModifiers {
+		modifier := &pipelineModifiers[i]
 		if generatedModifierIsInheritable(modifier.Name) {
-			inheritedModifiers = append(inheritedModifiers, modifier)
+			inheritedModifiers = append(inheritedModifiers, *modifier)
 		} else {
-			wrapperModifiers = append(wrapperModifiers, modifier)
+			wrapperModifiers = append(wrapperModifiers, *modifier)
 		}
 	}
 	if _, visiting := state.pipelineStack[definition.CanonicalName]; visiting {
@@ -1794,7 +1829,7 @@ func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schem
 		}
 		return actionExpr, nil
 	}
-	actionExpr, isSchemaAction, usesMath, usesTime, err := generatedSchemaActionExpression(node, sourceName, schemas)
+	actionExpr, isSchemaAction, usesMath, usesTime, err := generatedSchemaActionExpression(node, sourceName, schemas, state)
 	if err != nil {
 		return "", err
 	}
@@ -2703,12 +2738,29 @@ func generatedStringListLiteral(values []string) string {
 	return source.String()
 }
 
-func generatedSchemaActionExpression(atom *compiler.Atom, sourceName string, schemas map[string]schemaruntime.Schema) (expression string, includesSchemaRuntime, importsMath, importsTime bool, generationErr error) {
+func generatedSchemaActionExpression(atom *compiler.Atom, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (expression string, includesSchemaRuntime, importsMath, importsTime bool, generationErr error) {
 	schemaName, isValidateAction := strings.CutSuffix(atom.Name, ".validate")
 	if !isValidateAction {
 		return "", false, false, false, nil
 	}
 	schema, exists := schemas[schemaName]
+	if !exists && state != nil {
+		lookupName := schemaName
+		if state.pipelineNamespace != "" {
+			qualified := state.pipelineNamespace + schemaName
+			if _, declared := state.pipelineSchemas[qualified]; declared {
+				lookupName = qualified
+			}
+		}
+		if sourceSchema, declared := state.pipelineSchemas[lookupName]; declared {
+			lowered, err := flowschema.RuntimeSchemaForGenerated(sourceSchema)
+			if err != nil {
+				return "", true, false, false, compiler.SourceError(atom.Pos, "precompiled build cannot emit schema validation action %q: %v", atom.Name, err)
+			}
+			schemas[schemaName] = lowered
+			schema, exists = lowered, true
+		}
+	}
 	if !exists {
 		return "", false, false, false, nil
 	}
@@ -2740,8 +2792,8 @@ func generatedSchemaValidateActionExpression(atom *compiler.Atom, sourceName str
 			lenient = true
 		}
 	}
-	for _, modifier := range modifiers {
-		switch strings.ToLower(strings.TrimSpace(modifier.Name)) {
+	for i := range modifiers {
+		switch strings.ToLower(strings.TrimSpace(modifiers[i].Name)) {
 		case "strict":
 			strict = true
 		case "lenient":

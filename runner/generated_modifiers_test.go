@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nexssp/kernel/action"
+	"github.com/nexssp/kernel/xerr"
 )
 
 func TestNewGeneratedModifierActionAppliesKernelMetadataAndPolicies(t *testing.T) {
@@ -74,5 +75,54 @@ func TestGeneratedCircuitBreakerModifierRunsWithGraphRegistry(t *testing.T) {
 	got, err := modified.DoAny(t.Context(), nil)
 	if err != nil || got != "ok" || !called {
 		t.Fatalf("generated breaker run = (%v, %v), target called=%t", got, err, called)
+	}
+}
+
+func TestGeneratedRetryModifierUsesConfiguredPolicy(t *testing.T) {
+	t.Parallel()
+	attempts := 0
+	target := action.New("test.retry_configured", func(context.Context, any) (any, error) {
+		attempts++
+		if attempts == 1 {
+			return nil, xerr.Validation("not a transient failure")
+		}
+		return "ok", nil
+	}).Build()
+	modified := NewGeneratedModifierAction(target, []GeneratedModifier{{
+		Name:                 "retry",
+		IntValue:             1,
+		RetryBackoff:         "constant",
+		RetryMinBackoffNanos: int64(time.Nanosecond),
+		RetryMaxBackoffNanos: int64(time.Nanosecond),
+		RetryAll:             true,
+	}})
+	got, err := modified.DoAny(t.Context(), nil)
+	if err != nil || got != "ok" || attempts != 2 {
+		t.Fatalf("generated configured retry run = (%v, %v), attempts=%d; want two attempts", got, err, attempts)
+	}
+}
+
+func TestGeneratedCircuitBreakerModifierUsesConfiguredThreshold(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	target := action.New("test.breaker_threshold", func(context.Context, any) (any, error) {
+		calls++
+		return nil, xerr.Unavailable("temporary failure")
+	}).Build()
+	registry := action.NewCircuitBreakerRegistry()
+	modified := NewGeneratedModifierActionWithRegistry(target, []GeneratedModifier{{
+		Name:                     "circuit_breaker",
+		StringValue:              "configured-threshold",
+		CircuitFailureThreshold:  1,
+		CircuitResetTimeoutNanos: int64(time.Minute),
+	}}, registry)
+	if _, err := modified.DoAny(t.Context(), nil); err == nil {
+		t.Fatal("first circuit breaker run unexpectedly succeeded")
+	}
+	if _, err := modified.DoAny(t.Context(), nil); err == nil {
+		t.Fatal("open circuit breaker run unexpectedly succeeded")
+	}
+	if calls != 1 {
+		t.Fatalf("target calls = %d, want 1: configured breaker threshold should open after the first failure", calls)
 	}
 }
