@@ -10,6 +10,7 @@ import (
 
 	"github.com/nexssp/kernel/xctx"
 
+	"github.com/nexssp/flow/flowruntime"
 	"github.com/nexssp/flow/internal/maputil"
 )
 
@@ -18,18 +19,9 @@ import (
 // compile options; RegisterNamespace is reserved for process-global symbols.
 // Unquoted names in ordinary data positions are expressions, with validity
 // determined by the available expression scope.
-type SymbolNamespace struct {
-	Name    string
-	Symbols map[string]any
-}
+type SymbolNamespace = flowruntime.SymbolNamespace
 
-// TypedSymbolValue carries an explicitly annotated @symbols value through
-// compile-time metadata without erasing its declared type. Value remains in
-// its native Go representation.
-type TypedSymbolValue struct {
-	Type  string
-	Value any
-}
+type TypedSymbolValue = flowruntime.TypedSymbolValue
 
 var (
 	symbolRegistryMu     sync.RWMutex

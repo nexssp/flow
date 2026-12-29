@@ -3,34 +3,13 @@ package compiler
 import (
 	"errors"
 	"fmt"
+
+	"github.com/nexssp/flow/flowruntime"
 )
 
-type Position struct {
-	File string
-	Line int
-	Col  int
-}
+type Position = flowruntime.Position
 
-func (p Position) String() string {
-	file := p.File
-	if file == "" {
-		file = "<input>"
-	}
-	switch {
-	case p.Line <= 0:
-		return file
-	case p.Col <= 0:
-		return fmt.Sprintf("%s:%d", file, p.Line)
-	default:
-		return fmt.Sprintf("%s:%d:%d", file, p.Line, p.Col)
-	}
-}
-
-// Positioned is implemented by errors that carry a source position.
-// Walk the chain with errors.As to find the first one.
-type Positioned interface {
-	Position() Position
-}
+type Positioned = flowruntime.Positioned
 
 // positionedError wraps any error with a source position. Unwrap returns
 // the inner error, so errors.Is / errors.As reach through to the cause.

@@ -1,37 +1,27 @@
 package compiler
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/nexssp/flow/flowruntime"
+)
+
+type SourceLine = flowruntime.SourceLine
 
 const sourceLinesKey = "compiler.source.lines"
-
-// SourceLine identifies a rendered source line through its embedding ancestry.
-// Origins are ordered outermost to innermost. A source-sensitive extension can
-// therefore distinguish an included file's lines from the caller's line numbers
-// and still apply an enclosing policy at the embedding site.
-type SourceLine struct {
-	Origins []Position
-}
 
 // SourceLinesFromMeta returns immutable-during-use source provenance. Callers
 // must not mutate the returned slice or its Origins. No lineage is returned for
 // metadata produced outside the standard preprocessing lifecycle.
 func SourceLinesFromMeta(meta map[string]any) []SourceLine {
-	lines, _ := meta[sourceLinesKey].([]SourceLine)
-	return lines
+	return flowruntime.SourceLinesFromMeta(meta)
 }
 
 // SetSourceLines stores a defensive copy of source provenance in metadata.
 // Generated programs use it to preserve source positions without embedding
 // source text.
 func SetSourceLines(meta map[string]any, lines []SourceLine) {
-	if meta == nil {
-		return
-	}
-	copyOfLines := make([]SourceLine, len(lines))
-	for i := range lines {
-		copyOfLines[i].Origins = append([]Position(nil), lines[i].Origins...)
-	}
-	meta[sourceLinesKey] = copyOfLines
+	flowruntime.SetSourceLines(meta, lines)
 }
 
 // EmbedSource inserts a preprocessed fragment at the current directive's output
