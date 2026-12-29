@@ -287,7 +287,7 @@ func validateGeneratedSourceImports(imports []compiler.SourceImport) error {
 		token := compiler.NewLexer(clean).Next()
 		if token.Type != compiler.TokEOF {
 			childPosition := generatedTokenPosition(clean, child.SourceName(), token)
-			return compiler.SourceError(childPosition, "precompiled build supports declaration-only local @include child modules containing @symbols, @schema, and @go declarations; executable child Flow bodies are unsupported; use nflow build --embedded")
+			return compiler.SourceError(childPosition, "precompiled build supports declaration-only local @include child modules (%s); executable child Flow bodies are unsupported; use nflow build --embedded", generatedIncludedDirectiveList())
 		}
 		if err := validateGeneratedSourceImports(compiler.SourceImports(child.MetadataReadOnly())); err != nil {
 			return err
@@ -296,18 +296,33 @@ func validateGeneratedSourceImports(imports []compiler.SourceImport) error {
 	return nil
 }
 
+var generatedAllowedIncludedDirectiveNames = map[string]struct{}{
+	"symbols": {}, schemaExtensionName: {}, "go": {}, "macro": {}, pipelineExtensionName: {},
+	descriptionExtensionName: {}, "func": {}, "profile": {}, "const": {}, "const.load": {},
+	"config.load": {}, "enum": {}, scopeExtensionName: {}, generatedApprovalName: {},
+	embedExtensionName: {}, "pool": {}, "include": {}, "require": {}, "end": {},
+}
+
+func generatedIncludedDirectiveList() string {
+	names := make([]string, 0, len(generatedAllowedIncludedDirectiveNames))
+	for name := range generatedAllowedIncludedDirectiveNames {
+		names = append(names, "@"+name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
 func validateGeneratedIncludedDirectives(source, sourceName string) error {
 	for _, token := range scanGeneratedDirectives(source) {
 		fields := strings.Fields(token.Lit)
 		if len(fields) == 0 {
 			continue
 		}
-		switch fields[0] {
-		case "symbols", schemaExtensionName, "go", "macro", pipelineExtensionName, descriptionExtensionName, "func", "profile", "const", "const.load", "config.load", "enum", scopeExtensionName, generatedApprovalName, embedExtensionName, "pool", "include", "require", "end":
+		if _, allowed := generatedAllowedIncludedDirectiveNames[fields[0]]; allowed {
 			continue
 		}
 		position := generatedTokenPosition(source, sourceName, token)
-		return compiler.SourceError(position, "precompiled build only supports @symbols, @schema, @go, and @require declarations in local @include child modules; @%s is unsupported there; use nflow build --embedded", fields[0])
+		return compiler.SourceError(position, "precompiled build supports only %s declarations in local @include child modules; @%s is unsupported there; use nflow build --embedded", generatedIncludedDirectiveList(), fields[0])
 	}
 	return nil
 }
@@ -1203,7 +1218,7 @@ func generatedParseModifierInstruction(name, raw string, settings generatedResil
 		} else {
 			value, err := strconv.Atoi(raw)
 			if err != nil || value < 0 {
-				return instruction, fmt.Errorf("modifier :%s: retry expects a positive attempt count, got %q", name, raw)
+				return instruction, fmt.Errorf("modifier :%s: retry expects a non-negative retry count (0 or greater), got %q", name, raw)
 			}
 			instruction.IntValue = value
 		}
@@ -2606,8 +2621,8 @@ func validateGeneratedAtom(atom *compiler.Atom) error {
 	if atom == nil || strings.TrimSpace(atom.Name) == "" {
 		return errors.New("precompiled build encountered an action with an empty name")
 	}
-	if strings.HasPrefix(atom.Name, "pipeline.") {
-		return fmt.Errorf("precompiled build does not yet support Flow pipeline declarations such as %q; use nflow build --embedded", atom.Name)
+	if pipelineName, ok := strings.CutPrefix(atom.Name, "pipeline."); ok {
+		return fmt.Errorf("unknown pipeline %q; declare it with @pipeline %s ... @end or check its spelling and @include namespace", atom.Name, pipelineName)
 	}
 	if strings.HasPrefix(atom.Name, "projection.") {
 		return fmt.Errorf("precompiled build does not yet support projection runtime actions such as %q; use nflow build --embedded", atom.Name)

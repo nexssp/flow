@@ -23,7 +23,10 @@ func runDirective(tb testing.TB, lines ...string) (map[string]any, error) {
 }
 
 func resolveTarget(cfg Config, env map[string]any) string {
-	conditions := compileRulesWithExpressionCompiler(cfg, nil)
+	conditions, err := compileRulesWithExpressionCompiler(cfg, nil)
+	if err != nil {
+		panic(err)
+	}
 	return resolveTargetWithConditionsContext(context.Background(), cfg, env, conditions)
 }
 

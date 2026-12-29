@@ -22,42 +22,10 @@ func (assertKeyword) Parse(p *compiler.Parser) (compiler.Expr, error) {
 	}
 	p.Advance()
 
-	// Scan for the matching close paren, tracking nested parens so a
-	// condition like contains([1,2], x) survives intact.
-	conditionStart := p.Current().Offset
-	depth := 1
-
-scan:
-	for p.Current().Type != compiler.TokEOF {
-		switch p.Current().Type {
-		case compiler.TokLParen:
-			depth++
-		case compiler.TokRParen:
-			depth--
-			if depth == 0 {
-				break scan
-			}
-		case compiler.TokInvalid:
-			if !exprsyntax.IsExpressionPunctuation(p.Current().Lit) {
-				return nil, p.Fail(p.Current().Line, "unexpected character %q", p.Current().Lit)
-			}
-		case compiler.TokEOF, compiler.TokIdent, compiler.TokString, compiler.TokNumber,
-			compiler.TokArrow, compiler.TokPipe, compiler.TokAmpersand, compiler.TokOrOr,
-			compiler.TokLBrace, compiler.TokRBrace, compiler.TokLBracket, compiler.TokRBracket,
-			compiler.TokColon, compiler.TokEquals,
-			compiler.TokComma, compiler.TokQuestion, compiler.TokHash, compiler.TokTilde,
-			compiler.TokAtBrace, compiler.TokAtPrompt:
-			// The condition scanner tracks parentheses; other tokens stay in the raw condition.
-		}
-		p.Advance()
+	raw, err := exprsyntax.ScanParenthesized(p, "'assert(...)' condition")
+	if err != nil {
+		return nil, err
 	}
-
-	if p.Current().Type != compiler.TokRParen {
-		return nil, p.Fail(p.Current().Line, "unclosed 'assert(...)' condition")
-	}
-
-	raw := strings.TrimSpace(p.Src()[conditionStart:p.Current().Offset])
-	p.Advance() // consume closing ')'
 
 	condition, message, messageExpression := splitConditionMessage(raw)
 	return &compiler.AssertExpr{

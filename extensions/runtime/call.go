@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/nexssp/kernel/action"
@@ -13,7 +14,7 @@ import (
 var Call = action.New("runtime.call", func(ctx context.Context, in any) (any, error) {
 	m, ok := in.(map[string]any)
 	if !ok {
-		return nil, xerr.BadRequest("call: input must be an object carrying 'name' and optional 'payload'")
+		return nil, xerr.BadRequest(fmt.Sprintf("call: input must be an object carrying 'name' and optional 'payload' (got %T)", in))
 	}
 
 	name := strings.TrimSpace(readStringArg(m, "name"))
@@ -28,7 +29,7 @@ var Call = action.New("runtime.call", func(ctx context.Context, in any) (any, er
 
 	target, ok := resolver.Action(name)
 	if !ok {
-		return nil, xerr.NotFound("call: target action " + name + " not found in registry")
+		return nil, xerr.NotFound(fmt.Sprintf("call: target action %q not found in registry; check the action name and loaded bundles", name))
 	}
 
 	payload, hasPayload := m["payload"]

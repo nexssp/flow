@@ -56,18 +56,18 @@ func handleConfig(_ context.Context, req compiler.DirectiveReq) (compiler.Direct
 	line := strings.TrimSpace(req.Lines[req.I])
 
 	if _, _, ok := strings.Cut(line, "{"); ok {
-		body, next, err := compiler.ReadBlock(req.Lines, req.I)
+		block, err := req.ReadBlockWithSpans(req.I)
 		if err != nil {
 			return compiler.DirectiveRes{}, compiler.SourceError(compiler.Position{File: req.File, Line: req.I + 1}, "@config: %v", err)
 		}
 		flags := metaConfigCLIFlags(req.Out)
 		descriptions := metaConfigCLIDescriptions(req.Out)
-		for _, entry := range body {
-			if err := parseConfigEntry(entry, cfg, flags, descriptions); err != nil {
-				return compiler.DirectiveRes{}, compiler.SourceError(compiler.Position{File: req.File, Line: req.I + 1}, "@config: %v", err)
+		for _, entry := range block.Entries {
+			if err := parseConfigEntry(entry.Text, cfg, flags, descriptions); err != nil {
+				return compiler.DirectiveRes{}, compiler.SourceError(req.PositionAt(entry.Span.Start), "@config: %v", err)
 			}
 		}
-		return compiler.DirectiveRes{Next: next}, nil
+		return compiler.DirectiveRes{Next: block.Next}, nil
 	}
 
 	rest := strings.TrimPrefix(line, "@config:")

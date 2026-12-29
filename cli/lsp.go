@@ -365,12 +365,14 @@ func (s *flowLanguageServer) dispatchFeatureRequest(message lspMessage) error {
 	}
 }
 
+type lspWorkspaceFolder struct {
+	URI string `json:"uri"`
+}
+
 func (s *flowLanguageServer) handleInitialize(message lspMessage) error {
 	var params struct {
-		RootURI          string `json:"rootUri"`
-		WorkspaceFolders []struct {
-			URI string `json:"uri"`
-		} `json:"workspaceFolders"`
+		RootURI          string               `json:"rootUri"`
+		WorkspaceFolders []lspWorkspaceFolder `json:"workspaceFolders"`
 	}
 	valid, err := s.decodeParams(message, &params)
 	if err != nil || !valid {
@@ -379,14 +381,7 @@ func (s *flowLanguageServer) handleInitialize(message lspMessage) error {
 	if len(message.ID) == 0 {
 		return s.invalidParams(message, errors.New("initialize must be a request with an id"))
 	}
-	s.rootPath = lspFileURIPath(params.RootURI)
-	if s.rootPath == "" {
-		for _, folder := range params.WorkspaceFolders {
-			if s.rootPath = lspFileURIPath(folder.URI); s.rootPath != "" {
-				break
-			}
-		}
-	}
+	s.rootPath = lspWorkspaceRoot(params.RootURI, params.WorkspaceFolders)
 	err = s.respond(message.ID, map[string]any{
 		"capabilities": map[string]any{
 			"textDocumentSync":           map[string]any{"openClose": true, "change": 1},

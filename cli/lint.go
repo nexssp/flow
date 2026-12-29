@@ -23,6 +23,7 @@ type LintIssue struct {
 	Column  int    `json:"column,omitempty"`
 	Kind    string `json:"kind"`
 	Message string `json:"message"`
+	Hint    string `json:"hint,omitempty"`
 }
 
 type lintOptions struct {
@@ -47,6 +48,9 @@ func lintIssueFromError(path, kind string, err error) LintIssue {
 		issue.File = position.File
 		issue.Line = position.Line
 		issue.Column = position.Col
+	}
+	if diagnostic, ok := runner.DiagnosticOf(err); ok && diagnostic.Hint != "" {
+		issue.Hint = diagnostic.Hint
 	}
 	return issue
 }
@@ -380,7 +384,7 @@ func runLintInProcess(ctx context.Context, inv *invocation, args []string) int {
 
 	_, metadata, cfg, err := inv.prepareRequiredSource(ctx, string(src), path)
 	if err != nil {
-		return fatalf("requires: %v", err)
+		return fatalSourceError("preprocess/config", err, string(src), path)
 	}
 
 	issues := lintFileWithContext(ctx, path, string(src), cfg)
@@ -447,7 +451,7 @@ func runLintBatchForInvocationWithHarnessError(ctx context.Context, inv *invocat
 		}
 		_, metadata, cfg, err := inv.prepareRequiredSource(ctx, string(src), path)
 		if err != nil {
-			issues = append(issues, LintIssue{File: path, Kind: lintIssueCompile, Message: err.Error()})
+			issues = append(issues, lintIssueFromError(path, lintIssueCompile, err))
 			continue
 		}
 		fileIssues := lintFileWithContext(ctx, path, string(src), cfg)

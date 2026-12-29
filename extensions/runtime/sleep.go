@@ -47,7 +47,7 @@ func sleepMilliseconds(in any) (int64, error) {
 	switch typed := value.(type) {
 	case float64:
 		if math.IsNaN(typed) || math.IsInf(typed, 0) || typed > float64(maxSleepMilliseconds) || typed < 0 {
-			return 0, xerr.Validation(fmt.Sprintf("%s must be between 0 and %d", name, maxSleepMilliseconds))
+			return 0, xerr.Validation(fmt.Sprintf("%s must be between 0 and %d (got %v)", name, maxSleepMilliseconds, typed))
 		}
 		ms = int64(typed)
 	case int:
@@ -55,10 +55,10 @@ func sleepMilliseconds(in any) (int64, error) {
 	case int64:
 		ms = typed
 	default:
-		return 0, xerr.Validation(name + " must be a non-negative integer number of milliseconds")
+		return 0, xerr.Validation(fmt.Sprintf("%s must be a non-negative integer number of milliseconds (got %T %v)", name, typed, typed))
 	}
 	if ms < 0 || ms > maxSleepMilliseconds {
-		return 0, xerr.Validation(fmt.Sprintf("%s must be between 0 and %d", name, maxSleepMilliseconds))
+		return 0, xerr.Validation(fmt.Sprintf("%s must be between 0 and %d (got %d)", name, maxSleepMilliseconds, ms))
 	}
 	return ms, nil
 }

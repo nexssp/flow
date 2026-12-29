@@ -406,7 +406,7 @@ func (p *Parser) parsePromptReferencePrimary() (Expr, error) {
 	reference := strings.TrimSpace(p.Cur().Lit)
 	if !strings.HasPrefix(reference, "config.") &&
 		!strings.HasPrefix(reference, "flag.") && !strings.HasPrefix(reference, "arg.") {
-		return nil, p.errorf(p.Cur().Line, "unexpected token %q", p.Cur().Lit)
+		return nil, p.errorf(p.Cur().Line, "unexpected @%s (supported references here: @config.KEY, @flag.NAME, @arg.N; directives must start at the beginning of a line)", reference)
 	}
 	pos := p.currentPos()
 	p.Next()

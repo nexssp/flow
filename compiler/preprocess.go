@@ -149,7 +149,7 @@ func (loader fileSystemLoader) currentSourcePath(currentFile string) (string, er
 }
 
 func (loader fileSystemLoader) Load(currentFile, target string) (data []byte, resolvedPath string, err error) {
-	if qualifier, _, ok := splitBundleSourceTarget(target); ok {
+	if qualifier, _, ok := SplitBundleSourceTarget(target); ok {
 		return nil, "", fmt.Errorf("bundle source qualifier %q requires a loaded @require bundle", qualifier)
 	}
 	if loader.trusted {

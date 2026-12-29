@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"iter"
 	"strconv"
 	"strings"
@@ -49,10 +50,10 @@ func Split(cfg splitConfig) action.StreamOp[any, any] {
 func validateSplitConfig(cfg splitConfig) (partition, keyField string, err error) {
 	partition = strings.ToLower(strings.TrimSpace(cfg.Partition))
 	if partition != "train" && partition != "validation" && partition != "test" {
-		return "", "", xerr.Validation("data.split: partition must be train, validation, or test")
+		return "", "", xerr.Validation(fmt.Sprintf("data.split: partition must be train, validation, or test (got %q)", cfg.Partition))
 	}
 	if cfg.Train < 0 || cfg.Train > 100 || cfg.Validation < 0 || cfg.Validation > 100 || cfg.Test < 0 || cfg.Test > 100 || cfg.Train+cfg.Validation+cfg.Test != 100 {
-		return "", "", xerr.Validation("data.split: train, validation, and test percentages must be between 0 and 100 and sum to 100")
+		return "", "", xerr.Validation(fmt.Sprintf("data.split: train, validation, and test percentages must be between 0 and 100 and sum to 100 (got train=%d, validation=%d, test=%d, sum=%d)", cfg.Train, cfg.Validation, cfg.Test, cfg.Train+cfg.Validation+cfg.Test))
 	}
 	keyField = strings.TrimSpace(cfg.Key)
 	if keyField == "" {
@@ -75,7 +76,7 @@ func streamSplitRows(
 		}
 		row, ok := value.(map[string]any)
 		if !ok || row == nil {
-			yield(nil, xerr.BadRequest("data.split: input row is not a JSON object"))
+			yield(nil, xerr.BadRequest(fmt.Sprintf("data.split: input row is not a JSON object (got %T)", value)))
 			return
 		}
 		keyValue, ok := row[keyField]

@@ -197,7 +197,7 @@ func splitConfigLoadOptions(spec string) ([]string, error) {
 func DecodeFile(data []byte, ext string) (map[string]any, error) {
 	ext = strings.ToLower(ext)
 	if (ext == ".yaml" || ext == ".yml") && yamlLoader.Load() == nil {
-		return nil, errors.New("YAML requires the optional config_yaml decoder")
+		return nil, errors.New("YAML requires @require config_yaml (the optional config_yaml decoder is not loaded)")
 	}
 	return decodeConfigFile(data, ext)
 }
@@ -219,7 +219,7 @@ func decodeConfigFile(data []byte, ext string) (map[string]any, error) {
 	case ".yaml", ".yml":
 		loader := yamlLoader.Load()
 		if loader == nil {
-			return nil, errors.New("@config.load: YAML requires @require config_yaml")
+			return nil, errors.New("YAML requires @require config_yaml")
 		}
 		out, err := (*loader)(data)
 		if err != nil {
@@ -230,7 +230,7 @@ func decodeConfigFile(data []byte, ext string) (map[string]any, error) {
 		}
 		return out, nil
 	default:
-		return nil, fmt.Errorf("unsupported config extension: %s", ext)
+		return nil, fmt.Errorf("unsupported config extension %q (supported: .json, .toml, .yaml, .yml)", ext)
 	}
 }
 

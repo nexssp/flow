@@ -152,22 +152,8 @@ func directoryStats(root string) (entries int, total int64, err error) {
 			continue
 		}
 		entries++
-		sizeErr := filepath.WalkDir(filepath.Join(root, child.Name()), func(_ string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if entry.IsDir() {
-				return nil
-			}
-			info, infoErr := entry.Info()
-			if infoErr != nil {
-				return infoErr
-			}
-			if info.Mode().IsRegular() {
-				total += info.Size()
-			}
-			return nil
-		})
+		size, sizeErr := regularFilesSize(filepath.Join(root, child.Name()))
+		total += size
 		if sizeErr != nil {
 			return entries, total, sizeErr
 		}
@@ -186,23 +172,8 @@ func cleanToolchainCache(root string) (removed int, freed int64, err error) {
 	var firstErr error
 	for _, child := range children {
 		path := filepath.Join(root, child.Name())
-		var size int64
-		if walkErr := filepath.WalkDir(path, func(_ string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if entry.IsDir() {
-				return nil
-			}
-			info, infoErr := entry.Info()
-			if infoErr != nil {
-				return infoErr
-			}
-			if info.Mode().IsRegular() {
-				size += info.Size()
-			}
-			return nil
-		}); walkErr != nil && firstErr == nil {
+		size, walkErr := regularFilesSize(path)
+		if walkErr != nil && firstErr == nil {
 			firstErr = walkErr
 		}
 		if removeErr := os.RemoveAll(path); removeErr != nil {
@@ -215,6 +186,27 @@ func cleanToolchainCache(root string) (removed int, freed int64, err error) {
 		freed += size
 	}
 	return removed, freed, firstErr
+}
+
+func regularFilesSize(path string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(path, func(_ string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil {
+			return infoErr
+		}
+		if info.Mode().IsRegular() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total, err
 }
 
 func formatCacheBytes(n int64) string {

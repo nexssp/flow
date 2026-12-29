@@ -410,7 +410,7 @@ func checkFlagRef(atom *Atom, raw, where string, known, bare map[string]struct{}
 		return nil
 	}
 	return SourceError(atom.Pos,
-		"%s: unknown @flag.%s (available: %s)"+
+		"%s: missing required @flag.%s (provided: %s)"+
 			"\n  hint: pass --%s=VALUE on the command line",
 		where, name, availableFlagNames(known), name)
 }
@@ -630,6 +630,9 @@ func bareFlagNameFromArg(arg string) (string, bool) {
 }
 
 func declaredConfigKeys(cfg map[string]string) string {
+	if len(cfg) == 0 {
+		return "none"
+	}
 	keys := make([]string, 0, len(cfg))
 	for key := range cfg {
 		keys = append(keys, key)

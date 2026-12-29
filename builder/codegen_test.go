@@ -368,7 +368,7 @@ func TestGenerateKernelProgramRejectsUnsupportedSyntax(t *testing.T) {
 		{
 			name:      "pipeline declaration",
 			source:    "pipeline.example",
-			wantError: "pipeline declarations",
+			wantError: `unknown pipeline "pipeline.example"; declare it with @pipeline example ... @end`,
 			parseAST:  true,
 		},
 		{

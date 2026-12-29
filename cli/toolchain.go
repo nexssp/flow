@@ -313,40 +313,60 @@ func (r *toolchainResolver) platformNames(version string) (archiveName, checksum
 	return archiveName, checksumName, binaryName
 }
 
-func (r *toolchainResolver) installRelease(ctx context.Context, release githubRelease, version string) (string, error) {
+func parseStableLatestRelease(data []byte) (githubRelease, string, error) {
+	var release githubRelease
+	if err := json.Unmarshal(data, &release); err != nil {
+		return githubRelease{}, "", fmt.Errorf("decode latest GitHub release: %w", err)
+	}
+	version := releaseVersion(release.TagName)
+	if release.Draft || release.Prerelease || version == "" || semver.Prerelease(version) != "" {
+		return githubRelease{}, "", errors.New("GitHub did not return a stable semantic release tag")
+	}
+	return release, version, nil
+}
+
+//nolint:gocritic // The helper returns the verified archive and binary plus metadata shared by install and self-update.
+func (r *toolchainResolver) fetchVerifiedRelease(ctx context.Context, release githubRelease, version string) (archiveName, binaryName, actualHex string, archive, binary []byte, err error) {
 	archiveName, checksumName, binaryName := r.platformNames(version)
 	var archiveURL, checksumURL string
-	for _, asset := range release.Assets {
-		switch asset.Name {
+	for i := range release.Assets {
+		switch release.Assets[i].Name {
 		case archiveName:
-			archiveURL = asset.BrowserDownloadURL
+			archiveURL = release.Assets[i].BrowserDownloadURL
 		case checksumName:
-			checksumURL = asset.BrowserDownloadURL
+			checksumURL = release.Assets[i].BrowserDownloadURL
 		}
 	}
 	if archiveURL == "" || checksumURL == "" {
-		return "", fmt.Errorf("release %s is missing required assets %q or %q for %s/%s", version, archiveName, checksumName, r.goos, r.goarch)
+		return "", "", "", nil, nil, fmt.Errorf("release %s is missing required assets %q or %q for %s/%s", version, archiveName, checksumName, r.goos, r.goarch)
 	}
 	manifest, err := r.get(ctx, checksumURL)
 	if err != nil {
-		return "", fmt.Errorf("download checksum manifest for %s: %w", version, err)
-	}
-	archive, err := r.get(ctx, archiveURL)
-	if err != nil {
-		return "", fmt.Errorf("download official archive for %s: %w", version, err)
+		return "", "", "", nil, nil, fmt.Errorf("download checksum manifest for %s: %w", version, err)
 	}
 	expected, err := checksumForAsset(manifest, archiveName)
 	if err != nil {
-		return "", fmt.Errorf("verify official checksum manifest: %w", err)
+		return "", "", "", nil, nil, fmt.Errorf("verify official checksum manifest: %w", err)
 	}
-	actual := sha256.Sum256(archive)
-	actualHex := hex.EncodeToString(actual[:])
-	if !strings.EqualFold(expected, actualHex) {
-		return "", fmt.Errorf("official checksum mismatch for %s: expected %s, got %s", archiveName, expected, actualHex)
-	}
-	binary, err := extractReleaseBinary(archive, r.goos, binaryName)
+	archive, err = r.get(ctx, archiveURL)
 	if err != nil {
-		return "", fmt.Errorf("extract verified NFlow %s: %w", version, err)
+		return "", "", "", nil, nil, fmt.Errorf("download official archive for %s: %w", version, err)
+	}
+	actualHex = sha256Hex(archive)
+	if !strings.EqualFold(expected, actualHex) {
+		return "", "", "", nil, nil, fmt.Errorf("official checksum mismatch for %s: expected %s, got %s", archiveName, expected, actualHex)
+	}
+	binary, err = extractReleaseBinary(archive, r.goos, binaryName)
+	if err != nil {
+		return "", "", "", nil, nil, fmt.Errorf("extract verified NFlow %s: %w", version, err)
+	}
+	return archiveName, binaryName, actualHex, archive, binary, nil
+}
+
+func (r *toolchainResolver) installRelease(ctx context.Context, release githubRelease, version string) (string, error) {
+	archiveName, binaryName, actualHex, archive, binary, err := r.fetchVerifiedRelease(ctx, release, version)
+	if err != nil {
+		return "", err
 	}
 	cacheDir := r.platformCacheDir(version)
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {

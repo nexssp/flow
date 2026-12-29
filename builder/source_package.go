@@ -124,7 +124,7 @@ type buildSourceLoader struct {
 }
 
 func (loader buildSourceLoader) Load(currentFile, target string) (data []byte, resolvedPath string, err error) {
-	if qualifier, ok := buildBundleSourceQualifier(target); ok {
+	if qualifier, _, ok := compiler.SplitBundleSourceTarget(target); ok {
 		return nil, "", fmt.Errorf("bundle source qualifier %q requires a loaded @require bundle", qualifier)
 	}
 	currentPath, err := filepath.Abs(currentFile)
@@ -160,21 +160,6 @@ func (loader buildSourceLoader) Load(currentFile, target string) (data []byte, r
 		return nil, "", err
 	}
 	return data, filepath.Join(loader.root, filepath.FromSlash(name)), nil
-}
-
-func buildBundleSourceQualifier(target string) (string, bool) {
-	separator := strings.IndexByte(target, ':')
-	if separator <= 0 || separator == len(target)-1 {
-		return "", false
-	}
-	qualifier, modulePath := target[:separator], target[separator+1:]
-	if strings.ContainsAny(qualifier, "/\\ \t\r\n") {
-		return "", false
-	}
-	if len(qualifier) == 1 && ((qualifier[0] >= 'a' && qualifier[0] <= 'z') || (qualifier[0] >= 'A' && qualifier[0] <= 'Z')) && (strings.HasPrefix(modulePath, "/") || strings.HasPrefix(modulePath, `\`)) {
-		return "", false
-	}
-	return qualifier, true
 }
 
 func relativeBuildSourceName(root, path string) (string, error) {

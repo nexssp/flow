@@ -17,7 +17,7 @@ func buildPoolAction(declaration Declaration, resolver compiler.CapabilityResolv
 		member, ok := resolver.Action(ref.Canonical)
 		if !ok {
 			return nil, xerr.NotFound(
-				"member " + ref.Canonical + " not registered (declared as " + ref.Raw + ")")
+				fmt.Sprintf("pool %q: member %q is not registered (declared as %q); check the member name and ensure its bundle is loaded", declaration.Name, ref.Canonical, ref.Raw))
 		}
 		members = append(members, member)
 	}
@@ -34,14 +34,14 @@ func buildPoolAction(declaration Declaration, resolver compiler.CapabilityResolv
 	case "hash":
 		keyPath := declaration.Options["key"]
 		if keyPath == "" {
-			return nil, xerr.BadRequest(`strategy hash requires option key=".field.path"`)
+			return nil, xerr.BadRequest(fmt.Sprintf(`pool %q: strategy hash requires option key=".field.path" (got %q)`, declaration.Name, keyPath))
 		}
 		extractor := makeStringPathExtractor(keyPath)
 		return action.HashRouterAny(canonical, extractor, members...).Build(), nil
 
 	default:
 		return nil, xerr.BadRequest(
-			"unknown strategy " + declaration.Strategy + " (known: round_robin, failover, hash)")
+			fmt.Sprintf("pool %q: unknown strategy %q (known: round_robin, failover, hash)", declaration.Name, declaration.Strategy))
 	}
 }
 

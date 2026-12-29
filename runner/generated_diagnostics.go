@@ -70,11 +70,13 @@ func newGeneratedActionError(position GeneratedPosition, cause error) error {
 }
 
 type generatedDiagnosticError struct {
-	code     string
-	message  string
-	stage    string
-	position GeneratedPosition
-	cause    error
+	code      string
+	message   string
+	causeText string
+	hint      string
+	stage     string
+	position  GeneratedPosition
+	cause     error
 }
 
 func (e *generatedDiagnosticError) Error() string {
@@ -111,11 +113,29 @@ func newGeneratedDiagnosticError(scrubber *secret.Scrubber, err error, stage str
 	if errors.As(err, &appErr) && appErr != nil && appErr.Kind != "" {
 		code = string(appErr.Kind)
 	}
+	message := safeErr.Error()
+	if errors.As(safeErr, &appErr) && appErr != nil && appErr.Message != "" {
+		message = appErr.Message
+	}
+	causeText := diagnosticCause(safeErr, message)
+	if scrubber != nil {
+		causeText = safeDiagnosticText(scrubber, causeText)
+	}
+	hint := ""
+	var hintProvider DiagnosticHintProvider
+	if errors.As(err, &hintProvider) && hintProvider != nil {
+		hint = strings.TrimSpace(hintProvider.FlowDiagnosticHint())
+		if scrubber != nil {
+			hint = safeDiagnosticText(scrubber, hint)
+		}
+	}
 	diagnostic := &generatedDiagnosticError{
-		code:    code,
-		message: safeErr.Error(),
-		stage:   stage,
-		cause:   safeErr,
+		code:      code,
+		message:   message,
+		causeText: causeText,
+		hint:      hint,
+		stage:     stage,
+		cause:     safeErr,
 	}
 	var positioned interface{ GeneratedPosition() GeneratedPosition }
 	if errors.As(err, &positioned) && positioned != nil {
@@ -134,10 +154,27 @@ func generatedExecutionErrorHandler(scrubber *secret.Scrubber) executionErrorHan
 			if sanitizedErr == nil {
 				return nil
 			}
-			diagnostic.cause = sanitizedErr
-			diagnostic.message = sanitizedErr.Error()
+			diagnostic.setCause(sanitizedErr)
 			return diagnostic
 		}
+	}
+}
+
+func (e *generatedDiagnosticError) setCause(err error) {
+	if e == nil {
+		return
+	}
+	e.cause = err
+	message := err.Error()
+	var appErr *xerr.AppError
+	if errors.As(err, &appErr) && appErr != nil && appErr.Message != "" {
+		message = appErr.Message
+	}
+	e.message = message
+	e.causeText = diagnosticCause(err, message)
+	var hintProvider DiagnosticHintProvider
+	if errors.As(err, &hintProvider) && hintProvider != nil {
+		e.hint = strings.TrimSpace(hintProvider.FlowDiagnosticHint())
 	}
 }
 
@@ -172,8 +209,14 @@ func formatGeneratedErrorDetail(err error) string {
 	if diagnostic.stage != "" {
 		fmt.Fprintf(&detail, " (stage: %s)", diagnostic.stage)
 	}
+	if diagnostic.causeText != "" {
+		fmt.Fprintf(&detail, "\n  cause: %s", diagnostic.causeText)
+	}
 	if diagnostic.position.File != "" {
 		fmt.Fprintf(&detail, "\n  at %s", diagnostic.position.String())
+	}
+	if diagnostic.hint != "" {
+		fmt.Fprintf(&detail, "\n  hint: %s", diagnostic.hint)
 	}
 	return detail.String()
 }

@@ -100,7 +100,7 @@ func (loader *bundleSourceLoader) withSourceRoot(file string) SourceLoader {
 }
 
 func (loader *bundleSourceLoader) Load(currentFile, target string) (data []byte, resolvedPath string, err error) {
-	if qualifier, modulePath, ok := splitBundleSourceTarget(target); ok {
+	if qualifier, modulePath, ok := SplitBundleSourceTarget(target); ok {
 		matches := loader.byName[qualifier]
 		switch len(matches) {
 		case 0:
@@ -171,7 +171,7 @@ func validBundleSourcePath(modulePath string) bool {
 	return !strings.Contains(modulePath, `\`) && fs.ValidPath(modulePath) && strings.HasSuffix(modulePath, ".nflow")
 }
 
-func splitBundleSourceTarget(target string) (qualifier, modulePath string, ok bool) {
+func SplitBundleSourceTarget(target string) (qualifier, modulePath string, ok bool) {
 	separator := strings.IndexByte(target, ':')
 	if separator <= 0 || separator == len(target)-1 {
 		return "", "", false

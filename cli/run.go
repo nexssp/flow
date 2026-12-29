@@ -268,7 +268,9 @@ func runFlowInInvocation(ctx context.Context, inv *invocation, args []string) in
 }
 
 func fatalSourceError(stage string, err error, source, name string) int {
-	if _, ok := compiler.PositionOf(err); !ok {
+	_, hasPos := compiler.PositionOf(err)
+	_, hasDiag := runner.DiagnosticOf(err)
+	if !hasPos && !hasDiag {
 		return fatalf("%s: %v", stage, err)
 	}
 	detail := runner.FormatErrorDetail(err, source, name, colorEnabled(os.Stderr))

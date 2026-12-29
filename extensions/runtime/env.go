@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 
@@ -21,6 +22,8 @@ var Env = action.New("runtime.env", func(_ context.Context, in any) (any, error)
 	case map[string]any:
 		name = strings.TrimSpace(readStringArg(v, "name"))
 		required = isTruthyArg(v, "required")
+	default:
+		return nil, xerr.BadRequest(fmt.Sprintf("env: expected a string or an object with 'name' (got %T)", in))
 	}
 
 	if name == "" {
@@ -30,7 +33,7 @@ var Env = action.New("runtime.env", func(_ context.Context, in any) (any, error)
 	value, ok := os.LookupEnv(name)
 	if !ok {
 		if required {
-			return nil, xerr.NotFound("env: " + name + " is not set")
+			return nil, xerr.NotFound(fmt.Sprintf("env: %q is not set (required: true)", name))
 		}
 		return "", nil
 	}

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -15,7 +16,7 @@ import (
 var Pick = action.New("runtime.pick", func(_ context.Context, in any) (any, error) {
 	m, ok := in.(map[string]any)
 	if !ok {
-		return nil, xerr.BadRequest("pick: input must be an object")
+		return nil, xerr.BadRequest(fmt.Sprintf("pick: input must be an object (got %T)", in))
 	}
 
 	// 1. Single field mode
@@ -56,7 +57,7 @@ var Pick = action.New("runtime.pick", func(_ context.Context, in any) (any, erro
 		}
 	}
 
-	return nil, xerr.BadRequest("pick: must specify 'field', 'only', or 'drop'")
+	return nil, xerr.BadRequest("pick: must specify 'field', 'only', or 'drop' (for example pick(field: \"result\"))")
 }).Description("Extract field or apply allowlist/denylist to input keys").
 	Tag("base", "shape").
 	Build()

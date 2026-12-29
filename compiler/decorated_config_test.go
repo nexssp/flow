@@ -99,7 +99,7 @@ func TestConfigReferenceValidationIncludesDecoratedModifiers(t *testing.T) {
 			name:     "unknown flag",
 			modifier: "timeout=@flag.missing",
 			cliArgs:  []string{"--timeout=5s"},
-			wantErr:  "unknown @flag.missing",
+			wantErr:  "missing required @flag.missing",
 		},
 		{
 			name:     "missing positional argument",

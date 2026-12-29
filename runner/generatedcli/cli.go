@@ -191,7 +191,7 @@ func (b *Binder) Finish() (runner.GeneratedCLIValues, error) {
 	for index, flag := range b.definition.Flags {
 		if flag.Required && !b.present[index] {
 			return runner.GeneratedCLIValues{}, fmt.Errorf(
-				"unknown @flag.%s (available: %s)\n  hint: pass --%s=VALUE on the command line",
+				"missing required @flag.%s (provided: %s)\n  hint: pass --%s=VALUE on the command line",
 				flag.Name, availableFlagNames(b.providedNames), flag.Name,
 			)
 		}

@@ -138,8 +138,8 @@ func TestBinderRequiredAndPositionalErrors(t *testing.T) {
 		Flags: []generatedcli.Flag{{Name: "name", Required: true}},
 	}
 	if _, _, err := bindForTest(t, flagsDefinition); err == nil ||
-		!strings.Contains(err.Error(), "unknown @flag.name") ||
-		!strings.Contains(err.Error(), "available: none") {
+		!strings.Contains(err.Error(), "missing required @flag.name") ||
+		!strings.Contains(err.Error(), "provided: none") {
 		t.Fatalf("missing required flag error = %v", err)
 	}
 	positionalDefinition := generatedcli.Definition{

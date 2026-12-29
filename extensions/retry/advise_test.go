@@ -186,7 +186,7 @@ func TestAdvise_RejectsBadValue(t *testing.T) {
 			atom := &compiler.Atom{Name: "probe", Modifiers: []string{raw}}
 			err := advise(cfg, atom, newBuilder())
 			ktest.RequireCondition(t, err != nil, "expected error for %q", raw)
-			ktest.RequireErrorContains(t, err, "retry expects a positive attempt count")
+			ktest.RequireErrorContains(t, err, "retry expects a non-negative retry count (0 or greater)")
 		})
 	}
 }

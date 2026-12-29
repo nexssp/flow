@@ -3,7 +3,6 @@ package schema
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -473,44 +472,11 @@ func normalizeSecretFields(schema Schema, values map[string]any) error {
 }
 
 func checkEnumMembership(field Field, value any) (xerr.ValidationDetail, bool) {
-	if len(field.EnumValues) == 0 || value == nil {
-		return xerr.ValidationDetail{}, false
-	}
-	allowed := func(candidate any) (string, bool) {
-		text, ok := candidate.(string)
-		if !ok {
-			return text, false
-		}
-		return text, slices.Contains(field.EnumValues, text)
-	}
-	if field.Slice {
-		reflected := reflect.ValueOf(value)
-		for index := range reflected.Len() {
-			candidate := reflected.Index(index).Interface()
-			text, ok := allowed(candidate)
-			if !ok {
-				detail := xerr.ValidationDetail{Field: field.JSONName, Validation: "enum"}
-				if _, isString := candidate.(string); !isString {
-					detail.Value = fmt.Sprintf("element %d must be an enum string (got %s)", index, friendlyType(candidate))
-				} else {
-					detail.Value = fmt.Sprintf("element %d must be one of %v (got %q)", index, field.EnumValues, text)
-				}
-				return detail, true
-			}
-		}
-		return xerr.ValidationDetail{}, false
-	}
-	text, ok := allowed(value)
-	if ok {
-		return xerr.ValidationDetail{}, false
-	}
-	detail := xerr.ValidationDetail{Field: field.JSONName, Validation: "enum"}
-	if _, isString := value.(string); !isString {
-		detail.Value = fmt.Sprintf("must be an enum string (got %s)", friendlyType(value))
-	} else {
-		detail.Value = fmt.Sprintf("must be one of %v (got %q)", field.EnumValues, text)
-	}
-	return detail, true
+	return schemaruntime.CheckEnumMembership(schemaruntime.Field{
+		JSONName:   field.JSONName,
+		Slice:      field.Slice,
+		EnumValues: field.EnumValues,
+	}, value)
 }
 
 // checkFieldKind compares the runtime kind of value against the
@@ -571,9 +537,6 @@ func checkFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 // "string", typeNumber, "boolean", "array", typeObject, "null". Anything
 // unrecognized falls back to Go's %T.
 func friendlyType(v any) string {
-	if _, ok := v.(secret.Value); ok {
-		return "secret"
-	}
 	return schemaruntime.FriendlyType(v)
 }
 

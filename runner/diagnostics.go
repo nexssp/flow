@@ -227,44 +227,25 @@ func unwrapOne(err error) error {
 }
 
 func collectActionFrames(err error) []CallFrame {
-	var frames []CallFrame
-	var visit func(error)
-	visit = func(current error) {
-		if current == nil {
-			return
-		}
-		if joined, ok := current.(interface{ Unwrap() []error }); ok {
-			for _, cause := range joined.Unwrap() {
-				if frame, ok := actionFrame(current, cause); ok {
-					frames = append(frames, frame)
-				}
-				visit(cause)
-			}
-			return
-		}
-		next := errors.Unwrap(current)
-		if next == nil {
-			return
-		}
-		if frame, ok := actionFrame(current, next); ok {
-			frames = append(frames, frame)
-		}
-		visit(next)
-	}
-	visit(err)
-	return deduplicateFrames(frames)
+	return collectActionFramesMode(err, false)
 }
 
 func collectOuterActionFrames(err error) []CallFrame {
+	return collectActionFramesMode(err, true)
+}
+
+func collectActionFramesMode(err error, stopAtDiagnostic bool) []CallFrame {
 	var frames []CallFrame
 	var visit func(error)
 	visit = func(current error) {
 		if current == nil {
 			return
 		}
-		var diagnosticErr *DiagnosticError
-		if errors.As(current, &diagnosticErr) && diagnosticErr != nil {
-			return
+		if stopAtDiagnostic {
+			var diagnosticErr *DiagnosticError
+			if errors.As(current, &diagnosticErr) && diagnosticErr != nil {
+				return
+			}
 		}
 		if joined, ok := current.(interface{ Unwrap() []error }); ok {
 			for _, cause := range joined.Unwrap() {

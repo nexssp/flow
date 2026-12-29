@@ -108,18 +108,20 @@ func lspInitializeRootPath(body []byte) string {
 		return ""
 	}
 	var params struct {
-		RootURI          string `json:"rootUri"`
-		WorkspaceFolders []struct {
-			URI string `json:"uri"`
-		} `json:"workspaceFolders"`
+		RootURI          string               `json:"rootUri"`
+		WorkspaceFolders []lspWorkspaceFolder `json:"workspaceFolders"`
 	}
 	if err := json.Unmarshal(message.Params, &params); err != nil {
 		return ""
 	}
-	if root := lspFileURIPath(params.RootURI); root != "" {
+	return lspWorkspaceRoot(params.RootURI, params.WorkspaceFolders)
+}
+
+func lspWorkspaceRoot(rootURI string, folders []lspWorkspaceFolder) string {
+	if root := lspFileURIPath(rootURI); root != "" {
 		return root
 	}
-	for _, folder := range params.WorkspaceFolders {
+	for _, folder := range folders {
 		if root := lspFileURIPath(folder.URI); root != "" {
 			return root
 		}

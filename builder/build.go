@@ -110,7 +110,7 @@ func RunBuildWithCompiler(
 		return 0
 	}
 	if len(opts.positional) < 1 {
-		return fatalf("usage: nflow build <file.nflow> [-o <output>] [--debug]")
+		return fatalf("usage: nflow build <file.nflow> [-o <output>] [--debug] [--no-trimpath] [--all-bundles] [--embedded]")
 	}
 	nflowPath, err := resolveInputPath(opts.positional[0])
 	if err != nil {
@@ -934,14 +934,14 @@ func parseBuildArgs(args []string) (opts buildOptions, rc int) {
 			return opts, 0
 
 		case strings.HasPrefix(a, "-"):
-			return opts, fatalf("build: unknown flag %s", a)
+			return opts, fatalf("build: unknown flag %s (run 'nflow build --help' to see supported flags)", a)
 
 		default:
 			opts.positional = append(opts.positional, a)
 		}
 	}
 	if sawPrecompiled && sawEmbedded {
-		return opts, fatalf("build: --precompiled and --embedded are mutually exclusive")
+		return opts, fatalf("build: --precompiled and --embedded are mutually exclusive (omit both for the default precompiled build, or pass only --embedded)")
 	}
 	return opts, 0
 }

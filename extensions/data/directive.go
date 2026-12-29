@@ -100,7 +100,7 @@ func handleDataUse(_ context.Context, req compiler.DirectiveReq) (compiler.Direc
 	name := tokens[0]
 	datasets, _ := req.Out[datasetMetaKey].(map[string]Dataset)
 	if _, ok := datasets[name]; !ok {
-		return compiler.DirectiveRes{}, compiler.SourceError(pos, "@datause: dataset %q is not declared earlier with @data", name)
+		return compiler.DirectiveRes{}, compiler.SourceError(pos, `@datause: dataset %q is not declared earlier with @data (declare it with: @data %s :from="path.jsonl")`, name, name)
 	}
 	if !validDatasetName(name) {
 		return compiler.DirectiveRes{}, compiler.SourceError(pos, "@datause: invalid dataset name %q", name)

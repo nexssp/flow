@@ -43,7 +43,7 @@ func TestLintCompileRejectsInvalidModifierValues(t *testing.T) {
 		message string
 	}{
 		{`runtime.noop:timeout=notaduration`, "expected duration"},
-		{`runtime.noop:retry=abc`, "positive attempt count"},
+		{`runtime.noop:retry=abc`, "non-negative retry count"},
 		{`runtime.noop:dedup=yes`, "flag does not take a value"},
 	} {
 		issues := lintOne(t, tc.source)

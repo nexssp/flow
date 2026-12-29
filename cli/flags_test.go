@@ -81,8 +81,8 @@ func TestFlags_RejectsUnknownFlag(t *testing.T) {
 		return runSourceInProcess(context.Background(), `@flag.y`, "inline", []string{"-x=42"})
 	})
 	ktest.RequireEqual(t, code, 2)
-	ktest.RequireStringContains(t, stderr, "unknown @flag.y")
-	ktest.RequireStringContains(t, stderr, "available: x")
+	ktest.RequireStringContains(t, stderr, "missing required @flag.y")
+	ktest.RequireStringContains(t, stderr, "provided: x")
 }
 
 func TestFlags_RejectsWhenNoFlagsPassed(t *testing.T) {
@@ -92,6 +92,6 @@ func TestFlags_RejectsWhenNoFlagsPassed(t *testing.T) {
 		return runSourceInProcess(context.Background(), `@flag.debug`, "inline", []string{"--json"})
 	})
 	ktest.RequireEqual(t, code, 2)
-	ktest.RequireStringContains(t, stderr, "unknown @flag.debug")
-	ktest.RequireStringContains(t, stderr, "available: none")
+	ktest.RequireStringContains(t, stderr, "missing required @flag.debug")
+	ktest.RequireStringContains(t, stderr, "provided: none")
 }

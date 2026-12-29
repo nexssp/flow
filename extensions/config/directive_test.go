@@ -122,14 +122,14 @@ func TestConfigRejectsMalformedAndReservedKeys(t *testing.T) {
 	}
 }
 
-func TestConfigBlockErrorUsesOnlyOuterSourcePosition(t *testing.T) {
+func TestConfigBlockErrorUsesOffendingEntrySourcePosition(t *testing.T) {
 	_, err := handleConfig(context.Background(), compiler.DirectiveReq{
 		Lines: []string{`@config {`, `  bad key: value`, `}`},
 		I:     0,
 		Out:   map[string]any{},
 		File:  "config.nflow",
 	})
-	ktest.RequireErrorContains(t, err, "config.nflow:1")
+	ktest.RequireErrorContains(t, err, "config.nflow:2:3")
 	ktest.RequireErrorContains(t, err, "invalid key")
 	if strings.Contains(err.Error(), "<input>:") {
 		t.Fatalf("config diagnostic contains nested dummy source position: %v", err)

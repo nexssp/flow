@@ -2,6 +2,7 @@ package fs
 
 import (
 	"errors"
+	"fmt"
 	"iter"
 	"os"
 	"path/filepath"
@@ -125,6 +126,9 @@ func writeOneRoot(root *xfs.Root, rel string, content []byte, mode os.FileMode, 
 
 	file, openErr := root.OpenFile(rel, flags, mode)
 	if openErr != nil {
+		if errors.Is(openErr, os.ErrExist) {
+			return xerr.Conflict(fmt.Sprintf("fs.write: %q already exists (set overwrite: true to replace it)", rel), openErr)
+		}
 		return xerr.Internal("fs.write: open "+rel, openErr)
 	}
 

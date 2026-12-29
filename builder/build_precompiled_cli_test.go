@@ -206,7 +206,7 @@ runtime.noop ( value: @config.greeting, flag: @flag.name, arg: @arg.1 )
 		t.Fatalf("--preserve-stdin run code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	_, stderr, code = runCLITestBinary(t, binaryPath, "", "--json", "Alice")
-	if code != 2 || !strings.Contains(stderr, "unknown @flag.name") || !strings.Contains(stderr, "available: none") {
+	if code != 2 || !strings.Contains(stderr, "missing required @flag.name") || !strings.Contains(stderr, "provided: none") {
 		t.Fatalf("missing required flag code=%d stderr=%q", code, stderr)
 	}
 	_, stderr, code = runCLITestBinary(t, binaryPath, "", "--json", "--name=Ada")
@@ -284,7 +284,7 @@ func TestRunBuildPrecompiledFlagValuesAndQuotedFallback(t *testing.T) {
 		t.Fatalf("direct flag code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	_, stderr, code = runCLITestBinary(t, directBinary, "", "--json")
-	if code != 2 || !strings.Contains(stderr, "unknown @flag.key") {
+	if code != 2 || !strings.Contains(stderr, "missing required @flag.key") {
 		t.Fatalf("direct missing flag code=%d stderr=%q", code, stderr)
 	}
 

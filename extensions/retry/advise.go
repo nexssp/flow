@@ -55,7 +55,7 @@ func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) 
 		if value != "" {
 			parsed, err := strconv.Atoi(value)
 			if err != nil || parsed < 0 {
-				return fmt.Errorf("retry expects a positive attempt count, got %q", value)
+				return fmt.Errorf("retry expects a non-negative retry count (0 or greater), got %q", value)
 			}
 			if parsed == 0 {
 				continue

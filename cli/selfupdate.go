@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -56,53 +55,16 @@ func fetchLatestStableRelease(ctx context.Context, fetcher *toolchainResolver) (
 	if err != nil {
 		return githubRelease{}, "", fmt.Errorf("lookup latest GitHub release: %w", err)
 	}
-	var release githubRelease
-	if err := json.Unmarshal(data, &release); err != nil {
-		return githubRelease{}, "", fmt.Errorf("decode latest GitHub release: %w", err)
-	}
-	version := releaseVersion(release.TagName)
-	if release.Draft || release.Prerelease || version == "" || semver.Prerelease(version) != "" {
-		return githubRelease{}, "", errors.New("GitHub did not return a stable semantic release tag")
-	}
-	return release, version, nil
+	return parseStableLatestRelease(data)
 }
 
 // downloadVerifiedReleaseBinary downloads the release archive for version,
 // verifies it against the published checksum manifest, extracts the nflow
 // executable, and returns the raw binary bytes.
 func downloadVerifiedReleaseBinary(ctx context.Context, fetcher *toolchainResolver, release githubRelease, version string) ([]byte, error) {
-	archiveName, checksumName, binaryName := fetcher.platformNames(version)
-	var archiveURL, checksumURL string
-	for i := range release.Assets {
-		switch release.Assets[i].Name {
-		case archiveName:
-			archiveURL = release.Assets[i].BrowserDownloadURL
-		case checksumName:
-			checksumURL = release.Assets[i].BrowserDownloadURL
-		}
-	}
-	if archiveURL == "" || checksumURL == "" {
-		return nil, fmt.Errorf("release %s is missing required assets %q or %q for %s/%s", version, archiveName, checksumName, fetcher.goos, fetcher.goarch)
-	}
-	manifest, err := fetcher.get(ctx, checksumURL)
+	_, _, _, _, binary, err := fetcher.fetchVerifiedRelease(ctx, release, version)
 	if err != nil {
-		return nil, fmt.Errorf("download checksum manifest for %s: %w", version, err)
-	}
-	expected, err := checksumForAsset(manifest, archiveName)
-	if err != nil {
-		return nil, fmt.Errorf("verify official checksum manifest: %w", err)
-	}
-	archive, err := fetcher.get(ctx, archiveURL)
-	if err != nil {
-		return nil, fmt.Errorf("download official archive for %s: %w", version, err)
-	}
-	actual := sha256Hex(archive)
-	if !strings.EqualFold(expected, actual) {
-		return nil, fmt.Errorf("official checksum mismatch for %s: expected %s, got %s", archiveName, expected, actual)
-	}
-	binary, err := extractReleaseBinary(archive, fetcher.goos, binaryName)
-	if err != nil {
-		return nil, fmt.Errorf("extract verified NFlow %s: %w", version, err)
+		return nil, err
 	}
 	return binary, nil
 }

@@ -33,3 +33,28 @@ func TestNewGeneratedDiagnosticErrorUsesFallbackForOrdinaryError(t *testing.T) {
 		t.Fatalf("generated diagnostic code = %q, want fallback %q", got, want)
 	}
 }
+
+type generatedDiagnosticHintError struct {
+	cause error
+	hint  string
+}
+
+func (e *generatedDiagnosticHintError) Error() string { return e.cause.Error() }
+func (e *generatedDiagnosticHintError) Unwrap() error { return e.cause }
+func (e *generatedDiagnosticHintError) FlowDiagnosticHint() string {
+	return e.hint
+}
+
+func TestGeneratedDiagnosticDetailIncludesCauseAndHint(t *testing.T) {
+	hinted := &generatedDiagnosticHintError{
+		cause: xerr.BadRequest("headline", errors.New("root cause")),
+		hint:  "fix the input",
+	}
+	generatedErr := newGeneratedDiagnosticError(nil, hinted, "run")
+	detail := formatGeneratedErrorDetail(generatedErr)
+	for _, want := range []string{"BadRequest: headline", "cause: root cause", "hint: fix the input"} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("formatted generated diagnostic = %q, want %q", detail, want)
+		}
+	}
+}

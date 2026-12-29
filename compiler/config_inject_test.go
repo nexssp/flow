@@ -279,7 +279,7 @@ func TestValidateConfigRefsInUnquotedValues(t *testing.T) {
 			name: "unknown flag reference",
 			src:  `noop ( value: @flag.missing )`,
 			args: []string{"--known=value"},
-			want: "unknown @flag.missing",
+			want: "missing required @flag.missing",
 		},
 		{
 			name: "unknown config direct value",
@@ -291,7 +291,7 @@ func TestValidateConfigRefsInUnquotedValues(t *testing.T) {
 			name: "unknown flag direct value",
 			src:  `@flag.missing`,
 			args: []string{"--known=value"},
-			want: "unknown @flag.missing",
+			want: "missing required @flag.missing",
 		},
 	}
 	for _, test := range tests {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"iter"
 	"maps"
 	"reflect"
@@ -107,7 +108,7 @@ func whereStreamOp(ctx context.Context, program *vm.Program) action.StreamOp[any
 				}
 				row, ok := value.(map[string]any)
 				if !ok {
-					if !yield(nil, xerr.BadRequest("data.where: input row is not a JSON object")) {
+					if !yield(nil, xerr.BadRequest(fmt.Sprintf("data.where: input row is not a JSON object (got %T)", value))) {
 						return
 					}
 					continue
@@ -129,7 +130,7 @@ func whereStreamOp(ctx context.Context, program *vm.Program) action.StreamOp[any
 				}
 				keep, ok := result.(bool)
 				if !ok {
-					if !yield(nil, xerr.BadRequest("data.where: expression must return a boolean")) {
+					if !yield(nil, xerr.BadRequest(fmt.Sprintf("data.where: expression must return a boolean (got %T)", result))) {
 						return
 					}
 					continue
@@ -160,7 +161,7 @@ func Select(cfg selectConfig) action.StreamOp[any, any] {
 					}
 					row, ok := value.(map[string]any)
 					if !ok {
-						if !yield(nil, xerr.BadRequest("data.select: input row is not a JSON object")) {
+						if !yield(nil, xerr.BadRequest(fmt.Sprintf("data.select: input row is not a JSON object (got %T)", value))) {
 							return
 						}
 						continue
@@ -186,7 +187,7 @@ func Select(cfg selectConfig) action.StreamOp[any, any] {
 				}
 				row, ok := value.(map[string]any)
 				if !ok {
-					if !yield(nil, xerr.BadRequest("data.select: input row is not a JSON object")) {
+					if !yield(nil, xerr.BadRequest(fmt.Sprintf("data.select: input row is not a JSON object (got %T)", value))) {
 						return
 					}
 					continue

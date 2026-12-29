@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -91,17 +90,13 @@ func fetchLatestRelease(ctx context.Context, client *http.Client) (string, error
 	if resp.StatusCode != http.StatusOK {
 		return "", xerr.Unavailable(fmt.Sprintf("GitHub release lookup returned HTTP %d", resp.StatusCode))
 	}
-	var release struct {
-		TagName    string `json:"tag_name"`
-		Draft      bool   `json:"draft"`
-		Prerelease bool   `json:"prerelease"`
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", xerr.Unavailable("read latest GitHub release", err)
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release); err != nil {
-		return "", xerr.Unavailable("decode latest GitHub release", err)
-	}
-	v := releaseVersion(release.TagName)
-	if release.Draft || release.Prerelease || v == "" || semver.Prerelease(v) != "" {
-		return "", xerr.Unavailable("GitHub did not return a stable semantic release tag")
+	_, v, err := parseStableLatestRelease(data)
+	if err != nil {
+		return "", xerr.Unavailable(err.Error())
 	}
 	return v, nil
 }

@@ -125,7 +125,7 @@ func validateValues(ctx context.Context, schema Schema, values map[string]any) e
 			details = append(details, detail)
 			continue
 		}
-		if detail, bad := checkEnumMembership(field, value); bad {
+		if detail, bad := CheckEnumMembership(field, value); bad {
 			details = append(details, detail)
 			continue
 		}
@@ -414,7 +414,9 @@ func FriendlyType(value any) string {
 	}
 }
 
-func checkEnumMembership(field Field, value any) (xerr.ValidationDetail, bool) {
+// CheckEnumMembership validates string and string-slice enum fields against
+// their allowed wire values.
+func CheckEnumMembership(field Field, value any) (xerr.ValidationDetail, bool) {
 	if len(field.EnumValues) == 0 || value == nil {
 		return xerr.ValidationDetail{}, false
 	}
