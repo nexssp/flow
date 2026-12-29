@@ -973,6 +973,9 @@ func GeneratedProjectionMerge(values ...any) (map[string]any, error) {
 }
 
 func generatedProjectionItems(sequence any) ([]any, error) {
+	if values, ok := sequence.([]any); ok {
+		return values, nil
+	}
 	value := reflect.ValueOf(sequence)
 	if !value.IsValid() || value.Kind() != reflect.Array && value.Kind() != reflect.Slice {
 		return nil, fmt.Errorf("collection operation requires an array or slice, got %T", sequence)
