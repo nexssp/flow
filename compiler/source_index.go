@@ -128,7 +128,10 @@ func (p *PreparedSource) SourceIndex() SourceIndex {
 	if p == nil {
 		return SourceIndex{}
 	}
-	return BuildSourceIndex(p.source, p.meta)
+	p.indexOnce.Do(func() {
+		p.index = BuildSourceIndex(p.source, p.meta)
+	})
+	return cloneSourceIndex(p.index)
 }
 
 // PipelineSignatures returns signatures parsed from @pipeline declarations in

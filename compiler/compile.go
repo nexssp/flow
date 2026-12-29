@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
@@ -40,6 +41,8 @@ type PreparedSource struct {
 	meta                map[string]any
 	contributions       PreprocessContributions
 	actionIntrospection bool
+	indexOnce           sync.Once
+	index               SourceIndex
 }
 
 func newPreparedSource(source, name, clean string, meta map[string]any, actionIntrospection bool) *PreparedSource {
