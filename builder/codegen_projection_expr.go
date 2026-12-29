@@ -52,7 +52,7 @@ func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sour
 			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", bodyErr)
 		}
 		projectionBody = body
-	case *exprast.UnaryNode, *exprast.MemberNode, *exprast.ConditionalNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode:
+	case *exprast.UnaryNode, *exprast.MemberNode, *exprast.ConditionalNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode, *exprast.SequenceNode:
 		const target = "generatedProjectionResult"
 		statements, bodyErr := generatedProjectionAssignStatements(root, "environment", state.functions, target)
 		if bodyErr != nil {
@@ -382,7 +382,7 @@ func generatedProjectionArrayStatements(node *exprast.ArrayNode, environment str
 	var body strings.Builder
 	body.WriteString("{ values := make([]any, 0, " + strconv.Itoa(len(node.Nodes)) + "); ")
 	for index, child := range node.Nodes {
-		valueVar := fmt.Sprintf("generatedValue%d", index)
+		valueVar := fmt.Sprintf("%sEntry%d", target, index)
 		switch nested := child.(type) {
 		case *exprast.MapNode:
 			block, err := generatedProjectionMapStatements(nested, environment, functions, valueVar, true)
@@ -411,7 +411,7 @@ func generatedProjectionArrayStatements(node *exprast.ArrayNode, environment str
 			body.WriteString("var " + valueVar + " any; " + statements + "; ")
 			body.WriteString("values = append(values, " + valueVar + "); ")
 			continue
-		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode:
+		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode, *exprast.SequenceNode:
 			statements, err := generatedProjectionAssignStatements(child, environment, functions, valueVar)
 			if err != nil {
 				return "", fmt.Errorf("array item %d: %w", index, err)
@@ -473,7 +473,7 @@ func generatedProjectionMapStatements(node *exprast.MapNode, environment string,
 			return "", fmt.Errorf("object key %d: %w", index, err)
 		}
 		fmt.Fprintf(&body, "key%d, err := %s; if err != nil { return nil, err }; keyText%d, err := runner.GeneratedProjectionStringKey(key%d); if err != nil { return nil, err }; ", index, keyCode, index, index)
-		valueVar := fmt.Sprintf("generatedValue%d", index)
+		valueVar := fmt.Sprintf("%sEntry%d", target, index)
 		switch nested := pair.Value.(type) {
 		case *exprast.MapNode:
 			block, err := generatedProjectionMapStatements(nested, environment, functions, valueVar, true)
@@ -487,7 +487,7 @@ func generatedProjectionMapStatements(node *exprast.MapNode, environment string,
 				return "", fmt.Errorf("object value %d: %w", index, err)
 			}
 			body.WriteString("var " + valueVar + " any; " + block + "; ")
-		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode:
+		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode, *exprast.SequenceNode:
 			statements, err := generatedProjectionAssignStatements(nested, environment, functions, valueVar)
 			if err != nil {
 				return "", fmt.Errorf("object value %d: %w", index, err)
@@ -720,6 +720,34 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 				return statements, err
 			}
 		}
+	case *exprast.SequenceNode:
+		if len(current.Nodes) == 0 {
+			return "", errors.New("empty expression sequence")
+		}
+		if len(current.Nodes) == 1 {
+			return generatedProjectionAssignStatements(current.Nodes[0], environment, functions, target)
+		}
+		var code strings.Builder
+		code.WriteString("{\nlocalEnvironment := make(map[string]any, len(" + environment + "))\nfor name, value := range " + environment + " { localEnvironment[name] = value }\n")
+		for index, expression := range current.Nodes[:len(current.Nodes)-1] {
+			declaration, ok := expression.(*exprast.VariableDeclaratorNode)
+			if !ok {
+				return "", fmt.Errorf("sequence item %d is not a supported let declaration", index)
+			}
+			letTarget := fmt.Sprintf("generatedLetValue%d", index)
+			letValue, err := generatedProjectionAssignStatements(declaration.Value, "localEnvironment", functions, letTarget)
+			if err != nil {
+				return "", fmt.Errorf("let %q: %w", declaration.Name, err)
+			}
+			code.WriteString("var " + letTarget + " any\n" + letValue + "\nlocalEnvironment = runner.GeneratedProjectionBind(localEnvironment, " + strconv.Quote(declaration.Name) + ", " + letTarget + ")\n")
+		}
+		const resultTarget = "generatedSequenceResult"
+		last, err := generatedProjectionAssignStatements(current.Nodes[len(current.Nodes)-1], "localEnvironment", functions, resultTarget)
+		if err != nil {
+			return "", err
+		}
+		code.WriteString("var " + resultTarget + " any\n" + last + "\n" + target + " = " + resultTarget + "\n}")
+		return code.String(), nil
 	default:
 		code, err := generatedProjectionNodeCodeWithFunctions(node, environment, functions)
 		if err != nil {
