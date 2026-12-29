@@ -23,6 +23,7 @@ const (
 type Diagnostic struct {
 	Code     string
 	Message  string
+	Cause    string // wrapped error text that Message does not contain
 	Stage    string
 	Position compiler.Position
 	Hint     string
@@ -192,6 +193,7 @@ func diagnosticFromError(err error, stage string) Diagnostic {
 			diagnostic.Message = root.Error()
 		}
 	}
+	diagnostic.Cause = diagnosticCause(err, diagnostic.Message)
 	return diagnostic
 }
 
@@ -340,6 +342,9 @@ func FormatErrorDetail(err error, source, name string, useColor bool) string {
 
 	var builder strings.Builder
 	builder.WriteString(formatDiagnosticHeadline(diagnostic))
+	if diagnostic.Cause != "" {
+		fmt.Fprintf(&builder, "\n  cause: %s", diagnostic.Cause)
+	}
 	if diagnostic.Position.File != "" {
 		fmt.Fprintf(&builder, "\n  at %s", diagnostic.Position.String())
 		// A Secret-related compile error can point at a literal that the

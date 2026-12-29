@@ -278,6 +278,7 @@ func sanitizeDiagnosticDetail(scrubber diagnosticSanitizer, diagnostic Diagnosti
 	diagnostic.Code = safeDiagnosticText(scrubber, diagnostic.Code)
 	diagnostic.Message = safeDiagnosticText(scrubber, diagnostic.Message)
 	diagnostic.Stage = safeDiagnosticText(scrubber, diagnostic.Stage)
+	diagnostic.Cause = safeDiagnosticText(scrubber, diagnostic.Cause)
 	diagnostic.Position.File = safeDiagnosticText(scrubber, diagnostic.Position.File)
 	diagnostic.Hint = safeDiagnosticText(scrubber, diagnostic.Hint)
 	for index := range diagnostic.Frames {
