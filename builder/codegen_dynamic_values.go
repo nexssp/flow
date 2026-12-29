@@ -229,7 +229,7 @@ func generatedDynamicMapStatements(value *compiler.Value, sourceName string, sta
 	var source strings.Builder
 	fmt.Fprintf(&source, "\tvar %s any\n\t{\n\t\tgeneratedObject := make(map[string]any, %d)\n", target, len(value.Map))
 	for index, spread := range value.Spreads {
-		child := fmt.Sprintf("generatedSpread%d", index)
+		child := fmt.Sprintf("%sSpread%d", target, index)
 		statements, err := generatedDynamicValueStatements(spread, sourceName, state, child)
 		if err != nil {
 			return "", err
@@ -238,7 +238,7 @@ func generatedDynamicMapStatements(value *compiler.Value, sourceName string, sta
 		fmt.Fprintf(&source, "\t\tif err := runner.GeneratedValueMergeObject(generatedObject, %s); err != nil { return nil, err }\n", child)
 	}
 	for index, entry := range value.Map {
-		child := fmt.Sprintf("generatedEntry%d", index)
+		child := fmt.Sprintf("%sEntry%d", target, index)
 		statements, err := generatedDynamicValueStatements(entry.Value, sourceName, state, child)
 		if err != nil {
 			return "", err
@@ -254,7 +254,7 @@ func generatedDynamicSliceStatements(value *compiler.Value, sourceName string, s
 	var source strings.Builder
 	fmt.Fprintf(&source, "\tvar %s any\n\t{\n\t\tgeneratedSlice := make([]any, 0, %d)\n", target, len(value.Slice))
 	for index, item := range value.Slice {
-		child := fmt.Sprintf("generatedItem%d", index)
+		child := fmt.Sprintf("%sItem%d", target, index)
 		statements, err := generatedDynamicValueStatements(item, sourceName, state, child)
 		if err != nil {
 			return "", err
