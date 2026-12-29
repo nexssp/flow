@@ -95,12 +95,11 @@ func generatedDynamicArgumentsFactory(atom *compiler.Atom, sourceName string, st
 		fmt.Fprintf(&source, "\targuments[%s] = %s\n", strconv.Quote(key), expression)
 	}
 	for index, spread := range atom.ArgSpreads {
-		expression, err := generatedDynamicValueExpression(spread, sourceName, state)
+		statements, err := generatedDynamicValueStatements(spread, sourceName, state, fmt.Sprintf("spread%d", index))
 		if err != nil {
 			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower argument spread %d for action %q: %v; use nflow build --embedded", index+1, atom.Name, err)
 		}
-		fmt.Fprintf(&source, "\tspread%d, err := %s\n", index, expression)
-		source.WriteString("\tif err != nil { return nil, err }\n")
+		source.WriteString(statements)
 		fmt.Fprintf(&source, "\tif err := runner.GeneratedValueMergeArguments(arguments, spread%d); err != nil { return nil, err }\n", index)
 	}
 	argKeys := make([]string, 0, len(atom.Args))
@@ -109,12 +108,11 @@ func generatedDynamicArgumentsFactory(atom *compiler.Atom, sourceName string, st
 	}
 	sort.Strings(argKeys)
 	for index, key := range argKeys {
-		expression, err := generatedDynamicValueExpression(atom.Args[key], sourceName, state)
+		statements, err := generatedDynamicValueStatements(atom.Args[key], sourceName, state, fmt.Sprintf("argument%d", index))
 		if err != nil {
 			return "", compiler.SourceError(atom.Pos, "precompiled build cannot lower argument %q for action %q: %v; use nflow build --embedded", key, atom.Name, err)
 		}
-		fmt.Fprintf(&source, "\targument%d, err := %s\n", index, expression)
-		source.WriteString("\tif err != nil { return nil, err }\n")
+		source.WriteString(statements)
 		fmt.Fprintf(&source, "\targuments[%s] = argument%d\n", strconv.Quote(key), index)
 	}
 	generatedWriteAtomMetadata(&source, atom, "arguments")
@@ -238,7 +236,7 @@ func generatedDynamicAtomActionExpression(atom *compiler.Atom, sourceName string
 
 func generatedRuntimeValueFactory(value *compiler.Value, sourceName string, state *generatedLoweringState) (string, error) {
 	state.needsContext = true
-	expression, err := generatedDynamicValueExpression(value, sourceName, state)
+	statements, err := generatedDynamicValueStatements(value, sourceName, state, "generatedValueResult")
 	if err != nil {
 		return "", err
 	}
@@ -247,7 +245,68 @@ func generatedRuntimeValueFactory(value *compiler.Value, sourceName string, stat
 	if generatedValueNeedsEnvironment(value) {
 		source.WriteString("environment := runner.MergeGeneratedCLIEnvironment(ctx, compiler.MergeSymbolNamespaces(ctx, compiler.BuildEnv(input)))\n")
 	}
-	fmt.Fprintf(&source, "return %s\n}", expression)
+	source.WriteString(statements)
+	source.WriteString("\treturn generatedValueResult, nil\n}")
+	return source.String(), nil
+}
+
+func generatedDynamicValueStatements(value *compiler.Value, sourceName string, state *generatedLoweringState, target string) (string, error) {
+	if value == nil {
+		return fmt.Sprintf("var %s any\n", target), nil
+	}
+	//nolint:exhaustive // Scalar and expression values fall through to the existing expression generator.
+	switch value.Kind {
+	case compiler.ValueMap:
+		return generatedDynamicMapStatements(value, sourceName, state, target)
+	case compiler.ValueSlice:
+		return generatedDynamicSliceStatements(value, sourceName, state, target)
+	default:
+		expression, err := generatedDynamicValueExpression(value, sourceName, state)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("\tvar %s any\n\t{\n\t\tgeneratedAssigned, err := %s\n\t\tif err != nil { return nil, err }\n\t\t%s = generatedAssigned\n\t}\n", target, expression, target), nil
+	}
+}
+
+func generatedDynamicMapStatements(value *compiler.Value, sourceName string, state *generatedLoweringState, target string) (string, error) {
+	var source strings.Builder
+	fmt.Fprintf(&source, "\tvar %s any\n\t{\n\t\tgeneratedObject := make(map[string]any, %d)\n", target, len(value.Map))
+	for index, spread := range value.Spreads {
+		child := fmt.Sprintf("generatedSpread%d", index)
+		statements, err := generatedDynamicValueStatements(spread, sourceName, state, child)
+		if err != nil {
+			return "", err
+		}
+		source.WriteString(statements)
+		fmt.Fprintf(&source, "\t\tif err := runner.GeneratedValueMergeObject(generatedObject, %s); err != nil { return nil, err }\n", child)
+	}
+	for index, entry := range value.Map {
+		child := fmt.Sprintf("generatedEntry%d", index)
+		statements, err := generatedDynamicValueStatements(entry.Value, sourceName, state, child)
+		if err != nil {
+			return "", err
+		}
+		source.WriteString(statements)
+		fmt.Fprintf(&source, "\t\tgeneratedObject[%s] = %s\n", strconv.Quote(entry.Key), child)
+	}
+	fmt.Fprintf(&source, "\t\t%s = generatedObject\n\t}\n", target)
+	return source.String(), nil
+}
+
+func generatedDynamicSliceStatements(value *compiler.Value, sourceName string, state *generatedLoweringState, target string) (string, error) {
+	var source strings.Builder
+	fmt.Fprintf(&source, "\tvar %s any\n\t{\n\t\tgeneratedSlice := make([]any, 0, %d)\n", target, len(value.Slice))
+	for index, item := range value.Slice {
+		child := fmt.Sprintf("generatedItem%d", index)
+		statements, err := generatedDynamicValueStatements(item, sourceName, state, child)
+		if err != nil {
+			return "", err
+		}
+		source.WriteString(statements)
+		fmt.Fprintf(&source, "\t\tgeneratedSlice = append(generatedSlice, %s)\n", child)
+	}
+	fmt.Fprintf(&source, "\t\t%s = generatedSlice\n\t}\n", target)
 	return source.String(), nil
 }
 
