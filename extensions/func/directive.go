@@ -348,7 +348,7 @@ func collectVisibleDefinitions(meta map[string]any, prefix string) (definitions 
 		if imported.Source == nil {
 			continue
 		}
-		childDefinitions, childVisibleNames := collectVisibleDefinitions(imported.Source.MetadataReadOnly(), prefix+imported.Namespace+".")
+		childDefinitions, childVisibleNames := cachedVisibleFunctionDefinitions(imported.Source, prefix+imported.Namespace+".")
 		for childName, mountedName := range childVisibleNames {
 			visibleNames[imported.Namespace+"."+childName] = mountedName
 		}
@@ -360,4 +360,20 @@ func collectVisibleDefinitions(meta map[string]any, prefix string) (definitions 
 	definitions = localDefinitions
 	definitions = append(definitions, importedDefinitions...)
 	return definitions, visibleNames
+}
+
+func cachedVisibleFunctionDefinitions(source *compiler.PreparedSource, prefix string) (definitions []projection.FunctionDefinition, visibleNames map[string]string) {
+	type result struct {
+		definitions  []projection.FunctionDefinition
+		visibleNames map[string]string
+	}
+	if source == nil {
+		return nil, nil
+	}
+	value := source.Memoized("func.visible-definitions.v1\x00"+prefix, func() any {
+		definitions, visibleNames := collectVisibleDefinitions(source.MetadataReadOnly(), prefix)
+		return result{definitions: definitions, visibleNames: visibleNames}
+	})
+	cached, _ := value.(result)
+	return cached.definitions, cached.visibleNames
 }

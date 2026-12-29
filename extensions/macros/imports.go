@@ -28,7 +28,7 @@ func collectImportedMacros(meta map[string]any, namespace string) (macros map[st
 			continue
 		}
 		nestedNamespace := namespace + "." + imported.Namespace
-		nestedMacros, nestedBindings := collectImportedMacros(imported.Source.MetadataReadOnly(), nestedNamespace)
+		nestedMacros, nestedBindings := cachedImportedMacros(imported.Source, nestedNamespace)
 		// Include aliases are unique within a source, so these qualified paths cannot overlap.
 		maps.Copy(macros, nestedMacros)
 		for name, qualified := range nestedBindings {
@@ -41,6 +41,22 @@ func collectImportedMacros(meta map[string]any, namespace string) (macros map[st
 		macros[namespace+"."+declaration.Name] = declaration
 	}
 	return macros, bindings
+}
+
+func cachedImportedMacros(source *compiler.PreparedSource, namespace string) (macros map[string]Declaration, bindings map[string]string) {
+	type result struct {
+		macros   map[string]Declaration
+		bindings map[string]string
+	}
+	if source == nil {
+		return nil, nil
+	}
+	value := source.Memoized("macros.imported.v1\x00"+namespace, func() any {
+		macros, bindings := collectImportedMacros(source.MetadataReadOnly(), namespace)
+		return result{macros: macros, bindings: bindings}
+	})
+	cached, _ := value.(result)
+	return cached.macros, cached.bindings
 }
 
 // qualifyMacroReferences makes references inside an imported macro point at

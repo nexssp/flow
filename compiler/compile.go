@@ -43,6 +43,7 @@ type PreparedSource struct {
 	actionIntrospection bool
 	indexOnce           sync.Once
 	index               SourceIndex
+	memo                sync.Map
 }
 
 func newPreparedSource(source, name, clean string, meta map[string]any, actionIntrospection bool) *PreparedSource {
@@ -55,6 +56,21 @@ func newPreparedSource(source, name, clean string, meta map[string]any, actionIn
 		meta:                meta,
 		actionIntrospection: actionIntrospection,
 	}
+}
+
+// Memoized returns a cached extension-owned value for this prepared source.
+// The key must include the extension name and a value-version prefix. Build may
+// run more than once concurrently; the stored value is shared read-only.
+func (p *PreparedSource) Memoized(key string, build func() any) any {
+	if p == nil {
+		return build()
+	}
+	if cached, ok := p.memo.Load(key); ok {
+		return cached
+	}
+	value := build()
+	actual, _ := p.memo.LoadOrStore(key, value)
+	return actual
 }
 
 // Metadata returns a defensive snapshot of the directive metadata associated with this source.
