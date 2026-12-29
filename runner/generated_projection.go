@@ -89,7 +89,9 @@ func NewGeneratedProjectionWithFunctionsAndValues(
 			if invokeErr != nil {
 				return nil, newGeneratedActionError(position, fmt.Errorf("projection binding %q: %w", binding.Name, invokeErr))
 			}
-			environment = GeneratedProjectionBind(environment, binding.Name, value)
+			// The environment is freshly allocated for this evaluation, so
+			// binding actions can update it in place without cloning per binding.
+			GeneratedProjectionBindMutable(environment, binding.Name, value)
 		}
 		environment[generatedProjectionBudgetKey] = newGeneratedProjectionBudget(ctx)
 		if len(functions) > 0 {
