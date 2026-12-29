@@ -52,7 +52,7 @@ func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sour
 			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", bodyErr)
 		}
 		projectionBody = body
-	case *exprast.UnaryNode, *exprast.MemberNode:
+	case *exprast.UnaryNode, *exprast.MemberNode, *exprast.ConditionalNode:
 		const target = "generatedProjectionResult"
 		statements, bodyErr := generatedProjectionAssignStatements(root, "environment", state.functions, target)
 		if bodyErr != nil {
@@ -419,6 +419,14 @@ func generatedProjectionArrayStatements(node *exprast.ArrayNode, environment str
 			body.WriteString("var " + valueVar + " any; " + statements + "; ")
 			body.WriteString("values = append(values, " + valueVar + "); ")
 			continue
+		case *exprast.ConditionalNode:
+			statements, err := generatedProjectionAssignStatements(child, environment, functions, valueVar)
+			if err != nil {
+				return "", fmt.Errorf("array item %d: %w", index, err)
+			}
+			body.WriteString("var " + valueVar + " any; " + statements + "; ")
+			body.WriteString("values = append(values, " + valueVar + "); ")
+			continue
 		}
 		valueCode, err := generatedProjectionNodeCodeWithFunctions(child, environment, functions)
 		if err != nil {
@@ -480,6 +488,12 @@ func generatedProjectionMapStatements(node *exprast.MapNode, environment string,
 			}
 			body.WriteString("var " + valueVar + " any; " + block + "; ")
 		case *exprast.UnaryNode, *exprast.MemberNode:
+			statements, err := generatedProjectionAssignStatements(nested, environment, functions, valueVar)
+			if err != nil {
+				return "", fmt.Errorf("object value %d: %w", index, err)
+			}
+			body.WriteString("var " + valueVar + " any; " + statements + "; ")
+		case *exprast.ConditionalNode:
 			statements, err := generatedProjectionAssignStatements(nested, environment, functions, valueVar)
 			if err != nil {
 				return "", fmt.Errorf("object value %d: %w", index, err)
@@ -570,6 +584,25 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 			"\nvar generatedMemberErr error\n" + target + ", generatedMemberErr = runner.GeneratedProjectionMember(" +
 			objectTarget + ", " + propertyTarget + ", " + strconv.FormatBool(current.Optional) +
 			")\nif generatedMemberErr != nil { return nil, generatedMemberErr }\n}", nil
+	case *exprast.ConditionalNode:
+		conditionTarget := target + "ConditionValue"
+		condition, err := generatedProjectionAssignStatements(current.Cond, environment, functions, conditionTarget)
+		if err != nil {
+			return "", err
+		}
+		thenStatements, err := generatedProjectionAssignStatements(current.Exp1, environment, functions, target)
+		if err != nil {
+			return "", err
+		}
+		elseStatements, err := generatedProjectionAssignStatements(current.Exp2, environment, functions, target)
+		if err != nil {
+			return "", err
+		}
+		return "{\nvar " + conditionTarget + " any\n" + condition +
+			"\nvar generatedCondition bool\nvar generatedConditionErr error\n" +
+			"generatedCondition, generatedConditionErr = runner.GeneratedProjectionCondition(" + conditionTarget + ")\n" +
+			"if generatedConditionErr != nil { return nil, generatedConditionErr }\n" +
+			"if generatedCondition {\n" + thenStatements + "\n} else {\n" + elseStatements + "\n}\n}", nil
 	default:
 		code, err := generatedProjectionNodeCodeWithFunctions(node, environment, functions)
 		if err != nil {
