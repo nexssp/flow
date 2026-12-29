@@ -163,10 +163,13 @@ func checkGeneratedProjectionBindings(ctx context.Context, root, bindings map[st
 	if len(referencedBindings) == 0 {
 		return nil
 	}
-	unavailable := make(map[string]struct{})
+	var unavailable map[string]struct{}
 	for _, name := range compiler.ExpressionUnavailableBindingNames(ctx) {
 		if _, available := bindings[name]; available {
 			continue
+		}
+		if unavailable == nil {
+			unavailable = make(map[string]struct{})
 		}
 		unavailable[name] = struct{}{}
 	}
