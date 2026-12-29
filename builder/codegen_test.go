@@ -437,6 +437,21 @@ parallel {
 	}
 }
 
+func TestGenerateKernelProgramOutlinesRepeatedPipelineHelpers(t *testing.T) {
+	const source = "@pipeline first\n  runtime.noop\n@end\npipeline.first -> pipeline.first"
+	compiled := compileCodegenSource(t, source)
+	program, err := generateKernelProgram(source, compiled, "pipeline-helpers.nflow")
+	if err != nil {
+		t.Fatalf("generateKernelProgram: %v", err)
+	}
+	if got := strings.Count(program.graphSource, "func generatedPipelineActionHelper"); got != 1 {
+		t.Fatalf("generated pipeline helper declarations = %d, want 1\n%s", got, program.graphSource)
+	}
+	if got := strings.Count(program.graphSource, "generatedPipelineActionHelper0("); got != 3 {
+		t.Fatalf("generated pipeline helper references = %d, want 1 declaration and 2 call sites\n%s", got, program.graphSource)
+	}
+}
+
 func TestGenerateKernelProgramLowersDynamicConditionToDirectGo(t *testing.T) {
 	const source = "@require runtime\nruntime.noop -> if (.enabled && input.request == \"original\") { \"yes\" } else { \"no\" }"
 	compiled := compileCodegenSource(t, source)

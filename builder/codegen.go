@@ -204,8 +204,12 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 		return generatedKernelProgram{}, err
 	}
 	embeddedAssets, embeddedAssetsSource := generatedEmbeddedAssets(compiled.Meta)
+	graphParts := make([]string, 0, len(needs.pipelineHelpers)+1)
+	graphParts = append(graphParts, emitGeneratedKernelProgram(steps, compileMeta))
+	graphParts = append(graphParts, needs.pipelineHelpers...)
+	graphSource := strings.Join(graphParts, "\n") + "\n"
 	return generatedKernelProgram{
-		graphSource:          emitGeneratedKernelProgram(steps, compileMeta),
+		graphSource:          graphSource,
 		atomNames:            atomNames,
 		description:          compileMeta.description,
 		sourceName:           sourceName,
@@ -938,6 +942,7 @@ func generatedPipelineSteps(
 		pipelineStack:   make(map[string]struct{}),
 		compileFragment: compileFragment,
 		cli:             cli,
+		pipelineHelpers: make(map[string]string),
 	}
 	for _, function := range functionSet.Definitions() {
 		state.functions[function.Name] = function
@@ -961,24 +966,26 @@ func generatedPipelineSteps(
 		return nil, generatedPipelineNeeds{}, err
 	}
 	return steps, generatedPipelineNeeds{
-		schemaRuntime:  state.needsSchemaRuntime,
-		math:           state.needsMath,
-		time:           state.needsTime,
-		context:        state.needsContext,
-		schemaRegistry: state.needsSchemaRegistry,
-		each:           state.needsEach,
-		eventRoutes:    eventRoutes,
+		schemaRuntime:   state.needsSchemaRuntime,
+		math:            state.needsMath,
+		time:            state.needsTime,
+		context:         state.needsContext,
+		schemaRegistry:  state.needsSchemaRegistry,
+		each:            state.needsEach,
+		eventRoutes:     eventRoutes,
+		pipelineHelpers: state.pipelineHelperOrder,
 	}, nil
 }
 
 type generatedPipelineNeeds struct {
-	schemaRuntime  bool
-	math           bool
-	time           bool
-	context        bool
-	schemaRegistry bool
-	each           bool
-	eventRoutes    []generatedEventRoute
+	schemaRuntime   bool
+	math            bool
+	time            bool
+	context         bool
+	schemaRegistry  bool
+	each            bool
+	eventRoutes     []generatedEventRoute
+	pipelineHelpers []string
 }
 
 type generatedEventRoute struct {
@@ -1024,6 +1031,8 @@ type generatedLoweringState struct {
 	pipelineInputNames  map[string]struct{}
 	pipelineNamespace   string
 	cli                 *generatedCLIProgram
+	pipelineHelpers     map[string]string
+	pipelineHelperOrder []string
 }
 
 type generatedPipelineDefinition struct {
@@ -1561,8 +1570,22 @@ func generatedPipelineCallActionExpression(
 	if err != nil {
 		return "", err
 	}
-	expression := fmt.Sprintf("runner.NewGeneratedPipeline(%s, %s, %s, %s)",
-		strconv.Quote(definition.CanonicalName), generatedPosition(position, sourceName), inner, options)
+	const positionPlaceholder = "__generatedPipelinePosition__"
+	baseTemplate := fmt.Sprintf("runner.NewGeneratedPipeline(%s, %s, %s, %s)",
+		strconv.Quote(definition.CanonicalName), positionPlaceholder, inner, options)
+	positionExpression := generatedPosition(position, sourceName)
+	var expression string
+	if helper, exists := state.pipelineHelpers[baseTemplate]; exists {
+		expression = helper + "(" + positionExpression + ")"
+	} else {
+		helper := fmt.Sprintf("generatedPipelineActionHelper%d", len(state.pipelineHelperOrder))
+		state.pipelineHelpers[baseTemplate] = helper
+		state.pipelineHelperOrder = append(state.pipelineHelperOrder, fmt.Sprintf(
+			"func %s(sourcePosition runner.GeneratedPosition) action.AnyAction {\n\treturn %s\n}",
+			helper, strings.Replace(baseTemplate, positionPlaceholder, "sourcePosition", 1),
+		))
+		expression = helper + "(" + positionExpression + ")"
+	}
 	if hasExplicitArguments {
 		factory, err := generatedDynamicArgumentsFactory(node, sourceName, state)
 		if err != nil {
