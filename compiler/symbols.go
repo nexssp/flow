@@ -328,11 +328,18 @@ func RuntimeSymbolValue(value any) any {
 // global namespaces, then build-scoped namespaces, then file-local namespaces,
 // and finally the caller's env. Each later scope overrides an earlier one.
 func MergeSymbolNamespaces(ctx context.Context, env map[string]any) map[string]any {
-	out := WithSymbolNamespaces(nil)
-	for name, ns := range bundleSymbolsFromContext(ctx) {
+	bundle := bundleSymbolsFromContext(ctx)
+	local := LocalSymbolsFrom(ctx)
+	symbolRegistryMu.RLock()
+	out := make(map[string]any, len(env)+len(symbolRegistry)+len(bundle)+len(local))
+	for name, ns := range symbolRegistry {
 		out[name] = RuntimeSymbolValue(ns.Symbols)
 	}
-	for name, ns := range LocalSymbolsFrom(ctx) {
+	symbolRegistryMu.RUnlock()
+	for name, ns := range bundle {
+		out[name] = RuntimeSymbolValue(ns.Symbols)
+	}
+	for name, ns := range local {
 		out[name] = RuntimeSymbolValue(ns.Symbols)
 	}
 	maps.Copy(out, env)
