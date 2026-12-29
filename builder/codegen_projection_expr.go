@@ -344,20 +344,49 @@ func generatedProjectionArrayCode(node *exprast.ArrayNode, environment string, f
 }
 
 func generatedProjectionArrayBody(node *exprast.ArrayNode, environment string, functions map[string]flowprojection.FunctionDefinition, charge bool) (string, error) {
+	const target = "generatedProjectionResult"
+	block, err := generatedProjectionArrayStatements(node, environment, functions, target, charge)
+	if err != nil {
+		return "", err
+	}
+	return "var " + target + " any; " + block + "; return " + target + ", nil", nil
+}
+
+func generatedProjectionArrayStatements(node *exprast.ArrayNode, environment string, functions map[string]flowprojection.FunctionDefinition, target string, charge bool) (string, error) {
 	var body strings.Builder
-	body.WriteString("values := make([]any, 0, " + strconv.Itoa(len(node.Nodes)) + ");")
+	body.WriteString("{ values := make([]any, 0, " + strconv.Itoa(len(node.Nodes)) + "); ")
 	for index, child := range node.Nodes {
+		valueVar := fmt.Sprintf("generatedValue%d", index)
+		switch nested := child.(type) {
+		case *exprast.MapNode:
+			block, err := generatedProjectionMapStatements(nested, environment, functions, valueVar, true)
+			if err != nil {
+				return "", fmt.Errorf("array item %d: %w", index, err)
+			}
+			body.WriteString("var " + valueVar + " any; " + block + "; ")
+			body.WriteString("values = append(values, " + valueVar + "); ")
+			continue
+		case *exprast.ArrayNode:
+			block, err := generatedProjectionArrayStatements(nested, environment, functions, valueVar, true)
+			if err != nil {
+				return "", fmt.Errorf("array item %d: %w", index, err)
+			}
+			body.WriteString("var " + valueVar + " any; " + block + "; ")
+			body.WriteString("values = append(values, " + valueVar + "); ")
+			continue
+		}
 		valueCode, err := generatedProjectionNodeCodeWithFunctions(child, environment, functions)
 		if err != nil {
 			return "", fmt.Errorf("array item %d: %w", index, err)
 		}
-		fmt.Fprintf(&body, "value%d, err := %s; if err != nil { return nil, err }; values = append(values, value%d);", index, valueCode, index)
+		fmt.Fprintf(&body, "%s, err := %s; if err != nil { return nil, err }; values = append(values, %s); ", valueVar, valueCode, valueVar)
 	}
 	if charge {
-		body.WriteString("return runner.GeneratedProjectionMeter(" + environment + ").Charge(values, nil)")
+		body.WriteString("var chargeErr error; " + target + ", chargeErr = runner.GeneratedProjectionMeter(" + environment + ").Charge(values, nil); if chargeErr != nil { return nil, chargeErr }; ")
 	} else {
-		body.WriteString("return values, nil")
+		body.WriteString(target + " = values; ")
 	}
+	body.WriteString("}")
 	return body.String(), nil
 }
 
@@ -370,8 +399,17 @@ func generatedProjectionMapCode(node *exprast.MapNode, environment string, funct
 }
 
 func generatedProjectionMapBody(node *exprast.MapNode, environment string, functions map[string]flowprojection.FunctionDefinition, charge bool) (string, error) {
+	const target = "generatedProjectionResult"
+	block, err := generatedProjectionMapStatements(node, environment, functions, target, charge)
+	if err != nil {
+		return "", err
+	}
+	return "var " + target + " any; " + block + "; return " + target + ", nil", nil
+}
+
+func generatedProjectionMapStatements(node *exprast.MapNode, environment string, functions map[string]flowprojection.FunctionDefinition, target string, charge bool) (string, error) {
 	var body strings.Builder
-	body.WriteString("values := make(map[string]any, " + strconv.Itoa(len(node.Pairs)) + ");")
+	body.WriteString("{ values := make(map[string]any, " + strconv.Itoa(len(node.Pairs)) + "); ")
 	for index, item := range node.Pairs {
 		pair, ok := item.(*exprast.PairNode)
 		if !ok {
@@ -381,17 +419,36 @@ func generatedProjectionMapBody(node *exprast.MapNode, environment string, funct
 		if err != nil {
 			return "", fmt.Errorf("object key %d: %w", index, err)
 		}
-		valueCode, err := generatedProjectionNodeCodeWithFunctions(pair.Value, environment, functions)
-		if err != nil {
-			return "", fmt.Errorf("object value %d: %w", index, err)
+		fmt.Fprintf(&body, "key%d, err := %s; if err != nil { return nil, err }; keyText%d, err := runner.GeneratedProjectionStringKey(key%d); if err != nil { return nil, err }; ", index, keyCode, index, index)
+		valueVar := fmt.Sprintf("generatedValue%d", index)
+		switch nested := pair.Value.(type) {
+		case *exprast.MapNode:
+			block, err := generatedProjectionMapStatements(nested, environment, functions, valueVar, true)
+			if err != nil {
+				return "", fmt.Errorf("object value %d: %w", index, err)
+			}
+			body.WriteString("var " + valueVar + " any; " + block + "; ")
+		case *exprast.ArrayNode:
+			block, err := generatedProjectionArrayStatements(nested, environment, functions, valueVar, true)
+			if err != nil {
+				return "", fmt.Errorf("object value %d: %w", index, err)
+			}
+			body.WriteString("var " + valueVar + " any; " + block + "; ")
+		default:
+			valueCode, err := generatedProjectionNodeCodeWithFunctions(pair.Value, environment, functions)
+			if err != nil {
+				return "", fmt.Errorf("object value %d: %w", index, err)
+			}
+			fmt.Fprintf(&body, "%s, err := %s; if err != nil { return nil, err }; ", valueVar, valueCode)
 		}
-		fmt.Fprintf(&body, "key%d, err := %s; if err != nil { return nil, err }; keyText%d, err := runner.GeneratedProjectionStringKey(key%d); if err != nil { return nil, err }; value%d, err := %s; if err != nil { return nil, err }; values[keyText%d] = value%d;", index, keyCode, index, index, index, valueCode, index, index)
+		fmt.Fprintf(&body, "values[keyText%d] = %s; ", index, valueVar)
 	}
 	if charge {
-		body.WriteString("return runner.GeneratedProjectionMeter(" + environment + ").Charge(values, nil)")
+		body.WriteString("var chargeErr error; " + target + ", chargeErr = runner.GeneratedProjectionMeter(" + environment + ").Charge(values, nil); if chargeErr != nil { return nil, chargeErr }; ")
 	} else {
-		body.WriteString("return values, nil")
+		body.WriteString(target + " = values; ")
 	}
+	body.WriteString("}")
 	return body.String(), nil
 }
 
