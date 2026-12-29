@@ -15,10 +15,6 @@ var (
 	urlQuery    = regexp.MustCompile(`(https?://[^\s"?]+)\?[^\s"]*`)
 )
 
-type diagnosticCauseSuppressor interface {
-	FlowDiagnosticSuppressCause() bool
-}
-
 // diagnosticCause returns the part of the cause chain that message does not
 // already contain. URL credentials and query strings are removed because
 // providers may carry API keys there.
@@ -27,7 +23,7 @@ func diagnosticCause(err error, message string) string {
 	if !errors.As(err, &appErr) || appErr == nil {
 		return ""
 	}
-	var suppressor diagnosticCauseSuppressor
+	var suppressor DiagnosticCauseSuppressor
 	if errors.As(appErr.Cause, &suppressor) && suppressor != nil && suppressor.FlowDiagnosticSuppressCause() {
 		return ""
 	}

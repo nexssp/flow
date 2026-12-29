@@ -52,6 +52,13 @@ type DiagnosticStageProvider interface {
 	FlowDiagnosticStage() string
 }
 
+// DiagnosticCauseSuppressor hides an internal cause that is already summarized
+// by the user-facing message. The cause remains reachable through errors.Is and
+// errors.As; only formatted diagnostics omit it.
+type DiagnosticCauseSuppressor interface {
+	FlowDiagnosticSuppressCause() bool
+}
+
 // DiagnosticError adds structured metadata without replacing or mutating the
 // wrapped error. Its Error string remains the original error string for callers
 // that need legacy detail; user-facing Flow output should use FormatErrorDetail.
