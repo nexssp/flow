@@ -52,7 +52,7 @@ func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sour
 			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", bodyErr)
 		}
 		projectionBody = body
-	case *exprast.UnaryNode, *exprast.MemberNode, *exprast.ConditionalNode, *exprast.SliceNode, *exprast.ChainNode:
+	case *exprast.UnaryNode, *exprast.MemberNode, *exprast.ConditionalNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode:
 		const target = "generatedProjectionResult"
 		statements, bodyErr := generatedProjectionAssignStatements(root, "environment", state.functions, target)
 		if bodyErr != nil {
@@ -411,7 +411,7 @@ func generatedProjectionArrayStatements(node *exprast.ArrayNode, environment str
 			body.WriteString("var " + valueVar + " any; " + statements + "; ")
 			body.WriteString("values = append(values, " + valueVar + "); ")
 			continue
-		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode:
+		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode:
 			statements, err := generatedProjectionAssignStatements(child, environment, functions, valueVar)
 			if err != nil {
 				return "", fmt.Errorf("array item %d: %w", index, err)
@@ -487,7 +487,7 @@ func generatedProjectionMapStatements(node *exprast.MapNode, environment string,
 				return "", fmt.Errorf("object value %d: %w", index, err)
 			}
 			body.WriteString("var " + valueVar + " any; " + block + "; ")
-		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode:
+		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode:
 			statements, err := generatedProjectionAssignStatements(nested, environment, functions, valueVar)
 			if err != nil {
 				return "", fmt.Errorf("object value %d: %w", index, err)
@@ -713,6 +713,13 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 		}
 		code.WriteString("if !generatedChainDone { " + target + " = generatedChainValue }\n}")
 		return code.String(), nil
+	case *exprast.CallNode:
+		if identifier, ok := current.Callee.(*exprast.IdentifierNode); ok {
+			statements, handled, err := generatedProjectionBuiltinCallStatements(identifier.Value, current.Arguments, environment, functions, target)
+			if handled || err != nil {
+				return statements, err
+			}
+		}
 	default:
 		code, err := generatedProjectionNodeCodeWithFunctions(node, environment, functions)
 		if err != nil {
@@ -725,6 +732,82 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 		return "", err
 	}
 	return "{ generatedAssigned, err := " + code + "; if err != nil { return nil, err }; " + target + " = generatedAssigned }", nil
+}
+
+//nolint:goconst // Builtin name sets mirror the generated lowering dispatch.
+func generatedProjectionBuiltinCallStatements(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition, target string) (statements string, handled bool, err error) {
+	switch name {
+	case "len", "sum", "type", "int", "float", generatedProjectionStringBuiltin:
+		if len(arguments) != 1 {
+			return "", false, nil
+		}
+		argumentTarget := target + "Argument"
+		argument, err := generatedProjectionAssignStatements(arguments[0], environment, functions, argumentTarget)
+		if err != nil {
+			return "", true, err
+		}
+		switch name {
+		case "len":
+			return "{\nvar " + argumentTarget + " any\n" + argument + "\nvar generatedBuiltinErr error\n" +
+				target + ", generatedBuiltinErr = runner.GeneratedProjectionLen(" + argumentTarget +
+				")\nif generatedBuiltinErr != nil { return nil, generatedBuiltinErr }\n}", true, nil
+		case "sum":
+			return "{\nvar " + argumentTarget + " any\n" + argument + "\nvar generatedBuiltinErr error\n" +
+				target + ", generatedBuiltinErr = runner.GeneratedProjectionSum(" + argumentTarget +
+				")\nif generatedBuiltinErr != nil { return nil, generatedBuiltinErr }\n}", true, nil
+		case "type":
+			return "{\nvar " + argumentTarget + " any\n" + argument + "\n" +
+				target + " = runner.GeneratedProjectionType(" + argumentTarget + ")\n}", true, nil
+		case generatedProjectionStringBuiltin:
+			return "{\nvar " + argumentTarget + " any\n" + argument + "\n" +
+				target + " = runner.GeneratedProjectionString(" + argumentTarget + ")\n}", true, nil
+		default:
+			return "{\nvar " + argumentTarget + " any\n" + argument + "\nvar generatedBuiltinErr error\n" +
+				target + ", generatedBuiltinErr = runner.GeneratedProjectionConvert(" + argumentTarget + ", " +
+				strconv.Quote(name) + ")\nif generatedBuiltinErr != nil { return nil, generatedBuiltinErr }\n}", true, nil
+		}
+	case "toJSON", "fromJSON", "concat", "flatten", "get", "max", "min", "now", "reverse", "sort",
+		"first", "last", "keys", "values", "toPairs", "fromPairs", "toBase64", "fromBase64":
+		var code strings.Builder
+		code.WriteString("{\n")
+		argumentTargets := make([]string, len(arguments))
+		for index, argument := range arguments {
+			argumentTargets[index] = fmt.Sprintf("generatedBuiltinArgument%d", index)
+			statements, err := generatedProjectionAssignStatements(argument, environment, functions, argumentTargets[index])
+			if err != nil {
+				return "", true, err
+			}
+			code.WriteString("var " + argumentTargets[index] + " any\n" + statements + "\n")
+		}
+		code.WriteString("var generatedBuiltinErr error\n" + target + ", generatedBuiltinErr = runner.GeneratedProjectionBuiltin(" +
+			strconv.Quote(name))
+		for _, argumentTarget := range argumentTargets {
+			code.WriteString(", " + argumentTarget)
+		}
+		code.WriteString(")\nif generatedBuiltinErr != nil { return nil, generatedBuiltinErr }\n}")
+		return code.String(), true, nil
+	case "upper", "lower", "trim", "trimPrefix", "trimSuffix", "replace", "split", "splitAfter", "repeat", "join", "indexOf", "lastIndexOf", "hasPrefix", "hasSuffix":
+		var code strings.Builder
+		code.WriteString("{\n")
+		argumentTargets := make([]string, len(arguments))
+		for index, argument := range arguments {
+			argumentTargets[index] = fmt.Sprintf("generatedBuiltinArgument%d", index)
+			statements, err := generatedProjectionAssignStatements(argument, environment, functions, argumentTargets[index])
+			if err != nil {
+				return "", true, err
+			}
+			code.WriteString("var " + argumentTargets[index] + " any\n" + statements + "\n")
+		}
+		code.WriteString("var generatedBuiltinErr error\n" + target + ", generatedBuiltinErr = runner.GeneratedProjectionStringBuiltin(" +
+			strconv.Quote(name))
+		for _, argumentTarget := range argumentTargets {
+			code.WriteString(", " + argumentTarget)
+		}
+		code.WriteString(")\nif generatedBuiltinErr != nil { return nil, generatedBuiltinErr }\n}")
+		return code.String(), true, nil
+	default:
+		return "", false, nil
+	}
 }
 
 func generatedProjectionSequenceCode(node *exprast.SequenceNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
