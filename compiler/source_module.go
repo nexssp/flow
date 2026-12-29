@@ -268,18 +268,32 @@ func importSourceAt(ctx context.Context, dt *DirectiveTable, loader SourceLoader
 	var childErr error
 	var prepared *PreparedSource
 	_, hasObserver := preprocessObserverKey.From(ctx)
-	if cached, ok := stack.cache[resolvedPath]; ok && !hasObserver {
+	if cached, ok := stack.cache[resolvedPath]; ok {
 		childClean, childOut, childErr, prepared = cached.clean, cached.meta, cached.err, cached.prepared
+		if hasObserver {
+			for _, event := range cached.events {
+				observePreprocess(ctx, event)
+			}
+		}
 	} else {
-		childClean, childOut, childErr = preprocess(ctx, dt, string(data), resolvedPath, stack, nil, partial)
+		var events []PreprocessEvent
+		childCtx := ctx
+		if hasObserver {
+			childCtx = WithPreprocessObserver(ctx, func(event PreprocessEvent) {
+				events = append(events, event)
+			})
+		}
+		childClean, childOut, childErr = preprocess(childCtx, dt, string(data), resolvedPath, stack, nil, partial)
 		if childOut != nil {
 			prepared = newPreparedSource(string(data), resolvedPath, childClean, childOut, false)
 		}
-		// Observers rely on seeing each evaluation; cache only the normal
-		// compile path. The result is read-only metadata reused by each import
-		// scope, which keeps diamond dependencies linear.
-		if !hasObserver && stack.cache != nil {
-			stack.cache[resolvedPath] = includedSource{clean: childClean, meta: childOut, prepared: prepared, err: childErr}
+		// The result is read-only metadata reused by each import scope. Cached
+		// events let observer-enabled runs replay each evaluation without
+		// re-reading and re-preprocessing the shared include graph.
+		if stack.cache != nil {
+			stack.cache[resolvedPath] = includedSource{
+				clean: childClean, meta: childOut, prepared: prepared, err: childErr, events: events,
+			}
 		}
 	}
 	if childOut != nil {

@@ -663,7 +663,7 @@ func collectVersionConstraints(ctx context.Context, inv *invocation, path string
 		}
 		for _, imported := range compiler.SourceImports(sourceMetadata) {
 			if imported.Source != nil {
-				visit(imported.Source.Metadata())
+				visit(imported.Source.MetadataReadOnly())
 			}
 		}
 	}

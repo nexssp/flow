@@ -267,6 +267,7 @@ type includedSource struct {
 	meta     map[string]any
 	prepared *PreparedSource
 	err      error
+	events   []PreprocessEvent
 }
 
 // push returns false when file is already on the current path.

@@ -62,9 +62,15 @@ func Bundle(_ map[string]string) compiler.Bundle {
 // ExpressionCompilerFromMeta returns a compiler for all functions visible in
 // one source, including functions mounted through its @include namespaces.
 func ExpressionCompilerFromMeta(meta map[string]any) compiler.ExpressionCompiler {
+	if existing := compiler.ExpressionCompilerFromMeta(meta); existing != nil {
+		if set, ok := existing.(*projection.FunctionSet); ok && set != nil {
+			return set
+		}
+	}
 	set := functionSetFromMeta(meta)
 	if set == nil {
 		return nil
 	}
+	compiler.SetExpressionCompiler(meta, set)
 	return set
 }

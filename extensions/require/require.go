@@ -175,7 +175,7 @@ func sourceRequirementsFromMeta(meta map[string]any) ([]Requirement, []compiler.
 
 func (collected *sourceRequirements) visitImportsBefore(imported []compiler.SourceImport, next, line int) (int, error) {
 	for next < len(imported) && imported[next].Position.Line < line {
-		if err := collected.visit(imported[next].Source.Metadata()); err != nil {
+		if err := collected.visit(imported[next].Source.MetadataReadOnly()); err != nil {
 			return next, err
 		}
 		next++
@@ -185,7 +185,7 @@ func (collected *sourceRequirements) visitImportsBefore(imported []compiler.Sour
 
 func (collected *sourceRequirements) visitImports(imported []compiler.SourceImport, start int) error {
 	for i := start; i < len(imported); i++ {
-		if err := collected.visit(imported[i].Source.Metadata()); err != nil {
+		if err := collected.visit(imported[i].Source.MetadataReadOnly()); err != nil {
 			return err
 		}
 	}

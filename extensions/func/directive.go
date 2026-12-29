@@ -93,6 +93,9 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 
 	declarations := append(functionsFromMeta(req.Out), declaration)
 	req.Out[functionMetadataKey] = declarations
+	// A stored compiler reflects the function declarations that existed when
+	// it was built; invalidate it so later @assert/@on_error checks see this one.
+	compiler.SetExpressionCompiler(req.Out, nil)
 	blankLines := make([]int, 0, next-req.I)
 	for i := req.I; i < next; i++ {
 		blankLines = append(blankLines, i)

@@ -25,6 +25,8 @@ var envGroups = []struct {
 		vars: []envVariable{
 			{"NFLOW_GO_VERBOSE", "1 streams Go subprocess diagnostics and disables the progress spinner; default: quiet Go output."},
 			{"NFLOW_GO_TIMEOUT", "Timeout per harness Go command, as a positive Go duration (e.g. 2m); default: 10m. Invalid values warn and use the default."},
+			{"NFLOW_GO_PARALLEL", "Maximum parallel Go compiler workers; default: min(GOMAXPROCS, 4). Raise to speed builds when RAM allows, lower to 1-2 to reduce peak build memory."},
+			{"NFLOW_HARNESS_TIMINGS", "Set to 1 to print harness prepare/build timing details to stderr."},
 			{"NFLOW_STDIN_WAIT", "How long `run` waits for piped stdin to deliver its first byte before proceeding without it, as a non-negative Go duration (e.g. 2s); 0s waits indefinitely. Default: 250ms. Invalid values warn and use the default."},
 			{"NFLOW_HARNESS_CACHE", "Harness cache root; empty/unset: OS user cache directory + nflow/harness, falling back to the temporary directory + nflow/harness."},
 			{"NFLOW_HARNESS_CACHE_MAX_BYTES", "Harness cache disk budget in bytes for LRU eviction of cached runners; empty/unset: 2 GiB (2147483648); 0 disables eviction; invalid values warn and use the default."},
