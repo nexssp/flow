@@ -113,11 +113,7 @@ func newGeneratedDiagnosticError(scrubber *secret.Scrubber, err error, stage str
 	if errors.As(err, &appErr) && appErr != nil && appErr.Kind != "" {
 		code = string(appErr.Kind)
 	}
-	message := safeErr.Error()
-	if errors.As(safeErr, &appErr) && appErr != nil && appErr.Message != "" {
-		message = appErr.Message
-	}
-	causeText := diagnosticCause(safeErr, message)
+	message, causeText := generatedDiagnosticParts(safeErr)
 	if scrubber != nil {
 		causeText = safeDiagnosticText(scrubber, causeText)
 	}
@@ -165,17 +161,29 @@ func (e *generatedDiagnosticError) setCause(err error) {
 		return
 	}
 	e.cause = err
-	message := err.Error()
-	var appErr *xerr.AppError
-	if errors.As(err, &appErr) && appErr != nil && appErr.Message != "" {
-		message = appErr.Message
-	}
+	message, causeText := generatedDiagnosticParts(err)
 	e.message = message
-	e.causeText = diagnosticCause(err, message)
+	e.causeText = causeText
 	var hintProvider DiagnosticHintProvider
 	if errors.As(err, &hintProvider) && hintProvider != nil {
 		e.hint = strings.TrimSpace(hintProvider.FlowDiagnosticHint())
 	}
+}
+
+func generatedDiagnosticParts(err error) (message, causeText string) {
+	if err == nil {
+		return "", ""
+	}
+	var appErr *xerr.AppError
+	if !errors.As(err, &appErr) || appErr == nil {
+		return err.Error(), ""
+	}
+	full := err.Error()
+	var joined interface{ Unwrap() []error }
+	if errors.As(err, &joined) || appErr.Cause == nil || full != appErr.Error() {
+		return full, ""
+	}
+	return fmt.Sprintf("[%s] %s", appErr.Kind, appErr.Message), diagnosticCause(err, appErr.Message)
 }
 
 func sourceExecutionErrorHandler(ctx context.Context, err error, stage string) func(error) error {

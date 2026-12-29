@@ -52,7 +52,7 @@ func TestGeneratedDiagnosticDetailIncludesCauseAndHint(t *testing.T) {
 	}
 	generatedErr := newGeneratedDiagnosticError(nil, hinted, "run")
 	detail := formatGeneratedErrorDetail(generatedErr)
-	for _, want := range []string{"BadRequest: headline", "cause: root cause", "hint: fix the input"} {
+	for _, want := range []string{"BadRequest: [BadRequest] headline", "cause: root cause", "hint: fix the input"} {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("formatted generated diagnostic = %q, want %q", detail, want)
 		}
