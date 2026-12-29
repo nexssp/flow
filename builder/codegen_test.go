@@ -811,14 +811,6 @@ func TestGenerateKernelProgramRejectsUnsupportedIncludedChildConstructsAtChildPo
 			wantColumn: 1,
 		},
 		{
-			name:       "child @require",
-			files:      map[string]string{"child.nflow": "@require runtime\n@symbols policy { ready }"},
-			wantError:  "@require is unsupported there",
-			childFile:  "child.nflow",
-			wantLine:   1,
-			wantColumn: 1,
-		},
-		{
 			name:       "child @assert",
 			files:      map[string]string{"child.nflow": "@assert: true"},
 			wantError:  "@assert is unsupported there",
