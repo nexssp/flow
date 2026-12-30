@@ -12,7 +12,17 @@ func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
 		ID:        ID,
 		Libraries: []action.Library{Library()},
 		ArgSchemas: map[string][]compiler.ArgFieldSpec{
-			"distribute.map": {{Name: "action", Kind: compiler.ArgCapabilityRef}},
+			"distribute.map": {
+				{Name: "action", Kind: compiler.ArgCapabilityRef},
+				{Name: "concurrency", Kind: compiler.ArgInt},
+				{Name: "rate_limit", Kind: compiler.ArgInt},
+				{Name: "timeout_ms", Kind: compiler.ArgInt},
+				{Name: "retries", Kind: compiler.ArgInt},
+				{Name: "fail_fast", Kind: compiler.ArgBool},
+			},
+			"distribute.reduce": {
+				{Name: "strategy", Kind: compiler.ArgString},
+			},
 		},
 	}
 }
