@@ -20,6 +20,7 @@ tasks:
   clean:     { desc: "rm -rf bin coverage.out",                     cmds: [rm -rf bin coverage.out] }
 
   test:              { desc: "{{.GOTEST}} -short [./...]",         cmds: ['{{.GOTEST}} -short {{.CLI_ARGS | default "./..."}}'] }
+  test:dev:          { desc: "Fast focused loop (cache enabled, -short): task test:dev -- ./compiler -run TestName", cmds: ['go test -p=2 -short {{.CLI_ARGS | default "./compiler"}}'] }
   test:nocache:      { desc: "{{.GOTEST}} -count=1 [./...]",       cmds: ['{{.GOTEST}} -count=1 {{.CLI_ARGS | default "./..."}}'] }
   test:race:         { desc: "{{.GOTEST}} -race -short [./...]",   cmds: ['{{.GOTEST}} -race -short {{.CLI_ARGS | default "./..."}}'] }
   test:race:nocache: { desc: "{{.GOTEST}} -race -count=1 [./...]", cmds: ['{{.GOTEST}} -race -count=1 {{.CLI_ARGS | default "./..."}}'] }

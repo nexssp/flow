@@ -30,8 +30,10 @@ task ci         # extension self-tests, integrated specs, lint, uncached race te
 Useful focused checks:
 
 ```sh
+task test:dev -- ./compiler -run '^TestResolveArgSchema'
+task lint:new -- ./compiler
 task lint -- ./compiler ./runner
-task test -- ./compiler -run '^TestParser' -count=1
+task test -- ./compiler -run '^TestParser'
 task test:race:nocache -- ./runner -run '^TestApproval'
 task lint:nflow # static lint of the in-repository spec/ sources
 task test:nflow # run the integrated NFlow acceptance suite via nflow test ./spec
@@ -41,6 +43,12 @@ task test:smoke # CLI smoke checks
 task test:harness # harness integration checks
 task vuln       # govulncheck
 ```
+
+For the inner loop, keep Go's test cache enabled: do not pass `-count=1` after
+every edit. `test:dev` runs `go test -short` for the selected package with lower
+package parallelism, and `lint:new` checks only changes since the merge-base
+(or uncommitted changes when no merge-base is available). Widen to affected
+packages, then reserve the uncached full gates for final verification.
 
 For a deliberately scoped review, select explicit packages and test names rather than invoking the full gates. Record the commands, results, and untested scope. Do not describe focused checks as a full-suite pass.
 

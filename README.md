@@ -109,6 +109,23 @@ task bench
 task ci
 ```
 
+### Fast development loop
+
+`go test` and `golangci-lint` are designed to be cached. Do **not** pass
+`-count=1` after every edit; reserve it for final verification. Start with the
+changed package and an exact test pattern:
+
+```sh
+task test:dev -- ./compiler -run 'TestResolveArgSchema|TestBundleArgumentSchemas'
+task lint:new -- ./compiler
+```
+
+`test:dev` keeps Go’s test cache, enables `-short`, and limits package
+parallelism to reduce CPU contention. As the change grows, widen to affected
+packages (`task test -- ./compiler ./extensions/schema`) and run the full
+`task test:nocache` / `task lint` gate before merging. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the complete development workflow.
+
 ## Documentation
 
 - [Flow language and runtime reference](docs/language-reference.md) — implementation-backed syntax, validation, runtime, extensions, and CLI boundaries
