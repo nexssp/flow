@@ -27,7 +27,14 @@ func Bundle(_ map[string]string) compiler.Bundle {
 		ID:        ID,
 		Libraries: []action.Library{Library()},
 		ArgSchemas: map[string][]compiler.ArgFieldSpec{
-			"bench.run": {{Name: "action", Kind: compiler.ArgCapabilityRef}},
+			"bench.run": {
+				{Name: "action", Kind: compiler.ArgCapabilityRef},
+				{Name: "iterations", Kind: compiler.ArgInt},
+				{Name: "warmup", Kind: compiler.ArgInt},
+			},
+			"bench.compare": {
+				{Name: "tolerance_pct", Kind: compiler.ArgFloat},
+			},
 		},
 		Fixtures: fixturesFS,
 	}

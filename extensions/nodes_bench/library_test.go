@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/kernel/xtest/ktest"
 )
 
@@ -15,6 +16,25 @@ func TestBundle_WiresLibrary(t *testing.T) {
 	ktest.RequireEqual(t, b.Libraries[0].Name, ID)
 	ktest.RequireCondition(t, b.Fixtures != nil, "Fixtures is nil")
 	ktest.RequireCondition(t, b.SelfTest == nil, "duplicate inline SelfTest remains")
+}
+
+func TestBundle_DeclaresTypedBenchArguments(t *testing.T) {
+	bundle := Bundle(nil)
+	runtimeBundle := RuntimeBundle(nil)
+	for name, schemas := range map[string]map[string][]compiler.ArgFieldSpec{
+		"Bundle":        bundle.ArgSchemas,
+		"RuntimeBundle": runtimeBundle.ArgSchemas,
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := schemas["bench.run"]
+			ktest.RequireEqual(t, len(run), 3)
+			ktest.RequireEqual(t, run[0], compiler.ArgFieldSpec{Name: "action", Kind: compiler.ArgCapabilityRef})
+			ktest.RequireEqual(t, run[1], compiler.ArgFieldSpec{Name: "iterations", Kind: compiler.ArgInt})
+			ktest.RequireEqual(t, run[2], compiler.ArgFieldSpec{Name: "warmup", Kind: compiler.ArgInt})
+			compare := schemas["bench.compare"]
+			ktest.RequireEqual(t, compare, []compiler.ArgFieldSpec{{Name: "tolerance_pct", Kind: compiler.ArgFloat}})
+		})
+	}
 }
 
 func TestLibrary_ActionNames(t *testing.T) {
