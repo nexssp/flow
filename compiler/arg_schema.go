@@ -21,6 +21,8 @@ const (
 	ArgString
 	// ArgInt is an integer literal.
 	ArgInt
+	// ArgFloat is a numeric literal accepted as a floating-point value.
+	ArgFloat
 	// ArgBool is a boolean literal.
 	ArgBool
 	// ArgCapabilityRef is a statically resolved reference to an action.
@@ -43,7 +45,7 @@ type ArgFieldSpec struct {
 	// by the owning extension; it does not change the runtime argument type.
 	DeclarationKind string
 	// Optional suppresses the default required-field check for capability
-	// references. It has no effect on ArgAny, ArgString, ArgInt, or ArgBool.
+	// references. It has no effect on primitive argument kinds.
 	Optional bool
 }
 
@@ -106,7 +108,7 @@ func resolvePresentArgField(resolver CapabilityResolver, atom *Atom, field ArgFi
 			got = kindName(value.Kind)
 		}
 		return SourceError(atom.Pos, "%s.%s: expected secret, got %s", atom.Name, field.Name, got)
-	case ArgString, ArgInt, ArgBool:
+	case ArgString, ArgInt, ArgFloat, ArgBool:
 		if !primitiveArgValueMatches(field.Kind, value) {
 			got := "missing value"
 			if value != nil {
@@ -167,6 +169,14 @@ func primitiveArgValueMatches(kind ArgKind, value *Value) bool {
 			return reflected.Kind() == reflect.String
 		case ArgBool:
 			return reflected.Kind() == reflect.Bool
+		case ArgFloat:
+			switch reflected.Kind() {
+			case reflect.Float32, reflect.Float64,
+				reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+				reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+				return true
+			}
+			return false
 		case ArgInt:
 			switch reflected.Kind() {
 			case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
@@ -191,6 +201,8 @@ func primitiveArgValueMatches(kind ArgKind, value *Value) bool {
 		return value.Kind == ValueString || value.Kind == ValueBare
 	case ArgInt:
 		return value.Kind == ValueNumber && isIntegerNumber(value.Num)
+	case ArgFloat:
+		return value.Kind == ValueNumber && !math.IsNaN(value.Num) && !math.IsInf(value.Num, 0)
 	case ArgBool:
 		return value.Kind == ValueBool
 	case ArgAny, ArgCapabilityRef, ArgCapabilityRefList, ArgSecret:
@@ -211,6 +223,8 @@ func expectedArgKind(kind ArgKind) string {
 		return stringKindName
 	case ArgInt:
 		return "integer"
+	case ArgFloat:
+		return "float"
 	case ArgBool:
 		return "bool"
 	case ArgSecret:
