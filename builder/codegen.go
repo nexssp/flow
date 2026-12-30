@@ -1841,8 +1841,7 @@ func appendGeneratedPipelineBoundaryOptions(
 	}
 	fmt.Fprintf(options, "%sArray:%t,%sStrict:%t,",
 		boundary, selection.Array, boundary, selection.Strict)
-	schema, exists := schemas[selectionName]
-	if !exists {
+	if _, exists := schemas[selectionName]; !exists {
 		sourceSchema, declared := state.pipelineSchemas[selectionName]
 		if !declared {
 			if selection.Array && isGeneratedSchemaScalarTypeName(selectionName) {
@@ -1858,18 +1857,10 @@ func appendGeneratedPipelineBoundaryOptions(
 			return err
 		}
 		schemas[selectionName] = lowered
-		schema = lowered
-	}
-	expression, usesMath, usesTime, err := generatedSchemaDescriptorExpression(schema)
-	if err != nil {
-		return compiler.SourceError(position,
-			"precompiled build cannot lower @pipeline %q %s schema %q: %v",
-			pipelineName, strings.ToLower(boundary), selectionName, err)
 	}
 	state.needsSchemaRuntime = true
-	state.needsMath = state.needsMath || usesMath
-	state.needsTime = state.needsTime || usesTime
-	fmt.Fprintf(options, "%sSchema:&%s,", boundary, expression)
+	state.needsSchemaRegistry = true
+	fmt.Fprintf(options, "%sSchema:generatedSchemaRegistryPointer(%s),", boundary, strconv.Quote(selectionName))
 	return nil
 }
 
@@ -2968,7 +2959,7 @@ func generatedSchemaRegistrySource(schemas map[string]schemaruntime.Schema) (sou
 		needsMath = needsMath || usesMath
 		needsTime = needsTime || usesTime
 	}
-	source.WriteString("}\n\nfunc generatedSchemaRegistry() map[string]schemaruntime.Schema {\n\treturn generatedSchemaRegistryData\n}\n")
+	source.WriteString("}\n\nfunc generatedSchemaRegistry() map[string]schemaruntime.Schema {\n\treturn generatedSchemaRegistryData\n}\n\nfunc generatedSchemaRegistryPointer(name string) *schemaruntime.Schema {\n\tschema, exists := generatedSchemaRegistryData[name]\n\tif !exists {\n\t\treturn nil\n\t}\n\treturn &schema\n}\n")
 	return source.String(), needsMath, needsTime, nil
 }
 
