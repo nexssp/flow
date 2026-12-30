@@ -1,0 +1,4 @@
+# @expect-compile-error not registered
+@description "Practical compile error: misspelled pipeline capability"
+{ value: "x" }
+  -> runtime.doesNotExist

@@ -1,0 +1,27 @@
+@description "Master error-handling smoke: schema validation, classified errors, fallback, and caught assertion failure"
+@schema MasterEmail {
+  email! string `json:"email" validate:"email"`
+}
+
+parallel {
+  rejected_email: ({ email: "not-an-email" } -> MasterEmail.validate ? on_error {
+    xerr.KindValidation -> { status: "rejected" },
+    else -> error.reraise,
+  }),
+  timeout_recovered: (fail ( kind: "Timeout", message: "simulated timeout" ) ? on_error {
+    xerr.KindTimeout -> { status: "retry" },
+    else -> error.reraise,
+  }),
+  fallback_value: (fail ( kind: "Internal", message: "simulated failure" ) || "last resort"),
+  checked_assertion: (assert(false, "simulated assertion failure") ? on_error {
+    xerr.KindValidation -> { status: "assertion-rejected" },
+    else -> error.reraise,
+  }),
+}
+
+@assert {
+  rejected_email.status == "rejected"
+  timeout_recovered.status == "retry"
+  fallback_value == "last resort"
+  checked_assertion.status == "assertion-rejected"
+}

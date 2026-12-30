@@ -1,0 +1,7 @@
+# @expect-compile-error has no field
+@description "Practical compile error: typo in a schema-typed @func field"
+@schema Plan {
+  query! string
+}
+@func master.bad(p Plan) string = p.qurey
+{ value: master.bad({ query: "x" }) }
