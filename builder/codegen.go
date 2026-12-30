@@ -51,26 +51,27 @@ const (
 )
 
 type generatedKernelProgram struct {
-	graphSource          string
-	atomNames            []string
-	description          string
-	sourceName           string
-	sourceHash           string
-	needsSchemaRuntime   bool
-	needsOnErrorRuntime  bool
-	needsOnErrorContext  bool
-	needsContext         bool
-	needsMath            bool
-	needsTime            bool
-	schemaRegistrySource string
-	needsApproval        bool
-	needsEach            bool
-	needsEvents          bool
-	needsData            bool
-	cli                  generatedCLIProgram
-	goActions            goactionscodegen.Generated
-	embeddedAssets       map[string][]byte
-	embeddedAssetsSource string
+	graphSource            string
+	atomNames              []string
+	description            string
+	sourceName             string
+	sourceHash             string
+	needsSchemaRuntime     bool
+	needsOnErrorRuntime    bool
+	needsOnErrorContext    bool
+	needsContext           bool
+	needsMath              bool
+	needsTime              bool
+	schemaRegistrySource   string
+	functionRegistrySource string
+	needsApproval          bool
+	needsEach              bool
+	needsEvents            bool
+	needsData              bool
+	cli                    generatedCLIProgram
+	goActions              goactionscodegen.Generated
+	embeddedAssets         map[string][]byte
+	embeddedAssetsSource   string
 }
 
 type generatedKernelStep struct {
@@ -206,6 +207,14 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 			schemas[schema.Name] = descriptor
 		}
 	}
+	functionRegistrySource := ""
+	if functions := generatedFunctionDefinitions(functionSet); len(functions) > 0 {
+		functionsCode, functionsErr := generatedProjectionFunctionsCode(functions)
+		if functionsErr != nil {
+			return generatedKernelProgram{}, functionsErr
+		}
+		functionRegistrySource = "var generatedProjectionFunctions = " + functionsCode + "\n"
+	}
 	schemaRegistrySource, registryMath, registryTime, err := generatedSchemaRegistryIfNeeded(schemas, needs.schemaRegistry)
 	if err != nil {
 		return generatedKernelProgram{}, err
@@ -226,26 +235,27 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	graphParts = append(graphParts, needs.pipelineHelpers...)
 	graphSource := strings.Join(graphParts, "\n") + "\n"
 	return generatedKernelProgram{
-		graphSource:          graphSource,
-		atomNames:            atomNames,
-		description:          compileMeta.description,
-		sourceName:           sourceName,
-		sourceHash:           sourceHash,
-		needsSchemaRuntime:   needs.schemaRuntime,
-		needsOnErrorRuntime:  compileMeta.hasOnError,
-		needsOnErrorContext:  compileMeta.onErrorRouting.hasMatch,
-		needsContext:         needs.context,
-		needsMath:            needs.math || registryMath || symbolMetadata.needsMath,
-		needsTime:            needs.time || registryTime || symbolMetadata.needsTime || len(compileMeta.approvals) > 0,
-		schemaRegistrySource: schemaRegistrySource,
-		needsApproval:        len(compileMeta.approvals) > 0,
-		needsEach:            needs.each,
-		needsEvents:          len(needs.eventRoutes) > 0,
-		needsData:            len(compileMeta.datasets) > 0,
-		cli:                  cli,
-		goActions:            goActions,
-		embeddedAssets:       embeddedAssets,
-		embeddedAssetsSource: embeddedAssetsSource,
+		graphSource:            graphSource,
+		atomNames:              atomNames,
+		description:            compileMeta.description,
+		sourceName:             sourceName,
+		sourceHash:             sourceHash,
+		needsSchemaRuntime:     needs.schemaRuntime,
+		needsOnErrorRuntime:    compileMeta.hasOnError,
+		needsOnErrorContext:    compileMeta.onErrorRouting.hasMatch,
+		needsContext:           needs.context,
+		needsMath:              needs.math || registryMath || symbolMetadata.needsMath,
+		needsTime:              needs.time || registryTime || symbolMetadata.needsTime || len(compileMeta.approvals) > 0,
+		schemaRegistrySource:   schemaRegistrySource,
+		functionRegistrySource: functionRegistrySource,
+		needsApproval:          len(compileMeta.approvals) > 0,
+		needsEach:              needs.each,
+		needsEvents:            len(needs.eventRoutes) > 0,
+		needsData:              len(compileMeta.datasets) > 0,
+		cli:                    cli,
+		goActions:              goActions,
+		embeddedAssets:         embeddedAssets,
+		embeddedAssetsSource:   embeddedAssetsSource,
 	}, nil
 }
 
@@ -625,10 +635,7 @@ func generatedAssertionExpressionCode(expression string, functions map[string]fl
 		return "", err
 	}
 	if generatedProjectionUsesFunction(tree.Node, functions) {
-		functionsCode, err := generatedProjectionFunctionsCode(functions)
-		if err != nil {
-			return "", err
-		}
+		functionsCode := generatedProjectionFunctionsReference(functions)
 		return fmt.Sprintf("func(environment map[string]any) (any, error) { runner.GeneratedProjectionSetFunctions(environment, %s); var generatedExpressionResult any; %s; return generatedExpressionResult, nil }", functionsCode, valueCode), nil
 	}
 	return fmt.Sprintf("func(environment map[string]any) (any, error) { var generatedExpressionResult any; %s; return generatedExpressionResult, nil }", valueCode), nil
@@ -674,10 +681,7 @@ func generatedOnErrorConditionCode(condition string, functions map[string]flowpr
 	if err != nil {
 		return "", err
 	}
-	functionsCode, err := generatedProjectionFunctionsCode(functions)
-	if err != nil {
-		return "", err
-	}
+	functionsCode := generatedProjectionFunctionsReference(functions)
 	var body strings.Builder
 	body.WriteString("func(ctx context.Context, request any, err error) (bool, error) { environment := onerruntime.PipelineErrorEnvironment(ctx, request, err); ")
 	if functionsCode != "nil" {
@@ -2413,10 +2417,7 @@ func generatedIfConditionCode(node *flowsyntax.IfExpr, sourceName string, functi
 	}
 	conditionExpression := fmt.Sprintf("func(env map[string]any) (any, error) { var generatedExpressionResult any; %s; return generatedExpressionResult, nil }", valueCode)
 	if generatedProjectionUsesFunction(tree.Node, functions) {
-		functionsCode, err := generatedProjectionFunctionsCode(functions)
-		if err != nil {
-			return "", nil, nil, compiler.SourceError(position, "precompiled build cannot lower @func declarations used by this if condition: %v; use nflow build --embedded", err)
-		}
+		functionsCode := generatedProjectionFunctionsReference(functions)
 		conditionExpression = fmt.Sprintf("func(env map[string]any) (any, error) { runner.GeneratedProjectionSetFunctions(env, %s); var generatedExpressionResult any; %s; return generatedExpressionResult, nil }", functionsCode, valueCode)
 	}
 	return conditionExpression, generatedIfConditionReferencedNames(tree.Node), nil, nil
@@ -3578,6 +3579,9 @@ import (
 		source.WriteString("var generatedCircuitBreakers = action.NewCircuitBreakerRegistry()\n\n")
 	}
 	source.WriteString(program.graphSource)
+	if program.functionRegistrySource != "" {
+		source.WriteString(program.functionRegistrySource)
+	}
 	if program.schemaRegistrySource != "" {
 		source.WriteString(program.schemaRegistrySource)
 	}

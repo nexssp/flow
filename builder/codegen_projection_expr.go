@@ -60,10 +60,7 @@ func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sour
 		}
 		projectionBody = "var " + target + " any; " + statements + "; return " + target + ", nil"
 	}
-	functions, err := generatedProjectionFunctionsCode(state.functions)
-	if err != nil {
-		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower @func declarations: %v; use nflow build --embedded", err)
-	}
+	functions := generatedProjectionFunctionsReference(state.functions)
 	constructor := "runner.NewGeneratedProjection"
 	if functions != "nil" {
 		constructor = "runner.NewGeneratedProjectionWithFunctions"
@@ -141,6 +138,13 @@ func generatedProjectionFunctionsCode(functions map[string]flowprojection.Functi
 	}
 	output.WriteString("}")
 	return output.String(), nil
+}
+
+func generatedProjectionFunctionsReference(functions map[string]flowprojection.FunctionDefinition) string {
+	if len(functions) == 0 {
+		return "nil"
+	}
+	return "generatedProjectionFunctions"
 }
 
 func generatedFunctionCoercion(expression, typeName string) string {
