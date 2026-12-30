@@ -48,4 +48,14 @@ func TestBundleArgumentSchemasValidateRequestFields(t *testing.T) {
 	if _, err := BundleArgumentSchemas(wrongKind); err == nil || !strings.Contains(err.Error(), "has kind integer") {
 		t.Fatalf("wrong-kind error = %v, want kind mismatch", err)
 	}
+
+	duplicate := contractTestBundle([]ArgFieldSpec{{Name: "action", Kind: ArgString}, {Name: "action", Kind: ArgString}})
+	if _, err := BundleArgumentSchemas(duplicate); err == nil || !strings.Contains(err.Error(), "declares field") {
+		t.Fatalf("duplicate-field error = %v, want duplicate error", err)
+	}
+
+	invalidKind := contractTestBundle([]ArgFieldSpec{{Name: "action", Kind: ArgKind(255)}})
+	if _, err := BundleArgumentSchemas(invalidKind); err == nil || !strings.Contains(err.Error(), "invalid kind") {
+		t.Fatalf("invalid-kind error = %v, want kind range error", err)
+	}
 }

@@ -452,7 +452,7 @@ those fields in `ArgSchemas` and the compiler resolves and validates
 them. `ArgCapabilityRef` and `ArgCapabilityRefList` fields are required
 by default; set `Optional: true` only when the action intentionally accepts
 the capability through runtime input instead. `Optional` does not change
-the behavior of `ArgAny`, `ArgString`, `ArgInt`, or `ArgBool`.
+the behavior of primitive argument kinds.
 
 ```go
 func Bundle(_ map[string]string) compiler.Bundle {
@@ -462,6 +462,8 @@ func Bundle(_ map[string]string) compiler.Bundle {
         ArgSchemas: map[string][]compiler.ArgFieldSpec{
             "distribute.map": {
                 {Name: "action", Kind: compiler.ArgCapabilityRef},
+                {Name: "concurrency", Kind: compiler.ArgInt},
+                {Name: "fail_fast", Kind: compiler.ArgBool},
             },
 		},
 	}
@@ -493,6 +495,13 @@ dispatch.run(members: [noop], payload: .data)
 A field **not** declared in `ArgSchemas` is a plain string. A bare
 identifier in an undeclared field stays a string; the compiler does not
 guess.
+
+Primitive contracts include `ArgString`, `ArgInt`, `ArgFloat`, and `ArgBool`.
+`ArgFloat` accepts floating-point literals and typed numeric values (including
+integer literals). During bundle composition Flow validates every contract
+field name and scalar kind against the owning action's typed request struct,
+so typos or drifted contracts fail at compile time instead of being silently
+ignored.
 
 Capability references are compile-time bindings. They must appear in the
 action's parenthesized named arguments; a value in the pipeline input cannot

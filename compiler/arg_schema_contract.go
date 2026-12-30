@@ -12,7 +12,25 @@ import (
 // bundle's published argument contracts and the typed request struct of the
 // action that owns them. Dynamic actions (request type any) remain compatible.
 func validateBundleArgumentSchemas(bundle *Bundle) error {
-	if len(bundle.ArgSchemas) == 0 || len(bundle.Libraries) == 0 {
+	if len(bundle.ArgSchemas) == 0 {
+		return nil
+	}
+	for name, fields := range bundle.ArgSchemas {
+		seen := make(map[string]struct{}, len(fields))
+		for _, field := range fields {
+			if field.Name == "" || strings.TrimSpace(field.Name) != field.Name {
+				return fmt.Errorf("bundle %q: argument %s has invalid field name %q", bundle.ID, name, field.Name)
+			}
+			if _, duplicate := seen[field.Name]; duplicate {
+				return fmt.Errorf("bundle %q: argument %s declares field %q more than once", bundle.ID, name, field.Name)
+			}
+			seen[field.Name] = struct{}{}
+			if field.Kind > ArgSecret {
+				return fmt.Errorf("bundle %q: argument %s.%s has invalid kind %d", bundle.ID, name, field.Name, field.Kind)
+			}
+		}
+	}
+	if len(bundle.Libraries) == 0 {
 		return nil
 	}
 	actions := make(map[string]action.AnyAction)
