@@ -100,38 +100,10 @@ func generatedProjectionSliceBounds(length int, from any, hasFrom bool, to any, 
 }
 
 func generatedProjectionSliceIndex(value any) (int64, bool) {
+	if integer, ok := generatedToInt64(value); ok {
+		return integer, true
+	}
 	switch number := value.(type) {
-	case int:
-		return int64(number), true
-	case int8:
-		return int64(number), true
-	case int16:
-		return int64(number), true
-	case int32:
-		return int64(number), true
-	case int64:
-		return number, true
-	case uint:
-		if uint64(number) > math.MaxInt64 {
-			return 0, false
-		}
-		return int64(number), true
-	case uint8:
-		return int64(number), true
-	case uint16:
-		return int64(number), true
-	case uint32:
-		return int64(number), true
-	case uint64:
-		if number > math.MaxInt64 {
-			return 0, false
-		}
-		return int64(number), true
-	case uintptr:
-		if uint64(number) > math.MaxInt64 {
-			return 0, false
-		}
-		return int64(number), true
 	case float32:
 		return generatedProjectionFloatSliceIndex(float64(number))
 	case float64:

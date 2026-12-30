@@ -12,6 +12,8 @@ import (
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
+
+	schemaruntime "github.com/nexssp/flow/extensions/schema/runtime"
 )
 
 // ApplyDefaults returns a copy of payload with each missing field filled from
@@ -230,5 +232,5 @@ func parseJSONObjectDefault(raw string) (any, error) {
 }
 
 func errorsForDefaultType(want string, value any) error {
-	return fmt.Errorf("must be %s (got %s)", want, friendlyType(value))
+	return fmt.Errorf("must be %s (got %s)", want, schemaruntime.FriendlyType(value))
 }

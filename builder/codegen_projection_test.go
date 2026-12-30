@@ -6,8 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	exprast "github.com/expr-lang/expr/ast"
 	exprparser "github.com/expr-lang/expr/parser"
 )
+
+func generatedProjectionNodeCode(node exprast.Node) (string, error) {
+	return generatedProjectionAssignStatements(node, "environment", nil, "generatedProjectionValue")
+}
 
 func TestGenerateKernelProgramLowersStaticProjectionLiteral(t *testing.T) {
 	const source = `@require runtime
@@ -60,10 +65,10 @@ func TestGeneratedProjectionSimpleValuesAvoidNestedClosures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lower expression: %v", err)
 	}
-	if strings.Contains(code, "func() (any, error)") {
+	if strings.Contains(code, "func(") {
 		t.Fatalf("simple literal lowered to nested closure:\n%s", code)
 	}
-	if !strings.Contains(code, `runner.GeneratedProjectionValue("hello")`) {
+	if !strings.Contains(code, `generatedProjectionValue = "hello"`) {
 		t.Fatalf("simple literal lowering = %s", code)
 	}
 }
@@ -87,7 +92,7 @@ func TestGeneratedProjectionCallNodeLowersDynamicTargets(t *testing.T) {
 			source: `record.transform("Flow")`,
 			contains: []string{
 				"GeneratedProjectionMember",
-				"GeneratedProjectionCall(callee, arguments)",
+				"GeneratedProjectionCall(",
 			},
 		},
 	}
@@ -119,7 +124,7 @@ func TestGeneratedProjectionCoalesceUsesNilAwareCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lower expression: %v", err)
 	}
-	if !strings.Contains(code, "runner.GeneratedProjectionIsNil(left)") {
+	if !strings.Contains(code, "runner.GeneratedProjectionIsNil(generatedProjectionValueLeft)") {
 		t.Fatalf("generated nil-coalescing does not use nil-aware check:\n%s", code)
 	}
 	if strings.Contains(code, "left != nil") {

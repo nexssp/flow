@@ -92,7 +92,7 @@ func mayContainSecret(src []byte) bool {
 	if containsFoldASCII(src, "bearer") {
 		return true
 	}
-	return containsAssignmentSecretTrigger(src)
+	return bytes.IndexAny(src, ":=") >= 0 && containsAssignmentSecretTrigger(src)
 }
 
 var secretAssignmentKeys = []string{

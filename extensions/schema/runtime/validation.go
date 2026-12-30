@@ -257,7 +257,7 @@ func checkMapFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 // vocabulary as schema field declarations.
 func ValidateScalarValue(typeName string, value any) error {
 	var kind Kind
-	switch typeName {
+	switch strings.TrimSpace(typeName) {
 	case "string":
 		kind = KindString
 	case "int", "int8", "int16", "int32", "int64",
@@ -266,6 +266,8 @@ func ValidateScalarValue(typeName string, value any) error {
 		kind = KindNumber
 	case "bool":
 		kind = KindBool
+	case "secret":
+		kind = KindSecret
 	case "duration", "time.Duration":
 		kind = KindDuration
 	case "any", "interface{}":

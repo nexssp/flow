@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"sort"
 	"strings"
 
@@ -14,6 +13,7 @@ import (
 	compiler "github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/compiler/secret"
 	schemaext "github.com/nexssp/flow/extensions/schema"
+	schemaruntime "github.com/nexssp/flow/extensions/schema/runtime"
 )
 
 // materialize compiles every pipeline declared in meta and mounts it on the
@@ -534,54 +534,32 @@ func wrapWithSchemaBoundary(
 	responseSchema *schemaBoundaryContract,
 	declaredSchemaMap map[string]schemaext.Schema,
 ) action.AnyAction {
+	requestOptions, requestErr := runtimeBoundaryOptions(requestSchema, requestSelection.strict)
+	responseOptions, responseErr := runtimeBoundaryOptions(responseSchema, responseSelection.strict)
 	builder := action.Dynamic(inner).UseFirst(func(next action.Fn[any, any]) action.Fn[any, any] {
 		return func(ctx context.Context, payload any) (any, error) {
 			ctx = schemaext.WithContextSchemaMap(ctx, declaredSchemaMap)
 			effective := payload
 			if requestSchema != nil {
+				if requestErr != nil {
+					return nil, requestErr
+				}
 				var err error
-				effective, err = validateRequestPayload(ctx, *requestSchema, requestSelection, payload)
+				effective, err = schemaruntime.ValidateRequestBoundary(ctx, requestOptions, payload)
 				if err != nil {
 					return nil, err
 				}
 			}
-
 			result, err := next(ctx, effective)
 			if err != nil {
 				return nil, err
 			}
 			if responseSchema != nil {
-				if responseSchema.array {
-					normalized, err := schemaext.NormalizeArray(result)
-					if err != nil {
-						return nil, err
-					}
-					for index, item := range normalized {
-						if responseSchema.schema == nil {
-							err = schemaext.ValidateScalarValue(responseSchema.itemType, item)
-						} else {
-							err = schemaext.ValidateWithoutDefaults(ctx, *responseSchema.schema, item)
-							if err == nil && responseSelection.strict {
-								err = rejectUnknownFields(*responseSchema.schema, item)
-							}
-						}
-						if err != nil {
-							return nil, fmt.Errorf("response array item [%d]: %w", index, err)
-						}
-					}
-				} else {
-					normalized, err := schemaext.NormalizeObject(result)
-					if err != nil {
-						return nil, err
-					}
-					if err := schemaext.ValidateWithoutDefaults(ctx, *responseSchema.schema, normalized); err != nil {
-						return nil, err
-					}
-					if responseSelection.strict {
-						if err := rejectUnknownFields(*responseSchema.schema, normalized); err != nil {
-							return nil, err
-						}
-					}
+				if responseErr != nil {
+					return nil, responseErr
+				}
+				if err := schemaruntime.ValidateResponseBoundary(ctx, responseOptions, result); err != nil {
+					return nil, err
 				}
 			}
 			return result, nil
@@ -605,88 +583,24 @@ func wrapWithSchemaBoundary(
 	return builder.Build()
 }
 
-func validateRequestPayload(ctx context.Context, contract schemaBoundaryContract, selection schemaSelection, payload any) (any, error) {
-	if contract.array {
-		return validateRequestArray(ctx, contract, selection.strict, payload)
+func runtimeBoundaryOptions(contract *schemaBoundaryContract, strict bool) (schemaruntime.BoundaryOptions, error) {
+	if contract == nil {
+		return schemaruntime.BoundaryOptions{}, nil
 	}
-	payload, err := structAsObject(*contract.schema, payload)
-	if err != nil {
-		return nil, err
-	}
-	effective, err := schemaext.ApplyDefaultsAndValidate(ctx, *contract.schema, payload)
-	if err != nil {
-		return nil, err
-	}
-	if selection.strict {
-		if err := rejectUnknownFields(*contract.schema, effective); err != nil {
-			return nil, err
-		}
-	}
-	return effective, nil
-}
-
-// structAsObject turns a typed struct, such as a @go action result, into the
-// generic object that schema validation reads. Other values pass through.
-func structAsObject(schema schemaext.Schema, payload any) (any, error) {
-	value := reflect.ValueOf(payload)
-	for value.Kind() == reflect.Pointer && !value.IsNil() {
-		value = value.Elem()
-	}
-	if value.Kind() != reflect.Struct {
-		return payload, nil
-	}
-	return schemaext.NormalizeInputObject(schema, payload)
-}
-
-func validateRequestArray(ctx context.Context, contract schemaBoundaryContract, strict bool, payload any) (any, error) {
-	items, err := schemaext.NormalizeArray(payload)
-	if err != nil {
-		return nil, err
-	}
-	if contract.schema == nil {
-		for index, item := range items {
-			if err := schemaext.ValidateScalarValue(contract.itemType, item); err != nil {
-				return nil, fmt.Errorf("request array item [%d]: %w", index, err)
-			}
-		}
-		return payload, nil
-	}
-
-	effective := make([]any, len(items))
-	for index, item := range items {
-		values, err := schemaext.ApplyDefaultsAndValidate(ctx, *contract.schema, item)
+	options := schemaruntime.BoundaryOptions{Array: contract.array, Strict: strict, ItemType: contract.itemType}
+	if contract.schema != nil {
+		schema, err := schemaext.RuntimeSchema(*contract.schema)
 		if err != nil {
-			return nil, fmt.Errorf("request array item [%d]: %w", index, err)
+			return schemaruntime.BoundaryOptions{}, err
 		}
-		if strict {
-			if err := rejectUnknownFields(*contract.schema, values); err != nil {
-				return nil, fmt.Errorf("request array item [%d]: %w", index, err)
-			}
-		}
-		effective[index] = values
+		options.Schema = &schema
 	}
-	return effective, nil
+	return options, nil
 }
-
-func rejectUnknownFields(schema schemaext.Schema, payload any) error {
-	values, ok := payload.(map[string]any)
-	if !ok {
-		return nil // The boundary's schema validation checks object shape first.
+func validateRequestPayload(ctx context.Context, contract schemaBoundaryContract, selection schemaSelection, payload any) (any, error) {
+	options, err := runtimeBoundaryOptions(&contract, selection.strict)
+	if err != nil {
+		return nil, err
 	}
-	known := make(map[string]struct{}, len(schema.Fields))
-	for i := range schema.Fields {
-		field := schema.Fields[i]
-		known[field.JSONName] = struct{}{}
-	}
-	var unknown []string
-	for name := range values {
-		if _, exists := known[name]; !exists {
-			unknown = append(unknown, name)
-		}
-	}
-	if len(unknown) == 0 {
-		return nil
-	}
-	sort.Strings(unknown)
-	return xerr.Validation(fmt.Sprintf("schema %s failed: unknown fields %q", schema.Name, unknown))
+	return schemaruntime.ValidateRequestBoundary(ctx, options, payload)
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler/secret"
+	schemaruntime "github.com/nexssp/flow/extensions/schema/runtime"
 )
 
 type TypeDescriptor struct {
@@ -357,7 +358,7 @@ func objectContractFromStructTypeSeen(valueType reflect.Type, strict bool, seen 
 			Name:            field.name,
 			Type:            field.typeOf,
 			TypeLabel:       typeLabel,
-			Required:        hasTopLevelRequiredTag(structField.Tag.Get("validate")),
+			Required:        schemaruntime.HasTopLevelValidationTag(structField.Tag.Get("validate"), "required"),
 			ExplicitDynamic: explicitDynamic,
 			Nested:          nested,
 		}
@@ -395,18 +396,6 @@ func isExplicitDynamicType(valueType reflect.Type) bool {
 		return true
 	}
 	return valueType.Kind() == reflect.Interface && valueType.NumMethod() == 0
-}
-
-func hasTopLevelRequiredTag(tag string) bool {
-	for rule := range strings.SplitSeq(tag, ",") {
-		switch strings.TrimSpace(rule) {
-		case "dive":
-			return false
-		case "required":
-			return true
-		}
-	}
-	return false
 }
 
 func SameTypeDescriptor(left, right TypeDescriptor) bool {

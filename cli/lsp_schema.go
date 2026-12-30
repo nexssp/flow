@@ -905,11 +905,13 @@ func lspClosestSchemaName(name string, candidates []string) (string, bool) {
 	if name == "" || len(candidates) == 0 {
 		return "", false
 	}
+	left := []rune(name)
+	var scratch lspDistanceScratch
 	bestDistance := int(^uint(0) >> 1)
 	best := ""
 	tie := false
 	for _, candidate := range candidates {
-		distance := lspDamerauLevenshtein(name, candidate)
+		distance := scratch.distance(left, []rune(candidate))
 		if distance < bestDistance {
 			bestDistance, best, tie = distance, candidate, false
 		} else if distance == bestDistance {
@@ -924,10 +926,28 @@ func lspClosestSchemaName(name string, candidates []string) (string, bool) {
 }
 
 func lspDamerauLevenshtein(left, right string) int {
-	a, b := []rune(left), []rune(right)
-	previousPrevious := make([]int, len(b)+1)
-	previous := make([]int, len(b)+1)
-	current := make([]int, len(b)+1)
+	var scratch lspDistanceScratch
+	return scratch.distance([]rune(left), []rune(right))
+}
+
+// lspDistanceScratch reuses the three DP rows across candidates, so closest-
+// name lookup allocates only when a candidate is longer than any seen before.
+type lspDistanceScratch struct {
+	previousPrevious []int
+	previous         []int
+	current          []int
+}
+
+func (scratch *lspDistanceScratch) distance(a, b []rune) int {
+	size := len(b) + 1
+	if cap(scratch.previous) < size {
+		scratch.previousPrevious = make([]int, size)
+		scratch.previous = make([]int, size)
+		scratch.current = make([]int, size)
+	}
+	previousPrevious := scratch.previousPrevious[:size]
+	previous := scratch.previous[:size]
+	current := scratch.current[:size]
 	for j := range previous {
 		previous[j] = j
 	}

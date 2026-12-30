@@ -52,38 +52,14 @@ func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sour
 			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", bodyErr)
 		}
 		projectionBody = body
-	case *exprast.UnaryNode, *exprast.MemberNode, *exprast.ConditionalNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode, *exprast.BuiltinNode, *exprast.SequenceNode:
+	default:
 		const target = "generatedProjectionResult"
-		statements, bodyErr := generatedProjectionAssignStatements(root, "environment", state.functions, target)
+		statements, bodyErr := generatedProjectionAssignStatements(tree.Node, "environment", state.functions, target)
 		if bodyErr != nil {
 			position := generatedExpressionPosition(node, sourceName)
 			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", bodyErr)
 		}
 		projectionBody = "var " + target + " any; " + statements + "; return " + target + ", nil"
-	case *exprast.BinaryNode:
-		if generatedProjectionCanFlattenBinary(root) {
-			const target = "generatedProjectionResult"
-			statements, bodyErr := generatedProjectionAssignStatements(root, "environment", state.functions, target)
-			if bodyErr != nil {
-				position := generatedExpressionPosition(node, sourceName)
-				return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", bodyErr)
-			}
-			projectionBody = "var " + target + " any; " + statements + "; return " + target + ", nil"
-			break
-		}
-		code, codeErr := generatedProjectionNodeCodeWithFunctions(tree.Node, "environment", state.functions)
-		if codeErr != nil {
-			position := generatedExpressionPosition(node, sourceName)
-			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", codeErr)
-		}
-		projectionBody = "return " + code
-	default:
-		code, codeErr := generatedProjectionNodeCodeWithFunctions(tree.Node, "environment", state.functions)
-		if codeErr != nil {
-			position := generatedExpressionPosition(node, sourceName)
-			return "", compiler.SourceError(position, "precompiled build cannot lower projection expression: %v; use nflow build --embedded", codeErr)
-		}
-		projectionBody = "return " + code
 	}
 	functions, err := generatedProjectionFunctionsCode(state.functions)
 	if err != nil {
@@ -168,207 +144,6 @@ func generatedProjectionFunctionsCode(functions map[string]flowprojection.Functi
 	return output.String(), nil
 }
 
-func generatedProjectionNodeCode(node exprast.Node) (string, error) {
-	return generatedProjectionNodeCodeWithFunctions(node, "environment", nil)
-}
-
-func generatedProjectionNodeCodeWithFunctions(node exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	if node == nil {
-		return "", errors.New("empty expression node")
-	}
-	if code, handled, err := generatedProjectionLeafCode(node, environment, functions); handled || err != nil {
-		return code, err
-	}
-	return generatedProjectionCompositeCode(node, environment, functions)
-}
-
-func generatedProjectionLeafCode(node exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (code string, handled bool, err error) {
-	wrap := generatedProjectionWrap
-	switch current := node.(type) {
-	case *exprast.StringNode:
-		if compiler.IsGeneratedConfigCLIIdentifier(current.Value) {
-			return wrap("return runner.GeneratedProjectionLookup(" + environment + ", " + strconv.Quote(current.Value) + "), nil"), true, nil
-		}
-		return wrap("return " + strconv.Quote(current.Value) + ", nil"), true, nil
-	case *exprast.IntegerNode:
-		return wrap("return int64(" + strconv.FormatInt(int64(current.Value), 10) + "), nil"), true, nil
-	case *exprast.FloatNode:
-		return wrap("return float64(" + strconv.FormatFloat(current.Value, 'g', -1, 64) + "), nil"), true, nil
-	case *exprast.BoolNode:
-		return wrap("return " + strconv.FormatBool(current.Value) + ", nil"), true, nil
-	case *exprast.NilNode:
-		return wrap("return nil, nil"), true, nil
-	case *exprast.BytesNode:
-		return wrap("return []byte(" + strconv.Quote(string(current.Value)) + "), nil"), true, nil
-	case *exprast.ConstantNode:
-		code, err := generatedProjectionConstantCode(current.Value)
-		return code, true, err
-	case *exprast.IdentifierNode:
-		return wrap("return runner.GeneratedProjectionLookup(" + environment + ", " + strconv.Quote(current.Value) + "), nil"), true, nil
-	case *exprast.PointerNode:
-		return wrap("return runner.GeneratedProjectionPointer(" + environment + ", " + strconv.Quote(current.Name) + "), nil"), true, nil
-	case *exprast.ChainNode:
-		code, err := generatedProjectionChainCode(current, environment, functions)
-		return code, true, err
-	case *exprast.VariableDeclaratorNode:
-		if current.Value == nil || current.Expr == nil {
-			return "", true, errors.New("let declaration is missing its value or body")
-		}
-		valueCode, err := generatedProjectionNodeCodeWithFunctions(current.Value, environment, functions)
-		if err != nil {
-			return "", true, fmt.Errorf("let %q value: %w", current.Name, err)
-		}
-		bodyCode, err := generatedProjectionNodeCodeWithFunctions(current.Expr, "localEnvironment", functions)
-		if err != nil {
-			return "", true, fmt.Errorf("let %q body: %w", current.Name, err)
-		}
-		return generatedProjectionWrap("value, err := " + valueCode + "; if err != nil { return nil, err }; localEnvironment := runner.GeneratedProjectionBind(" + environment + ", " + strconv.Quote(current.Name) + ", value); _ = localEnvironment; return " + bodyCode), true, nil
-	case *exprast.PairNode:
-		return "", true, errors.New("standalone object entry is unsupported")
-	case *exprast.PredicateNode:
-		code, err := generatedProjectionNodeCodeWithFunctions(current.Node, environment, functions)
-		return code, true, err
-	default:
-		return "", false, nil
-	}
-}
-
-func generatedProjectionChainCode(node *exprast.ChainNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	type chainStep struct {
-		optional bool
-		member   *exprast.MemberNode
-		slice    *exprast.SliceNode
-	}
-	var steps []chainStep
-	base := node.Node
-collect:
-	for {
-		switch current := base.(type) {
-		case *exprast.MemberNode:
-			steps = append(steps, chainStep{optional: current.Optional, member: current})
-			base = current.Node
-		case *exprast.SliceNode:
-			steps = append(steps, chainStep{optional: current.Optional, slice: current})
-			base = current.Node
-		default:
-			break collect
-		}
-	}
-	baseCode, err := generatedProjectionNodeCodeWithFunctions(base, environment, functions)
-	if err != nil {
-		return "", err
-	}
-	var body strings.Builder
-	fmt.Fprintf(&body, "value, err := %s; if err != nil { return nil, err }; ", baseCode)
-	for index, current := range slices.Backward(steps) {
-		if current.optional {
-			body.WriteString("if runner.GeneratedProjectionIsNil(value) { return nil, nil }; ")
-		}
-		if current.member != nil {
-			propertyCode, err := generatedProjectionNodeCodeWithFunctions(current.member.Property, environment, functions)
-			if err != nil {
-				return "", fmt.Errorf("member property: %w", err)
-			}
-			fmt.Fprintf(&body, "property%d, err := %s; if err != nil { return nil, err }; ", index, propertyCode)
-			fmt.Fprintf(&body, "value, err = runner.GeneratedProjectionMember(value, property%d, %t); if err != nil { return nil, err }; ", index, current.optional)
-			continue
-		}
-		fmt.Fprintf(&body, "var from%d, to%d any; ", index, index)
-		if current.slice.To != nil {
-			toCode, err := generatedProjectionNodeCodeWithFunctions(current.slice.To, environment, functions)
-			if err != nil {
-				return "", fmt.Errorf("slice end: %w", err)
-			}
-			fmt.Fprintf(&body, "to%d, err = %s; if err != nil { return nil, err }; ", index, toCode)
-		}
-		if current.slice.From != nil {
-			fromCode, err := generatedProjectionNodeCodeWithFunctions(current.slice.From, environment, functions)
-			if err != nil {
-				return "", fmt.Errorf("slice start: %w", err)
-			}
-			fmt.Fprintf(&body, "from%d, err = %s; if err != nil { return nil, err }; ", index, fromCode)
-		}
-		fmt.Fprintf(&body, "value, err = runner.GeneratedProjectionSlice(value, from%d, %t, to%d, %t, %t); if err != nil { return nil, err }; ", index, current.slice.From != nil, index, current.slice.To != nil, current.optional)
-	}
-	body.WriteString("return value, nil")
-	return "func() (any, error) { " + body.String() + " }()", nil
-}
-
-func generatedProjectionCompositeCode(node exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	wrap := generatedProjectionWrap
-	switch current := node.(type) {
-	case *exprast.MemberNode:
-		object, err := generatedProjectionNodeCodeWithFunctions(current.Node, environment, functions)
-		if err != nil {
-			return "", err
-		}
-		property, err := generatedProjectionNodeCodeWithFunctions(current.Property, environment, functions)
-		if err != nil {
-			return "", err
-		}
-		return wrap("object, err := " + object + "; if err != nil { return nil, err }; property, err := " + property + "; if err != nil { return nil, err }; return runner.GeneratedProjectionMember(object, property, " + strconv.FormatBool(current.Optional) + ")"), nil
-	case *exprast.SliceNode:
-		return generatedProjectionSliceCode(current, environment, functions)
-	case *exprast.UnaryNode:
-		value, err := generatedProjectionNodeCodeWithFunctions(current.Node, environment, functions)
-		if err != nil {
-			return "", err
-		}
-		return wrap("value, err := " + value + "; if err != nil { return nil, err }; return runner.GeneratedProjectionUnary(" + strconv.Quote(current.Operator) + ", value)"), nil
-	case *exprast.BinaryNode:
-		return generatedProjectionBinaryCode(current, environment, functions)
-	case *exprast.ConditionalNode:
-		return generatedProjectionConditionalCode(current, environment, functions)
-	case *exprast.ArrayNode:
-		code, err := generatedProjectionArrayCode(current, environment, functions)
-		return generatedProjectionCharged(environment, code, err)
-	case *exprast.MapNode:
-		code, err := generatedProjectionMapCode(current, environment, functions)
-		return generatedProjectionCharged(environment, code, err)
-	case *exprast.SequenceNode:
-		return generatedProjectionSequenceCode(current, environment, functions)
-	case *exprast.BuiltinNode:
-		return generatedProjectionBuiltinCode(current.Name, current.Arguments, environment, functions)
-	case *exprast.CallNode:
-		return generatedProjectionCallCode(current, environment, functions, nil)
-	default:
-		return "", fmt.Errorf("expression node %T is not in the generated subset", node)
-	}
-}
-
-func generatedProjectionWrap(body string) string {
-	if strings.HasPrefix(body, "return ") && strings.HasSuffix(body, ", nil") && !strings.ContainsAny(body, ";\n") {
-		value := strings.TrimSuffix(strings.TrimPrefix(body, "return "), ", nil")
-		return "runner.GeneratedProjectionValue(" + value + ")"
-	}
-	return "func() (any, error) { " + body + " }()"
-}
-
-func generatedProjectionConditionalCode(node *exprast.ConditionalNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	condition, err := generatedProjectionNodeCodeWithFunctions(node.Cond, environment, functions)
-	if err != nil {
-		return "", err
-	}
-	thenCode, err := generatedProjectionNodeCodeWithFunctions(node.Exp1, environment, functions)
-	if err != nil {
-		return "", err
-	}
-	elseCode, err := generatedProjectionNodeCodeWithFunctions(node.Exp2, environment, functions)
-	if err != nil {
-		return "", err
-	}
-	body := "conditionValue, err := " + condition + "; if err != nil { return nil, err }; condition, err := runner.GeneratedProjectionCondition(conditionValue); if err != nil { return nil, err }; if condition { return " + thenCode + " }; return " + elseCode
-	return generatedProjectionWrap(body), nil
-}
-
-func generatedProjectionArrayCode(node *exprast.ArrayNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	body, err := generatedProjectionArrayBody(node, environment, functions, false)
-	if err != nil {
-		return "", err
-	}
-	return generatedProjectionWrap(body), nil
-}
-
 func generatedProjectionArrayBody(node *exprast.ArrayNode, environment string, functions map[string]flowprojection.FunctionDefinition, charge bool) (string, error) {
 	const target = "generatedProjectionResult"
 	block, err := generatedProjectionArrayStatements(node, environment, functions, target, charge)
@@ -383,56 +158,12 @@ func generatedProjectionArrayStatements(node *exprast.ArrayNode, environment str
 	body.WriteString("{ values := make([]any, 0, " + strconv.Itoa(len(node.Nodes)) + "); ")
 	for index, child := range node.Nodes {
 		valueVar := fmt.Sprintf("%sEntry%d", target, index)
-		switch nested := child.(type) {
-		case *exprast.MapNode:
-			block, err := generatedProjectionMapStatements(nested, environment, functions, valueVar, true)
-			if err != nil {
-				return "", fmt.Errorf("array item %d: %w", index, err)
-			}
-			body.WriteString("var " + valueVar + " any; " + block + "; ")
-			body.WriteString("values = append(values, " + valueVar + "); ")
-			continue
-		case *exprast.ArrayNode:
-			block, err := generatedProjectionArrayStatements(nested, environment, functions, valueVar, true)
-			if err != nil {
-				return "", fmt.Errorf("array item %d: %w", index, err)
-			}
-			body.WriteString("var " + valueVar + " any; " + block + "; ")
-			body.WriteString("values = append(values, " + valueVar + "); ")
-			continue
-		case *exprast.BinaryNode:
-			if !generatedProjectionCanFlattenBinary(nested) {
-				break
-			}
-			statements, err := generatedProjectionAssignStatements(nested, environment, functions, valueVar)
-			if err != nil {
-				return "", fmt.Errorf("array item %d: %w", index, err)
-			}
-			body.WriteString("var " + valueVar + " any; " + statements + "; ")
-			body.WriteString("values = append(values, " + valueVar + "); ")
-			continue
-		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode, *exprast.BuiltinNode, *exprast.SequenceNode:
-			statements, err := generatedProjectionAssignStatements(child, environment, functions, valueVar)
-			if err != nil {
-				return "", fmt.Errorf("array item %d: %w", index, err)
-			}
-			body.WriteString("var " + valueVar + " any; " + statements + "; ")
-			body.WriteString("values = append(values, " + valueVar + "); ")
-			continue
-		case *exprast.ConditionalNode:
-			statements, err := generatedProjectionAssignStatements(child, environment, functions, valueVar)
-			if err != nil {
-				return "", fmt.Errorf("array item %d: %w", index, err)
-			}
-			body.WriteString("var " + valueVar + " any; " + statements + "; ")
-			body.WriteString("values = append(values, " + valueVar + "); ")
-			continue
-		}
-		valueCode, err := generatedProjectionNodeCodeWithFunctions(child, environment, functions)
+		statements, err := generatedProjectionAssignStatements(child, environment, functions, valueVar)
 		if err != nil {
 			return "", fmt.Errorf("array item %d: %w", index, err)
 		}
-		fmt.Fprintf(&body, "%s, err := %s; if err != nil { return nil, err }; values = append(values, %s); ", valueVar, valueCode, valueVar)
+		body.WriteString("var " + valueVar + " any; " + statements + "; ")
+		body.WriteString("values = append(values, " + valueVar + "); ")
 	}
 	if charge {
 		body.WriteString("var chargeErr error; " + target + ", chargeErr = runner.GeneratedProjectionMeter(" + environment + ").Charge(values, nil); if chargeErr != nil { return nil, chargeErr }; ")
@@ -441,14 +172,6 @@ func generatedProjectionArrayStatements(node *exprast.ArrayNode, environment str
 	}
 	body.WriteString("}")
 	return body.String(), nil
-}
-
-func generatedProjectionMapCode(node *exprast.MapNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	body, err := generatedProjectionMapBody(node, environment, functions, false)
-	if err != nil {
-		return "", err
-	}
-	return generatedProjectionWrap(body), nil
 }
 
 func generatedProjectionMapBody(node *exprast.MapNode, environment string, functions map[string]flowprojection.FunctionDefinition, charge bool) (string, error) {
@@ -468,53 +191,21 @@ func generatedProjectionMapStatements(node *exprast.MapNode, environment string,
 		if !ok {
 			return "", fmt.Errorf("object entry %d is not a key-value pair", index)
 		}
-		keyCode, err := generatedProjectionNodeCodeWithFunctions(pair.Key, environment, functions)
+		keyTarget := fmt.Sprintf("%sKey%d", target, index)
+		keyStatements, err := generatedProjectionAssignStatements(pair.Key, environment, functions, keyTarget)
 		if err != nil {
 			return "", fmt.Errorf("object key %d: %w", index, err)
 		}
-		fmt.Fprintf(&body, "key%d, err := %s; if err != nil { return nil, err }; keyText%d, err := runner.GeneratedProjectionStringKey(key%d); if err != nil { return nil, err }; ", index, keyCode, index, index)
+		keyTextTarget := fmt.Sprintf("%sKeyText%d", target, index)
+		fmt.Fprintf(&body, "var %s any; %s; %s, err := runner.GeneratedProjectionStringKey(%s); if err != nil { return nil, err }; ",
+			keyTarget, keyStatements, keyTextTarget, keyTarget)
 		valueVar := fmt.Sprintf("%sEntry%d", target, index)
-		switch nested := pair.Value.(type) {
-		case *exprast.MapNode:
-			block, err := generatedProjectionMapStatements(nested, environment, functions, valueVar, true)
-			if err != nil {
-				return "", fmt.Errorf("object value %d: %w", index, err)
-			}
-			body.WriteString("var " + valueVar + " any; " + block + "; ")
-		case *exprast.ArrayNode:
-			block, err := generatedProjectionArrayStatements(nested, environment, functions, valueVar, true)
-			if err != nil {
-				return "", fmt.Errorf("object value %d: %w", index, err)
-			}
-			body.WriteString("var " + valueVar + " any; " + block + "; ")
-		case *exprast.UnaryNode, *exprast.MemberNode, *exprast.SliceNode, *exprast.ChainNode, *exprast.CallNode, *exprast.BuiltinNode, *exprast.SequenceNode:
-			statements, err := generatedProjectionAssignStatements(nested, environment, functions, valueVar)
-			if err != nil {
-				return "", fmt.Errorf("object value %d: %w", index, err)
-			}
-			body.WriteString("var " + valueVar + " any; " + statements + "; ")
-		case *exprast.ConditionalNode:
-			statements, err := generatedProjectionAssignStatements(nested, environment, functions, valueVar)
-			if err != nil {
-				return "", fmt.Errorf("object value %d: %w", index, err)
-			}
-			body.WriteString("var " + valueVar + " any; " + statements + "; ")
-		default:
-			if binary, ok := pair.Value.(*exprast.BinaryNode); ok && generatedProjectionCanFlattenBinary(binary) {
-				statements, err := generatedProjectionAssignStatements(binary, environment, functions, valueVar)
-				if err != nil {
-					return "", fmt.Errorf("object value %d: %w", index, err)
-				}
-				body.WriteString("var " + valueVar + " any; " + statements + "; ")
-				break
-			}
-			valueCode, err := generatedProjectionNodeCodeWithFunctions(pair.Value, environment, functions)
-			if err != nil {
-				return "", fmt.Errorf("object value %d: %w", index, err)
-			}
-			fmt.Fprintf(&body, "%s, err := %s; if err != nil { return nil, err }; ", valueVar, valueCode)
+		valueStatements, err := generatedProjectionAssignStatements(pair.Value, environment, functions, valueVar)
+		if err != nil {
+			return "", fmt.Errorf("object value %d: %w", index, err)
 		}
-		fmt.Fprintf(&body, "values[keyText%d] = %s; ", index, valueVar)
+		body.WriteString("var " + valueVar + " any; " + valueStatements + "; ")
+		fmt.Fprintf(&body, "values[%s] = %s; ", keyTextTarget, valueVar)
 	}
 	if charge {
 		body.WriteString("var chargeErr error; " + target + ", chargeErr = runner.GeneratedProjectionMeter(" + environment + ").Charge(values, nil); if chargeErr != nil { return nil, chargeErr }; ")
@@ -525,10 +216,6 @@ func generatedProjectionMapStatements(node *exprast.MapNode, environment string,
 	return body.String(), nil
 }
 
-func generatedProjectionCanFlattenBinary(node *exprast.BinaryNode) bool {
-	return node != nil && (node.Operator == "|" || generatedProjectionBinaryOperatorSupported(node.Operator))
-}
-
 // generatedProjectionAssignStatements lowers a supported eager node into
 // statements assigning an already-declared target variable. It is used by
 // structured projection lowering to avoid another nested closure.
@@ -536,6 +223,48 @@ func generatedProjectionCanFlattenBinary(node *exprast.BinaryNode) bool {
 //nolint:gocyclo // Flat dispatch over statement-flattenable projection node types.
 func generatedProjectionAssignStatements(node exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition, target string) (string, error) {
 	switch current := node.(type) {
+	case *exprast.StringNode:
+		if compiler.IsGeneratedConfigCLIIdentifier(current.Value) {
+			return target + " = runner.GeneratedProjectionLookup(" + environment + ", " + strconv.Quote(current.Value) + ")", nil
+		}
+		return target + " = " + strconv.Quote(current.Value), nil
+	case *exprast.IntegerNode:
+		return target + " = int64(" + strconv.FormatInt(int64(current.Value), 10) + ")", nil
+	case *exprast.FloatNode:
+		return target + " = float64(" + strconv.FormatFloat(current.Value, 'g', -1, 64) + ")", nil
+	case *exprast.BoolNode:
+		return target + " = " + strconv.FormatBool(current.Value), nil
+	case *exprast.NilNode:
+		return target + " = nil", nil
+	case *exprast.BytesNode:
+		return target + " = []byte(" + strconv.Quote(string(current.Value)) + ")", nil
+	case *exprast.ConstantNode:
+		expression, err := generatedProjectionConstantCode(current.Value)
+		if err != nil {
+			return "", err
+		}
+		return target + " = " + expression, nil
+	case *exprast.IdentifierNode:
+		return target + " = runner.GeneratedProjectionLookup(" + environment + ", " + strconv.Quote(current.Value) + ")", nil
+	case *exprast.PointerNode:
+		return target + " = runner.GeneratedProjectionPointer(" + environment + ", " + strconv.Quote(current.Name) + ")", nil
+	case *exprast.PredicateNode:
+		return generatedProjectionAssignStatements(current.Node, environment, functions, target)
+	case *exprast.VariableDeclaratorNode:
+		if current.Value == nil || current.Expr == nil {
+			return "", errors.New("let declaration is missing its value or body")
+		}
+		valVar := target + "Let"
+		valueStatements, err := generatedProjectionAssignStatements(current.Value, environment, functions, valVar)
+		if err != nil {
+			return "", fmt.Errorf("let %q value: %w", current.Name, err)
+		}
+		bodyStatements, err := generatedProjectionAssignStatements(current.Expr, "localEnvironment", functions, target)
+		if err != nil {
+			return "", fmt.Errorf("let %q body: %w", current.Name, err)
+		}
+		return fmt.Sprintf("{\nvar %s any\n%s\nlocalEnvironment := runner.GeneratedProjectionBind(%s, %s, %s)\n_ = localEnvironment\n%s\n}",
+			valVar, valueStatements, environment, strconv.Quote(current.Name), valVar, bodyStatements), nil
 	case *exprast.MapNode:
 		return generatedProjectionMapStatements(current, environment, functions, target, true)
 	case *exprast.ArrayNode:
@@ -561,8 +290,8 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 				return "", fmt.Errorf("pipeline right side %T is unsupported", current.Right)
 			}
 		}
-		if !generatedProjectionCanFlattenBinary(current) {
-			break
+		if !generatedProjectionBinaryOperatorSupported(current.Operator) {
+			return "", fmt.Errorf("binary operator %q is unsupported in precompiled projections", current.Operator)
 		}
 		if err := generatedProjectionValidatePattern(current); err != nil {
 			return "", err
@@ -602,6 +331,12 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 		right, err := generatedProjectionAssignStatements(current.Right, environment, functions, rightTarget)
 		if err != nil {
 			return "", err
+		}
+		if current.Operator == ".." {
+			return "{\nvar " + leftTarget + " any\n" + left + "\nvar " + rightTarget + " any\n" + right +
+				"\nvar generatedBinaryErr error\n" + target + ", generatedBinaryErr = runner.GeneratedProjectionMeter(" + environment +
+				").Range(" + leftTarget + ", " + rightTarget +
+				")\nif generatedBinaryErr != nil { return nil, generatedBinaryErr }\n}", nil
 		}
 		return "{\nvar " + leftTarget + " any\n" + left + "\nvar " + rightTarget + " any\n" + right +
 			"\nvar generatedBinaryErr error\n" + target + ", generatedBinaryErr = runner.GeneratedProjectionBinary(" +
@@ -760,6 +495,22 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 		return code.String(), nil
 	case *exprast.CallNode:
 		if identifier, ok := current.Callee.(*exprast.IdentifierNode); ok {
+			if identifier.Value == "__spread__" {
+				var code strings.Builder
+				code.WriteString("{\n")
+				arguments := make([]string, len(current.Arguments))
+				for index, argument := range current.Arguments {
+					arguments[index] = fmt.Sprintf("generatedSpreadArgument%d", index)
+					statements, err := generatedProjectionAssignStatements(argument, environment, functions, arguments[index])
+					if err != nil {
+						return "", fmt.Errorf("spread argument %d: %w", index, err)
+					}
+					code.WriteString("var " + arguments[index] + " any\n" + statements + "\n")
+				}
+				code.WriteString("var generatedSpreadErr error\n" + target + ", generatedSpreadErr = runner.GeneratedProjectionSpread(" +
+					strings.Join(arguments, ", ") + ")\nif generatedSpreadErr != nil { return nil, generatedSpreadErr }\n}")
+				return code.String(), nil
+			}
 			statements, handled, err := generatedProjectionBuiltinCallStatements(identifier.Value, current.Arguments, environment, functions, target)
 			if handled || err != nil {
 				return statements, err
@@ -817,6 +568,7 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 		if handled || err != nil {
 			return statements, err
 		}
+		return "", fmt.Errorf("function %q is not in the generated subset", current.Name)
 	case *exprast.SequenceNode:
 		if len(current.Nodes) == 0 {
 			return "", errors.New("empty expression sequence")
@@ -846,21 +598,34 @@ func generatedProjectionAssignStatements(node exprast.Node, environment string, 
 		code.WriteString("var " + resultTarget + " any\n" + last + "\n" + target + " = " + resultTarget + "\n}")
 		return code.String(), nil
 	default:
-		code, err := generatedProjectionNodeCodeWithFunctions(node, environment, functions)
-		if err != nil {
-			return "", err
-		}
-		return "{ generatedAssigned, err := " + code + "; if err != nil { return nil, err }; " + target + " = generatedAssigned }", nil
+		return "", fmt.Errorf("expression node %T is not in the generated subset", node)
 	}
-	code, err := generatedProjectionNodeCodeWithFunctions(node, environment, functions)
-	if err != nil {
-		return "", err
+}
+
+func generatedProjectionBuiltinCharges(name string) bool {
+	switch name {
+	case "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge", "uniq",
+		"concat", "flatten", "reverse", "sort", "keys", "values", "toPairs", "fromPairs":
+		return true
+	default:
+		return false
 	}
-	return "{ generatedAssigned, err := " + code + "; if err != nil { return nil, err }; " + target + " = generatedAssigned }", nil
+}
+
+// generatedProjectionBuiltinCallStatements lowers a builtin call and charges
+// collection-producing builtins against the evaluation's memory budget.
+func generatedProjectionBuiltinCallStatements(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition, target string) (statements string, handled bool, err error) {
+	statements, handled, err = generatedProjectionBuiltinCallStatementsUncharged(name, arguments, environment, functions, target)
+	if err != nil || !handled || !generatedProjectionBuiltinCharges(name) {
+		return statements, handled, err
+	}
+	return statements + "\n{\nvar generatedBuiltinChargeErr error\n" + target +
+		", generatedBuiltinChargeErr = runner.GeneratedProjectionMeter(" + environment + ").Charge(" + target +
+		", nil)\nif generatedBuiltinChargeErr != nil { return nil, generatedBuiltinChargeErr }\n}", true, nil
 }
 
 //nolint:goconst,gocyclo // Builtin name sets mirror the generated lowering dispatch.
-func generatedProjectionBuiltinCallStatements(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition, target string) (statements string, handled bool, err error) {
+func generatedProjectionBuiltinCallStatementsUncharged(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition, target string) (statements string, handled bool, err error) {
 	switch name {
 	case "map", generatedProjectionFilterBuiltin, "all", "any", "none", "one", "count":
 		if len(arguments) != 2 {
@@ -1026,121 +791,6 @@ func generatedProjectionBuiltinCallStatements(name string, arguments []exprast.N
 	}
 }
 
-func generatedProjectionSequenceCode(node *exprast.SequenceNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	if len(node.Nodes) == 0 {
-		return "", errors.New("empty expression sequence")
-	}
-	if len(node.Nodes) == 1 {
-		return generatedProjectionNodeCodeWithFunctions(node.Nodes[0], environment, functions)
-	}
-	var body strings.Builder
-	body.WriteString("localEnvironment := make(map[string]any, len(" + environment + ")); for name, value := range " + environment + " { localEnvironment[name] = value };")
-	for index, expression := range node.Nodes[:len(node.Nodes)-1] {
-		declaration, ok := expression.(*exprast.VariableDeclaratorNode)
-		if !ok {
-			return "", fmt.Errorf("sequence item %d is not a supported let declaration", index)
-		}
-		valueCode, err := generatedProjectionNodeCodeWithFunctions(declaration.Value, "localEnvironment", functions)
-		if err != nil {
-			return "", fmt.Errorf("let %q: %w", declaration.Name, err)
-		}
-		fmt.Fprintf(&body, "letValue%d, err := %s; if err != nil { return nil, err }; localEnvironment = runner.GeneratedProjectionBind(localEnvironment, %s, letValue%d);", index, valueCode, strconv.Quote(declaration.Name), index)
-	}
-	lastCode, err := generatedProjectionNodeCodeWithFunctions(node.Nodes[len(node.Nodes)-1], "localEnvironment", functions)
-	if err != nil {
-		return "", err
-	}
-	body.WriteString("return " + lastCode)
-	return generatedProjectionWrap(body.String()), nil
-}
-
-func generatedProjectionSliceCode(node *exprast.SliceNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	base, err := generatedProjectionNodeCodeWithFunctions(node.Node, environment, functions)
-	if err != nil {
-		return "", err
-	}
-	var body strings.Builder
-	fmt.Fprintf(&body, "value, err := %s; if err != nil { return nil, err }; var from, to any;", base)
-	if node.To != nil {
-		to, err := generatedProjectionNodeCodeWithFunctions(node.To, environment, functions)
-		if err != nil {
-			return "", fmt.Errorf("slice end: %w", err)
-		}
-		fmt.Fprintf(&body, "to, err = %s; if err != nil { return nil, err };", to)
-	}
-	if node.From != nil {
-		from, err := generatedProjectionNodeCodeWithFunctions(node.From, environment, functions)
-		if err != nil {
-			return "", fmt.Errorf("slice start: %w", err)
-		}
-		fmt.Fprintf(&body, "from, err = %s; if err != nil { return nil, err };", from)
-	}
-	fmt.Fprintf(&body, "return runner.GeneratedProjectionSlice(value, from, %t, to, %t, %t)", node.From != nil, node.To != nil, node.Optional)
-	return "func() (any, error) { " + body.String() + " }()", nil
-}
-
-func generatedProjectionCallCode(node *exprast.CallNode, environment string, functions map[string]flowprojection.FunctionDefinition, prefix []exprast.Node) (string, error) {
-	arguments := append(append([]exprast.Node(nil), prefix...), node.Arguments...)
-	if identifier, ok := node.Callee.(*exprast.IdentifierNode); ok && identifier.Value == "__spread__" {
-		return generatedProjectionSpreadCallCode(arguments, environment, functions)
-	}
-	if identifier, ok := node.Callee.(*exprast.IdentifierNode); ok && generatedProjectionIsBuiltin(identifier.Value) {
-		return generatedProjectionBuiltinCode(identifier.Value, arguments, environment, functions)
-	}
-	if name, ok := generatedProjectionStaticCalleeName(node.Callee); ok {
-		if _, exists := functions[name]; exists {
-			return generatedProjectionNamedCallCode(name, arguments, environment, functions)
-		}
-	}
-	callee, err := generatedProjectionNodeCodeWithFunctions(node.Callee, environment, functions)
-	if err != nil {
-		return "", fmt.Errorf("call target: %w", err)
-	}
-	var body strings.Builder
-	fmt.Fprintf(&body, "callee, err := %s; if err != nil { return nil, err }; arguments := make([]any, 0, %d);", callee, len(arguments))
-	for index, argument := range arguments {
-		value, err := generatedProjectionNodeCodeWithFunctions(argument, environment, functions)
-		if err != nil {
-			return "", fmt.Errorf("call argument %d: %w", index, err)
-		}
-		fmt.Fprintf(&body, "argument%d, err := %s; if err != nil { return nil, err }; arguments = append(arguments, argument%d);", index, value, index)
-	}
-	if identifier, ok := node.Callee.(*exprast.IdentifierNode); ok {
-		fmt.Fprintf(&body, "return runner.GeneratedProjectionCallNamedOrValue(%s, %s, callee, arguments)", environment, strconv.Quote(identifier.Value))
-	} else {
-		body.WriteString("return runner.GeneratedProjectionCall(callee, arguments)")
-	}
-	return "func() (any, error) { " + body.String() + " }()", nil
-}
-
-func generatedProjectionSpreadCallCode(arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	var body strings.Builder
-	fmt.Fprintf(&body, "arguments := make([]any, 0, %d);", len(arguments))
-	for index, argument := range arguments {
-		value, err := generatedProjectionNodeCodeWithFunctions(argument, environment, functions)
-		if err != nil {
-			return "", fmt.Errorf("spread argument %d: %w", index, err)
-		}
-		fmt.Fprintf(&body, "argument%d, err := %s; if err != nil { return nil, err }; arguments = append(arguments, argument%d);", index, value, index)
-	}
-	body.WriteString("return runner.GeneratedProjectionSpread(arguments...)")
-	return "func() (any, error) { " + body.String() + " }()", nil
-}
-
-func generatedProjectionNamedCallCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	var body strings.Builder
-	fmt.Fprintf(&body, "arguments := make([]any, 0, %d);", len(arguments))
-	for index, argument := range arguments {
-		value, err := generatedProjectionNodeCodeWithFunctions(argument, environment, functions)
-		if err != nil {
-			return "", fmt.Errorf("@func %s argument %d: %w", name, index, err)
-		}
-		fmt.Fprintf(&body, "argument%d, err := %s; if err != nil { return nil, err }; arguments = append(arguments, argument%d);", index, value, index)
-	}
-	fmt.Fprintf(&body, "return runner.GeneratedProjectionCallNamed(%s, %s, arguments)", environment, strconv.Quote(name))
-	return "func() (any, error) { " + body.String() + " }()", nil
-}
-
 func generatedProjectionStaticCalleeName(node exprast.Node) (string, bool) {
 	switch current := node.(type) {
 	case *exprast.IdentifierNode:
@@ -1157,65 +807,20 @@ func generatedProjectionStaticCalleeName(node exprast.Node) (string, bool) {
 	}
 }
 
-func generatedProjectionIsBuiltin(name string) bool {
-	switch name {
-	case "len", "sum", "type", "int", "float", "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge",
-		"all", "any", "none", "one", "count",
-		"toJSON", "fromJSON", "concat", "flatten", "get", "max", "min", "now", "reverse", "sort",
-		"first", "last", "keys", "values", "toPairs", "fromPairs", "toBase64", "fromBase64",
-		"upper", "lower", "trim", "trimPrefix", "trimSuffix", "replace", "split", "splitAfter", "repeat", "join", "indexOf", "lastIndexOf", "hasPrefix", "hasSuffix":
-		return true
-	default:
-		return false
-	}
-}
-
 func generatedProjectionConstantCode(value any) (string, error) {
 	switch current := value.(type) {
 	case nil:
-		return "runner.GeneratedProjectionValue(nil)", nil
+		return "nil", nil
 	case string:
-		return "runner.GeneratedProjectionValue(" + strconv.Quote(current) + ")", nil
+		return strconv.Quote(current), nil
 	case bool:
-		return "runner.GeneratedProjectionValue(" + strconv.FormatBool(current) + ")", nil
+		return strconv.FormatBool(current), nil
 	case int:
-		return "runner.GeneratedProjectionValue(int64(" + strconv.Itoa(current) + "))", nil
+		return "int64(" + strconv.Itoa(current) + ")", nil
 	case float64:
-		return "runner.GeneratedProjectionValue(float64(" + strconv.FormatFloat(current, 'g', -1, 64) + "))", nil
+		return "float64(" + strconv.FormatFloat(current, 'g', -1, 64) + ")", nil
 	default:
 		return "", fmt.Errorf("constant type %T is unsupported", value)
-	}
-}
-
-func generatedProjectionBinaryCode(node *exprast.BinaryNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	if node.Operator == "|" {
-		return generatedProjectionPipelineCode(node, environment, functions)
-	}
-	if !generatedProjectionBinaryOperatorSupported(node.Operator) {
-		return "", fmt.Errorf("binary operator %q is unsupported in precompiled projections", node.Operator)
-	}
-	if err := generatedProjectionValidatePattern(node); err != nil {
-		return "", err
-	}
-	left, err := generatedProjectionNodeCodeWithFunctions(node.Left, environment, functions)
-	if err != nil {
-		return "", err
-	}
-	if generatedProjectionIsLogicalOperator(node.Operator) {
-		return generatedProjectionLogicalBinaryCode(node, left, environment, functions)
-	}
-	return generatedProjectionEagerBinaryCode(node, left, environment, functions)
-}
-
-func generatedProjectionPipelineCode(node *exprast.BinaryNode, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	switch right := node.Right.(type) {
-	case *exprast.BuiltinNode:
-		arguments := append([]exprast.Node{node.Left}, right.Arguments...)
-		return generatedProjectionBuiltinCode(right.Name, arguments, environment, functions)
-	case *exprast.CallNode:
-		return generatedProjectionCallCode(right, environment, functions, []exprast.Node{node.Left})
-	default:
-		return "", fmt.Errorf("pipeline right side %T is unsupported", node.Right)
 	}
 }
 
@@ -1238,41 +843,6 @@ func generatedProjectionIsLogicalOperator(operator string) bool {
 	}
 }
 
-func generatedProjectionLogicalBinaryCode(node *exprast.BinaryNode, left, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	var body strings.Builder
-	fmt.Fprintf(&body, "left, err := %s; if err != nil { return nil, err };", left)
-	switch node.Operator {
-	case "and", "&&":
-		body.WriteString("condition, err := runner.GeneratedProjectionCondition(left); if err != nil { return nil, err }; if !condition { return false, nil };")
-	case "or", "||":
-		body.WriteString("condition, err := runner.GeneratedProjectionCondition(left); if err != nil { return nil, err }; if condition { return true, nil };")
-	case "??":
-		body.WriteString("if !runner.GeneratedProjectionIsNil(left) { return left, nil };")
-	}
-	rightCode, err := generatedProjectionNodeCodeWithFunctions(node.Right, environment, functions)
-	if err != nil {
-		return "", err
-	}
-	fmt.Fprintf(&body, "right, err := %s; if err != nil { return nil, err };", rightCode)
-	if node.Operator == "and" || node.Operator == "&&" || node.Operator == "or" || node.Operator == "||" {
-		body.WriteString("condition, err = runner.GeneratedProjectionCondition(right); if err != nil { return nil, err }; return condition, nil")
-	} else {
-		body.WriteString("return right, nil")
-	}
-	return "func() (any, error) { " + body.String() + " }()", nil
-}
-
-func generatedProjectionEagerBinaryCode(node *exprast.BinaryNode, left, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	right, err := generatedProjectionNodeCodeWithFunctions(node.Right, environment, functions)
-	if err != nil {
-		return "", err
-	}
-	if node.Operator == ".." {
-		return "func() (any, error) { left, err := " + left + "; if err != nil { return nil, err }; right, err := " + right + "; if err != nil { return nil, err }; return runner.GeneratedProjectionMeter(" + environment + ").Range(left, right) }()", nil
-	}
-	return "func() (any, error) { left, err := " + left + "; if err != nil { return nil, err }; right, err := " + right + "; if err != nil { return nil, err }; return runner.GeneratedProjectionBinary(" + strconv.Quote(node.Operator) + ", left, right) }()", nil
-}
-
 func generatedProjectionBinaryOperatorSupported(operator string) bool {
 	switch operator {
 	case "and", "&&", "or", "||", "??",
@@ -1284,135 +854,7 @@ func generatedProjectionBinaryOperatorSupported(operator string) bool {
 	}
 }
 
-// generatedProjectionCharged counts the collection built by code against the
-// evaluation's memory budget.
-func generatedProjectionCharged(environment, code string, err error) (string, error) {
-	if err != nil {
-		return "", err
-	}
-	return "runner.GeneratedProjectionMeter(" + environment + ").Charge(" + code + ")", nil
-}
-
-func generatedProjectionBuiltinCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	code, err := generatedProjectionUnchargedBuiltinCode(name, arguments, environment, functions)
-	switch name {
-	case "map", generatedProjectionFilterBuiltin, "take", "sortBy", "merge", "uniq",
-		"concat", "flatten", "reverse", "sort", "keys", "values", "toPairs", "fromPairs":
-		return generatedProjectionCharged(environment, code, err)
-	default:
-		return code, err
-	}
-}
-
 //nolint:gocyclo // Flat dispatch over the generated projection builtin subset.
-func generatedProjectionUnchargedBuiltinCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	switch name {
-	case "len", "sum":
-		return generatedProjectionSingleArgumentBuiltin(name, arguments, environment, functions)
-	case generatedProjectionStringBuiltin:
-		if len(arguments) != 1 {
-			return "", errors.New("string expects one argument")
-		}
-		argument, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
-		if err != nil {
-			return "", err
-		}
-		return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return runner.GeneratedProjectionString(value), nil }()", nil
-	case "type":
-		if len(arguments) != 1 {
-			return "", errors.New("type expects one argument")
-		}
-		argument, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
-		if err != nil {
-			return "", err
-		}
-		return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return runner.GeneratedProjectionType(value), nil }()", nil
-	case "int", "float":
-		if len(arguments) != 1 {
-			return "", fmt.Errorf("%s expects one argument", name)
-		}
-		argument, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
-		if err != nil {
-			return "", err
-		}
-		return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return runner.GeneratedProjectionConvert(value, " + strconv.Quote(name) + ") }()", nil
-	case "map", generatedProjectionFilterBuiltin:
-		return generatedProjectionMapFilterBuiltin(name, arguments, environment, functions)
-	case "all", "any", "none", "one", "count":
-		return generatedProjectionCollectionPredicateBuiltin(name, arguments, environment, functions)
-	case "toJSON", "fromJSON", "concat", "flatten", "get", "max", "min", "now", "reverse", "sort",
-		"first", "last", "keys", "values", "toPairs", "fromPairs", "toBase64", "fromBase64":
-		return generatedProjectionGenericBuiltinCode(name, arguments, environment, functions)
-	case "upper", "lower", "trim", "trimPrefix", "trimSuffix", "replace", "split", "splitAfter", "repeat", "join", "indexOf", "lastIndexOf", "hasPrefix", "hasSuffix":
-		return generatedProjectionStringBuiltinCode(name, arguments, environment, functions)
-	case "take":
-		return generatedProjectionTakeBuiltin(arguments, environment, functions)
-	case "sortBy":
-		return generatedProjectionSortByBuiltin(arguments, environment, functions)
-	case "merge":
-		return generatedProjectionMergeBuiltin(arguments, environment, functions)
-	case "uniq":
-		if len(arguments) != 1 {
-			return "", errors.New("uniq expects one argument")
-		}
-		argument, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
-		if err != nil {
-			return "", err
-		}
-		return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return runner.GeneratedProjectionUniq(value) }()", nil
-	default:
-		return "", fmt.Errorf("function %q is not in the generated subset", name)
-	}
-}
-
-func generatedProjectionSingleArgumentBuiltin(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	if len(arguments) != 1 {
-		return "", fmt.Errorf("%s expects one argument", name)
-	}
-	argument, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
-	if err != nil {
-		return "", err
-	}
-	helper := "GeneratedProjectionLen"
-	if name == "sum" {
-		helper = "GeneratedProjectionSum"
-	}
-	return "func() (any, error) { value, err := " + argument + "; if err != nil { return nil, err }; return runner." + helper + "(value) }()", nil
-}
-
-func generatedProjectionGenericBuiltinCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	var body strings.Builder
-	fmt.Fprintf(&body, "arguments := make([]any, 0, %d);", len(arguments))
-	for index, argument := range arguments {
-		value, err := generatedProjectionNodeCodeWithFunctions(argument, environment, functions)
-		if err != nil {
-			return "", fmt.Errorf("%s argument %d: %w", name, index+1, err)
-		}
-		fmt.Fprintf(&body, "argument%d, err := %s; if err != nil { return nil, err }; arguments = append(arguments, argument%d);", index, value, index)
-	}
-	fmt.Fprintf(&body, "return runner.GeneratedProjectionBuiltin(%s, arguments...)", strconv.Quote(name))
-	return generatedProjectionWrap(body.String()), nil
-}
-
-func generatedProjectionMapFilterBuiltin(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	if len(arguments) != 2 {
-		return "", fmt.Errorf("%s expects a sequence and predicate", name)
-	}
-	sequence, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
-	if err != nil {
-		return "", err
-	}
-	callback, err := generatedProjectionCallbackFunction(arguments[1], environment, functions)
-	if err != nil {
-		return "", err
-	}
-	helper := "GeneratedProjectionMap"
-	if name == generatedProjectionFilterBuiltin {
-		helper = "GeneratedProjectionFilter"
-	}
-	return "func() (any, error) { sequence, err := " + sequence + "; if err != nil { return nil, err }; return runner." + helper + "(sequence, " + callback + ") }()", nil
-}
-
 func generatedProjectionCallbackFunction(expression exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
 	if wrapper, ok := expression.(*exprast.PredicateNode); ok {
 		expression = wrapper.Node
@@ -1424,90 +866,4 @@ func generatedProjectionCallbackFunction(expression exprast.Node, environment st
 	}
 	return "func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironment(" +
 		environment + ", item, index); var " + target + " any; " + statements + "; return " + target + ", nil }", nil
-}
-
-func generatedProjectionCollectionPredicateBuiltin(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	if len(arguments) != 2 {
-		return "", fmt.Errorf("%s expects a sequence and predicate", name)
-	}
-	sequence, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
-	if err != nil {
-		return "", err
-	}
-	callback, err := generatedProjectionCallbackFunction(arguments[1], environment, functions)
-	if err != nil {
-		return "", err
-	}
-	helper := "GeneratedProjection" + strings.ToUpper(name[:1]) + name[1:]
-	return "func() (any, error) { sequence, err := " + sequence + "; if err != nil { return nil, err }; return runner." + helper + "(sequence, " + callback + ") }()", nil
-}
-
-func generatedProjectionStringBuiltinCode(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	var body strings.Builder
-	fmt.Fprintf(&body, "arguments := make([]any, 0, %d);", len(arguments))
-	for index, argument := range arguments {
-		value, err := generatedProjectionNodeCodeWithFunctions(argument, environment, functions)
-		if err != nil {
-			return "", fmt.Errorf("%s argument %d: %w", name, index+1, err)
-		}
-		fmt.Fprintf(&body, "argument%d, err := %s; if err != nil { return nil, err }; arguments = append(arguments, argument%d);", index, value, index)
-	}
-	fmt.Fprintf(&body, "return runner.GeneratedProjectionStringBuiltin(%s, arguments...)", strconv.Quote(name))
-	return generatedProjectionWrap(body.String()), nil
-}
-
-func generatedProjectionTakeBuiltin(arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	if len(arguments) != 2 {
-		return "", errors.New("take expects a sequence and count")
-	}
-	sequence, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
-	if err != nil {
-		return "", err
-	}
-	count, err := generatedProjectionNodeCodeWithFunctions(arguments[1], environment, functions)
-	if err != nil {
-		return "", err
-	}
-	return "func() (any, error) { sequence, err := " + sequence + "; if err != nil { return nil, err }; count, err := " + count + "; if err != nil { return nil, err }; return runner.GeneratedProjectionTake(sequence, count) }()", nil
-}
-
-func generatedProjectionSortByBuiltin(arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	if len(arguments) != 2 && len(arguments) != 3 {
-		return "", errors.New("sortBy expects a sequence, key expression, and optional direction")
-	}
-	descending := false
-	if len(arguments) == 3 {
-		direction, ok := arguments[2].(*exprast.StringNode)
-		if !ok || direction.Value != "asc" && direction.Value != "desc" {
-			return "", errors.New("sortBy direction must be the literal \"asc\" or \"desc\"")
-		}
-		descending = direction.Value == "desc"
-	}
-	sequence, err := generatedProjectionNodeCodeWithFunctions(arguments[0], environment, functions)
-	if err != nil {
-		return "", err
-	}
-	callback, err := generatedProjectionCallbackFunction(arguments[1], environment, functions)
-	if err != nil {
-		return "", err
-	}
-	return "func() (any, error) { sequence, err := " + sequence + "; if err != nil { return nil, err }; return runner.GeneratedProjectionSortByDirection(sequence, " + strconv.FormatBool(descending) + ", " + callback + ") }()", nil
-}
-
-func generatedProjectionMergeBuiltin(arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
-	var args []string
-	for _, argument := range arguments {
-		code, err := generatedProjectionNodeCodeWithFunctions(argument, environment, functions)
-		if err != nil {
-			return "", err
-		}
-		args = append(args, code)
-	}
-	var body strings.Builder
-	body.WriteString("values := make([]any, 0, " + strconv.Itoa(len(args)) + ");")
-	for index, code := range args {
-		fmt.Fprintf(&body, "value%d, err := %s; if err != nil { return nil, err }; values = append(values, value%d);", index, code, index)
-	}
-	body.WriteString("return runner.GeneratedProjectionMerge(values...)")
-	return generatedProjectionWrap(body.String()), nil
 }

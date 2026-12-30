@@ -12,6 +12,8 @@ import (
 	"sync"
 
 	"github.com/nexssp/kernel/xerr"
+
+	"github.com/nexssp/flow/internal/lru"
 )
 
 const Redacted = "[REDACTED]"
@@ -63,7 +65,7 @@ func WithoutSecrets(t reflect.Type) reflect.Type {
 	if IsSecretType(t) {
 		return nil
 	}
-	return withoutSecretsCache.transform(t, func() reflect.Type {
+	return cachedTypeProjection(withoutSecretsCache, t, func() reflect.Type {
 		return buildWithoutSecretsType(t)
 	})
 }
@@ -96,7 +98,7 @@ func WireType(t reflect.Type) reflect.Type {
 	if IsSecretType(t) {
 		return reflect.TypeFor[string]()
 	}
-	return wireTypeCache.transform(t, func() reflect.Type {
+	return cachedTypeProjection(wireTypeCache, t, func() reflect.Type {
 		return buildWireType(t)
 	})
 }
@@ -130,33 +132,17 @@ func buildWireType(t reflect.Type) reflect.Type {
 
 const maxCachedSecretTypeProjections = 256
 
-type secretTypeProjectionCache struct {
-	mu      sync.Mutex
-	entries map[reflect.Type]reflect.Type
-}
-
 var (
-	withoutSecretsCache secretTypeProjectionCache
-	wireTypeCache       secretTypeProjectionCache
+	withoutSecretsCache = lru.New[reflect.Type, reflect.Type](maxCachedSecretTypeProjections)
+	wireTypeCache       = lru.New[reflect.Type, reflect.Type](maxCachedSecretTypeProjections)
 )
 
-func (cache *secretTypeProjectionCache) transform(t reflect.Type, build func() reflect.Type) reflect.Type {
-	cache.mu.Lock()
-	projected, exists := cache.entries[t]
-	cache.mu.Unlock()
-	if exists {
+func cachedTypeProjection(cache *lru.Cache[reflect.Type, reflect.Type], t reflect.Type, build func() reflect.Type) reflect.Type {
+	if projected, ok := cache.Get(t); ok {
 		return projected
 	}
-	projected = build()
-	cache.mu.Lock()
-	if cache.entries == nil {
-		cache.entries = make(map[reflect.Type]reflect.Type, 16)
-	}
-	if len(cache.entries) >= maxCachedSecretTypeProjections {
-		cache.entries = make(map[reflect.Type]reflect.Type, 16)
-	}
-	cache.entries[t] = projected
-	cache.mu.Unlock()
+	projected := build()
+	cache.Put(t, projected)
 	return projected
 }
 

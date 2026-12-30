@@ -16,11 +16,6 @@ type actionProfileFrame struct {
 
 var actionProfileSpanKey = xctx.NewKey[*actionProfileFrame]("flow.selfbench.action-profile-span")
 
-// maxActionProfileSpans bounds retained span history in long profiling
-// windows. After the cap, completed spans remain measurable and new spans are
-// counted as dropped instead of growing the slice without limit.
-const maxActionProfileSpans = 250_000
-
 // ActionProfile aggregates one node in an action call tree across measured
 // runs. TotalMs is inclusive wall time; SelfMs subtracts the union of direct
 // child spans and is therefore exclusive wall time, not CPU time.
@@ -40,43 +35,40 @@ type ActionProfile struct {
 	MaxSelfMs  float64 `json:"max_self_ms"`
 }
 
+type actionProfileAggregate struct {
+	profile ActionProfile
+	maxSelf time.Duration
+}
+
 type actionSpan struct {
-	action  string
-	path    string
-	parent  *actionSpan
-	depth   int
-	started time.Time
-	ended   time.Time
-	err     bool
-	retries int
+	path      string
+	parent    *actionSpan
+	started   time.Time
+	children  []timeInterval
+	aggregate *actionProfileAggregate
 }
 
 // ActionProfiler records action invocations while enabled. Hooks are attached
 // to resolved actions and streams by runner.Config.Hooks, so nested executions
 // inherit parent spans through their context.
+//
+// Completed spans are folded directly into per-path aggregates; only active
+// call depth and merged child intervals are retained, so memory is independent
+// of the total number of measured calls.
 type ActionProfiler struct {
-	mu       sync.Mutex
-	enabled  bool
-	spans    []*actionSpan
-	maxSpans int
-	dropped  int
+	mu         sync.Mutex
+	enabled    bool
+	aggregates map[string]*actionProfileAggregate
 }
 
 // NewActionProfiler constructs a profiler ready to be attached to a runner.
 func NewActionProfiler() *ActionProfiler {
-	return &ActionProfiler{maxSpans: maxActionProfileSpans}
+	return &ActionProfiler{}
 }
 
-// DroppedSpans reports action spans omitted after the profiler reached its
-// bounded retention limit.
-func (p *ActionProfiler) DroppedSpans() int {
-	if p == nil {
-		return 0
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.dropped
-}
+// DroppedSpans is retained for API compatibility. Spans are no longer retained
+// individually or dropped, so it always reports zero.
+func (p *ActionProfiler) DroppedSpans() int { return 0 }
 
 // Hook returns the Kernel hook that records action start, completion, errors,
 // and retries. Install it in runner.Config.Hooks before compiling the workflow.
@@ -95,29 +87,28 @@ func (p *ActionProfiler) Hook() action.AnyHook {
 			if frame, ok := actionProfileSpanKey.From(ctx); ok && frame != nil {
 				parent = frame.span
 			}
-			limit := p.maxSpans
-			if limit <= 0 {
-				limit = maxActionProfileSpans
-			}
-			if len(p.spans) >= limit {
-				p.dropped++
-				p.mu.Unlock()
-				// Shadow any parent frame so the dropped span's After hook does not
-				// rewrite an ancestor's end time or error status.
-				return actionProfileSpanKey.With(ctx, &actionProfileFrame{}), nil
-			}
 			name := ""
 			if meta != nil {
 				name = meta.Name
 			}
-			span := &actionSpan{action: name, parent: parent, started: time.Now()}
-			if parent == nil {
-				span.path = name
-			} else {
-				span.path = parent.path + " > " + name
-				span.depth = parent.depth + 1
+			path, depth, parentPath := name, 0, ""
+			if parent != nil {
+				path = parent.path + " > " + name
+				depth = parent.aggregate.profile.Depth + 1
+				parentPath = parent.path
 			}
-			p.spans = append(p.spans, span)
+			if p.aggregates == nil {
+				p.aggregates = make(map[string]*actionProfileAggregate)
+			}
+			aggregate := p.aggregates[path]
+			if aggregate == nil {
+				aggregate = &actionProfileAggregate{profile: ActionProfile{
+					Action: name, Path: path, Parent: parentPath, Depth: depth,
+				}}
+				p.aggregates[path] = aggregate
+			}
+			aggregate.profile.Calls++
+			span := &actionSpan{path: path, parent: parent, started: time.Now(), aggregate: aggregate}
 			p.mu.Unlock()
 			return actionProfileSpanKey.With(ctx, &actionProfileFrame{span: span}), nil
 		},
@@ -128,18 +119,31 @@ func (p *ActionProfiler) Hook() action.AnyHook {
 			}
 			span := frame.span
 			p.mu.Lock()
-			span.ended = time.Now()
-			span.err = err != nil
+			ended := time.Now()
+			inclusive := spanDuration(span.started, ended)
+			self := exclusiveWallTime(span.started, ended, span.children)
+			if aggregate := span.aggregate; aggregate != nil {
+				aggregate.profile.TotalMs += milliseconds(inclusive)
+				aggregate.profile.SelfMs += milliseconds(self)
+				aggregate.profile.MaxMs = max(aggregate.profile.MaxMs, milliseconds(inclusive))
+				aggregate.maxSelf = max(aggregate.maxSelf, self)
+				if err != nil {
+					aggregate.profile.Errors++
+				}
+			}
+			if span.parent != nil {
+				span.parent.children = mergeInterval(span.parent.children,
+					timeInterval{start: span.started, end: ended})
+			}
 			p.mu.Unlock()
 		},
 		OnRetry: func(ctx context.Context, _ any, _ int, _ error, _ *action.Meta) {
 			frame, ok := actionProfileSpanKey.From(ctx)
-			if !ok || frame == nil || frame.span == nil {
+			if !ok || frame == nil || frame.span == nil || frame.span.aggregate == nil {
 				return
 			}
-			span := frame.span
 			p.mu.Lock()
-			span.retries++
+			frame.span.aggregate.profile.Retries++
 			p.mu.Unlock()
 		},
 	}
@@ -152,8 +156,7 @@ func (p *ActionProfiler) Start() {
 		return
 	}
 	p.mu.Lock()
-	p.spans = p.spans[:0]
-	p.dropped = 0
+	p.aggregates = make(map[string]*actionProfileAggregate)
 	p.enabled = true
 	p.mu.Unlock()
 }
@@ -178,56 +181,16 @@ func (p *ActionProfiler) Snapshot() []ActionProfile {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-
-	children := make(map[*actionSpan][]timeInterval, len(p.spans))
-	for _, span := range p.spans {
-		if span.parent != nil && !span.ended.IsZero() {
-			children[span.parent] = append(children[span.parent], timeInterval{start: span.started, end: span.ended})
-		}
-	}
-
-	type aggregate struct {
-		profile ActionProfile
-		maxSelf time.Duration
-	}
-	aggregates := make(map[string]*aggregate, len(p.spans))
-	for _, span := range p.spans {
-		stats := aggregates[span.path]
-		if stats == nil {
-			stats = &aggregate{profile: ActionProfile{
-				Action: span.action, Path: span.path, Depth: span.depth,
-			}}
-			if span.parent != nil {
-				stats.profile.Parent = span.parent.path
-			}
-			aggregates[span.path] = stats
-		}
-		stats.profile.Calls++
-		if span.err {
-			stats.profile.Errors++
-		}
-		stats.profile.Retries += span.retries
-		inclusive := spanDuration(span.started, span.ended)
-		self := exclusiveWallTime(span.started, span.ended, children[span])
-		stats.profile.TotalMs += milliseconds(inclusive)
-		stats.profile.SelfMs += milliseconds(self)
-		if milliseconds(inclusive) > stats.profile.MaxMs {
-			stats.profile.MaxMs = milliseconds(inclusive)
-		}
-		if self > stats.maxSelf {
-			stats.maxSelf = self
-		}
-	}
-
-	profiles := make([]ActionProfile, 0, len(aggregates))
-	for _, stats := range aggregates {
-		if stats.profile.Calls == 0 {
+	profiles := make([]ActionProfile, 0, len(p.aggregates))
+	for _, aggregate := range p.aggregates {
+		profile := aggregate.profile
+		if profile.Calls == 0 {
 			continue
 		}
-		stats.profile.MeanMs = stats.profile.TotalMs / float64(stats.profile.Calls)
-		stats.profile.MeanSelfMs = stats.profile.SelfMs / float64(stats.profile.Calls)
-		stats.profile.MaxSelfMs = milliseconds(stats.maxSelf)
-		profiles = append(profiles, stats.profile)
+		profile.MeanMs = profile.TotalMs / float64(profile.Calls)
+		profile.MeanSelfMs = profile.SelfMs / float64(profile.Calls)
+		profile.MaxSelfMs = milliseconds(aggregate.maxSelf)
+		profiles = append(profiles, profile)
 	}
 	sort.Slice(profiles, func(i, j int) bool { return profiles[i].Path < profiles[j].Path })
 	return profiles
@@ -243,6 +206,29 @@ func spanDuration(start, end time.Time) time.Duration {
 		return 0
 	}
 	return end.Sub(start)
+}
+
+// mergeInterval inserts an interval into a duration-sorted union, merging any
+// overlap so a fan-out parent retains only disjoint child coverage.
+func mergeInterval(intervals []timeInterval, added timeInterval) []timeInterval {
+	if !added.end.After(added.start) {
+		return intervals
+	}
+	result := make([]timeInterval, 0, len(intervals)+1)
+	index := 0
+	for ; index < len(intervals) && intervals[index].end.Before(added.start); index++ {
+		result = append(result, intervals[index])
+	}
+	for ; index < len(intervals) && !intervals[index].start.After(added.end); index++ {
+		if intervals[index].start.Before(added.start) {
+			added.start = intervals[index].start
+		}
+		if intervals[index].end.After(added.end) {
+			added.end = intervals[index].end
+		}
+	}
+	result = append(result, added)
+	return append(result, intervals[index:]...)
 }
 
 func exclusiveWallTime(start, end time.Time, children []timeInterval) time.Duration {

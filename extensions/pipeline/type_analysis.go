@@ -4,11 +4,11 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-	"time"
 
 	compiler "github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/compiler/secret"
 	schemaext "github.com/nexssp/flow/extensions/schema"
+	schemaruntime "github.com/nexssp/flow/extensions/schema/runtime"
 )
 
 func pipelineAnalysisInput(contract *schemaBoundaryContract) compiler.TypeDescriptor {
@@ -157,7 +157,7 @@ func objectContractFromSchema(schema schemaext.Schema, strict, isRequest bool, v
 		}
 		_, hasDefault := field.Tags["default"]
 		hasDefault = hasDefault || field.HasTypedDefault
-		required := field.Required || hasTopLevelRequired(field.Tags["validate"])
+		required := field.Required || schemaruntime.HasTopLevelValidationTag(field.Tags["validate"], "required")
 		if isRequest && hasDefault {
 			required = false
 		}
@@ -186,18 +186,6 @@ func objectContractFromSchema(schema schemaext.Schema, strict, isRequest bool, v
 		contract.OrderedFields = append(contract.OrderedFields, jsonName)
 	}
 	return contract
-}
-
-func hasTopLevelRequired(tag string) bool {
-	for part := range strings.SplitSeq(tag, ",") {
-		switch strings.TrimSpace(part) {
-		case "dive":
-			return false
-		case "required":
-			return true
-		}
-	}
-	return false
 }
 
 func schemaAnalysisType(schema schemaext.Schema, visiting map[string]bool) reflect.Type {
@@ -281,44 +269,10 @@ func schemaMapKeyAnalysisType(typeName string) reflect.Type {
 }
 
 func schemaNamedAnalysisType(typeName string) reflect.Type {
-	switch strings.TrimSpace(typeName) {
-	case "string":
-		return reflect.TypeFor[string]()
-	case "bool":
-		return reflect.TypeFor[bool]()
-	case "int":
-		return reflect.TypeFor[int]()
-	case "int8":
-		return reflect.TypeFor[int8]()
-	case "int16":
-		return reflect.TypeFor[int16]()
-	case "int32":
-		return reflect.TypeFor[int32]()
-	case "int64":
-		return reflect.TypeFor[int64]()
-	case "uint":
-		return reflect.TypeFor[uint]()
-	case "uint8":
-		return reflect.TypeFor[uint8]()
-	case "uint16":
-		return reflect.TypeFor[uint16]()
-	case "uint32":
-		return reflect.TypeFor[uint32]()
-	case "uint64":
-		return reflect.TypeFor[uint64]()
-	case "float32":
-		return reflect.TypeFor[float32]()
-	case "float64":
-		return reflect.TypeFor[float64]()
-	case "duration", "time.Duration":
-		return reflect.TypeFor[time.Duration]()
-	case "secret":
-		return reflect.TypeFor[secret.Value]()
-	case "any", "interface{}":
-		return reflect.TypeFor[any]()
-	default:
-		return reflect.TypeFor[any]()
+	if typ, ok := schemaruntime.ScalarType(typeName); ok {
+		return typ
 	}
+	return reflect.TypeFor[any]()
 }
 
 func fmtAnalysisFieldName(index int) string {

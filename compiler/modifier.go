@@ -348,20 +348,25 @@ func ModifierName(raw string) string {
 // in place. Callers writing a lambda must return the builder as the
 // final statement.
 
-func Duration(name string, apply func(*action.Builder[any, any], time.Duration) *action.Builder[any, any]) Modifier {
+func typedModifier[T any](
+	name string,
+	kind ModifierKind,
+	parse func(string) (T, error),
+	apply func(*action.Builder[any, any], T) *action.Builder[any, any],
+) Modifier {
 	return Modifier{
 		Name:      name,
-		ValueKind: ModifierKindDuration,
+		ValueKind: kind,
 		Apply: func(b *action.Builder[any, any], raw string) error {
-			d, err := time.ParseDuration(raw)
+			value, err := parse(raw)
 			if err != nil {
-				return fmt.Errorf("parse duration: %w", err)
+				return fmt.Errorf("parse %s: %w", kind, err)
 			}
-			apply(b, d)
+			apply(b, value)
 			return nil
 		},
 		ApplyNative: func(b *action.Builder[any, any], value any) error {
-			native, err := typedModifierValue[time.Duration](ModifierKindDuration, value)
+			native, err := typedModifierValue[T](kind, value)
 			if err != nil {
 				return err
 			}
@@ -369,119 +374,38 @@ func Duration(name string, apply func(*action.Builder[any, any], time.Duration) 
 			return nil
 		},
 	}
+}
+
+func Duration(name string, apply func(*action.Builder[any, any], time.Duration) *action.Builder[any, any]) Modifier {
+	return typedModifier(name, ModifierKindDuration, time.ParseDuration, apply)
 }
 
 func Int(name string, apply func(*action.Builder[any, any], int) *action.Builder[any, any]) Modifier {
-	return Modifier{
-		Name:      name,
-		ValueKind: ModifierKindInt,
-		Apply: func(b *action.Builder[any, any], raw string) error {
-			n, err := strconv.Atoi(raw)
-			if err != nil {
-				return fmt.Errorf("parse int: %w", err)
-			}
-			apply(b, n)
-			return nil
-		},
-		ApplyNative: func(b *action.Builder[any, any], value any) error {
-			native, err := typedModifierValue[int](ModifierKindInt, value)
-			if err != nil {
-				return err
-			}
-			apply(b, native)
-			return nil
-		},
-	}
+	return typedModifier(name, ModifierKindInt, strconv.Atoi, apply)
 }
 
 func Int32(name string, apply func(*action.Builder[any, any], int32) *action.Builder[any, any]) Modifier {
-	return Modifier{
-		Name:      name,
-		ValueKind: ModifierKindInt32,
-		Apply: func(b *action.Builder[any, any], raw string) error {
-			n, err := strconv.ParseInt(raw, 10, 32)
-			if err != nil {
-				return fmt.Errorf("parse int32: %w", err)
-			}
-			apply(b, int32(n))
-			return nil
-		},
-		ApplyNative: func(b *action.Builder[any, any], value any) error {
-			native, err := typedModifierValue[int32](ModifierKindInt32, value)
-			if err != nil {
-				return err
-			}
-			apply(b, native)
-			return nil
-		},
-	}
+	return typedModifier(name, ModifierKindInt32, func(s string) (int32, error) {
+		n, err := strconv.ParseInt(s, 10, 32)
+		return int32(n), err
+	}, apply)
 }
 
 func Int64(name string, apply func(*action.Builder[any, any], int64) *action.Builder[any, any]) Modifier {
-	return Modifier{
-		Name:      name,
-		ValueKind: ModifierKindInt64,
-		Apply: func(b *action.Builder[any, any], raw string) error {
-			n, err := strconv.ParseInt(raw, 10, 64)
-			if err != nil {
-				return fmt.Errorf("parse int64: %w", err)
-			}
-			apply(b, n)
-			return nil
-		},
-		ApplyNative: func(b *action.Builder[any, any], value any) error {
-			native, err := typedModifierValue[int64](ModifierKindInt64, value)
-			if err != nil {
-				return err
-			}
-			apply(b, native)
-			return nil
-		},
-	}
+	return typedModifier(name, ModifierKindInt64, func(s string) (int64, error) {
+		return strconv.ParseInt(s, 10, 64)
+	}, apply)
 }
 
 func Float64(name string, apply func(*action.Builder[any, any], float64) *action.Builder[any, any]) Modifier {
-	return Modifier{
-		Name:      name,
-		ValueKind: ModifierKindFloat64,
-		Apply: func(b *action.Builder[any, any], raw string) error {
-			f, err := strconv.ParseFloat(raw, 64)
-			if err != nil {
-				return fmt.Errorf("parse float64: %w", err)
-			}
-			apply(b, f)
-			return nil
-		},
-		ApplyNative: func(b *action.Builder[any, any], value any) error {
-			native, err := typedModifierValue[float64](ModifierKindFloat64, value)
-			if err != nil {
-				return err
-			}
-			apply(b, native)
-			return nil
-		},
-	}
+	return typedModifier(name, ModifierKindFloat64, func(s string) (float64, error) {
+		return strconv.ParseFloat(s, 64)
+	}, apply)
 }
 
 func String(name string, apply func(*action.Builder[any, any], string) *action.Builder[any, any]) Modifier {
-	return Modifier{
-		Name:      name,
-		ValueKind: ModifierKindString,
-		Apply: func(b *action.Builder[any, any], raw string) error {
-			apply(b, raw)
-			return nil
-		},
-		ApplyNative: func(b *action.Builder[any, any], value any) error {
-			native, err := typedModifierValue[string](ModifierKindString, value)
-			if err != nil {
-				return err
-			}
-			apply(b, native)
-			return nil
-		},
-	}
+	return typedModifier(name, ModifierKindString, func(s string) (string, error) { return s, nil }, apply)
 }
-
 func StringList(name string, apply func(*action.Builder[any, any], []string) *action.Builder[any, any]) Modifier {
 	return Modifier{
 		Name:      name,

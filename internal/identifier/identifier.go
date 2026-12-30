@@ -1,6 +1,10 @@
 package identifier
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // IsStartByte reports whether b is an ASCII identifier-start byte.
 func IsStartByte(b byte) bool {
@@ -37,4 +41,13 @@ func IsQualified(name string) bool {
 		}
 	}
 	return true
+}
+
+// LowerFirst lowercases the first Unicode rune and leaves the rest untouched.
+func LowerFirst(value string) string {
+	first, size := utf8.DecodeRuneInString(value)
+	if size == 0 {
+		return value
+	}
+	return string(unicode.ToLower(first)) + value[size:]
 }

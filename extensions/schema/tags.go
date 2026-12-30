@@ -77,13 +77,3 @@ func validateFieldValidationTag(field *Field) error {
 	}
 	return nil
 }
-
-func lowerFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	if c := s[0]; c >= 'A' && c <= 'Z' {
-		return string(c+32) + s[1:]
-	}
-	return s
-}

@@ -5,17 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"reflect"
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 
 	exprruntime "github.com/expr-lang/expr/vm/runtime"
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/internal/lru"
 )
 
 // GeneratedProjectionSpread merges projection spread sources in source order,
@@ -412,26 +413,35 @@ func generatedProjectionMapKey(value any, keyType reflect.Type) (reflect.Value, 
 }
 
 func generatedProjectionIndex(value any) (int, bool) {
+	if reflected := reflect.ValueOf(value); reflected.IsValid() && reflected.Kind() == reflect.Uintptr {
+		return 0, false
+	}
+	integer, ok := generatedToInt64(value)
+	if !ok || int64(int(integer)) != integer {
+		return 0, false
+	}
+	return int(integer), true
+}
+
+// generatedToInt64 converts any Go integer value, rejecting values that do not
+// fit in int64. Callers layer their own float or uintptr policy on top.
+func generatedToInt64(value any) (int64, bool) {
 	reflected := reflect.ValueOf(value)
 	if !reflected.IsValid() {
 		return 0, false
 	}
 	switch reflected.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return int(reflected.Int()), true
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		index := reflected.Uint()
-		if index > uint64(^uint(0)>>1) {
+		return reflected.Int(), true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		unsigned := reflected.Uint()
+		if unsigned > math.MaxInt64 {
 			return 0, false
 		}
-		return int(index), true
-	case reflect.Invalid, reflect.Bool, reflect.Uintptr, reflect.Float32, reflect.Float64,
-		reflect.Complex64, reflect.Complex128, reflect.Array, reflect.Chan, reflect.Func,
-		reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice, reflect.String,
-		reflect.Struct, reflect.UnsafePointer:
+		return int64(unsigned), true
+	default:
 		return 0, false
 	}
-	return 0, false
 }
 
 func generatedProjectionStructField(value reflect.Value, name string) reflect.Value {
@@ -554,37 +564,17 @@ func generatedProjectionMatches(value, pattern any) (bool, error) {
 
 const maxCachedProjectionRegexes = 256
 
-var projectionRegexCache struct {
-	sync.Mutex
-	entries map[string]*regexp.Regexp
-}
+var projectionRegexCache = lru.New[string, *regexp.Regexp](maxCachedProjectionRegexes)
 
 func generatedProjectionRegexp(pattern string) (*regexp.Regexp, error) {
-	projectionRegexCache.Lock()
-	if compiled, ok := projectionRegexCache.entries[pattern]; ok {
-		projectionRegexCache.Unlock()
+	if compiled, ok := projectionRegexCache.Get(pattern); ok {
 		return compiled, nil
 	}
-	projectionRegexCache.Unlock()
-
 	compiled, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, err
 	}
-	projectionRegexCache.Lock()
-	defer projectionRegexCache.Unlock()
-	if existing, ok := projectionRegexCache.entries[pattern]; ok {
-		return existing, nil
-	}
-	if projectionRegexCache.entries == nil {
-		projectionRegexCache.entries = make(map[string]*regexp.Regexp, 16)
-	}
-	if len(projectionRegexCache.entries) >= maxCachedProjectionRegexes {
-		// Pattern text can be dynamic. Clearing is a simple bounded policy that
-		// avoids retaining compiled regexp programs after the cap is reached.
-		projectionRegexCache.entries = make(map[string]*regexp.Regexp, 16)
-	}
-	projectionRegexCache.entries[pattern] = compiled
+	projectionRegexCache.Put(pattern, compiled)
 	return compiled, nil
 }
 

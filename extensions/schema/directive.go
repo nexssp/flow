@@ -346,7 +346,7 @@ func parseSchemaField(line string) (*Field, error) {
 			field.JSONName = strings.Split(jsonName, ",")[0]
 		}
 		if field.JSONName == "" {
-			field.JSONName = lowerFirst(name)
+			field.JSONName = identifier.LowerFirst(name)
 		}
 		return field, nil
 	default:

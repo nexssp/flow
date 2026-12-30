@@ -17,6 +17,7 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/compiler/secret"
+	"github.com/nexssp/flow/internal/lru"
 )
 
 var (
@@ -679,8 +680,8 @@ type projectionStaticTypeBuilder struct {
 // StructOf types remain in Go's runtime type table, so share a bounded cache
 // across analyses instead of rebuilding identical expression proxies per call.
 var (
-	projectionSharedStaticTypes = newBoundedLRU[projectionStaticTypeKey, reflect.Type](256)
-	projectionSharedStructTypes = newBoundedLRU[string, reflect.Type](1024)
+	projectionSharedStaticTypes = lru.New[projectionStaticTypeKey, reflect.Type](256)
+	projectionSharedStructTypes = lru.New[string, reflect.Type](1024)
 )
 
 func projectionStaticType(valueType reflect.Type, selectorDepth int, builder *projectionStaticTypeBuilder) reflect.Type {

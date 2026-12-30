@@ -623,7 +623,8 @@ func generatedOnErrorConditionCode(condition string, functions map[string]flowpr
 	if err != nil {
 		return "", err
 	}
-	valueCode, err := generatedProjectionNodeCodeWithFunctions(tree.Node, "environment", functions)
+	const target = "generatedOnErrorValue"
+	statements, err := generatedProjectionAssignStatements(tree.Node, "environment", functions, target)
 	if err != nil {
 		return "", err
 	}
@@ -636,7 +637,8 @@ func generatedOnErrorConditionCode(condition string, functions map[string]flowpr
 	if functionsCode != "nil" {
 		fmt.Fprintf(&body, "runner.GeneratedProjectionSetFunctions(environment, %s); ", functionsCode)
 	}
-	fmt.Fprintf(&body, "value, evalErr := %s; return onerruntime.GeneratedConditionMatched(value, evalErr), nil }", valueCode)
+	fmt.Fprintf(&body, "value, evalErr := func() (any, error) { var %s any; %s; return %s, nil }(); return onerruntime.GeneratedConditionMatched(value, evalErr), nil }",
+		target, statements, target)
 	return body.String(), nil
 }
 
@@ -3002,7 +3004,7 @@ func generatedSchemaDefaultExpression(value any) (expression string, importsMath
 	case time.Duration:
 		return fmt.Sprintf("time.Duration(%d)", int64(value)), false, nil
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		return generatedSchemaIntegerDefaultExpression(value)
+		return fmt.Sprintf("%T(%d)", value, value), false, nil
 	case float32:
 		return generatedTypedFloat32Expression(value)
 	case float64:
@@ -3013,33 +3015,6 @@ func generatedSchemaDefaultExpression(value any) (expression string, importsMath
 		return generatedSchemaSliceDefaultExpression(value)
 	default:
 		return "", false, fmt.Errorf("default value type %T is outside the supported generated subset", value)
-	}
-}
-
-func generatedSchemaIntegerDefaultExpression(value any) (expression string, importsMath bool, generationErr error) {
-	switch value := value.(type) {
-	case int:
-		return fmt.Sprintf("int(%d)", value), false, nil
-	case int8:
-		return fmt.Sprintf("int8(%d)", value), false, nil
-	case int16:
-		return fmt.Sprintf("int16(%d)", value), false, nil
-	case int32:
-		return fmt.Sprintf("int32(%d)", value), false, nil
-	case int64:
-		return fmt.Sprintf("int64(%d)", value), false, nil
-	case uint:
-		return fmt.Sprintf("uint(%d)", value), false, nil
-	case uint8:
-		return fmt.Sprintf("uint8(%d)", value), false, nil
-	case uint16:
-		return fmt.Sprintf("uint16(%d)", value), false, nil
-	case uint32:
-		return fmt.Sprintf("uint32(%d)", value), false, nil
-	case uint64:
-		return fmt.Sprintf("uint64(%d)", value), false, nil
-	default:
-		return "", false, fmt.Errorf("default integer type %T is outside the generated subset", value)
 	}
 }
 

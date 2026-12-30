@@ -10,6 +10,7 @@ import (
 	"github.com/nexssp/kernel/xerr"
 
 	compiler "github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/internal/lru"
 )
 
 // Request is one projection evaluation.
@@ -122,8 +123,8 @@ func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 }
 
 type programCache struct {
-	entries       *boundedLRU[string, *vm.Program]
-	rootPathPlans *boundedLRU[string, projectionRootPathPlan]
+	entries       *lru.Cache[string, *vm.Program]
+	rootPathPlans *lru.Cache[string, projectionRootPathPlan]
 }
 
 // Dynamic projection bodies and input binding sets must not grow these
@@ -133,8 +134,8 @@ const maxCachedProjectionEntries = 256
 
 func newProgramCache() *programCache {
 	return &programCache{
-		entries:       newBoundedLRU[string, *vm.Program](maxCachedProjectionEntries),
-		rootPathPlans: newBoundedLRU[string, projectionRootPathPlan](maxCachedProjectionEntries),
+		entries:       lru.New[string, *vm.Program](maxCachedProjectionEntries),
+		rootPathPlans: lru.New[string, projectionRootPathPlan](maxCachedProjectionEntries),
 	}
 }
 

@@ -26,6 +26,8 @@ import (
 	"github.com/nexssp/flow/compiler/secret"
 	"github.com/nexssp/flow/extensions/goactions/internal/model"
 	"github.com/nexssp/flow/extensions/schema"
+	schemaruntime "github.com/nexssp/flow/extensions/schema/runtime"
+	"github.com/nexssp/flow/internal/identifier"
 )
 
 const generatedPackage = "internal/goactions"
@@ -1402,9 +1404,13 @@ func (plan Plan) analysisFieldType(parentName string, field schema.Field, visiti
 	case field.Kind == schema.KindString:
 		valueType = reflect.TypeFor[string]()
 	case field.Kind == schema.KindInt:
-		valueType = reflectTypeByName(schemaBaseType(field))
+		if typ, ok := schemaruntime.ScalarType(schemaBaseType(field)); ok {
+			valueType = typ
+		}
 	case field.Kind == schema.KindFloat:
-		valueType = reflectTypeByName(schemaBaseType(field))
+		if typ, ok := schemaruntime.ScalarType(schemaBaseType(field)); ok {
+			valueType = typ
+		}
 	case field.Kind == schema.KindBool:
 		valueType = reflect.TypeFor[bool]()
 	case field.Kind == schema.KindDuration:
@@ -1424,37 +1430,6 @@ func (plan Plan) analysisFieldType(parentName string, field schema.Field, visiti
 		valueType = reflect.PointerTo(valueType)
 	}
 	return valueType
-}
-
-func reflectTypeByName(name string) reflect.Type {
-	switch name {
-	case "int":
-		return reflect.TypeFor[int]()
-	case "int8":
-		return reflect.TypeFor[int8]()
-	case "int16":
-		return reflect.TypeFor[int16]()
-	case "int32":
-		return reflect.TypeFor[int32]()
-	case "int64":
-		return reflect.TypeFor[int64]()
-	case "uint":
-		return reflect.TypeFor[uint]()
-	case "uint8":
-		return reflect.TypeFor[uint8]()
-	case "uint16":
-		return reflect.TypeFor[uint16]()
-	case "uint32":
-		return reflect.TypeFor[uint32]()
-	case "uint64":
-		return reflect.TypeFor[uint64]()
-	case "float32":
-		return reflect.TypeFor[float32]()
-	case "float64":
-		return reflect.TypeFor[float64]()
-	default:
-		return nil
-	}
 }
 
 func (plan Plan) objectContract(declared schema.Schema, request bool, visiting map[string]bool) *compiler.ObjectContract {
@@ -1477,7 +1452,7 @@ func (plan Plan) objectContract(declared schema.Schema, request bool, visiting m
 		fieldType := plan.analysisFieldType(declared.Name, *field, make(map[string]bool))
 		_, hasDefault := field.Tags["default"]
 		hasDefault = hasDefault || field.HasTypedDefault
-		required := field.Required || topLevelRequired(field.Tags["validate"])
+		required := field.Required || schemaruntime.HasTopLevelValidationTag(field.Tags["validate"], "required")
 		if request && hasDefault {
 			required = false
 		}
@@ -1509,30 +1484,11 @@ func (plan Plan) objectContract(declared schema.Schema, request bool, visiting m
 	return contract
 }
 
-func topLevelRequired(tag string) bool {
-	for rule := range strings.SplitSeq(tag, ",") {
-		switch strings.TrimSpace(rule) {
-		case "dive":
-			return false
-		case "required":
-			return true
-		}
-	}
-	return false
-}
-
 func schemaJSONName(field schema.Field) string {
 	if field.JSONName != "" {
 		return field.JSONName
 	}
-	return lowerFirst(field.Name)
-}
-
-func lowerFirst(value string) string {
-	for index, char := range value {
-		return string(unicode.ToLower(char)) + value[index+len(string(char)):]
-	}
-	return ""
+	return identifier.LowerFirst(field.Name)
 }
 
 func schemaTypeName(field schema.Field) string {

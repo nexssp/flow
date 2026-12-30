@@ -42,9 +42,7 @@ func TestGeneratedProjectionRegexpIsCachedAndBounded(t *testing.T) {
 	if first != second {
 		t.Fatal("compiled regexp was not reused from the bounded cache")
 	}
-	projectionRegexCache.Lock()
-	count := len(projectionRegexCache.entries)
-	projectionRegexCache.Unlock()
+	count := projectionRegexCache.Len()
 	if count > maxCachedProjectionRegexes {
 		t.Fatalf("projection regexp cache entries = %d, limit %d", count, maxCachedProjectionRegexes)
 	}

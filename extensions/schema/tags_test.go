@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/nexssp/kernel/xtest/ktest"
+
+	"github.com/nexssp/flow/internal/identifier"
 )
 
 func TestParseStructTags(t *testing.T) {
@@ -79,8 +81,8 @@ func TestClassifyFieldType(t *testing.T) {
 
 func TestLowerFirst(t *testing.T) {
 	t.Parallel()
-	ktest.RequireEqual(t, lowerFirst("User"), "user")
-	ktest.RequireEqual(t, lowerFirst("user"), "user")
-	ktest.RequireEqual(t, lowerFirst(""), "")
-	ktest.RequireEqual(t, lowerFirst("ABC"), "aBC")
+	ktest.RequireEqual(t, identifier.LowerFirst("User"), "user")
+	ktest.RequireEqual(t, identifier.LowerFirst("user"), "user")
+	ktest.RequireEqual(t, identifier.LowerFirst(""), "")
+	ktest.RequireEqual(t, identifier.LowerFirst("ABC"), "aBC")
 }
