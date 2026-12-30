@@ -5,6 +5,7 @@
 @config {
   master_channel: "smoke" :desc="Master smoke channel"
 }
+@config.load:path="./fixtures/app.json" :prefix="app"
 @const RELEASE_LABEL = "master-smoke"
 @profile master_base
   :timeout=1s
@@ -39,6 +40,11 @@
   name string `json:"name"`
   count int `json:"count"`
 }
+@schema MasterSettings {
+  name string `json:"name"`
+  count int `json:"count"`
+}
+@const.load "./fixtures/settings.json" as settings :schema=MasterSettings
 
 @func master.double(value int) int {
   let doubled = value * 2;
@@ -120,6 +126,9 @@
     status: http_status.ok,
     has_timeout: http_status.timeout != nil,
     channel: @config.master_channel,
+    config_mode: @config.app.mode,
+    settings_name: "${settings.name}",
+    settings_count: "${settings.count}",
     release: "${RELEASE_LABEL}",
     checks: checks,
   }
@@ -143,6 +152,9 @@
   status == 200
   has_timeout == true
   channel == "smoke"
+  config_mode == "safe"
+  settings_name == "master-settings"
+  settings_count == "4"
   release == "master-smoke"
   macro_label == "master"
   checks.matched == "critical"
