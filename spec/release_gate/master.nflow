@@ -28,6 +28,14 @@
   query! string
   year *int
 }
+@schema MasterRequest {
+  name string `json:"name" default:"Ada"`
+  count int `json:"count" default:"2"`
+}
+@schema MasterResponse {
+  name string `json:"name"`
+  count int `json:"count"`
+}
 
 @func master.double(value int) int {
   let doubled = value * 2;
@@ -43,6 +51,13 @@
 @pipeline profiled
   :profile=master_policy
   "profiled"
+@end
+
+@pipeline greet(request: !MasterRequest): !MasterResponse
+  {
+    name: request.name,
+    count: request.count,
+  }
 @end
 
 @pipeline master
@@ -70,6 +85,15 @@
     included: ({ value: 2 } -> common.pipeline.annotate),
     profiled: pipeline.profiled,
     hooked: ({ probe: "input" } -> hook.probe),
+    greeted: pipeline.greet(name: "Grace", count: 4),
+    spreaded: ({ defaults: { name: "Julia", attempts: 2 }, enabled: true, labels: { team: "flow" } }
+      -> with(
+        ...,
+        ... .defaults,
+        attempts: 3,
+        ready: .enabled,
+        nested: { ... .labels, owner: "master" },
+      )),
     streamed: (data.rows(name: "metrics")
       -> stream.map ( expression: "item.amount * 2" )
       -> stream.filter ( expression: "item >= 10" )
@@ -120,6 +144,13 @@
   checks.included.origin == "master-module"
   checks.profiled == "profiled"
   checks.hooked.HookVerified == true
+  checks.greeted.name == "Grace"
+  checks.greeted.count == 4
+  checks.spreaded.name == "Julia"
+  checks.spreaded.attempts == 3
+  checks.spreaded.ready == true
+  checks.spreaded.nested.team == "flow"
+  checks.spreaded.nested.owner == "master"
   checks.streamed[0].count == 3
   checks.streamed[0].total == 48
 }
