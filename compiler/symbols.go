@@ -151,6 +151,14 @@ func NamespaceNames() []string {
 	return names
 }
 
+// HasNamespace reports whether name is a registered global symbol namespace.
+func HasNamespace(name string) bool {
+	symbolRegistryMu.RLock()
+	_, exists := symbolRegistry[name]
+	symbolRegistryMu.RUnlock()
+	return exists
+}
+
 // WithSymbolNamespaces returns a fresh environment with every registered
 // namespace bound under its name. Caller-supplied keys win on collision.
 // Namespace maps are shared read-only; do not mutate them.

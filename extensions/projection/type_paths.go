@@ -554,10 +554,5 @@ func isProjectionKeyword(name string) bool {
 }
 
 func isProjectionSymbolNamespace(name string) bool {
-	for _, namespace := range compiler.Namespaces() {
-		if namespace.Name == name {
-			return true
-		}
-	}
-	return false
+	return compiler.HasNamespace(name)
 }
