@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/nexssp/kernel/xerr"
 
@@ -35,6 +36,13 @@ type invocation struct {
 	selfErr               error
 	selfMade              bool
 	required              map[string]compiler.Bundle
+	metadataMu            sync.Mutex
+	metadataCache         map[string]cachedSourceMetadata
+}
+
+type cachedSourceMetadata struct {
+	source string
+	meta   map[string]any
 }
 
 func newInvocation(bundles []compiler.Bundle, targets []string) (*invocation, error) {
@@ -599,14 +607,27 @@ func (inv *invocation) sourceMetadataFromFile(ctx context.Context, path string) 
 	if err != nil {
 		return nil, err
 	}
+	source := string(src)
+	inv.metadataMu.Lock()
+	cached, hasCached := inv.metadataCache[path]
+	inv.metadataMu.Unlock()
+	if hasCached && cached.source == source {
+		return cached.meta, nil
+	}
 	directives, err := inv.directiveTable()
 	if err != nil {
 		return nil, err
 	}
-	_, meta, err := compiler.Preprocess(ctx, directives, string(src), path)
+	_, meta, err := compiler.Preprocess(ctx, directives, source, path)
 	if err != nil {
 		return nil, err
 	}
+	inv.metadataMu.Lock()
+	if inv.metadataCache == nil {
+		inv.metadataCache = make(map[string]cachedSourceMetadata)
+	}
+	inv.metadataCache[path] = cachedSourceMetadata{source: source, meta: meta}
+	inv.metadataMu.Unlock()
 	return meta, nil
 }
 
