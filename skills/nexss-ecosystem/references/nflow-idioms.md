@@ -49,6 +49,18 @@ For a substantial application flow, read the complete entrypoint and follow its 
 - **Validate in sequence.** For ordered fail-fast checks, chain `assert(condition, "message")`; each successful assertion returns its input unchanged and a failed assertion returns a validation error. Reserve `match` for real branching or selection rather than nesting it to emulate sequential guards.
 - **Share the real repeated work.** If several views differ only in selected data, template, or failure text, use one shared collect/render/report path instead of near-duplicate pipelines. Use `@func` for repeated pure calculations such as status labels or color codes. Move long static templates to an `@include`d NFlow module when that makes the entrypoint clearer; verify the target build packages the included source.
 
+- **Preserve state explicitly across payload-replacing actions.** Each action output becomes the next payload; `{ ... }` spreads the current output, not an earlier state object. Bind the incoming state first and merge it after a dynamic action:
+
+  ```nflow
+  @pipeline parse
+    . as state
+    -> json.parse(text: state.raw)
+    -> { ...state, parsed: . }
+  @end
+  ```
+
+  Reference `state.field` for earlier values and return the whole state from helper pipelines used inside a loop. `state-replaced` compiler warnings identify reads that may have lost fields after a payload-replacing step.
+
 After a refactor, compare the full dataflow and observable output with the original. Add or run a host-matched fixture that checks the rendered result and error path; syntax or lint success alone will not catch a wrong payload or a literal returned in place of a bound value.
 
 ### Other compact forms and readability choices

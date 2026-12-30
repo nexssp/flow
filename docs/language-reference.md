@@ -190,6 +190,20 @@ request -> ai.decide as decision
 
 The alias names the immediately preceding step's output; it does not wrap or rewrite the value passed by `->`. A binding is immutable, must be one identifier, and is visible only to later expressions in that pipeline invocation. Duplicate names in one pipeline fail during compilation. The initial request remains available as `input`. In projection object entries, a visible lexical name takes precedence over a same-named current-payload field; otherwise bare-name shorthand copies from the current payload. `__root__` and `__state__` remain current-payload roots. For a typed pipeline signature, its declared input name is also a distinct root after request validation and defaults; for example, `request.path` selects that named typed input, while `.path` remains rooted at the current payload and `input.path` at the original request. A binding is not added to the pipeline result: return it explicitly in a projection if callers need it. Declared pipelines receive fresh scopes, so their names do not leak to callers. Loop iterations get fresh body-local scopes; they can read earlier outer bindings, but body bindings do not escape the loop. A later `? on_error` handler can read aliases from successful earlier steps; a step that fails does not create its own binding. See the runnable [typed-input root fixture](../extensions/projection/nflows/typed_input_path_roots.nflow), the built-in-action example [`named_bindings.nflow`](../extensions/syntax/nflows/named_bindings.nflow), and the [decision-router adaptation](examples/named-bindings-from-decision-router.md).
 
+### Preserve state across payload-replacing actions
+
+Every action output becomes the next pipeline payload. `{ ... }` spreads that current output, not the state from earlier steps, and an `as name` binding does not change that. When a pipeline keeps a state object while calling dynamic actions, bind the incoming state first and merge it explicitly after each action that proves or validates its output:
+
+```nflow
+@pipeline parse
+  . as state
+  -> json.parse(text: state.raw)
+  -> { ...state, parsed: . }
+@end
+```
+
+Use `state.field` when an earlier value is needed after a payload-replacing action, and return the complete state from helper pipelines that will feed a loop. The compiler warns with `state-replaced` when a later projection reads `.field` that an earlier payload-replacing action may have dropped.
+
 For a named pipeline, `pipeline.NAME(field: value, ...)` passes its named fields as the complete request object. Argument values such as `.search_text` and `.` are evaluated at runtime against the incoming state; request-schema defaults and validation then apply to the resulting object. This differs from a generic action call such as `action(field: value)`, which merges its fields into the incoming object. The existing `{ ... } -> pipeline.NAME` form is unchanged. The old `pipeline.NAME @{...}` spelling now fails compilation with a direct replacement hint; use `pipeline.NAME(field: value, ...)`. See the executable [`named_args_runtime_refs.nflow`](../extensions/pipeline/nflows/named_args_runtime_refs.nflow) fixture.
 
 `match` chooses the first matching arm. It accepts predicate arms against the current input, or a subject expression with literal/pattern arms; subject-relative relational arms (`>`, `>=`, `<`, `<=`) compare the evaluated subject with the arm expression. `_` is the default arm:

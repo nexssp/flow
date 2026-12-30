@@ -33,7 +33,7 @@ func StepAction() action.AnyAction {
 		return cleaned, nil
 	}).
 		Description("Emit a single progress line; input passes through").
-		Tag("progress").
+		Tag("progress", "preserves_input").
 		Build()
 }
 

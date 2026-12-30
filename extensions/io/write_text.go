@@ -15,7 +15,7 @@ var WriteTextAction = action.New("io.write_text", func(_ context.Context, input 
 	return writeTextInput(os.Stdout, input)
 }).
 	Description("Write raw text to stdout and pass the input through").
-	Tag("io", "stdout", "text").
+	Tag("io", "stdout", "text", "preserves_input").
 	Build()
 
 func writeTextInput(w stdio.Writer, input map[string]any) (map[string]any, error) {

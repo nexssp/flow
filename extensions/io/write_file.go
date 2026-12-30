@@ -16,7 +16,7 @@ import (
 // through. Existing regular files keep their permission bits.
 var WriteFileAction = action.New("io.write_file", writeFileInput).
 	Description("Write rendered text atomically to a file and pass the input through").
-	Tag("io", "file", "text").
+	Tag("io", "file", "text", "preserves_input").
 	Build()
 
 func writeFileInput(_ context.Context, input map[string]any) (map[string]any, error) {
