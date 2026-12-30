@@ -269,6 +269,8 @@ func commandRequestDefinition() generatedcli.Definition {
 					{Name: "ratio", Aliases: []string{"ratio"}, Type: "float64", RequestField: true},
 					{Name: "wait", Aliases: []string{"wait"}, Type: "duration", RequestField: true},
 					{Name: "tags", Aliases: []string{"tag"}, Type: "[]string", RequestField: true},
+					{Name: "numbers", Aliases: []string{"numbers"}, Type: "[]int", RequestField: true},
+					{Name: "durations", Aliases: []string{"durations"}, Type: "[]duration", RequestField: true},
 					{Name: "mode", Aliases: []string{"mode"}, Type: "string", RequestField: true, Enum: []string{"idle", "busy"}},
 				},
 				Arguments: []generatedcli.Argument{
@@ -295,7 +297,7 @@ func TestBinderCommandScopedTypedRequestAndHelpSelection(t *testing.T) {
 		"--json", "--theme=dark", "chat", "hello",
 		"--session", "s1", "--approve-writes=false", "--retries", "-7",
 		"--ratio=2.5", "--wait=1500ms", "--tag=a,b", "-s", "replaced",
-		"--tag=c", "--mode=busy",
+		"--tag=c", "--numbers=1,2", "--durations=1s,250ms", "--mode=busy",
 	}, runner.RunOptionsGenerated, nil, binder)
 	if err != nil {
 		t.Fatalf("ParseRunOptionsWithCLI: %v", err)
@@ -314,6 +316,8 @@ func TestBinderCommandScopedTypedRequestAndHelpSelection(t *testing.T) {
 		"ratio":          float64(2.5),
 		"wait":           1500 * time.Millisecond,
 		"tags":           []string{"a", "b", "c"},
+		"numbers":        []any{int64(1), int64(2)},
+		"durations":      []any{time.Second, 250 * time.Millisecond},
 		"mode":           "busy",
 	}
 	if !reflect.DeepEqual(options.GeneratedCLI.Request, wantRequest) {
@@ -431,5 +435,132 @@ func TestBinderRequiresCommandAndRejectsUnknown(t *testing.T) {
 		if _, err := binder.Finish(); err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Fatalf("Finish error = %v, want %q", err, test.want)
 		}
+	}
+}
+
+func defaultCommandDefinition() generatedcli.Definition {
+	return generatedcli.Definition{
+		Commands: []generatedcli.Command{
+			{
+				Name:      "",
+				Default:   true,
+				HasSchema: true,
+				Flags: []generatedcli.Flag{
+					{Name: "session", Aliases: []string{"session", "s"}, Type: "string", RequestField: true},
+					{Name: "root_only", Aliases: []string{"root-only"}, Type: "string", RequestField: true},
+				},
+				Arguments: []generatedcli.Argument{
+					{Index: 1, Name: "text", Type: "string", Required: true, RequestField: true},
+				},
+			},
+			{
+				Name:      "chat",
+				HasSchema: true,
+				Flags: []generatedcli.Flag{
+					{Name: "session", Aliases: []string{"session", "s"}, Type: "string", RequestField: true},
+				},
+			},
+		},
+	}
+}
+
+func TestBinderDefaultCommandDoesNotConsumeJSONBeforeNamedCommand(t *testing.T) {
+	binder, err := generatedcli.New(defaultCommandDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New: %v", err)
+	}
+	options, err := runner.ParseRunOptionsWithCLI(
+		[]string{"--json", `{"a":1}`, "chat", "--session=x"},
+		runner.RunOptionsGenerated, nil, binder,
+	)
+	if err != nil {
+		t.Fatalf("ParseRunOptionsWithCLI: %v", err)
+	}
+	if options.GeneratedCLI.Command != "chat" || options.Payload["a"] != float64(1) ||
+		!reflect.DeepEqual(options.GeneratedCLI.Request, map[string]any{"session": "x"}) {
+		t.Fatalf("named command after JSON payload = %#v payload=%#v", options.GeneratedCLI, options.Payload)
+	}
+
+	defaultOnlyBinder, err := generatedcli.New(defaultCommandDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New default only: %v", err)
+	}
+	defaultOnly, err := runner.ParseRunOptionsWithCLI(
+		[]string{"--json", `{"raw":true}`}, runner.RunOptionsGenerated, nil, defaultOnlyBinder,
+	)
+	if err != nil {
+		t.Fatalf("default-only JSON payload: %v", err)
+	}
+	if defaultOnly.GeneratedCLI.Command != "" || defaultOnly.Payload["raw"] != true ||
+		defaultOnly.GeneratedCLI.Request != nil {
+		t.Fatalf("JSON-looking token before explicit command must remain payload: %#v payload=%#v", defaultOnly.GeneratedCLI, defaultOnly.Payload)
+	}
+
+	terminatedBinder, err := generatedcli.New(defaultCommandDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New terminated: %v", err)
+	}
+	terminated, err := runner.ParseRunOptionsWithCLI(
+		[]string{"--json", "--", `{"raw":true}`}, runner.RunOptionsGenerated, nil, terminatedBinder,
+	)
+	if err != nil {
+		t.Fatalf("-- terminated JSON-looking positional: %v", err)
+	}
+	if terminated.GeneratedCLI.Request["text"] != `{"raw":true}` || len(terminated.Payload) != 0 {
+		t.Fatalf("terminated positional = %#v payload=%#v", terminated.GeneratedCLI, terminated.Payload)
+	}
+}
+
+func TestBinderDefaultCommandFlagsBeforeNamedCommand(t *testing.T) {
+	binder, err := generatedcli.New(defaultCommandDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New: %v", err)
+	}
+	options, err := runner.ParseRunOptionsWithCLI(
+		[]string{"--json", "--session=x", "chat"}, runner.RunOptionsGenerated, nil, binder,
+	)
+	if err != nil {
+		t.Fatalf("transfer default flag to named command: %v", err)
+	}
+	if options.GeneratedCLI.Command != "chat" ||
+		!reflect.DeepEqual(options.GeneratedCLI.Request, map[string]any{"session": "x"}) {
+		t.Fatalf("transferred request = %#v", options.GeneratedCLI.Request)
+	}
+
+	defaultBinder, err := generatedcli.New(defaultCommandDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New default flag: %v", err)
+	}
+	defaultOptions, err := runner.ParseRunOptionsWithCLI(
+		[]string{"--json", "--session=x"}, runner.RunOptionsGenerated, nil, defaultBinder,
+	)
+	if err != nil {
+		t.Fatalf("default command flag: %v", err)
+	}
+	if defaultOptions.GeneratedCLI.Command != "" ||
+		!reflect.DeepEqual(defaultOptions.GeneratedCLI.Request, map[string]any{"session": "x"}) {
+		t.Fatalf("default command flag request = %#v", defaultOptions.GeneratedCLI.Request)
+	}
+
+	mismatchBinder, err := generatedcli.New(defaultCommandDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New mismatch: %v", err)
+	}
+	if _, err := runner.ParseRunOptionsWithCLI(
+		[]string{"--root-only=x", "chat"}, runner.RunOptionsGenerated, nil, mismatchBinder,
+	); err == nil || !strings.Contains(err.Error(), "scoped to the default command") {
+		t.Fatalf("default-only flag before named command error = %v", err)
+	}
+}
+
+func TestBinderDefaultCommandPositionalDoesNotLaterSelectCommand(t *testing.T) {
+	binder, err := generatedcli.New(defaultCommandDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New: %v", err)
+	}
+	if _, err := runner.ParseRunOptionsWithCLI(
+		[]string{"--json", "foo", "chat"}, runner.RunOptionsGenerated, nil, binder,
+	); err == nil || !strings.Contains(err.Error(), "unexpected positional argument") {
+		t.Fatalf("default positional followed by command-name token error = %v", err)
 	}
 }

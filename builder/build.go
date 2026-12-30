@@ -1465,7 +1465,14 @@ func generatedCLICommandHelpName(command string) (string, bool) {
 			if command.Name == "" {
 				continue
 			}
-			for _, raw := range append([]string{command.Name}, command.Aliases...) {
+			seenHelpCases := map[string]struct{}{command.Name: {}}
+			fmt.Fprintf(&source, "\tcase %s:\n\t\treturn %s, true\n",
+				strconv.Quote(command.Name), strconv.Quote(command.Name))
+			for _, raw := range command.Aliases {
+				if _, duplicate := seenHelpCases[raw]; duplicate {
+					continue
+				}
+				seenHelpCases[raw] = struct{}{}
 				fmt.Fprintf(&source, "\tcase %s:\n\t\treturn %s, true\n",
 					strconv.Quote(raw), strconv.Quote(command.Name))
 			}
@@ -1487,22 +1494,15 @@ func generatedDeclaresCLICommand(command string) bool {
 	}
 	return false
 }
-
+`)
+	}
+	source.WriteString(`
 func printGeneratedLines(lines []string) {
 	for _, line := range lines {
 		fmt.Fprintln(os.Stdout, line)
 	}
 }
 `)
-	} else {
-		source.WriteString(`
-func printGeneratedLines(lines []string) {
-	for _, line := range lines {
-		fmt.Fprintln(os.Stdout, line)
-	}
-}
-`)
-	}
 	formatted, err := format.Source([]byte(source.String()))
 	if err != nil {
 		return "", fmt.Errorf("format generated main: %w", err)

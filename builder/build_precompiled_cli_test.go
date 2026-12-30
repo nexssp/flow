@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -84,6 +85,26 @@ func TestGeneratedCLICommandsAreStaticDefinitions(t *testing.T) {
 		if !strings.Contains(mainSource, want) {
 			t.Errorf("generated command main missing %q:\n%s", want, mainSource)
 		}
+	}
+}
+
+func TestGeneratedCLIRepeatedCommandAliasesAreDeduplicated(t *testing.T) {
+	program := generatedCLIProgram{}
+	program.collectCommands(map[string]generatedPipelineDefinition{
+		"pipeline.chat": {Modifiers: []string{`cli=chat|chat|say|say:Chat command`}},
+	})
+	if len(program.Commands) != 1 || !reflect.DeepEqual(program.Commands[0].Aliases, []string{"say"}) {
+		t.Fatalf("collected command aliases = %#v, want one deduplicated alias", program.Commands)
+	}
+	if err := program.validate(); err != nil {
+		t.Fatalf("repeated command aliases must deduplicate, not fail validation: %v", err)
+	}
+	mainSource, err := buildGeneratedMain(nil, nil, "commands.nflow", false, program)
+	if err != nil {
+		t.Fatalf("buildGeneratedMain with repeated command aliases: %v", err)
+	}
+	if got := strings.Count(mainSource, `return "chat", true`); got != 2 {
+		t.Fatalf("generated help switch has %d entries for the canonical name and unique alias, want 2:\n%s", got, mainSource)
 	}
 }
 
@@ -392,10 +413,12 @@ func TestRunBuildPrecompiledMultiCommandSchemaParity(t *testing.T) {
   ratio float64 ` + "`cli:\"ratio\" default:\"1.5\"`" + `
   wait duration ` + "`cli:\"wait\" default:\"2s\"`" + `
   tags []string ` + "`cli:\"tag\"`" + `
+  numbers []int ` + "`cli:\"numbers\" validate:\"dive,gt=0\"`" + `
+  durations []duration ` + "`cli:\"durations\" validate:\"dive,required\"`" + `
   mode ChatMode ` + "`cli:\"mode\" default:\"ChatMode.idle\"`" + `
 }
 @pipeline chat(request: ChatInput)
-  :cli="chat|say:Run one chat turn"
+  :cli="chat|say|say|chat:Run one chat turn"
   runtime.noop
 @end
 @pipeline status()
@@ -440,7 +463,8 @@ func TestRunBuildPrecompiledMultiCommandSchemaParity(t *testing.T) {
 	stdout, stderr, code = runArgs(
 		"--json", `{"text":"json text","session":"json-session","retries":9,"approve_writes":false}`,
 		"chat", "cli text", "--session=cli-session", "--approve-writes", "--retries=7",
-		"--ratio=2.5", "--wait=1500ms", "--tag=a,b", "--tag", "c", "--mode=busy",
+		"--ratio=2.5", "--wait=1500ms", "--tag=a,b", "--tag", "c",
+		"--numbers=1,2", "--durations=1s,250ms", "--mode=busy",
 	)
 	if code != 0 {
 		t.Fatalf("override chat code=%d stdout=%q stderr=%q", code, stdout, stderr)
@@ -455,6 +479,16 @@ func TestRunBuildPrecompiledMultiCommandSchemaParity(t *testing.T) {
 	tags, ok := override["tags"].([]any)
 	if !ok || strings.Join(toStrings(tags), ",") != "a,b,c" {
 		t.Fatalf("typed string slice = %#v", override["tags"])
+	}
+	if numbers, ok := override["numbers"].([]any); !ok || !reflect.DeepEqual(numbers, []any{float64(1), float64(2)}) {
+		t.Fatalf("typed int slice = %#v", override["numbers"])
+	}
+	if durations, ok := override["durations"].([]any); !ok || !reflect.DeepEqual(durations, []any{float64(1_000_000_000), float64(250_000_000)}) {
+		t.Fatalf("typed duration slice = %#v", override["durations"])
+	}
+	stdout, stderr, code = runArgs("--json", "chat", "hello", "--mode=unknown")
+	if code == 0 || !strings.Contains(stderr, `"mode"`) || !strings.Contains(stderr, "idle") || !strings.Contains(stderr, "busy") {
+		t.Fatalf("enum validation after typed coercion: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 
 	stdout, stderr, code = runArgs("--json", "chat", `{"raw":true}`)

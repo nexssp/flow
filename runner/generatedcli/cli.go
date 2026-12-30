@@ -87,25 +87,33 @@ type positionalSet struct {
 	positionals []string
 }
 
+type pendingDefaultFlag struct {
+	alias string
+	value string
+}
+
 // Binder implements runner.GeneratedCLIBinder for one Definition.
 type Binder struct {
-	definition   Definition
-	global       flagSet
-	root         positionalSet
-	commands     []positionalSet
-	commandFlags []flagSet
-	commandNames map[string]int
-	selected     int
-	explicit     bool
-	unknownToken string
+	definition          Definition
+	global              flagSet
+	root                positionalSet
+	commands            []positionalSet
+	commandFlags        []flagSet
+	commandNames        map[string]int
+	selected            int
+	defaultCommand      int
+	explicit            bool
+	unknownToken        string
+	pendingDefaultFlags []pendingDefaultFlag
 }
 
 // New validates a static CLI definition and returns its argv binder.
 func New(definition Definition) (*Binder, error) {
 	binder := &Binder{
-		definition:   definition,
-		commandNames: make(map[string]int),
-		selected:     -1,
+		definition:     definition,
+		commandNames:   make(map[string]int),
+		selected:       -1,
+		defaultCommand: -1,
 	}
 	globalNames := make(map[string]string)
 	global, err := newFlagSet(definition.Flags, globalNames)
@@ -130,6 +138,7 @@ func New(definition Definition) (*Binder, error) {
 				return nil, errors.New("CLI declares more than one default command")
 			}
 			binder.selected = commandIndex
+			binder.defaultCommand = commandIndex
 		} else if strings.TrimSpace(command.Name) == "" {
 			return nil, fmt.Errorf("CLI command %d has an empty name", commandIndex)
 		}
@@ -235,6 +244,10 @@ func (b *Binder) BindFlag(alias, value string) error {
 	if !slices.Contains(set.providedNames, normalized) {
 		set.providedNames = append(set.providedNames, normalized)
 	}
+	if !b.explicit && b.selected == b.defaultCommand && b.selected >= 0 &&
+		set == &b.commandFlags[b.selected] {
+		b.pendingDefaultFlags = append(b.pendingDefaultFlags, pendingDefaultFlag{alias: alias, value: value})
+	}
 	return nil
 }
 
@@ -247,10 +260,10 @@ func (b *Binder) BindArgument(value string) error {
 		return nil
 	}
 	if !b.explicit {
-		if index, exists := b.commandNames[normalizeAlias(value)]; exists {
-			b.selected = index
-			b.explicit = true
-			return nil
+		canSelect := b.selected != b.defaultCommand || b.selected < 0 ||
+			len(b.commands[b.selected].positionals) == 0
+		if index, exists := b.commandNames[normalizeAlias(value)]; exists && canSelect {
+			return b.selectExplicitCommand(index)
 		}
 	}
 	if b.selected < 0 {
@@ -260,6 +273,33 @@ func (b *Binder) BindArgument(value string) error {
 		return nil
 	}
 	b.commands[b.selected].positionals = append(b.commands[b.selected].positionals, value)
+	return nil
+}
+
+func (b *Binder) selectExplicitCommand(index int) error {
+	if b.selected == b.defaultCommand && b.selected >= 0 && index != b.selected && len(b.pendingDefaultFlags) != 0 {
+		target := &b.commandFlags[index]
+		for _, pending := range b.pendingDefaultFlags {
+			if _, exists := target.aliasToIndex[normalizeAlias(pending.alias)]; !exists {
+				return fmt.Errorf(
+					"flag -%s is scoped to the default command and is not declared by command %q",
+					normalizeAlias(pending.alias), b.definition.Commands[index].Name,
+				)
+			}
+		}
+		for _, pending := range b.pendingDefaultFlags {
+			normalized := normalizeAlias(pending.alias)
+			flagIndex := target.aliasToIndex[normalized]
+			target.values[flagIndex] = append(target.values[flagIndex], pending.value)
+			target.present[flagIndex] = true
+			if !slices.Contains(target.providedNames, normalized) {
+				target.providedNames = append(target.providedNames, normalized)
+			}
+		}
+	}
+	b.pendingDefaultFlags = nil
+	b.selected = index
+	b.explicit = true
 	return nil
 }
 
@@ -284,14 +324,16 @@ func (b *Binder) ActiveCommand() (string, bool) {
 // argument of the active command rather than treated as a JSON payload. The
 // generated run-option parser consults it so a positional message beginning
 // with "{" is not swallowed after a command that declares positionals.
-func (b *Binder) AcceptsPositional(value string) bool {
+func (b *Binder) AcceptsPositional(_ string) bool {
 	if len(b.definition.Commands) == 0 || b.selected < 0 || b.selected >= len(b.commands) {
 		return false
 	}
 	if !b.explicit {
-		if _, isCommand := b.commandNames[normalizeAlias(value)]; isCommand {
-			return false
-		}
+		// A JSON-looking token before any explicit command is a payload, not
+		// a positional of the implicit default command. This keeps a later
+		// command token selectable. Use "--" to force such a token into a
+		// default command's positional argument.
+		return false
 	}
 	set := &b.commands[b.selected]
 	if len(set.arguments) == 0 {

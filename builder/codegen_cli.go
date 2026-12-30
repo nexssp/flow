@@ -293,8 +293,11 @@ func (program *generatedCLIProgram) collectCommands(pipelines map[string]generat
 					continue
 				}
 				aliases := make([]string, 0, len(commandNames)-1)
+				seenAliases := map[string]struct{}{commandName: {}}
 				for _, alias := range commandNames[1:] {
-					if alias = strings.TrimSpace(alias); alias != "" {
+					alias = strings.TrimSpace(alias)
+					if _, duplicate := seenAliases[alias]; alias != "" && !duplicate {
+						seenAliases[alias] = struct{}{}
 						aliases = append(aliases, alias)
 					}
 				}
@@ -466,9 +469,6 @@ func generatedCLIRequestFieldType(field *flowschema.Field) (cliType string, enum
 	case flowschema.KindSecret:
 		return prefix + "string", enum
 	case flowschema.KindString:
-		if len(enum) != 0 || field.EnumType != "" {
-			return prefix + "string", enum
-		}
 		return prefix + "string", enum
 	case flowschema.KindBool:
 		return prefix + "bool", enum
