@@ -437,54 +437,6 @@ func checkArgRef(atom *Atom, raw, where string, positionalCount int) error {
 	return nil
 }
 
-// validateAllFlagRefs is a flag-only variant of the @flag check: it
-// walks the AST and validates every @flag.NAME reference against the
-// names present in cliArgs, without performing the @arg.N arity check
-// that validateAllFlagAndArgRefs layers on top.
-//
-// It is retained because the two checks are conceptually separable —
-// a caller that has already decided arg references are not its concern
-// (for example, a future lint mode that inspects positional-argument
-// usage independently from flags) needs the flag pass on its own. The
-// current compile path uses validateAllFlagAndArgRefs because it wants
-// both diagnostics in a single walk.
-//
-//nolint:unused // Reserved for the flag-only validation mode; the compile path currently uses validateAllFlagAndArgRefs.
-func validateAllFlagRefs(ast Expr, cliArgs []string) error {
-	if cliArgs == nil {
-		return nil
-	}
-	known := make(map[string]struct{}, len(cliArgs))
-	for _, arg := range cliArgs {
-		if name, ok := flagNameFromArg(arg); ok {
-			known[name] = struct{}{}
-		}
-	}
-	bare := make(map[string]struct{})
-	for _, arg := range cliArgs {
-		if _, ok := flagNameFromArg(arg); ok {
-			continue
-		}
-		if name, ok := bareFlagNameFromArg(arg); ok {
-			bare[name] = struct{}{}
-		}
-	}
-	var firstErr error
-	walkExpr(ast, func(node Expr) {
-		if firstErr != nil {
-			return
-		}
-		atom, ok := node.(*Atom)
-		if !ok {
-			return
-		}
-		firstErr = walkAtomValues(atom, func(raw, where string) error {
-			return checkFlagRef(atom, raw, where, known, bare)
-		})
-	})
-	return firstErr
-}
-
 // walkAtomValues visits every string-carrying position on one atom:
 // parenthesized params, named arguments (recursively), and modifier
 // values. It never descends into Value kinds that cannot hold a textual
