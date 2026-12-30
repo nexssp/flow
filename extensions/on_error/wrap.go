@@ -30,21 +30,6 @@ func wrapWithExpressionCompiler(name string, protected action.AnyAction, cfg Con
 	}), nil
 }
 
-func recoverFn(
-	ctx context.Context,
-	req any,
-	err error,
-	cfg Config,
-	conditions []match.ConditionCase,
-) (any, error) {
-	if terminalErr := onerruntime.TerminalRecoveryError(ctx, err); terminalErr != nil {
-		return nil, terminalErr
-	}
-	env := onerruntime.PipelineErrorEnvironment(ctx, req, err)
-	target := resolveTargetWithConditionsContext(ctx, cfg, env, conditions)
-	return onerruntime.Recover(ctx, req, err, target)
-}
-
 func compileRulesWithExpressionCompiler(cfg Config, expressionCompiler compiler.ExpressionCompiler) ([]match.ConditionCase, error) {
 	conditions := make([]match.ConditionCase, len(cfg.Rules))
 	for i, rule := range cfg.Rules {

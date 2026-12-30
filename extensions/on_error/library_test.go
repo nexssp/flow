@@ -10,6 +10,7 @@ import (
 	"github.com/nexssp/kernel/xtest/ktest"
 
 	"github.com/nexssp/flow/compiler/contracts"
+	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
 )
 
 func TestBundle_WiresDirectiveWrapFixtures(t *testing.T) {
@@ -68,7 +69,7 @@ func TestRecoverReraiseDoesNotRepeatOriginalError(t *testing.T) {
 	ctx := contracts.WithActionResolver(t.Context(), onErrorTestResolver{
 		"error.reraise": ErrorReraiseAction,
 	})
-	_, err := recoverFn(ctx, nil, original, Config{ElseTarget: "error.reraise"}, nil)
+	_, err := onerruntime.Recover(ctx, nil, original, "error.reraise")
 	if err == nil {
 		t.Fatal("recoverFn returned no error")
 	}
