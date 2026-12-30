@@ -723,9 +723,26 @@ func GeneratedProjectionPointer(environment map[string]any, name string) any {
 // GeneratedProjectionChildEnvironment preserves outer bindings while changing
 // the current payload for a generated collection predicate.
 func GeneratedProjectionChildEnvironment(parent map[string]any, item any, index int) map[string]any {
+	return GeneratedProjectionChildEnvironmentWithRootFields(parent, item, index, GeneratedProjectionRootFields(parent))
+}
+
+// GeneratedProjectionRootFields returns the parent root field set that remains
+// stable while a generated collection callback iterates.
+func GeneratedProjectionRootFields(parent map[string]any) map[string]any {
+	return generatedProjectionFields(parent[compiler.ExpressionRootName])
+}
+
+// GeneratedProjectionChildEnvironmentWithRootFields is the allocation-aware
+// form for generated callbacks that reuse the parent root field set across a
+// collection.
+func GeneratedProjectionChildEnvironmentWithRootFields(
+	parent map[string]any,
+	item any,
+	index int,
+	rootFields map[string]any,
+) map[string]any {
 	child := make(map[string]any, len(parent)+4)
 	lexical, _ := parent["__projection_lexical_names__"].(map[string]struct{})
-	rootFields := generatedProjectionFields(parent[compiler.ExpressionRootName])
 	for name, value := range parent {
 		if name == compiler.ExpressionRootName || name == compiler.ExpressionStateName || name == "__projection_pointer_value__" || name == "__projection_pointer_index__" {
 			continue

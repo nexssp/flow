@@ -869,6 +869,7 @@ func generatedProjectionCallbackFunction(expression exprast.Node, environment st
 	if err != nil {
 		return "", err
 	}
-	return "func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironment(" +
-		environment + ", item, index); var " + target + " any; " + statements + "; return " + target + ", nil }", nil
+	return "func() func(item any, index int) (any, error) { rootFields := runner.GeneratedProjectionRootFields(" +
+		environment + "); return func(item any, index int) (any, error) { itemEnvironment := runner.GeneratedProjectionChildEnvironmentWithRootFields(" +
+		environment + ", item, index, rootFields); var " + target + " any; " + statements + "; return " + target + ", nil } }()", nil
 }
