@@ -77,8 +77,9 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 
 	endLine := -1
 	depth := 1
+	inBlockComment := false
 	for j := req.I + 1; j < len(req.Lines); j++ {
-		depth += braceDelta(req.Lines[j])
+		depth += braceDelta(req.Lines[j], &inBlockComment)
 		if depth <= 0 {
 			endLine = j
 			break
@@ -185,12 +186,23 @@ func readQuotedModValue(rest string) (value, remaining string) {
 	return sb.String(), ""
 }
 
-func braceDelta(line string) int {
+//nolint:gocyclo // One pass keeps quote, comment, and brace state aligned.
+func braceDelta(line string, inBlockComment *bool) int {
 	delta := 0
 	var quote byte
 	i := 0
 	for i < len(line) {
 		c := line[i]
+
+		if *inBlockComment {
+			if c == '*' && i+1 < len(line) && line[i+1] == '/' {
+				*inBlockComment = false
+				i += 2
+				continue
+			}
+			i++
+			continue
+		}
 
 		if quote != 0 {
 			if lexical.BackslashEscapesNext(quote, c, i+1 < len(line)) {
@@ -209,6 +221,11 @@ func braceDelta(line string) int {
 		}
 		if c == '/' && i+1 < len(line) && line[i+1] == '/' {
 			break
+		}
+		if c == '/' && i+1 < len(line) && line[i+1] == '*' {
+			*inBlockComment = true
+			i += 2
+			continue
 		}
 
 		if c == '@' && i+1 < len(line) && line[i+1] == '{' {
