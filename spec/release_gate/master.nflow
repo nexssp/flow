@@ -1,6 +1,8 @@
 @description "Master release-gate smoke test: one deterministic run through representative Flow syntax and native actions"
 @include "helpers/master_common.nflow" AS common
 @require data
+@require nodes_dispatch
+@require nodes_distribute
 @data metrics :from="./fixtures/metrics.jsonl"
 @config {
   master_channel: "smoke" :desc="Master smoke channel"
@@ -19,6 +21,7 @@
   reason: master smoke approval declaration
   expires: 30m
 }
+@pool master_pool [noop] { strategy: "failover" }
 @symbols labels { ready: "ready" }
 @symbols words { alpha beta gamma }
 @symbols colors { red, green, blue }
@@ -112,6 +115,18 @@
       -> stream.filter ( expression: "item >= 10" )
       -> stream.fold ( initial: { count: 0, total: 0 }, expression: "{ count: acc.count + 1, total: acc.total + item }" )
       -> collect),
+    stream_batches: (data.rows(name: "metrics") -> stream.batch(size: 2) -> collect),
+    stream_windows: (data.rows(name: "metrics") -> stream.window(size: 2, step: 1) -> collect),
+    stream_take: (data.rows(name: "metrics") -> stream.take(count: 2) -> collect),
+    pooled: pool.master_pool(value: "pool"),
+    dispatched: dispatch.run(members: [noop], payload: { value: "dispatch" }),
+    fanned_out: distribute.map(action: noop, items: [1, 2, 3]),
+    dynamic: ({ name: "runtime.pick", payload: { field: "value", value: "called" } } -> runtime.call),
+    wrapped: ({ value: "wrapped" } -> wrap(key: "box") -> pick(field: "box")),
+    raced: race {
+      fail ( kind: "Unavailable", message: "cannot win" ),
+      "only winner",
+    },
   } as checks
   -> {
     ...state,
@@ -177,5 +192,18 @@
   checks.spreaded.nested.owner == "master"
   checks.streamed[0].count == 3
   checks.streamed[0].total == 48
+  len(checks.stream_batches) == 2
+  checks.stream_batches[0][1].amount == 7
+  len(checks.stream_windows) == 3
+  checks.stream_windows[1][1].amount == 12
+  len(checks.stream_take) == 2
+  checks.stream_take[1].amount == 7
+  checks.pooled.value == "pool"
+  checks.dispatched.value == "dispatch"
+  checks.fanned_out.Succeeded == 3
+  checks.fanned_out.Failed == 0
+  checks.dynamic == "called"
+  checks.wrapped.value == "wrapped"
+  checks.raced == "only winner"
 }
 @assert: { result != nil, .parsed_ok == true, result.checks.profiled == "profiled" }
