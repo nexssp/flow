@@ -3,6 +3,7 @@ package builder
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -299,9 +300,10 @@ func TestRunBuildPrecompiledFlagValuesAndQuotedFallback(t *testing.T) {
 	}
 }
 
-func TestGeneratedCLIValidationRejectsUndispatchedCommands(t *testing.T) {
+func TestGeneratedCLIMultipleCommandsDispatchTargets(t *testing.T) {
 	for _, test := range []struct {
-		name, source, want string
+		name, source string
+		wantTargets  int
 	}{
 		{
 			name: "multiple commands",
@@ -316,7 +318,7 @@ func TestGeneratedCLIValidationRejectsUndispatchedCommands(t *testing.T) {
 @end
 pipeline.hello
 `,
-			want: "does not support multiple :cli commands",
+			wantTargets: 2,
 		},
 		{
 			name: "command on non-root pipeline",
@@ -327,13 +329,20 @@ pipeline.hello
 @end
 runtime.noop
 `,
-			want: "cannot dispatch :cli command \"hello\"",
+			wantTargets: 1,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			compiled := compileCodegenSource(t, test.source)
-			if _, err := generateKernelProgram(test.source, compiled, "commands.nflow"); err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("generateKernelProgram error = %v, want substring %q", err, test.want)
+			program, err := generateKernelProgram(test.source, compiled, "commands.nflow")
+			if err != nil {
+				t.Fatalf("generateKernelProgram: %v", err)
+			}
+			if len(program.commandTargets) != test.wantTargets {
+				t.Fatalf("command targets = %#v, want %d", program.commandTargets, test.wantTargets)
+			}
+			if !strings.Contains(program.graphSource, "runner.NewGeneratedCommandDispatch") {
+				t.Fatalf("generated graph does not dispatch declared commands:\n%s", program.graphSource)
 			}
 		})
 	}
@@ -364,4 +373,151 @@ pipeline.version
 			t.Fatalf("declared command %v code=%d stdout=%q stderr=%q", args, code, stdout, stderr)
 		}
 	}
+}
+
+func TestRunBuildPrecompiledMultiCommandSchemaParity(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping precompiled multi-command schema build in short mode")
+	}
+	const source = `@require runtime
+@enum ChatMode {
+  idle
+  busy
+}
+@schema ChatInput {
+  text! string ` + "`cli:\"positional\" usage:\"message to send\"`" + `
+  session string ` + "`cli:\"session,s\" default:\"cli\" usage:\"conversation id\"`" + `
+  approve_writes bool ` + "`cli:\"approve-writes\" default:\"false\" usage:\"allow writes\"`" + `
+  retries int ` + "`cli:\"retries,r\" default:\"3\" usage:\"attempt count\"`" + `
+  ratio float64 ` + "`cli:\"ratio\" default:\"1.5\"`" + `
+  wait duration ` + "`cli:\"wait\" default:\"2s\"`" + `
+  tags []string ` + "`cli:\"tag\"`" + `
+  mode ChatMode ` + "`cli:\"mode\" default:\"ChatMode.idle\"`" + `
+}
+@pipeline chat(request: ChatInput)
+  :cli="chat|say:Run one chat turn"
+  runtime.noop
+@end
+@pipeline status()
+  :cli="status:Show status"
+  { ok: true }
+@end
+@pipeline fallback
+  :cli-root="Default fallback"
+  { fallback: true }
+@end
+`
+	binaryPath := buildDefaultForCLITest(t, source)
+
+	decodeObject := func(t *testing.T, stdout string) map[string]any {
+		t.Helper()
+		var decoded map[string]any
+		if err := json.Unmarshal([]byte(stdout), &decoded); err != nil {
+			t.Fatalf("decode JSON output %q: %v", stdout, err)
+		}
+		return decoded
+	}
+	runArgs := func(args ...string) (string, string, int) {
+		t.Helper()
+		return runCLITestBinary(t, binaryPath, "", args...)
+	}
+
+	stdout, stderr, code := runArgs("--json", "chat", "hello")
+	if code != 0 {
+		t.Fatalf("default chat code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	chat := decodeObject(t, stdout)
+	for key, want := range map[string]any{
+		"text": "hello", "session": "cli", "approve_writes": false,
+		"retries": float64(3), "ratio": float64(1.5), "wait": float64(2_000_000_000),
+		"mode": "idle",
+	} {
+		if got := chat[key]; got != want {
+			t.Errorf("default chat[%q] = %#v, want %#v; complete=%#v", key, got, want, chat)
+		}
+	}
+
+	stdout, stderr, code = runArgs(
+		"--json", `{"text":"json text","session":"json-session","retries":9,"approve_writes":false}`,
+		"chat", "cli text", "--session=cli-session", "--approve-writes", "--retries=7",
+		"--ratio=2.5", "--wait=1500ms", "--tag=a,b", "--tag", "c", "--mode=busy",
+	)
+	if code != 0 {
+		t.Fatalf("override chat code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	override := decodeObject(t, stdout)
+	if override["text"] != "cli text" || override["session"] != "cli-session" ||
+		override["approve_writes"] != true || override["retries"] != float64(7) ||
+		override["ratio"] != float64(2.5) || override["wait"] != float64(1_500_000_000) ||
+		override["mode"] != "busy" {
+		t.Fatalf("CLI values did not override JSON/defaults: %#v", override)
+	}
+	tags, ok := override["tags"].([]any)
+	if !ok || strings.Join(toStrings(tags), ",") != "a,b,c" {
+		t.Fatalf("typed string slice = %#v", override["tags"])
+	}
+
+	stdout, stderr, code = runArgs("--json", "chat", `{"raw":true}`)
+	if code != 0 {
+		t.Fatalf("JSON-looking positional code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if got := decodeObject(t, stdout)["text"]; got != `{"raw":true}` {
+		t.Fatalf("JSON-looking positional text = %#v", got)
+	}
+
+	stdout, stderr, code = runArgs("--json", `{"text":"from-json"}`, "chat")
+	if code != 0 || decodeObject(t, stdout)["text"] != "from-json" {
+		t.Fatalf("JSON satisfies required request field: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	stdout, stderr, code = runArgs("--json", "chat")
+	if code == 0 || !strings.Contains(stderr, `"text"`) || !strings.Contains(stderr, "required") {
+		t.Fatalf("missing required request field: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	stdout, stderr, code = runArgs("--json", "status")
+	if code != 0 || strings.TrimSpace(stdout) != `{"ok":true}` {
+		t.Fatalf("status command code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	stdout, stderr, code = runArgs("--json")
+	if code != 0 || strings.TrimSpace(stdout) != `{"fallback":true}` {
+		t.Fatalf("default command code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	stdout, stderr, code = runArgs("--json", "say", "alias text")
+	if code != 0 || decodeObject(t, stdout)["text"] != "alias text" {
+		t.Fatalf("command alias code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	stdout, stderr, code = runArgs("--help")
+	if code != 0 {
+		t.Fatalf("root help code=%d stderr=%q", code, stderr)
+	}
+	for _, want := range []string{"Run one chat turn", "Show status", "Default fallback", "help <command>"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("root help missing %q:\n%s", want, stdout)
+		}
+	}
+	for _, args := range [][]string{{"help", "chat"}, {"chat", "--help"}} {
+		stdout, stderr, code = runArgs(args...)
+		if code != 0 {
+			t.Fatalf("help %v code=%d stderr=%q", args, code, stderr)
+		}
+		for _, want := range []string{"Run one chat turn", "--session, -s", "--approve-writes", "text <string> (required)"} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("help %v missing %q:\n%s", args, want, stdout)
+			}
+		}
+	}
+	stdout, stderr, code = runArgs("help", "status")
+	if code != 0 || !strings.Contains(stdout, "Show status") || strings.Contains(stdout, "--session") {
+		t.Fatalf("status help code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func toStrings(values []any) []string {
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		text, _ := value.(string)
+		result = append(result, text)
+	}
+	return result
 }

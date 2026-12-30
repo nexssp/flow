@@ -37,6 +37,20 @@ runtime.noop -> {
 	}
 }
 
+func TestGeneratedProjectionCallbackOmitsUnusedItemEnvironment(t *testing.T) {
+	callback, err := generatedProjectionCallbackFunction(&exprast.StringNode{Value: "stable"}, "environment", nil)
+	if err != nil {
+		t.Fatalf("generatedProjectionCallbackFunction: %v", err)
+	}
+	if strings.Contains(callback, "itemEnvironment") || strings.Contains(callback, "rootFields") {
+		t.Fatalf("constant callback declares unused environment values:\n%s", callback)
+	}
+	source := "package main\nfunc callback() any { return " + callback + " }\n"
+	if _, err := parser.ParseFile(token.NewFileSet(), "projection_callback.go", source, parser.AllErrors); err != nil {
+		t.Fatalf("generated constant callback is invalid Go: %v\n%s", err, source)
+	}
+}
+
 func TestGenerateKernelProgramLowersDynamicProjectionAtSourcePosition(t *testing.T) {
 	const source = "@require runtime\nruntime.noop -> { value: .name, count: .count + 2 } -> runtime.noop"
 	compiled := compileCodegenSource(t, source)

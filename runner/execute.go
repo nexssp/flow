@@ -48,7 +48,7 @@ type Compilation struct {
 	sourceName          string
 	sourceHash          string
 	precompiledEligible bool
-	compileFragment     func(source, name, inputBinding string, inputType compiler.TypeDescriptor) (compiler.Expr, error)
+	compileFragment     func(source, name, inputBinding string, inputType, outputType compiler.TypeDescriptor) (compiler.Expr, error)
 }
 
 type executionProgram struct {
@@ -81,10 +81,17 @@ func (c Compilation) CompileFragment(source, name, inputBinding string) (compile
 // type descriptor. The descriptor seeds both the initial TypeAnalysisInput and
 // the named input binding, mirroring source pipeline materialization.
 func (c Compilation) CompileFragmentWithInputType(source, name, inputBinding string, inputType compiler.TypeDescriptor) (compiler.Expr, error) {
+	return c.CompileFragmentWithTypes(source, name, inputBinding, inputType, compiler.TypeDescriptor{})
+}
+
+// CompileFragmentWithTypes compiles a Flow fragment with declared input and
+// output type descriptors, preserving typed response checks alongside the
+// request seed used by source pipeline materialization.
+func (c Compilation) CompileFragmentWithTypes(source, name, inputBinding string, inputType, outputType compiler.TypeDescriptor) (compiler.Expr, error) {
 	if c.compileFragment == nil {
 		return nil, errors.New("runner: compilation does not support compiling Flow fragments")
 	}
-	return c.compileFragment(source, name, inputBinding, inputType)
+	return c.compileFragment(source, name, inputBinding, inputType, outputType)
 }
 
 func topLevelDurableStep(journal action.Journal, meta map[string]any, sourceName, entryName string) (string, bool) {
@@ -521,8 +528,8 @@ func compileSourceWithCache(ctx context.Context, cfg Config, prepared *compiler.
 	return compiled, nil
 }
 
-func newCompilationFragmentCompiler(ctx context.Context, cfg Config, resolver compiler.CapabilityResolver, meta map[string]any, topContribs compiler.PreprocessContributions) func(source, name, inputBinding string, inputType compiler.TypeDescriptor) (compiler.Expr, error) {
-	return func(fragmentSource, fragmentName, inputBinding string, inputType compiler.TypeDescriptor) (compiler.Expr, error) {
+func newCompilationFragmentCompiler(ctx context.Context, cfg Config, resolver compiler.CapabilityResolver, meta map[string]any, topContribs compiler.PreprocessContributions) func(source, name, inputBinding string, inputType, outputType compiler.TypeDescriptor) (compiler.Expr, error) {
+	return func(fragmentSource, fragmentName, inputBinding string, inputType, outputType compiler.TypeDescriptor) (compiler.Expr, error) {
 		fragmentOpts := append([]compiler.CompileOption(nil), cfg.CompileOpts...)
 		fragmentOpts = append(fragmentOpts, topContribs.CompileOpts...)
 		var bindings map[string]compiler.TypeDescriptor
@@ -534,6 +541,12 @@ func newCompilationFragmentCompiler(ctx context.Context, cfg Config, resolver co
 			bindings = map[string]compiler.TypeDescriptor{inputBinding: inputType}
 			pipelineInputBindings = map[string]struct{}{inputBinding: {}}
 		}
+		var expectedOutput *compiler.TypeDescriptor
+		if outputType.Type != nil || outputType.Object != nil || outputType.Stream ||
+			outputType.ContainsSecret || outputType.RuntimeInput || outputType.ExplicitDynamic ||
+			outputType.EmptySlice || outputType.Diverges {
+			expectedOutput = &outputType
+		}
 		res, err := compiler.CompileAction(
 			resolver, cfg.Directives, cfg.Modifiers,
 			cfg.Operators, cfg.Primaries, fragmentOpts...,
@@ -543,6 +556,7 @@ func newCompilationFragmentCompiler(ctx context.Context, cfg Config, resolver co
 			InheritedPrimaries:                topContribs.Primaries,
 			InheritedMeta:                     meta,
 			TypeAnalysisInput:                 inputType,
+			TypeAnalysisOutput:                expectedOutput,
 			TypeAnalysisBindings:              bindings,
 			TypeAnalysisPipelineInputBindings: pipelineInputBindings,
 		})

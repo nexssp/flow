@@ -487,6 +487,7 @@ func buildStageMain(root *os.Root, sourceFiles map[string]string, generated *gen
 	if err != nil {
 		return "", err
 	}
+	generatedBundles = excludeImportedRuntimeBundles(generatedBundles, imports)
 	mainSource, err = buildGeneratedMain(generatedBundles, imports, sourceName, hasGoActions, generated.cli)
 	if err != nil {
 		return "", fmt.Errorf("main.go: %w", err)
@@ -506,6 +507,29 @@ func buildStageMain(root *os.Root, sourceFiles map[string]string, generated *gen
 		}
 	}
 	return mainSource, nil
+}
+
+// excludeImportedRuntimeBundles gives an explicitly resolved runtime import
+// precedence over the shipped native package with the same import path. This
+// matters when a workflow pins a versioned Flow extension through @require:
+// the harness compiles against that required bundle, so the generated program
+// must mount it once instead of linking both the pinned and shipped copies.
+func excludeImportedRuntimeBundles(bundles []nativeBundleInfo, imports []bundleImport) []nativeBundleInfo {
+	if len(imports) == 0 {
+		return bundles
+	}
+	importedPaths := make(map[string]struct{}, len(imports))
+	for i := range imports {
+		importedPaths[imports[i].path] = struct{}{}
+	}
+	filtered := make([]nativeBundleInfo, 0, len(bundles))
+	for i := range bundles {
+		if _, imported := importedPaths[bundles[i].pkg]; imported {
+			continue
+		}
+		filtered = append(filtered, bundles[i])
+	}
+	return filtered
 }
 
 func buildStandaloneSourceGraph(ctx context.Context, nflowPath string, requirements []require.Requirement, driverRoot, driverVersion, goworkPath, flowDir string) ([]require.Requirement, []compiler.Bundle, func() error, error) {
@@ -1206,6 +1230,7 @@ func embeddedDeclaresCLICommand(sources compiler.SourceMap, command string) bool
 	return b.String()
 }
 
+//nolint:gocyclo // Emits the complete precompiled main and per-command help dispatch.
 func buildGeneratedMain(usedBundles []nativeBundleInfo, imports []bundleImport, sourceName string, hasGoActions bool, cliOptions ...generatedCLIProgram) (string, error) {
 	cli := generatedCLIProgram{}
 	if len(cliOptions) != 0 {
@@ -1266,10 +1291,31 @@ func run() (exitCode int) {
 			return 0
 `)
 	}
-	source.WriteString(`		case "help", "--help", "-h", "--flow-help":
+	if len(cli.Commands) != 0 {
+		source.WriteString(`		case "help":
+			if len(os.Args) == 2 {
+				printGeneratedHelp()
+				return 0
+			}
+			helpCommand, declared := generatedCLICommandHelpName(os.Args[2])
+			if !declared {
+				fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[2])
+				printGeneratedHelp()
+				return 2
+			}
+			printGeneratedCommandHelp(helpCommand)
+			return 0
+		case "--help", "-h", "--flow-help":
 			printGeneratedHelp()
 			return 0
-		}
+`)
+	} else {
+		source.WriteString(`		case "help", "--help", "-h", "--flow-help":
+			printGeneratedHelp()
+			return 0
+`)
+	}
+	source.WriteString(`		}
 	}
 
 	durability, runArgs, err := runner.ParseDurabilityOptions(os.Args[1:])
@@ -1299,11 +1345,24 @@ func run() (exitCode int) {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	if parsed.Help {
+`)
+	if len(cli.Commands) != 0 {
+		source.WriteString(`	if parsed.Help {
+		if parsed.GeneratedCLI.Command != "" && printGeneratedCommandHelp(parsed.GeneratedCLI.Command) {
+			return 0
+		}
 		printGeneratedHelp()
 		return 0
 	}
-	payload := parsed.Payload
+`)
+	} else {
+		source.WriteString(`	if parsed.Help {
+		printGeneratedHelp()
+		return 0
+	}
+`)
+	}
+	source.WriteString(`	payload := parsed.Payload
 	opts := parsed.Opts
 	if parsed.Opts.ApprovalToken != "" {
 		approvalToken = parsed.Opts.ApprovalToken
@@ -1375,13 +1434,46 @@ func printGeneratedHelp() {
 		fmt.Fprintf(&source, "\t\t%s,\n", strconv.Quote(line))
 	}
 	source.WriteString(`	}
-	for _, line := range lines {
-		fmt.Fprintln(os.Stdout, line)
-	}
+	printGeneratedLines(lines)
 }
 `)
 	if len(cli.Commands) != 0 {
 		source.WriteString(`
+func printGeneratedCommandHelp(command string) bool {
+	switch command {
+`)
+		for commandIndex := range cli.Commands {
+			command := &cli.Commands[commandIndex]
+			if command.Name == "" {
+				continue
+			}
+			fmt.Fprintf(&source, "\tcase %s:\n\t\tprintGeneratedLines([]string{\n", strconv.Quote(command.Name))
+			for _, line := range cli.commandHelpLines(sourceName, *command) {
+				fmt.Fprintf(&source, "\t\t\t%s,\n", strconv.Quote(line))
+			}
+			source.WriteString("\t\t})\n\t\treturn true\n")
+		}
+		source.WriteString(`	}
+	return false
+}
+
+func generatedCLICommandHelpName(command string) (string, bool) {
+	switch command {
+`)
+		for commandIndex := range cli.Commands {
+			command := &cli.Commands[commandIndex]
+			if command.Name == "" {
+				continue
+			}
+			for _, raw := range append([]string{command.Name}, command.Aliases...) {
+				fmt.Fprintf(&source, "\tcase %s:\n\t\treturn %s, true\n",
+					strconv.Quote(raw), strconv.Quote(command.Name))
+			}
+		}
+		source.WriteString(`	}
+	return "", false
+}
+
 func generatedDeclaresCLICommand(command string) bool {
 	for _, declared := range generatedCLI.Commands {
 		if declared.Name == command {
@@ -1394,6 +1486,20 @@ func generatedDeclaresCLICommand(command string) bool {
 		}
 	}
 	return false
+}
+
+func printGeneratedLines(lines []string) {
+	for _, line := range lines {
+		fmt.Fprintln(os.Stdout, line)
+	}
+}
+`)
+	} else {
+		source.WriteString(`
+func printGeneratedLines(lines []string) {
+	for _, line := range lines {
+		fmt.Fprintln(os.Stdout, line)
+	}
 }
 `)
 	}

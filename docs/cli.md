@@ -738,28 +738,37 @@ Precompiled executable options and boundaries:
 | `-v`, `-vv`, `-vvv`, `--verbose` | Print timings and a payload-free execution trace. |
 | `--journal-dir DIR`, `--execution-id ID` | Use the runner's durable journal and resume identity behavior. |
 | `--approval TOKEN` or `--approval=TOKEN` | Grant named `@approval` gates, or all gates with `all`. |
-| `--help`, `-h`, `help`; `--version`, `version` | Print generated-runtime help or binary metadata. These are built-in commands, not workflow routes. |
+| `--help`, `-h`, `help`; `--version`, `version` | Print generated-runtime help or binary metadata. `help <command>` and `<command> --help` print that command's flags, positionals, defaults, and usage. These are built-in commands, not workflow routes. |
 | `--assert=EXPR` or `--assert EXPR` | Rejected: generated builds do not include Flow assertion evaluators. |
 | `--preserve-stdin` | Accepted. Generated executables do not consume stdin as workflow input, so piped input remains available to actions or transports such as `io.stdin`. |
-| Workflow flags | Declared statically from `@flag.NAME` references and `@config` fields carrying `:cli="alias,..."` metadata. Definitions are emitted as Go structs; argv is bound without a Flow parser using transport/tcli rules (`--flag=value`, `--flag value`, `-alias value`, booleans, repeats, and `--`). |
-| Positional values | Accepted when the workflow references `@arg.N`; missing required arguments and unexpected extra positionals are rejected. |
+| Workflow flags | Declared statically from `@flag.NAME` references, `@config` fields carrying `:cli="alias,..."` metadata, and request-schema fields carrying `cli:"alias,..."` metadata. A command's `@flag` references and schema flags are scoped to that command; `@config` flags are shared. Definitions are emitted as Go structs; argv is bound without a Flow parser using transport/tcli rules (`--flag=value`, `--flag value`, `-alias value`, booleans, repeats, and `--`). |
+| Positional values | Accepted for `@arg.N` references and request-schema fields tagged `cli:"positional"` or `cli:"args"`; missing required arguments and unexpected extra positionals are rejected. JSON-looking tokens are bound as positionals while the active command still accepts one. |
 | Unknown flags | Rejected with `unknown flag: -NAME`; the CLI binder package is linked only when the workflow declares `@flag`, `@arg`, or `:cli` metadata. |
 
 Input is supplied as a JSON object argument, static workflow flags, and
 declared positional arguments. `@flag.*`, `@arg.N`, and `@config.*` values
 remain strings. A `@config` field with `:cli` aliases uses its declared default
-unless a matching flag overrides it at run time. Assertion evaluation and
-application-specific features outside the generated subset require
-`--embedded` or `nflow run`. The generated help output lists the statically
-baked flags, commands, and positional arguments directly. Pipeline
-`:cli="command|alias:description"` and `:cli-root="description"` annotations
-are emitted as static command definitions; a declared command token is accepted
-by the generated binder (and a declared `version`/`--version` command suppresses
-the built-in version shortcut). A precompiled executable builds only its
-top-level program graph, so at most one named `:cli` command is supported, and
-it must be declared on the top-level pipeline; multiple named commands or a
-command on a non-root pipeline fail the build with a diagnostic (use
-`--embedded` for multi-command dispatch).
+unless a matching flag overrides it at run time. Request-schema fields are
+coerced before validation: booleans, signed and unsigned integers, floats,
+durations, string and typed slices, and enum wire strings are supported. For a
+command whose pipeline declares a typed request schema, explicitly supplied CLI
+values override JSON payload members, which override schema defaults; required
+request fields are checked after this merge. Assertion evaluation and
+application-specific features outside the generated subset require `--embedded`
+or `nflow run`.
+
+The generated help output lists the statically baked flags, commands, and
+positional arguments directly. Pipeline `:cli="command|alias:description"` and
+`:cli-root="description"` annotations are emitted as static command definitions;
+a declared command token is accepted by the generated binder (and a declared
+`version`/`--version` command suppresses the built-in version shortcut). Every
+declared command's target pipeline is lowered into the generated executable and
+selected at run time, regardless of whether the command pipeline is top-level.
+The top-level AST is not executed when commands are declared, so a listener such
+as `tcli.listen` does not need to be lowered for `:cli` routing. One command may
+be marked as the default with `:cli-root`; without a match or a default, the
+generated CLI requires a command. Unsupported command request shapes, such as an
+array request schema, fail the build with a diagnostic.
 
 Build options:
 

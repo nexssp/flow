@@ -224,3 +224,20 @@ func TestMinimalPrecompiledSourceDoesNotImportEachFanout(t *testing.T) {
 		t.Fatalf("minimal generated program imports the each fan-out package:\n%s", generated)
 	}
 }
+
+func TestPrecompiledRuntimeBundlesPreferExplicitRuntimeImport(t *testing.T) {
+	const supervisor = "github.com/nexssp/flow/extensions/nodes_supervisor"
+	const runtimeBundle = "github.com/nexssp/flow/extensions/runtime"
+	bundles := []nativeBundleInfo{
+		{id: "nodes_supervisor", pkg: supervisor},
+		{id: "runtime", pkg: runtimeBundle},
+	}
+	imports := []bundleImport{{path: supervisor}}
+	filtered := excludeImportedRuntimeBundles(bundles, imports)
+	if len(filtered) != 1 || filtered[0].id != "runtime" {
+		t.Fatalf("filtered bundles = %#v, want only runtime", filtered)
+	}
+	if got := excludeImportedRuntimeBundles(bundles, nil); len(got) != len(bundles) {
+		t.Fatalf("no imports should retain all bundles, got %#v", got)
+	}
+}

@@ -336,7 +336,9 @@ func unsupportedGeneratedSchemaMetadata(schema Schema) (unsupportedField *Field,
 		}
 		slices.Sort(tags)
 		for _, tag := range tags {
-			if tag != "json" && tag != "default" && tag != "validate" {
+			switch tag {
+			case "json", "default", "validate", "cli", "usage", "description":
+			default:
 				return field, "tag:" + tag
 			}
 		}

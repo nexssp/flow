@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nexssp/flow/runner"
 	"github.com/nexssp/flow/runner/generatedcli"
@@ -247,5 +248,188 @@ func TestParseRunOptionsWithStaticBinder(t *testing.T) {
 	_, err = runner.ParseRunOptionsWithCLI([]string{"--name=Ada", "--preserve-stdin"}, runner.RunOptionsGenerated, nil, missingBinder)
 	if err == nil || !strings.Contains(err.Error(), "missing required positional argument 1") {
 		t.Fatalf("missing positional error = %v", err)
+	}
+}
+
+func commandRequestDefinition() generatedcli.Definition {
+	return generatedcli.Definition{
+		Flags: []generatedcli.Flag{
+			{Name: "theme", Aliases: []string{"theme", "t"}, Type: "string", Default: "light", Config: true},
+		},
+		Commands: []generatedcli.Command{
+			{
+				Name:        "chat",
+				Aliases:     []string{"say"},
+				Description: "Run one chat turn",
+				HasSchema:   true,
+				Flags: []generatedcli.Flag{
+					{Name: "session", Aliases: []string{"session", "s"}, Type: "string", RequestField: true, Default: "cli"},
+					{Name: "approve_writes", Aliases: []string{"approve-writes"}, Type: "bool", RequestField: true, Required: true, Default: "false"},
+					{Name: "retries", Aliases: []string{"retries", "r"}, Type: "int", RequestField: true},
+					{Name: "ratio", Aliases: []string{"ratio"}, Type: "float64", RequestField: true},
+					{Name: "wait", Aliases: []string{"wait"}, Type: "duration", RequestField: true},
+					{Name: "tags", Aliases: []string{"tag"}, Type: "[]string", RequestField: true},
+					{Name: "mode", Aliases: []string{"mode"}, Type: "string", RequestField: true, Enum: []string{"idle", "busy"}},
+				},
+				Arguments: []generatedcli.Argument{
+					{Index: 1, Name: "text", Type: "string", Required: true, RequestField: true},
+				},
+			},
+			{
+				Name:      "status",
+				HasSchema: true,
+				Flags: []generatedcli.Flag{
+					{Name: "session", Aliases: []string{"session"}, Type: "bool", RequestField: true},
+				},
+			},
+		},
+	}
+}
+
+func TestBinderCommandScopedTypedRequestAndHelpSelection(t *testing.T) {
+	binder, err := generatedcli.New(commandRequestDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New: %v", err)
+	}
+	options, err := runner.ParseRunOptionsWithCLI([]string{
+		"--json", "--theme=dark", "chat", "hello",
+		"--session", "s1", "--approve-writes=false", "--retries", "-7",
+		"--ratio=2.5", "--wait=1500ms", "--tag=a,b", "-s", "replaced",
+		"--tag=c", "--mode=busy",
+	}, runner.RunOptionsGenerated, nil, binder)
+	if err != nil {
+		t.Fatalf("ParseRunOptionsWithCLI: %v", err)
+	}
+	if options.GeneratedCLI.Command != "chat" {
+		t.Fatalf("Command = %q, want chat", options.GeneratedCLI.Command)
+	}
+	if options.GeneratedCLI.Flags["theme"] != "dark" || options.GeneratedCLI.Flags["session"] != "replaced" {
+		t.Fatalf("bound flags = %#v", options.GeneratedCLI.Flags)
+	}
+	wantRequest := map[string]any{
+		"text":           "hello",
+		"session":        "replaced",
+		"approve_writes": false,
+		"retries":        int64(-7),
+		"ratio":          float64(2.5),
+		"wait":           1500 * time.Millisecond,
+		"tags":           []string{"a", "b", "c"},
+		"mode":           "busy",
+	}
+	if !reflect.DeepEqual(options.GeneratedCLI.Request, wantRequest) {
+		t.Fatalf("Request = %#v, want %#v", options.GeneratedCLI.Request, wantRequest)
+	}
+
+	statusBinder, err := generatedcli.New(commandRequestDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New status: %v", err)
+	}
+	statusOptions, err := runner.ParseRunOptionsWithCLI([]string{"status", "--session"}, runner.RunOptionsGenerated, nil, statusBinder)
+	if err != nil {
+		t.Fatalf("status parse: %v", err)
+	}
+	if statusOptions.GeneratedCLI.Command != "status" ||
+		!reflect.DeepEqual(statusOptions.GeneratedCLI.Request, map[string]any{"session": true}) {
+		t.Fatalf("status values = %#v", statusOptions.GeneratedCLI)
+	}
+
+	helpBinder, err := generatedcli.New(commandRequestDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New help: %v", err)
+	}
+	helpOptions, err := runner.ParseRunOptionsWithCLI([]string{"chat", "--help"}, runner.RunOptionsGenerated, nil, helpBinder)
+	if err != nil {
+		t.Fatalf("help parse: %v", err)
+	}
+	if !helpOptions.Help || helpOptions.GeneratedCLI.Command != "chat" {
+		t.Fatalf("help values = %#v", helpOptions.GeneratedCLI)
+	}
+}
+
+func TestBinderCommandRequestRequiredWaivedForRuntimeMerge(t *testing.T) {
+	binder, err := generatedcli.New(commandRequestDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New: %v", err)
+	}
+	options, err := runner.ParseRunOptionsWithCLI([]string{"chat"}, runner.RunOptionsGenerated, nil, binder)
+	if err != nil {
+		t.Fatalf("schema-required CLI fields must be checked after payload/default merge: %v", err)
+	}
+	if options.GeneratedCLI.Request != nil {
+		t.Fatalf("Request = %#v, want nil for absent CLI values", options.GeneratedCLI.Request)
+	}
+}
+
+func TestBinderJSONPayloadPositionalPrecedenceAndHelp(t *testing.T) {
+	binder, err := generatedcli.New(commandRequestDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New: %v", err)
+	}
+	options, err := runner.ParseRunOptionsWithCLI([]string{"--json", "chat", `{"raw":true}`}, runner.RunOptionsGenerated, nil, binder)
+	if err != nil {
+		t.Fatalf("parse JSON-looking positional: %v", err)
+	}
+	if len(options.Payload) != 0 || options.GeneratedCLI.Request["text"] != `{"raw":true}` {
+		t.Fatalf("payload=%#v request=%#v", options.Payload, options.GeneratedCLI.Request)
+	}
+
+	payloadBinder, err := generatedcli.New(commandRequestDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New payload: %v", err)
+	}
+	payloadOptions, err := runner.ParseRunOptionsWithCLI([]string{"--json", "chat", "hello", `{"session":"from-json"}`, "status"}, runner.RunOptionsGenerated, nil, payloadBinder)
+	if err == nil {
+		t.Fatalf("expected trailing positional to fail, got %#v", payloadOptions)
+	}
+	if !strings.Contains(err.Error(), "unexpected positional argument") {
+		t.Fatalf("trailing positional error = %v", err)
+	}
+
+	payloadOnlyBinder, err := generatedcli.New(commandRequestDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New payload only: %v", err)
+	}
+	payloadOnly, err := runner.ParseRunOptionsWithCLI([]string{"--json", "chat", "hello", `{"session":"from-json"}`}, runner.RunOptionsGenerated, nil, payloadOnlyBinder)
+	if err != nil {
+		t.Fatalf("parse trailing JSON payload: %v", err)
+	}
+	if payloadOnly.Payload["session"] != "from-json" || payloadOnly.GeneratedCLI.Request["text"] != "hello" {
+		t.Fatalf("payload=%#v request=%#v", payloadOnly.Payload, payloadOnly.GeneratedCLI.Request)
+	}
+
+	helpBinder, err := generatedcli.New(commandRequestDefinition())
+	if err != nil {
+		t.Fatalf("generatedcli.New help: %v", err)
+	}
+	helpOptions, err := runner.ParseRunOptionsWithCLI([]string{"chat", "--help"}, runner.RunOptionsGenerated, nil, helpBinder)
+	if err != nil {
+		t.Fatalf("help parse: %v", err)
+	}
+	if !helpOptions.Help || helpOptions.GeneratedCLI.Command != "chat" {
+		t.Fatalf("help options = %#v", helpOptions)
+	}
+}
+
+func TestBinderRequiresCommandAndRejectsUnknown(t *testing.T) {
+	definition := generatedcli.Definition{Commands: []generatedcli.Command{{Name: "hello"}}}
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{args: nil, want: "command required"},
+		{args: []string{"missing"}, want: `unknown command "missing"`},
+	} {
+		binder, err := generatedcli.New(definition)
+		if err != nil {
+			t.Fatalf("generatedcli.New: %v", err)
+		}
+		for _, arg := range test.args {
+			if bindErr := binder.BindArgument(arg); bindErr != nil {
+				t.Fatalf("BindArgument(%q): %v", arg, bindErr)
+			}
+		}
+		if _, err := binder.Finish(); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Fatalf("Finish error = %v, want %q", err, test.want)
+		}
 	}
 }

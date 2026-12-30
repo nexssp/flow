@@ -72,11 +72,21 @@ type generatedKernelProgram struct {
 	goActions              goactionscodegen.Generated
 	embeddedAssets         map[string][]byte
 	embeddedAssetsSource   string
+	commandTargets         []generatedCommandTarget
 }
 
 type generatedKernelStep struct {
 	name       string
 	actionExpr string
+}
+
+// generatedCommandTarget is one statically dispatched :cli command. The map
+// key emitted into runner.NewGeneratedCommandDispatch is CommandName.
+type generatedCommandTarget struct {
+	CommandName  string
+	PipelineName string
+	HasSchema    bool
+	ActionExpr   string
 }
 
 type generatedCompileMetadata struct {
@@ -166,8 +176,20 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	cli := generatedCLIProgram{}
 	cli.collectConfigFlags(compiled.Meta)
 	cli.collectCommands(pipelines)
-	if compiled.AST != nil {
-		steps, needs, err = generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet, compiled.Resolver, pipelines, pipelineSchemas, compiled.Meta, compiled.CompileFragmentWithInputType, &cli)
+	if schemaErr := cli.collectCommandSchemas(pipelines, pipelineSchemas); schemaErr != nil {
+		return generatedKernelProgram{}, schemaErr
+	}
+	var commandTargets []generatedCommandTarget
+	if len(cli.Commands) != 0 {
+		commandTargets, needs, err = generatedCommandPipelineTargets(
+			sourceName, schemas, functionSet, compiled.Resolver, pipelines,
+			pipelineSchemas, compiled.Meta, compiled.CompileFragmentWithTypes, &cli,
+		)
+		if err != nil {
+			return generatedKernelProgram{}, err
+		}
+	} else if compiled.AST != nil {
+		steps, needs, err = generatedPipelineSteps(compiled.AST, sourceName, schemas, functionSet, compiled.Resolver, pipelines, pipelineSchemas, compiled.Meta, compiled.CompileFragmentWithTypes, &cli)
 		if err != nil {
 			return generatedKernelProgram{}, err
 		}
@@ -226,12 +248,9 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	if err := cli.validate(); err != nil {
 		return generatedKernelProgram{}, compiler.SourceError(compiler.Position{File: sourceName}, "%v", err)
 	}
-	if err := cli.validateCommandDispatch(generatedRootPipelineName(compiled.AST, pipelines)); err != nil {
-		return generatedKernelProgram{}, err
-	}
 	embeddedAssets, embeddedAssetsSource := generatedEmbeddedAssets(compiled.Meta)
 	graphParts := make([]string, 0, len(needs.pipelineHelpers)+1)
-	graphParts = append(graphParts, emitGeneratedKernelProgram(steps, compileMeta))
+	graphParts = append(graphParts, emitGeneratedKernelProgram(steps, compileMeta, commandTargets))
 	graphParts = append(graphParts, needs.pipelineHelpers...)
 	graphSource := strings.Join(graphParts, "\n") + "\n"
 	return generatedKernelProgram{
@@ -256,6 +275,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 		goActions:              goActions,
 		embeddedAssets:         embeddedAssets,
 		embeddedAssetsSource:   embeddedAssetsSource,
+		commandTargets:         commandTargets,
 	}, nil
 }
 
@@ -977,7 +997,7 @@ func generatedPipelineSteps(
 	pipelines map[string]generatedPipelineDefinition,
 	pipelineSchemas map[string]flowschema.Schema,
 	meta map[string]any,
-	compileFragment func(source, name, inputBinding string, inputType compiler.TypeDescriptor) (compiler.Expr, error),
+	compileFragment func(source, name, inputBinding string, inputType, outputType compiler.TypeDescriptor) (compiler.Expr, error),
 	cli *generatedCLIProgram,
 ) (generated []generatedKernelStep, needs generatedPipelineNeeds, generationErr error) {
 	nodes := flattenGeneratedPipe(expr)
@@ -1019,6 +1039,76 @@ func generatedPipelineSteps(
 		return nil, generatedPipelineNeeds{}, err
 	}
 	return steps, generatedPipelineNeeds{
+		schemaRuntime:   state.needsSchemaRuntime,
+		math:            state.needsMath,
+		time:            state.needsTime,
+		context:         state.needsContext,
+		schemaRegistry:  state.needsSchemaRegistry,
+		each:            state.needsEach,
+		eventRoutes:     eventRoutes,
+		pipelineHelpers: state.pipelineHelperOrder,
+	}, nil
+}
+
+// generatedCommandPipelineTargets lowers every command-target pipeline into a
+// standalone action. This path intentionally does not lower the top-level AST:
+// command-based programs commonly end in a transport listener whose routing is
+// replaced by the static dispatcher emitted for the same command declarations.
+func generatedCommandPipelineTargets(
+	sourceName string,
+	schemas map[string]schemaruntime.Schema,
+	functionSet *flowprojection.FunctionSet,
+	resolver compiler.CapabilityResolver,
+	pipelines map[string]generatedPipelineDefinition,
+	pipelineSchemas map[string]flowschema.Schema,
+	meta map[string]any,
+	compileFragment func(source, name, inputBinding string, inputType, outputType compiler.TypeDescriptor) (compiler.Expr, error),
+	cli *generatedCLIProgram,
+) (targets []generatedCommandTarget, needs generatedPipelineNeeds, generationErr error) {
+	state := generatedLoweringState{
+		expressionNames: make(map[string]struct{}),
+		functions:       make(map[string]flowprojection.FunctionDefinition),
+		resolver:        resolver,
+		pipelines:       pipelines,
+		pipelineSchemas: pipelineSchemas,
+		meta:            meta,
+		pipelineStack:   make(map[string]struct{}),
+		compileFragment: compileFragment,
+		cli:             cli,
+		pipelineHelpers: make(map[string]string),
+	}
+	for _, function := range functionSet.Definitions() {
+		state.functions[function.Name] = function
+	}
+	for commandIndex := range cli.Commands {
+		command := &cli.Commands[commandIndex]
+		definition, exists := pipelines[command.PipelineName]
+		if !exists {
+			return nil, generatedPipelineNeeds{}, compiler.SourceError(command.Position,
+				"precompiled CLI command %q targets unknown pipeline %q", command.Name, command.PipelineName)
+		}
+		position := definition.Position
+		if position.File == "" {
+			position.File = sourceName
+		}
+		state.cliCommand = command
+		expression, err := generatedPipelineDefinitionActionExpression(definition, sourceName, schemas, &state, position)
+		state.cliCommand = nil
+		if err != nil {
+			return nil, generatedPipelineNeeds{}, err
+		}
+		targets = append(targets, generatedCommandTarget{
+			CommandName:  command.Name,
+			PipelineName: definition.CanonicalName,
+			HasSchema:    command.HasSchema,
+			ActionExpr:   expression,
+		})
+	}
+	eventRoutes, err := generatedEventRoutes(sourceName, schemas, &state)
+	if err != nil {
+		return nil, generatedPipelineNeeds{}, err
+	}
+	return targets, generatedPipelineNeeds{
 		schemaRuntime:   state.needsSchemaRuntime,
 		math:            state.needsMath,
 		time:            state.needsTime,
@@ -1079,11 +1169,12 @@ type generatedLoweringState struct {
 	pipelineSchemas     map[string]flowschema.Schema
 	meta                map[string]any
 	pipelineStack       map[string]struct{}
-	compileFragment     func(source, name, inputBinding string, inputType compiler.TypeDescriptor) (compiler.Expr, error)
+	compileFragment     func(source, name, inputBinding string, inputType, outputType compiler.TypeDescriptor) (compiler.Expr, error)
 	inheritedModifiers  []generatedModifierInstruction
 	pipelineInputNames  map[string]struct{}
 	pipelineNamespace   string
 	cli                 *generatedCLIProgram
+	cliCommand          *generatedCLICommand
 	pipelineHelpers     map[string]string
 	pipelineHelperOrder []string
 }
@@ -1534,7 +1625,6 @@ func generatedExpressionAction(
 	}
 }
 
-//nolint:gocyclo // Lowers one pipeline declaration, its call modifiers, and nested body.
 func generatedPipelineCallActionExpression(
 	node *compiler.Atom,
 	definition generatedPipelineDefinition,
@@ -1551,6 +1641,33 @@ func generatedPipelineCallActionExpression(
 	if err != nil {
 		return "", compiler.SourceError(position, "precompiled build cannot lower modifiers on @pipeline call %q: %v; use nflow build --embedded", definition.CanonicalName, err)
 	}
+	expression, err := generatedPipelineDefinitionActionExpression(definition, sourceName, schemas, state, position)
+	if err != nil {
+		return "", err
+	}
+	if hasExplicitArguments {
+		factory, err := generatedDynamicArgumentsFactory(node, sourceName, state)
+		if err != nil {
+			return "", err
+		}
+		expression = fmt.Sprintf("runner.NewGeneratedExplicitPayloadAction(%s, %s, %s)", expression, generatedPosition(position, sourceName), factory)
+	}
+	if len(callModifiers) != 0 {
+		expression = fmt.Sprintf("runner.NewGeneratedModifierActionWithRegistry(%s, %s, generatedCircuitBreakers)", expression, generatedModifierInstructionsExpression(callModifiers))
+	}
+	return expression, nil
+}
+
+// generatedPipelineDefinitionActionExpression lowers one pipeline declaration
+// body with its modifiers and typed schema boundaries. It is shared by normal
+// @pipeline calls and by the static command dispatcher's root targets.
+func generatedPipelineDefinitionActionExpression(
+	definition generatedPipelineDefinition,
+	sourceName string,
+	schemas map[string]schemaruntime.Schema,
+	state *generatedLoweringState,
+	position compiler.Position,
+) (string, error) {
 	pipelineModifiers, err := generatedModifierInstructionsForPipeline(definition, state.meta)
 	if err != nil {
 		return "", compiler.SourceError(position, "precompiled build cannot lower modifiers on @pipeline %q: %v; use nflow build --embedded", definition.CanonicalName, err)
@@ -1583,7 +1700,16 @@ func generatedPipelineCallActionExpression(
 	if err != nil {
 		return "", compiler.SourceError(position, "precompiled build cannot lower @pipeline %q input type: %v", definition.CanonicalName, err)
 	}
-	bodyAST, err := state.compileFragment(fragmentSource, definition.CanonicalName, definition.Signature.InputName, inputType)
+	outputType, err := flowpipeline.OutputDescriptor(
+		state.pipelineSchemas,
+		definition.CanonicalName,
+		definition.Namespace,
+		definition.Signature.Output,
+	)
+	if err != nil {
+		return "", compiler.SourceError(position, "precompiled build cannot lower @pipeline %q output type: %v", definition.CanonicalName, err)
+	}
+	bodyAST, err := state.compileFragment(fragmentSource, definition.CanonicalName, definition.Signature.InputName, inputType, outputType)
 	if err != nil {
 		return "", compiler.SourceError(position, "precompiled build cannot compile @pipeline %q: %v; use nflow build --embedded", definition.CanonicalName, err)
 	}
@@ -1638,16 +1764,6 @@ func generatedPipelineCallActionExpression(
 			helper, strings.Replace(baseTemplate, positionPlaceholder, "sourcePosition", 1),
 		))
 		expression = helper + "(" + positionExpression + ")"
-	}
-	if hasExplicitArguments {
-		factory, err := generatedDynamicArgumentsFactory(node, sourceName, state)
-		if err != nil {
-			return "", err
-		}
-		expression = fmt.Sprintf("runner.NewGeneratedExplicitPayloadAction(%s, %s, %s)", expression, generatedPosition(position, sourceName), factory)
-	}
-	if len(callModifiers) != 0 {
-		expression = fmt.Sprintf("runner.NewGeneratedModifierActionWithRegistry(%s, %s, generatedCircuitBreakers)", expression, generatedModifierInstructionsExpression(callModifiers))
 	}
 	return expression, nil
 }
@@ -2600,28 +2716,6 @@ func generatedExpressionPosition(expr compiler.Expr, sourceName string) compiler
 	return position
 }
 
-func generatedRootPipelineName(expr compiler.Expr, pipelines map[string]generatedPipelineDefinition) string {
-	if expr == nil {
-		return ""
-	}
-	nodes := flattenGeneratedPipe(expr)
-	if len(nodes) != 1 {
-		return ""
-	}
-	atom, ok := nodes[0].(*compiler.Atom)
-	if !ok || atom == nil {
-		return ""
-	}
-	if _, exists := pipelines[atom.Name]; exists {
-		return atom.Name
-	}
-	canonical := "pipeline." + atom.Name
-	if _, exists := pipelines[canonical]; exists {
-		return canonical
-	}
-	return ""
-}
-
 func flattenGeneratedPipe(expr compiler.Expr) []compiler.Expr {
 	if pipe, ok := expr.(*compiler.PipeExpr); ok {
 		return append(flattenGeneratedPipe(pipe.L), flattenGeneratedPipe(pipe.R)...)
@@ -3313,7 +3407,7 @@ func generatedValueExpression(value *compiler.Value) (sourceExpr string, imports
 }
 
 //nolint:gocyclo // Emits all generated metadata sections.
-func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompileMetadata) string {
+func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompileMetadata, commandTargetsOption ...[]generatedCommandTarget) string {
 	var source strings.Builder
 	source.WriteString("func generatedRuntimeMetadata() map[string]any {\n")
 	source.WriteString("\tcompileMeta := map[string]any{}\n")
@@ -3428,6 +3522,16 @@ func emitGeneratedKernelProgram(steps []generatedKernelStep, meta generatedCompi
 		source.WriteString("\t})\n")
 	}
 	source.WriteString("\treturn compileMeta\n}\n\nfunc generatedKernelProgram() action.AnyAction {\n")
+	if len(commandTargetsOption) != 0 && len(commandTargetsOption[0]) != 0 {
+		source.WriteString("\treturn runner.NewGeneratedCommandDispatch(map[string]runner.GeneratedCommandTarget{\n")
+		for _, target := range commandTargetsOption[0] {
+			fmt.Fprintf(&source, "\t\t%s: {PipelineName: %s, HasSchema: %t, Action: %s},\n",
+				strconv.Quote(target.CommandName), strconv.Quote(target.PipelineName),
+				target.HasSchema, target.ActionExpr)
+		}
+		source.WriteString("\t})\n}\n")
+		return source.String()
+	}
 	for i, step := range steps {
 		if i == 0 {
 			fmt.Fprintf(&source, "\tvar program action.AnyAction = %s\n", step.actionExpr)

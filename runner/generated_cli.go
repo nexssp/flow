@@ -14,6 +14,10 @@ type GeneratedCLIValues struct {
 	Arguments      []string
 	Command        string
 	ConfigDefaults map[string]string
+	// Request contains typed, explicitly supplied values for the selected
+	// command's request-schema fields. JSON payload values and schema defaults
+	// are merged with these values by the generated command dispatcher.
+	Request map[string]any
 }
 
 // GeneratedCLIBinder is implemented by the parser-free CLI binder linked into

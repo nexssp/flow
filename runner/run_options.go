@@ -63,12 +63,19 @@ func parseRunOptions(
 			return RunOptions{}, err
 		}
 		if stop {
-			return options, nil
+			break
 		}
 		i = next
 	}
 	if mode == RunOptionsSource {
 		options.Opts.Verbosity = CountVerbosity(options.Flags)
+	}
+	if mode == RunOptionsGenerated && binder != nil && options.Help {
+		if active, ok := binder.(interface{ ActiveCommand() (string, bool) }); ok {
+			if command, selected := active.ActiveCommand(); selected {
+				options.GeneratedCLI.Command = command
+			}
+		}
 	}
 	if mode == RunOptionsGenerated && binder != nil && !options.Help && !options.Opts.Info {
 		values, err := binder.Finish()
@@ -130,6 +137,11 @@ func parseRunOption(
 		}
 		return index, false, nil
 	case strings.HasPrefix(arg, "{"):
+		if mode == RunOptionsGenerated && binder != nil {
+			if positional, ok := binder.(interface{ AcceptsPositional(string) bool }); ok && positional.AcceptsPositional(arg) {
+				return parseGeneratedRunOption(args, index, options, binder)
+			}
+		}
 		if err := json.Unmarshal([]byte(arg), &options.Payload); err != nil {
 			return index, false, fmt.Errorf("invalid JSON payload: %w", err)
 		}

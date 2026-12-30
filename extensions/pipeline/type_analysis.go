@@ -77,14 +77,37 @@ func InputDescriptor(
 	pipelineName, namespace string,
 	selection compiler.PipelineSchemaSelection,
 ) (compiler.TypeDescriptor, error) {
+	return pipelineSelectionDescriptor(schemaMap, pipelineName, namespace, selection, true)
+}
+
+// OutputDescriptor computes the canonical static-analysis output descriptor
+// for a pipeline's declared response schema selection.
+func OutputDescriptor(
+	schemaMap map[string]schemaext.Schema,
+	pipelineName, namespace string,
+	selection compiler.PipelineSchemaSelection,
+) (compiler.TypeDescriptor, error) {
+	return pipelineSelectionDescriptor(schemaMap, pipelineName, namespace, selection, false)
+}
+
+func pipelineSelectionDescriptor(
+	schemaMap map[string]schemaext.Schema,
+	pipelineName, namespace string,
+	selection compiler.PipelineSchemaSelection,
+	request bool,
+) (compiler.TypeDescriptor, error) {
 	if selection.Name == "" {
 		return compiler.TypeDescriptor{}, nil
+	}
+	modifierName := "response-schema"
+	if request {
+		modifierName = "request-schema"
 	}
 	selected := schemaSelection{
 		name:         selection.Name,
 		strict:       selection.Strict,
 		array:        selection.Array,
-		modifierName: "request-schema",
+		modifierName: modifierName,
 	}
 	if namespace != "" && !schemaext.IsScalarTypeName(selected.name) {
 		qualified := namespace + selected.name
@@ -92,11 +115,18 @@ func InputDescriptor(
 			selected.name = qualified
 		}
 	}
-	resolved, err := resolvePipelineSchemasWithMap(schemaMap, pipelineName, pipelineSignature{input: &selected})
+	signature := pipelineSignature{output: &selected}
+	if request {
+		signature = pipelineSignature{input: &selected}
+	}
+	resolved, err := resolvePipelineSchemasWithMap(schemaMap, pipelineName, signature)
 	if err != nil {
 		return compiler.TypeDescriptor{}, err
 	}
-	return pipelineContractDescriptor(resolved.requestSchema, resolved.requestSelection.strict, true), nil
+	if request {
+		return pipelineContractDescriptor(resolved.requestSchema, resolved.requestSelection.strict, true), nil
+	}
+	return pipelineContractDescriptor(resolved.responseSchema, resolved.responseSelection.strict, false), nil
 }
 
 func objectContractFromBoundary(boundary *schemaBoundaryContract, strict, isRequest bool, visiting map[string]bool) *compiler.ObjectContract {
