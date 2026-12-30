@@ -94,26 +94,28 @@ func mayContainSecret(src []byte) bool {
 	return bytes.ContainsAny(src, ":=") && containsAssignmentSecretTrigger(src)
 }
 
-var secretAssignmentKeys = []string{
-	"api_key", "apikey", "api-key",
-	"api_token", "apitoken", "api-token",
-	"secret", "password", "passwd",
-	"auth_token", "authtoken", "auth-token",
-	"token",
-	"access_token", "accesstoken", "access-token",
-}
+var secretAssignmentKeysByInitial = func() map[byte][]string {
+	keys := []string{
+		"api_key", "apikey", "api-key",
+		"api_token", "apitoken", "api-token",
+		"secret", "password", "passwd",
+		"auth_token", "authtoken", "auth-token",
+		"token",
+		"access_token", "accesstoken", "access-token",
+	}
+	grouped := make(map[byte][]string)
+	for _, key := range keys {
+		grouped[key[0]] = append(grouped[key[0]], key)
+	}
+	return grouped
+}()
 
 func containsAssignmentSecretTrigger(src []byte) bool {
 	for i := range src {
 		if i > 0 && isSecretKeyBoundaryByte(src[i-1]) {
 			continue
 		}
-		switch lowerASCII(src[i]) {
-		case 'a', 's', 'p', 't':
-		default:
-			continue
-		}
-		for _, key := range secretAssignmentKeys {
+		for _, key := range secretAssignmentKeysByInitial[lowerASCII(src[i])] {
 			end := i + len(key)
 			if end > len(src) || !hasPrefixFoldASCII(src[i:end], key) {
 				continue
