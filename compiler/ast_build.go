@@ -21,6 +21,7 @@ import (
 	"github.com/nexssp/kernel/xfile"
 
 	"github.com/nexssp/flow/compiler/secret"
+	"github.com/nexssp/flow/flowruntime"
 	"github.com/nexssp/flow/internal/identifier"
 	"github.com/nexssp/flow/internal/maputil"
 )
@@ -333,22 +334,7 @@ func buildBindingAction(bCtx *BuildContext, binding *BindingExpr, inner action.A
 	if err := ValidateExpressionBindingName(binding.Name); err != nil {
 		return nil, SourceError(binding.Pos, "%v", err)
 	}
-	wrapped := action.Dynamic(inner).UseFirst(func(next action.Fn[any, any]) action.Fn[any, any] {
-		return func(ctx context.Context, request any) (any, error) {
-			if !HasExpressionScope(ctx) {
-				ctx = WithExpressionScope(ctx, request)
-			}
-			output, err := next(ctx, request)
-			if err != nil {
-				MarkExpressionBindingUnavailable(ctx, binding.Name)
-				return nil, err
-			}
-			if err := BindExpressionValue(ctx, binding.Name, output); err != nil {
-				return nil, xerr.Validation(err.Error())
-			}
-			return output, nil
-		}
-	}).Build()
+	wrapped := flowruntime.NewBinding(binding.Name, inner)
 	return inspectBuiltChild(bCtx, wrapped, "pipeline_binding", action.IntrospectionChild{
 		Node: inner, Relation: "binds", Role: "output", Label: binding.Name,
 	}), nil
@@ -760,14 +746,17 @@ func (p *ParallelExpr) Analyze(r CapabilityResolver) error {
 func (p *ParallelExpr) Build(ctx context.Context, bCtx *BuildContext) (action.AnyAction, error) {
 	flat := flattenParallel(p.Branches)
 	branches := make([]action.AnyAction, len(flat))
+	info := make([]flowruntime.ParallelBranchInfo, len(flat))
 	for i, child := range flat {
 		act, err := child.Build(ctx, bCtx)
 		if err != nil {
 			return nil, err
 		}
-		branches[i] = WithParallelInputIsolationAction(WithChildExpressionScopeAction(act))
+		branches[i] = flowruntime.PrepareParallelBranch(act)
+		_, directValue := child.(*ValueExpr)
+		info[i] = flowruntime.ParallelBranchInfo{DirectValue: directValue}
 	}
-	disambiguateParallelBranchKeys(branches, flat)
+	branches = flowruntime.LabelParallelBranches(branches, info, false)
 	program := action.ParallelAny("parallel", branches...).Build()
 	if !bCtx.Introspect {
 		return program, nil
@@ -785,76 +774,6 @@ func (p *ParallelExpr) Build(ctx context.Context, bCtx *BuildContext) (action.An
 	return action.WithComposition(program, action.IntrospectionComposition{
 		Kind: "parallel", Children: children,
 	}), nil
-}
-
-func disambiguateParallelBranchKeys(branches []action.AnyAction, expressions []Expr) {
-	baseKeys := make([]string, len(branches))
-	counts := make(map[string]int, len(branches))
-	for i, branch := range branches {
-		key := fmt.Sprintf("branch_%d", i)
-		if _, directValue := expressions[i].(*ValueExpr); directValue {
-			// `const` was the runtime generator name for these branches before
-			// direct-value expressions replaced it. Keep the result-map contract
-			// without restoring the removed runtime action.
-			key = "const"
-		} else if meta := branch.Describe(); meta != nil && meta.Name != "" {
-			key = meta.Name
-		}
-		baseKeys[i] = key
-		counts[key]++
-	}
-
-	used := make(map[string]struct{}, len(branches))
-	for _, key := range baseKeys {
-		if counts[key] == 1 {
-			used[key] = struct{}{}
-		}
-	}
-
-	occurrences := make(map[string]int)
-	for i, key := range baseKeys {
-		if counts[key] == 1 {
-			continue
-		}
-		occurrences[key]++
-		label := fmt.Sprintf("%s#%d", key, occurrences[key])
-		for {
-			if _, exists := used[label]; !exists {
-				break
-			}
-			label += "#"
-		}
-		used[label] = struct{}{}
-		branches[i] = &parallelLabeledAction{AnyAction: branches[i], name: label}
-	}
-}
-
-type parallelLabeledAction struct {
-	action.AnyAction
-	name string
-}
-
-func (a *parallelLabeledAction) Describe() *action.Meta {
-	meta := &action.Meta{Name: a.name}
-	if original := a.AnyAction.Describe(); original != nil {
-		*meta = *original
-		meta.Name = a.name
-	}
-	return meta
-}
-
-func (a *parallelLabeledAction) Children() []action.AnyAction {
-	if composite, ok := a.AnyAction.(action.Composite); ok {
-		return composite.Children()
-	}
-	return nil
-}
-
-func (a *parallelLabeledAction) CloneWithHooks(hooks ...action.AnyHook) action.AnyAction {
-	return &parallelLabeledAction{
-		AnyAction: a.AnyAction.CloneWithHooks(hooks...),
-		name:      a.name,
-	}
 }
 
 func flattenParallel(nodes []Expr) []Expr {
@@ -887,7 +806,7 @@ func (f *FallbackExpr) Build(ctx context.Context, bCtx *BuildContext) (action.An
 	}
 	left = WithChildExpressionScopeAction(left)
 	right = WithChildExpressionScopeAction(right)
-	return inspectBuiltPair(bCtx, action.FirstSuccessAny("fallback", left, right).Build(), "fallback",
+	return inspectBuiltPair(bCtx, flowruntime.NewFallback(left, right), "fallback",
 		action.IntrospectionChild{Node: left, Relation: "candidate", Role: "primary"},
 		action.IntrospectionChild{Node: right, Relation: "candidate", Role: "fallback"}), nil
 }
@@ -984,22 +903,7 @@ func (c *ConditionalExpr) Build(ctx context.Context, bCtx *BuildContext) (action
 }
 
 func normalizeConditionalCondition(inner action.AnyAction, bCtx *BuildContext) action.AnyAction {
-	condition := action.Dynamic(inner).UseFirst(func(next action.Fn[any, any]) action.Fn[any, any] {
-		return func(ctx context.Context, input any) (any, error) {
-			value, err := next(ctx, input)
-			if err != nil {
-				return nil, err
-			}
-			if _, ok := value.(bool); ok {
-				return value, nil
-			}
-			reflected := reflect.ValueOf(value)
-			if reflected.IsValid() && reflected.Kind() == reflect.Bool {
-				return reflected.Bool(), nil
-			}
-			return value, nil
-		}
-	}).Build()
+	condition := flowruntime.NormalizeConditionalCondition(inner)
 	return TrackActionComposition(bCtx, condition, action.IntrospectionComposition{
 		Kind: "conditional_condition",
 		Children: []action.IntrospectionChild{{
@@ -1021,35 +925,9 @@ func (l *LoopExpr) Build(ctx context.Context, bCtx *BuildContext) (action.AnyAct
 	if err != nil {
 		return nil, xerr.Validation("loop: invalid condition "+l.Until, err)
 	}
-	program := action.New("loop", func(runCtx context.Context, input any) (any, error) {
-		if !HasExpressionScope(runCtx) {
-			runCtx = WithExpressionScope(runCtx, input)
-		}
-		current := input
-		for turn := 1; turn <= 15; turn++ {
-			if err := runCtx.Err(); err != nil {
-				return nil, err
-			}
-			iterationCtx := WithChildExpressionScope(runCtx)
-			output, runErr := action.InvokeAny(iterationCtx, body, current)
-			if runErr != nil {
-				return nil, runErr
-			}
-			value, evalErr := prog.Evaluate(runCtx, output)
-			if evalErr != nil {
-				return nil, xerr.Validation(fmt.Sprintf("loop [loop]: termination condition %q failed on turn %d", l.Until, turn), evalErr)
-			}
-			satisfied, ok := value.(bool)
-			if !ok {
-				return nil, xerr.Validation(fmt.Sprintf("loop [loop]: termination condition %q returned %T, want bool on turn %d", l.Until, value, turn))
-			}
-			if satisfied {
-				return output, nil
-			}
-			current = output
-		}
-		return nil, xerr.Timeout("loop [loop]: exceeded 15 turns")
-	}).Tag("loop", "dynamic").Build()
+	program := flowruntime.NewLoop(l.Until, body, func(runCtx context.Context, output any) (any, error) {
+		return prog.Evaluate(runCtx, output)
+	})
 	if !bCtx.Introspect {
 		return program, nil
 	}
@@ -1076,44 +954,19 @@ func (a *AssertExpr) Build(_ context.Context, bCtx *BuildContext) (action.AnyAct
 			return nil, xerr.Validation("assert: invalid message expression "+a.MessageExpression, err)
 		}
 	}
-	program := action.New("assert", func(runCtx context.Context, input any) (any, error) {
-		value, evalErr := prog.Evaluate(runCtx, input)
-		passed, ok := value.(bool)
-		if evalErr == nil && ok && passed {
-			return input, nil
+	environment := func(_ context.Context, input any) map[string]any {
+		return BuildEnv(input)
+	}
+	var messageEval func(context.Context, map[string]any) (any, error)
+	if messageProgram != nil {
+		messageEval = func(ctx context.Context, env map[string]any) (any, error) {
+			return messageProgram.EvaluateEnvironment(ctx, env)
 		}
-
-		var failure string
-		switch {
-		case evalErr != nil:
-			failure = fmt.Sprintf("condition %q could not be evaluated: %v", a.Condition, evalErr)
-		case !ok:
-			failure = fmt.Sprintf("condition %q returned %T, want bool", a.Condition, value)
-		default:
-			failure = fmt.Sprintf("condition %q evaluated false", a.Condition)
-		}
-		if a.Message != "" {
-			return nil, xerr.Validation(a.Message)
-		}
-		if messageProgram != nil {
-			messageValue, messageErr := messageProgram.Evaluate(runCtx, input)
-			if messageErr != nil {
-				return nil, xerr.Validation(fmt.Sprintf(
-					"assert: %s; message expression %q could not be evaluated: %v",
-					failure, a.MessageExpression, messageErr), messageErr)
-			}
-			message, isString := messageValue.(string)
-			if !isString {
-				return nil, xerr.Validation(fmt.Sprintf(
-					"assert: %s; message expression %q returned %T, want string",
-					failure, a.MessageExpression, messageValue))
-			}
-			if message != "" {
-				return nil, xerr.Validation(message)
-			}
-		}
-		return nil, xerr.Validation("assert: " + failure)
-	}).Tag("guard", "assert").Build()
+	}
+	program := flowruntime.NewAssert(a.Condition, a.Message, a.MessageExpression, environment,
+		func(ctx context.Context, env map[string]any) (any, error) {
+			return prog.EvaluateEnvironment(ctx, env)
+		}, messageEval)
 	return inspectBuiltComposition(bCtx, program,
 		action.IntrospectionComposition{
 			Kind: "assertion", Opaque: true,

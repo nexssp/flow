@@ -2,13 +2,12 @@ package syntax
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/nexssp/kernel/action"
-	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/flowruntime"
 )
 
 const letKeywordName = "let"
@@ -168,17 +167,7 @@ func (e *LetExpr) Build(_ context.Context, bCtx *compiler.BuildContext) (action.
 	if err != nil {
 		return nil, err
 	}
-	return action.New("let.evaluate", func(execCtx context.Context, input any) (any, error) {
-		if !compiler.HasExpressionScope(execCtx) {
-			execCtx = compiler.WithExpressionScope(execCtx, input)
-		}
-		value, evalErr := program.Evaluate(execCtx, input)
-		if evalErr != nil {
-			return nil, xerr.Validation(fmt.Sprintf("let: cannot evaluate binding %q", e.Name), evalErr)
-		}
-		if bindErr := compiler.BindExpressionValue(execCtx, e.Name, value); bindErr != nil {
-			return nil, xerr.Validation("let: " + bindErr.Error())
-		}
-		return input, nil
-	}).Tag("control", "let").Build(), nil
+	return flowruntime.NewLet(e.Name, func(execCtx context.Context, input any) (any, error) {
+		return program.Evaluate(execCtx, input)
+	}), nil
 }

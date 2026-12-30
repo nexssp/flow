@@ -2,14 +2,13 @@ package syntax
 
 import (
 	"context"
-	"fmt"
 	"reflect"
 	"strings"
 
 	"github.com/nexssp/kernel/action"
-	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/flowruntime"
 )
 
 const ifKeywordName = "if"
@@ -249,26 +248,13 @@ func (e *IfExpr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action
 		elseBranch = compiler.WithChildExpressionScopeAction(elseBranch)
 	}
 
-	program := action.New("if.evaluate", func(execCtx context.Context, input any) (any, error) {
-		if !compiler.HasExpressionScope(execCtx) {
-			execCtx = compiler.WithExpressionScope(execCtx, input)
-		}
-		value, evalErr := condition.EvaluateEnvironment(execCtx, compiler.BuildExpressionEnv(input))
-		if evalErr != nil {
-			return nil, xerr.Validation("if: condition evaluation failed", evalErr)
-		}
-		matched, ok := value.(bool)
-		if !ok {
-			return nil, xerr.Validation(fmt.Sprintf("if: condition must return bool, got %T", value))
-		}
-		if matched {
-			return action.InvokeAny(execCtx, thenBranch, input)
-		}
-		if elseBranch == nil {
-			return input, nil
-		}
-		return action.InvokeAny(execCtx, elseBranch, input)
-	}).Tag("control", "if").Build()
+	program := flowruntime.NewIf(
+		func(execCtx context.Context, env map[string]any) (any, error) {
+			return condition.EvaluateEnvironment(execCtx, env)
+		},
+		func(_ context.Context, input any) map[string]any { return compiler.BuildExpressionEnv(input) },
+		thenBranch, elseBranch, nil,
+	)
 
 	composition := action.IntrospectionComposition{Kind: ifKeywordName}
 	if bCtx.Introspect {

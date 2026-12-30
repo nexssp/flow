@@ -2,8 +2,6 @@ package on_error
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"maps"
 	"reflect"
 
@@ -13,6 +11,7 @@ import (
 	compiler "github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/extensions/match"
 	onerruntime "github.com/nexssp/flow/extensions/on_error/runtime"
+	"github.com/nexssp/flow/flowruntime"
 )
 
 type ErrorGuardCase struct {
@@ -114,7 +113,6 @@ func (g *ErrorGuardExpr) Build(ctx context.Context, buildCtx *compiler.BuildCont
 	if err != nil {
 		return nil, err
 	}
-
 	recoveryActions := make([]action.AnyAction, len(g.Cases))
 	var children []action.IntrospectionChild
 	if buildCtx.Introspect {
@@ -140,7 +138,6 @@ func (g *ErrorGuardExpr) Build(ctx context.Context, buildCtx *compiler.BuildCont
 			}
 			seenKinds[current.Kind] = true
 		}
-
 		recoveryActions[i], err = current.Body.Build(ctx, buildCtx)
 		if err != nil {
 			return nil, err
@@ -155,32 +152,11 @@ func (g *ErrorGuardExpr) Build(ctx context.Context, buildCtx *compiler.BuildCont
 			})
 		}
 	}
-
-	program := action.CatchAny("on_error.guard", protected, func(execCtx context.Context, request any, primaryErr error) (any, error) {
-		if terminalErr := onerruntime.TerminalRecoveryError(execCtx, primaryErr); terminalErr != nil {
-			return nil, terminalErr
-		}
-
-		kind := xerr.From(primaryErr).Kind
-		caseIndex := -1
-		for i := range g.Cases {
-			if g.Cases[i].IsElse || g.Cases[i].Kind == kind {
-				caseIndex = i
-				break
-			}
-		}
-		if caseIndex < 0 {
-			return nil, primaryErr
-		}
-
-		handlerInput := onerruntime.RecoveryActionEnvironment(request, primaryErr)
-		result, handlerErr := action.InvokeAny(execCtx, recoveryActions[caseIndex], handlerInput)
-		if handlerErr != nil {
-			both := errors.Join(primaryErr, handlerErr)
-			return nil, fmt.Errorf("on_error recovery handler failed: %w", both)
-		}
-		return result, nil
-	}).Tag("error", "recovery").Build()
+	cases := make([]flowruntime.ErrorGuardCase, len(g.Cases))
+	for i, current := range g.Cases {
+		cases[i] = flowruntime.ErrorGuardCase{Kind: current.Kind, Else: current.IsElse, Action: recoveryActions[i]}
+	}
+	program := flowruntime.NewErrorGuard(protected, cases, onerruntime.TerminalRecoveryError, onerruntime.RecoveryActionEnvironment)
 	composition := action.IntrospectionComposition{Kind: "error_recovery", Children: children}
 	if buildCtx.Introspect {
 		composition.Opaque = true

@@ -74,7 +74,13 @@ func NewGeneratedProjectionWithFunctionsAndValues(
 	evaluate func(map[string]any) (any, error),
 	referencedBindings ...string,
 ) action.AnyAction {
-	return action.New("projection.project", func(ctx context.Context, input any) (any, error) {
+	return action.New("projection.project", func(ctx context.Context, input any) (result any, err error) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				result = nil
+				err = newGeneratedActionError(position, fmt.Errorf("generated projection evaluation failed: %v", recovered))
+			}
+		}()
 		if evaluate == nil {
 			return nil, newGeneratedActionError(position, errors.New("generated projection has no evaluator"))
 		}
@@ -449,13 +455,7 @@ func generatedProjectionStructField(value reflect.Value, name string) reflect.Va
 }
 
 // GeneratedProjectionBinary evaluates the arithmetic and comparison operators
-func GeneratedProjectionBinary(operator string, left, right any) (result any, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			result = nil
-			err = fmt.Errorf("operator %q failed: %v", operator, recovered)
-		}
-	}()
+func GeneratedProjectionBinary(operator string, left, right any) (any, error) {
 	if value, ok := generatedProjectionCompare(operator, left, right); ok {
 		return value, nil
 	}
@@ -603,18 +603,12 @@ func GeneratedProjectionLen(value any) (int, error) {
 }
 
 // GeneratedProjectionSum uses expr's accumulator semantics for generated sums.
-func GeneratedProjectionSum(value any) (result any, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			result = nil
-			err = fmt.Errorf("sum failed: %v", recovered)
-		}
-	}()
+func GeneratedProjectionSum(value any) (any, error) {
 	reflected := reflect.ValueOf(value)
 	if !reflected.IsValid() || reflected.Kind() != reflect.Slice && reflected.Kind() != reflect.Array {
 		return nil, fmt.Errorf("sum requires a sequence, got %T", value)
 	}
-	result = 0
+	var result any = 0
 	for index := range reflected.Len() {
 		item := reflected.Index(index).Interface()
 		result = exprruntime.Add(result, item)
@@ -624,13 +618,7 @@ func GeneratedProjectionSum(value any) (result any, err error) {
 
 // GeneratedProjectionUnary evaluates unary operators with expr-compatible
 // numeric semantics.
-func GeneratedProjectionUnary(operator string, value any) (result any, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			result = nil
-			err = fmt.Errorf("unary operator %q failed: %v", operator, recovered)
-		}
-	}()
+func GeneratedProjectionUnary(operator string, value any) (any, error) {
 	switch operator {
 	case "!", "not":
 		condition, err := GeneratedProjectionCondition(value)

@@ -10,6 +10,7 @@ import (
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/flowruntime"
 )
 
 const defaultLabel = "default"
@@ -124,17 +125,10 @@ func (m *Expr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compiler.TypeDesc
 }
 
 func (m *Expr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.AnyAction, error) {
-	type compiledCase struct {
-		bodyAct action.AnyAction
-	}
-
-	compiledCases := make([]compiledCase, len(m.Cases))
-	conditionCases := make([]ConditionCase, len(m.Cases))
 	var children []action.IntrospectionChild
 	if bCtx.Introspect {
 		children = make([]action.IntrospectionChild, 0, len(m.Cases))
 	}
-
 	var subjectProgram compiler.ExpressionProgram
 	if m.Subject != "" {
 		prog, err := bCtx.CompileExpression(m.Subject, m.Pos)
@@ -143,34 +137,27 @@ func (m *Expr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.A
 		}
 		subjectProgram = prog
 	}
-
-	for i, c := range m.Cases {
-		act, err := buildMatchCaseBody(ctx, bCtx, c.Body)
+	prepared := make([]flowruntime.MatchCase, len(m.Cases))
+	for i, current := range m.Cases {
+		act, err := buildMatchCaseBody(ctx, bCtx, current.Body)
 		if err != nil {
 			return nil, err
 		}
 		act = compiler.WithChildExpressionScopeAction(act)
-
-		cc := compiledCase{
-			bodyAct: act,
-		}
-		conditionCases[i].IsDefault = c.IsDefault
-
-		if !c.IsDefault {
-			condText := matchConditionExpression(m.Subject, c.Condition)
-
-			prog, err := bCtx.CompileExpression(condText, m.Pos)
+		prepared[i] = flowruntime.MatchCase{Default: current.IsDefault, Action: act}
+		if !current.IsDefault {
+			prog, err := bCtx.CompileExpression(matchConditionExpression(m.Subject, current.Condition), m.Pos)
 			if err != nil {
-				return nil, xerr.Validation("match: invalid case condition: "+c.Condition, err)
+				return nil, xerr.Validation("match: invalid case condition: "+current.Condition, err)
 			}
-			conditionCases[i].Expression = prog
+			conditionProgram := prog
+			prepared[i].Evaluate = func(execCtx context.Context, env map[string]any) (any, error) {
+				return conditionProgram.EvaluateEnvironment(execCtx, env)
+			}
 		}
-
-		compiledCases[i] = cc
 		if bCtx.Introspect {
-			role := "case"
-			label := "case"
-			if c.IsDefault {
+			role, label := "case", "case"
+			if current.IsDefault {
 				role, label = "default", "default"
 			}
 			children = append(children, action.IntrospectionChild{
@@ -178,25 +165,20 @@ func (m *Expr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.A
 			})
 		}
 	}
-
-	program := action.New("match.evaluate", func(execCtx context.Context, in any) (any, error) {
-		env := WithSymbolEnvironment(execCtx, compiler.BuildEnv(in))
-
-		if subjectProgram != nil {
-			subjVal, err := subjectProgram.Evaluate(execCtx, in)
+	environment := func(execCtx context.Context, input any) map[string]any {
+		return WithSymbolEnvironment(execCtx, compiler.BuildEnv(input))
+	}
+	var subjectEval func(context.Context, any, map[string]any) (any, error)
+	if subjectProgram != nil {
+		subjectEval = func(execCtx context.Context, input any, _ map[string]any) (any, error) {
+			value, err := subjectProgram.Evaluate(execCtx, input)
 			if err != nil {
 				return nil, xerr.BadRequest("match: failed to evaluate subject: "+m.Subject, err)
 			}
-			env["__match_subject__"] = subjVal
+			return value, nil
 		}
-
-		caseIndex := FirstMatchingCaseContext(execCtx, conditionCases, env)
-		if caseIndex >= 0 {
-			return action.InvokeAny(execCtx, compiledCases[caseIndex].bodyAct, in)
-		}
-
-		return in, nil
-	}).Tag("control", "match").Build()
+	}
+	program := flowruntime.NewMatch(environment, subjectEval, prepared)
 	composition := action.IntrospectionComposition{Kind: "match", Children: children}
 	if bCtx.Introspect {
 		composition.Opaque = true
@@ -204,7 +186,6 @@ func (m *Expr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.A
 	}
 	return compiler.TrackActionComposition(bCtx, program, composition), nil
 }
-
 func buildMatchCaseBody(ctx context.Context, bCtx *compiler.BuildContext, body compiler.Expr) (action.AnyAction, error) {
 	if atom, ok := body.(*compiler.Atom); ok && atom != nil &&
 		len(atom.Params) == 0 && len(atom.ParamValues) == 0 &&

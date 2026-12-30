@@ -2,14 +2,13 @@ package syntax
 
 import (
 	"context"
-	"fmt"
 	"reflect"
-	"slices"
 	"strconv"
 
 	"github.com/nexssp/kernel/action"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/flowruntime"
 )
 
 const parallelKeyword = "parallel"
@@ -81,16 +80,6 @@ func (namedParallelKeyword) Parse(p *compiler.Parser) (compiler.Expr, error) {
 type namedParallelBranch struct {
 	label string
 	expr  compiler.Expr
-}
-
-type namedParallelTask struct {
-	index int
-	input any
-}
-
-type namedParallelActionBranch struct {
-	label  string
-	action action.AnyAction
 }
 
 // NamedParallelExpr runs expressions concurrently and returns results keyed by
@@ -165,7 +154,7 @@ func namedParallelResultType(fields []reflect.StructField) (result reflect.Type)
 }
 
 func (e *NamedParallelExpr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.AnyAction, error) {
-	branches := make([]namedParallelActionBranch, 0, len(e.branches))
+	branches := make([]flowruntime.NamedParallelBranch, 0, len(e.branches))
 	var children []action.IntrospectionChild
 	if bCtx.Introspect {
 		children = make([]action.IntrospectionChild, 0, len(e.branches))
@@ -175,56 +164,15 @@ func (e *NamedParallelExpr) Build(ctx context.Context, bCtx *compiler.BuildConte
 		if err != nil {
 			return nil, err
 		}
-		compiled = compiler.WithParallelInputIsolationAction(
-			compiler.WithChildExpressionScopeAction(compiled),
-		)
-		branches = append(branches, namedParallelActionBranch{label: branch.label, action: compiled})
+		compiled = flowruntime.PrepareParallelBranch(compiled)
+		branches = append(branches, flowruntime.NamedParallelBranch{Label: branch.label, Action: compiled})
 		if bCtx.Introspect {
 			children = append(children, action.IntrospectionChild{
 				Node: compiled, Relation: compiler.IntrospectionKindBranch, Role: "branch", Label: branch.label,
 			})
 		}
 	}
-	branchWorker := action.New("parallel.named.branch", func(execCtx context.Context, task namedParallelTask) (any, error) {
-		branch := branches[task.index]
-		var result any
-		var branchErr error
-		func() {
-			defer func() {
-				if recovered := recover(); recovered != nil {
-					branchErr = fmt.Errorf("panic in parallel branch [%s]: %v", branch.label, recovered)
-				}
-			}()
-			result, branchErr = action.InvokeAny(execCtx, branch.action, task.input)
-		}()
-		return result, branchErr
-	}).Build()
-
-	programBuilder := action.New(parallelKeyword, func(execCtx context.Context, input any) (map[string]any, error) {
-		tasks := make([]namedParallelTask, len(branches))
-		for index := range branches {
-			tasks[index] = namedParallelTask{index: index, input: input}
-		}
-		outcomes := action.FanOutWithOptions(execCtx, branchWorker, tasks, action.AsyncOptions{})
-		results := make(map[string]any, len(branches))
-		for index, outcome := range outcomes {
-			if outcome.Err != nil {
-				return results, fmt.Errorf("parallel branch [%s] failed: %w", branches[index].label, outcome.Err)
-			}
-			results[branches[index].label] = outcome.Value
-		}
-		return results, nil
-	}).Description(fmt.Sprintf("Heterogeneous parallel execution of %d branches", len(branches)))
-	tags := []string{"parallel", "named", "composer"}
-	for _, branch := range branches {
-		for _, tag := range branch.action.Describe().Tags {
-			if !slices.Contains(tags, tag) {
-				tags = append(tags, tag)
-			}
-		}
-	}
-	programBuilder.Tag(tags...)
-	program := programBuilder.Build()
+	program := flowruntime.NewNamedParallel(branches)
 	return compiler.TrackActionComposition(bCtx, program, action.IntrospectionComposition{
 		Kind: "parallel.named", Children: children,
 	}), nil

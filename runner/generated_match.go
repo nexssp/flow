@@ -2,12 +2,12 @@ package runner
 
 import (
 	"context"
-	"errors"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/flowruntime"
 )
 
 // GeneratedMatchCase is one ordered match arm. Condition is evaluated in the
@@ -25,46 +25,32 @@ func NewGeneratedMatch(
 	cases []GeneratedMatchCase,
 	position GeneratedPosition,
 ) action.AnyAction {
-	prepared := make([]GeneratedMatchCase, len(cases))
+	prepared := make([]flowruntime.MatchCase, len(cases))
 	for i, current := range cases {
 		if current.Body != nil {
 			current.Body = compiler.WithChildExpressionScopeAction(current.Body)
 		}
-		prepared[i] = current
+		prepared[i] = flowruntime.MatchCase{Default: current.IsDefault, Action: current.Body}
+		if !current.IsDefault && current.Condition != nil {
+			condition := current.Condition
+			prepared[i].Evaluate = func(_ context.Context, env map[string]any) (any, error) {
+				return condition(env)
+			}
+		}
 	}
-	return action.New("match.evaluate", func(execCtx context.Context, input any) (any, error) {
-		environment := compiler.MergeSymbolNamespaces(execCtx, compiler.BuildEnv(input))
-		environment = MergeGeneratedCLIEnvironment(execCtx, environment)
-		if subject != nil {
-			subjectValue, err := subject(environment)
+	environment := func(execCtx context.Context, input any) map[string]any {
+		env := compiler.MergeSymbolNamespaces(execCtx, compiler.BuildEnv(input))
+		return MergeGeneratedCLIEnvironment(execCtx, env)
+	}
+	var subjectEval func(context.Context, any, map[string]any) (any, error)
+	if subject != nil {
+		subjectEval = func(_ context.Context, _ any, env map[string]any) (any, error) {
+			value, err := subject(env)
 			if err != nil {
 				return nil, newGeneratedActionError(position, xerr.BadRequest("match: failed to evaluate subject", err))
 			}
-			environment["__match_subject__"] = subjectValue
+			return value, nil
 		}
-		for _, current := range prepared {
-			if current.IsDefault {
-				if current.Body == nil {
-					return nil, newGeneratedActionError(position, errors.New("generated match default arm has no body"))
-				}
-				return action.InvokeAny(execCtx, current.Body, input)
-			}
-			if current.Condition == nil {
-				continue
-			}
-			value, err := current.Condition(environment)
-			if err != nil {
-				continue
-			}
-			matched, ok := value.(bool)
-			if !ok || !matched {
-				continue
-			}
-			if current.Body == nil {
-				return nil, newGeneratedActionError(position, errors.New("generated match arm has no body"))
-			}
-			return action.InvokeAny(execCtx, current.Body, input)
-		}
-		return input, nil
-	}).Tag("control", "match").Build()
+	}
+	return flowruntime.NewMatch(environment, subjectEval, prepared)
 }

@@ -3,12 +3,11 @@ package runner
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/nexssp/kernel/action"
-	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/flowruntime"
 )
 
 // NewGeneratedLoop builds Flow's bounded `loop(body) until(condition)` control
@@ -21,43 +20,21 @@ func NewGeneratedLoop(
 	body action.AnyAction,
 	condition func(map[string]any) (any, error),
 ) action.AnyAction {
-	return action.New("loop", func(runCtx context.Context, input any) (any, error) {
-		if body == nil {
+	if body == nil {
+		return action.New("loop", func(context.Context, any) (any, error) {
 			return nil, newGeneratedActionError(position, errors.New("generated loop has no body"))
-		}
-		if condition == nil {
+		}).Build()
+	}
+	if condition == nil {
+		return action.New("loop", func(context.Context, any) (any, error) {
 			return nil, newGeneratedActionError(position, errors.New("generated loop has no termination condition"))
-		}
-		if !compiler.HasExpressionScope(runCtx) {
-			runCtx = compiler.WithExpressionScope(runCtx, input)
-		}
-		current := input
-		for turn := 1; turn <= 15; turn++ {
-			if err := runCtx.Err(); err != nil {
-				return nil, err
-			}
-			iterationCtx := compiler.WithChildExpressionScope(runCtx)
-			output, runErr := action.InvokeAny(iterationCtx, body, current)
-			if runErr != nil {
-				return nil, runErr
-			}
-			environment := compiler.MergeSymbolNamespaces(runCtx, compiler.BuildEnv(output))
-			environment = MergeGeneratedCLIEnvironment(runCtx, environment)
-			value, evalErr := condition(environment)
-			if evalErr != nil {
-				return nil, xerr.Validation(fmt.Sprintf("loop [loop]: termination condition %q failed on turn %d", until, turn), evalErr)
-			}
-			satisfied, ok := value.(bool)
-			if !ok {
-				return nil, xerr.Validation(fmt.Sprintf("loop [loop]: termination condition %q returned %T, want bool on turn %d", until, value, turn))
-			}
-			if satisfied {
-				return output, nil
-			}
-			current = output
-		}
-		return nil, xerr.Timeout("loop [loop]: exceeded 15 turns")
-	}).Tag("loop", "dynamic").Build()
+		}).Build()
+	}
+	return flowruntime.NewLoop(until, body, func(runCtx context.Context, output any) (any, error) {
+		environment := compiler.MergeSymbolNamespaces(runCtx, compiler.BuildEnv(output))
+		environment = MergeGeneratedCLIEnvironment(runCtx, environment)
+		return condition(environment)
+	})
 }
 
 // NewGeneratedLet evaluates a Flow `let` binding expression in the current
@@ -67,24 +44,16 @@ func NewGeneratedLet(
 	name string,
 	value func(map[string]any) (any, error),
 ) action.AnyAction {
-	return action.New("let.evaluate", func(execCtx context.Context, input any) (any, error) {
-		if value == nil {
+	if value == nil {
+		return action.New("let.evaluate", func(context.Context, any) (any, error) {
 			return nil, newGeneratedActionError(position, errors.New("generated let has no value evaluator"))
-		}
-		if !compiler.HasExpressionScope(execCtx) {
-			execCtx = compiler.WithExpressionScope(execCtx, input)
-		}
+		}).Build()
+	}
+	return flowruntime.NewLet(name, func(execCtx context.Context, input any) (any, error) {
 		environment := compiler.MergeSymbolNamespaces(execCtx, compiler.BuildEnv(input))
 		environment = MergeGeneratedCLIEnvironment(execCtx, environment)
-		resolved, evalErr := value(environment)
-		if evalErr != nil {
-			return nil, xerr.Validation(fmt.Sprintf("let: cannot evaluate binding %q", name), evalErr)
-		}
-		if bindErr := compiler.BindExpressionValue(execCtx, name, resolved); bindErr != nil {
-			return nil, xerr.Validation("let: " + bindErr.Error())
-		}
-		return input, nil
-	}).Tag("control", "let").Build()
+		return value(environment)
+	})
 }
 
 // NewGeneratedRace runs candidates concurrently through Kernel's race

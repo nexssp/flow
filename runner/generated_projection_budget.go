@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"fmt"
 	"reflect"
 
 	exprruntime "github.com/expr-lang/expr/vm/runtime"
@@ -66,13 +65,7 @@ func (b *GeneratedProjectionBudget) Charge(value any, err error) (any, error) {
 }
 
 // Range checks the size of min..max before allocating it.
-func (b *GeneratedProjectionBudget) Range(left, right any) (result any, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			result = nil
-			err = fmt.Errorf("operator \"..\" failed: %v", recovered)
-		}
-	}()
+func (b *GeneratedProjectionBudget) Range(left, right any) (any, error) {
 	minimum, maximum := exprruntime.ToInt(left), exprruntime.ToInt(right)
 	if maximum < minimum {
 		return []int{}, nil
