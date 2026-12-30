@@ -15,7 +15,7 @@ import (
 func parseSourceRootFlag(args []string, index int, seen *bool) (value string, consumed int, matched bool, err error) {
 	arg := args[index]
 	switch {
-	case arg == "--source-root":
+	case arg == flagSourceRoot:
 		if *seen {
 			return "", 0, true, errors.New("--source-root may only be supplied once")
 		}

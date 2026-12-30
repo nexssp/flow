@@ -90,7 +90,7 @@ func parseRequireSourceArgs(args []string, allowPackage bool) (file, pattern str
 				continue
 			case arg == "--help" || arg == "-h":
 				return "", "", true, nil
-			case arg == "--package" || strings.HasPrefix(arg, "--package="):
+			case arg == flagPackage || strings.HasPrefix(arg, "--package="):
 				if !allowPackage {
 					return "", "", false, errors.New("reset does not accept --package")
 				}

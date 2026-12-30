@@ -158,7 +158,7 @@ func runLintInInvocation(ctx context.Context, inv *invocation, args []string) in
 	}
 	harnessArgs := []string{"lint"}
 	if options.sourceRoot != "" {
-		harnessArgs = append(harnessArgs, "--source-root", options.sourceRoot)
+		harnessArgs = append(harnessArgs, flagSourceRoot, options.sourceRoot)
 	}
 	if options.typesStrict {
 		harnessArgs = append(harnessArgs, "--types=strict")

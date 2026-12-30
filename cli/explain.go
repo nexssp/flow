@@ -138,7 +138,7 @@ func applyExplainOption(options *explainOptions, arg string) error {
 		options.actions = true
 	case "--plan":
 		options.plan = true
-	case "--json":
+	case flagJSON:
 		options.json = true
 	case "--dot":
 		options.dot = true

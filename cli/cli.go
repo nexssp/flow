@@ -203,7 +203,7 @@ func runSelf(ctx context.Context, inv *invocation, args []string) int {
 			Filters:      parseFilters(flags),
 			Verbose:      hasFlag(flags, "--verbose") || hasFlag(flags, "-v"),
 			NoColor:      hasFlag(flags, "--no-color"),
-			JSON:         hasFlag(flags, "--json"),
+			JSON:         hasFlag(flags, flagJSON),
 			SyntaxOnly:   hasFlag(flags, "--syntax-only"),
 			SaveBaseline: hasFlag(flags, "--save-baseline"),
 		}, bundles, inv.host)

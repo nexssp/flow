@@ -190,7 +190,7 @@ func thinHarnessArgsSupported(subcommand, flowPath string, args []string) bool {
 
 	payloadSeen := false
 	for _, arg := range args[1:] {
-		if arg == "--json" {
+		if arg == flagJSON {
 			continue
 		}
 		if !strings.HasPrefix(arg, "{") || payloadSeen {
@@ -206,7 +206,7 @@ func thinHarnessArgsSupported(subcommand, flowPath string, args []string) bool {
 }
 
 func thinHarnessSelected(subcommand, flowPath string, args []string, stdinIsTerminal, stdoutIsTerminal bool) bool {
-	if !stdinIsTerminal || (stdoutIsTerminal && !slices.Contains(args, "--json")) {
+	if !stdinIsTerminal || (stdoutIsTerminal && !slices.Contains(args, flagJSON)) {
 		return false
 	}
 	return thinHarnessArgsSupported(subcommand, flowPath, args)
@@ -404,7 +404,7 @@ func runEmbeddedInInvocation(ctx context.Context, inv *invocation, source string
 	if err != nil {
 		return fatalf("%v", err)
 	}
-	if !hasFlag(flags, "--json") {
+	if !hasFlag(flags, flagJSON) {
 		v, _, b := resolvedBuildInfo()
 		fmt.Fprintf(os.Stderr, "nexssflow %s (built %s)\n", v, b)
 	}
@@ -413,7 +413,7 @@ func runEmbeddedInInvocation(ctx context.Context, inv *invocation, source string
 }
 
 func runEmbeddedInfo(ctx context.Context, inv *invocation, source string, args []string) int {
-	wantJSON := hasFlag(args, "--json")
+	wantJSON := hasFlag(args, flagJSON)
 
 	clean, meta, cfg, err := inv.prepareRequiredSource(ctx, source, "<embedded>")
 	if err != nil {
@@ -552,7 +552,7 @@ func runSourceInInvocation(ctx context.Context, inv *invocation, src, name strin
 	cfg.CompileOpts = append(cfg.CompileOpts, compiler.WithCLIArgs(flags))
 
 	if hasFlag(flags, "-info") || hasFlag(flags, "--info") {
-		return printSourceInfo(ctx, cfg, src, name, clean, meta, hasFlag(flags, "--json"))
+		return printSourceInfo(ctx, cfg, src, name, clean, meta, hasFlag(flags, flagJSON))
 	}
 	preparedStart := time.Now()
 	prepared := compiler.PreparedSourceFromPreprocessed(src, name, clean, meta, cfg.CompileOpts...)
@@ -579,7 +579,7 @@ func printSourceInfo(ctx context.Context, cfg runner.Config, src, name, clean st
 func runPreparedSource(ctx context.Context, cfg runner.Config, src, name string, prepared *compiler.PreparedSource, preparationDuration time.Duration, payload map[string]any, flags []string, durability runner.DurabilityOptions, suppressOutput bool) int {
 	useColorErr := colorEnabled(os.Stderr)
 	useColorOut := colorEnabled(os.Stdout)
-	wantJSON := hasFlag(flags, "--json")
+	wantJSON := hasFlag(flags, flagJSON)
 	isTerm := terminal.IsTerminal(os.Stdout)
 
 	ctx, cfg, closeJournal, err := configureRunDurability(ctx, cfg, durability)

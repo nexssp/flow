@@ -20,7 +20,7 @@ const latestReleaseURL = "https://api.github.com/repos/nexssp/flow/releases/late
 var gitDescribeVersion = regexp.MustCompile(`-\d+-g[0-9a-f]+(-dirty)?$`)
 
 func runVersion(ctx context.Context, args []string) int {
-	if wantsHelp(args) || (len(args) == 2 && args[0] == "check" && wantsHelp(args[1:])) {
+	if wantsHelp(args) || (len(args) == 2 && args[0] == requireCheck && wantsHelp(args[1:])) {
 		PrintCommandHelp(os.Stdout, "version")
 		return 0
 	}
@@ -28,7 +28,7 @@ func runVersion(ctx context.Context, args []string) int {
 		Print(os.Stdout)
 		return 0
 	}
-	if len(args) != 1 || args[0] != "check" {
+	if len(args) != 1 || args[0] != requireCheck {
 		return fatalf("usage: nflow version [check]")
 	}
 	current, commit, _ := resolvedBuildInfo()

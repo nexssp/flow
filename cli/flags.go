@@ -7,7 +7,10 @@ package cli
 // before, the top-level dispatcher, the subcommand parsers, and
 // wantsHelp each carried their own literal, and drift was possible.
 const (
-	flagHelp      = "--help"
-	flagHelpShort = "-h"
-	flagHelpWord  = "help"
+	flagHelp       = "--help"
+	flagHelpShort  = "-h"
+	flagHelpWord   = "help"
+	flagJSON       = "--json"
+	flagPackage    = "--package"
+	flagSourceRoot = "--source-root"
 )
