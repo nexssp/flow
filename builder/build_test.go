@@ -301,6 +301,7 @@ func TestRunBuildRejectsLocalRequireFromBundleSourceModule(t *testing.T) {
 }
 
 func TestBuild_NativeRequireOptionsAndAlias(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	workDir := t.TempDir()
 	flowPath := filepath.Join(workDir, "native-require.nflow")
 	source := `@require nodes_dispatch as router

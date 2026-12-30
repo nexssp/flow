@@ -17,6 +17,7 @@ import (
 )
 
 func TestBuildHarnessSourceGraphLoadsExplicitLocalBundleImportsAndNestedRequirements(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	root := t.TempDir()
 	moduleRoot := filepath.Join(root, "backend")
 	writeSourceGraphFixture(t, filepath.Join(moduleRoot, "go.mod"), "module example.invalid/backend\ngo 1.27.5\n")
@@ -142,6 +143,7 @@ func TestBuildHarnessSourceGraphRejectsBundleImportWithoutRequire(t *testing.T) 
 }
 
 func TestBuildHarnessSourceGraphMatchesExternalBundleIDWithoutAlias(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	root := t.TempDir()
 	moduleRoot := filepath.Join(root, "backend")
 	writeLocalSourceBundleFixture(t, moduleRoot, "example.invalid/backend", "backend_bundle", "public.marker\n", "private.marker\n")
@@ -161,6 +163,7 @@ func TestBuildHarnessSourceGraphMatchesExternalBundleIDWithoutAlias(t *testing.T
 }
 
 func TestBuildHarnessSourceGraphResolvesRelativeLocalRequireFromExportedModule(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	root := t.TempDir()
 	moduleRoot := filepath.Join(root, "backend")
 	writeLocalSourceBundleFixture(t, moduleRoot, "example.invalid/backend", "backend_bundle", "@require ../child as child\npublic.marker\n", "private.marker\n")
@@ -188,6 +191,7 @@ func TestBuildHarnessSourceGraphResolvesRelativeLocalRequireFromExportedModule(t
 }
 
 func TestBuildHarnessSourceGraphResolvesLooseBundleRelativeRequireAfterInspectorCleanup(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	root := t.TempDir()
 	packageRoot := filepath.Join(root, "backend", "nexssflow")
 	writeSourceGraphFixture(t, filepath.Join(packageRoot, "library.go"), `package nexssflow
@@ -229,6 +233,7 @@ func Bundle(_ map[string]string) compiler.Bundle {
 }
 
 func TestBuildHarnessSourceGraphHonorsExternalBundleSourceModuleRoot(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	root := t.TempDir()
 	moduleRoot := filepath.Join(root, "backend")
 	packageDir := filepath.Join(moduleRoot, "nexssflow")
@@ -319,6 +324,7 @@ func TestMaterializeBundleSourceModulesCreatesEmptyDeclaredRoot(t *testing.T) {
 }
 
 func TestBuildHarnessSourceGraphRejectsDuplicateBundleIDsBeforeRelativeInclude(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	root := t.TempDir()
 	for _, name := range []string{"first", "second"} {
 		moduleRoot := filepath.Join(root, name)
@@ -450,6 +456,7 @@ func TestBuildHarnessSourceGraphShutsDownRegisteredSourceBundles(t *testing.T) {
 }
 
 func TestBuildHarnessSourceGraphPositionsMissingExternalBundleSources(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	root := t.TempDir()
 	moduleRoot := filepath.Join(root, "backend")
 	writeSourceGraphFixture(t, filepath.Join(moduleRoot, "go.mod"), "module example.invalid/backend\ngo 1.27.5\n")
