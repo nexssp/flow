@@ -1,5 +1,5 @@
 @description "Master release-gate smoke test: one deterministic run through representative Flow syntax and native actions"
-@include "_master_common.nflow" AS common
+@include "helpers/master_common.nflow" AS common
 @require data
 @data metrics :from="./fixtures/metrics.jsonl"
 @const RELEASE_LABEL = "master-smoke"
