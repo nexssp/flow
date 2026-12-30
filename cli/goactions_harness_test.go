@@ -103,7 +103,7 @@ func TestGoActionSourceRunTypedFixtureAndFailures(t *testing.T) {
 	}
 	for _, test := range failures {
 		t.Run(test.name, func(t *testing.T) {
-			_, stderr, err := runNflowWithHarnessCacheResult(t, goBin, flowRoot, cacheDir, "run", flowPath, test.payload, "--json")
+			_, stderr, err := runNflowWithHarnessCacheResultStdin(t, goBin, flowRoot, cacheDir, test.payload, "run", flowPath, "--json")
 			if err == nil {
 				t.Fatalf("source runner accepted invalid case %q", test.name)
 			}
@@ -224,6 +224,29 @@ func runNflowWithHarnessCacheResult(t *testing.T, goBin, flowRoot, cacheDir stri
 	cmd := exec.CommandContext(t.Context(), goBin, append([]string{"run", "./cmd/nflow"}, args...)...)
 	cmd.Dir = flowRoot
 	cmd.Env = replaceTestEnv(cmd.Environ(), "NFLOW_HARNESS_CACHE", cacheDir)
+	var stdoutBuffer, stderrBuffer bytes.Buffer
+	cmd.Stdout = &stdoutBuffer
+	cmd.Stderr = &stderrBuffer
+	runErr = cmd.Run()
+	return stdoutBuffer.String(), stderrBuffer.String(), runErr
+}
+
+func runNflowWithHarnessCacheResultStdin(t *testing.T, goBin, flowRoot, cacheDir, payload string, args ...string) (stdoutText, stderrText string, runErr error) {
+	t.Helper()
+	inputPath := filepath.Join(t.TempDir(), "payload.json")
+	if err := os.WriteFile(inputPath, []byte(payload), 0o600); err != nil {
+		t.Fatalf("write stdin payload: %v", err)
+	}
+	input, err := os.Open(inputPath)
+	if err != nil {
+		t.Fatalf("open stdin payload: %v", err)
+	}
+	defer input.Close()
+	// #nosec G204 -- test arguments are fixed by this test.
+	cmd := exec.CommandContext(t.Context(), goBin, append([]string{"run", "./cmd/nflow"}, args...)...)
+	cmd.Dir = flowRoot
+	cmd.Env = replaceTestEnv(cmd.Environ(), "NFLOW_HARNESS_CACHE", cacheDir)
+	cmd.Stdin = input
 	var stdoutBuffer, stderrBuffer bytes.Buffer
 	cmd.Stdout = &stdoutBuffer
 	cmd.Stderr = &stderrBuffer

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	compiler "github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/internal/lexical"
 )
 
 // ExpandArgumentMap implements compiler.ArgumentMapExpander. Map contents are
@@ -252,13 +253,13 @@ func (m *macroPrimary) expandNestedMapBodies(p *compiler.Parser, s string, depth
 	var out strings.Builder
 	for i := 0; i < len(s); {
 		if s[i] == '"' || s[i] == '\'' || s[i] == '`' {
-			end := skipQuoted(s, i)
+			end := lexical.SkipQuoted(s, i)
 			out.WriteString(s[i:end])
 			i = end
 			continue
 		}
 		if isMapCommentAt(s, i) {
-			end := skipLineComment(s, i)
+			end := lexical.SkipLineComment(s, i)
 			out.WriteString(s[i:end])
 			i = end
 			continue
@@ -291,11 +292,11 @@ func matchingMapBrace(s string, open int) (int, bool) {
 	for i := open + 1; i < len(s); i++ {
 		c := s[i]
 		if c == '"' || c == '\'' || c == '`' {
-			i = skipQuoted(s, i) - 1
+			i = lexical.SkipQuoted(s, i) - 1
 			continue
 		}
 		if isMapCommentAt(s, i) {
-			i = skipLineComment(s, i)
+			i = lexical.SkipLineComment(s, i)
 			continue
 		}
 		switch c {
@@ -316,7 +317,7 @@ func skipMapTrivia(s string, i int) int {
 		before := i
 		i = skipMapSpace(s, i)
 		if isMapCommentAt(s, i) {
-			i = skipLineComment(s, i)
+			i = lexical.SkipLineComment(s, i)
 		}
 		if before == i {
 			break

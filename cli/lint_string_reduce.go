@@ -7,6 +7,7 @@ import (
 	exprparser "github.com/expr-lang/expr/parser"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/internal/identifier"
 	"github.com/nexssp/flow/internal/lexical"
 )
 
@@ -17,25 +18,25 @@ func lintStringReduceIssues(path, source string) []LintIssue {
 	for offset := 0; offset < len(source); {
 		switch source[offset] {
 		case '"', '\'', '`':
-			offset = lintSkipQuotedSource(source, offset)
+			offset = lexical.SkipQuoted(source, offset)
 			continue
 		case '/':
 			if offset+1 < len(source) && source[offset+1] == '/' {
-				offset = lintSkipLineComment(source, offset)
+				offset = lexical.SkipLineComment(source, offset)
 				continue
 			}
 			if offset+1 < len(source) && source[offset+1] == '*' {
-				offset = lintSkipBlockComment(source, offset)
+				offset = lexical.SkipBlockComment(source, offset)
 				continue
 			}
 		case '#':
 			if lexical.IsHashLineComment(source, offset) {
-				offset = lintSkipLineComment(source, offset)
+				offset = lexical.SkipLineComment(source, offset)
 				continue
 			}
 		}
 
-		if !lintIdentifierStart(source[offset]) {
+		if !identifier.IsStartByte(source[offset]) {
 			offset++
 			continue
 		}
@@ -123,16 +124,16 @@ func lintCallClose(source string, open int) (int, bool) {
 	for offset := open + 1; offset < len(source); offset++ {
 		switch source[offset] {
 		case '"', '\'', '`':
-			offset = lintSkipQuotedSource(source, offset) - 1
+			offset = lexical.SkipQuoted(source, offset) - 1
 		case '/':
 			if offset+1 < len(source) && source[offset+1] == '/' {
-				offset = lintSkipLineComment(source, offset) - 1
+				offset = lexical.SkipLineComment(source, offset) - 1
 			} else if offset+1 < len(source) && source[offset+1] == '*' {
-				offset = lintSkipBlockComment(source, offset) - 1
+				offset = lexical.SkipBlockComment(source, offset) - 1
 			}
 		case '#':
 			if lexical.IsHashLineComment(source, offset) {
-				offset = lintSkipLineComment(source, offset) - 1
+				offset = lexical.SkipLineComment(source, offset) - 1
 			}
 		case '(':
 			closers = append(closers, ')')
@@ -153,34 +154,6 @@ func lintCallClose(source string, open int) (int, bool) {
 	return 0, false
 }
 
-func lintSkipQuotedSource(source string, start int) int {
-	quote := source[start]
-	for offset := start + 1; offset < len(source); offset++ {
-		if source[offset] == '\\' && quote != '`' {
-			offset++
-			continue
-		}
-		if source[offset] == quote {
-			return offset + 1
-		}
-	}
-	return len(source)
-}
-
-func lintSkipBlockComment(source string, start int) int {
-	if end := strings.Index(source[start+2:], "*/"); end >= 0 {
-		return start + 2 + end + 2
-	}
-	return len(source)
-}
-
-func lintSkipLineComment(source string, start int) int {
-	if end := strings.IndexByte(source[start:], '\n'); end >= 0 {
-		return start + end + 1
-	}
-	return len(source)
-}
-
 func lintPositionAtOffset(path, source string, offset int) compiler.Position {
 	offset = min(max(offset, 0), len(source))
 	prefix := source[:offset]
@@ -196,10 +169,6 @@ func isLintWhitespace(value byte) bool {
 	return value == ' ' || value == '\t' || value == '\r' || value == '\n'
 }
 
-func lintIdentifierStart(value byte) bool {
-	return value == '_' || value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z'
-}
-
 func lintIdentifierByte(value byte) bool {
-	return lintIdentifierStart(value) || value >= '0' && value <= '9' || value >= 0x80
+	return identifier.IsStartByte(value) || value >= '0' && value <= '9' || value >= 0x80
 }

@@ -6,6 +6,7 @@ import (
 
 	compiler "github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/internal/identifier"
+	"github.com/nexssp/flow/internal/lexical"
 )
 
 // importedMacroDeclarations exposes a module's macros under its include alias.
@@ -67,16 +68,16 @@ func qualifyMacroReferences(body string, bindings map[string]string) string {
 	for i := 0; i < len(body); {
 		switch body[i] {
 		case '"', '\'', '`':
-			next := skipQuoted(body, i)
+			next := lexical.SkipQuoted(body, i)
 			out.WriteString(body[i:next])
 			i = next
 		case '#':
-			next := skipLineComment(body, i)
+			next := lexical.SkipLineComment(body, i)
 			out.WriteString(body[i:next])
 			i = next
 		case '/':
 			if i+1 < len(body) && body[i+1] == '/' {
-				next := skipLineComment(body, i)
+				next := lexical.SkipLineComment(body, i)
 				out.WriteString(body[i:next])
 				i = next
 			} else {

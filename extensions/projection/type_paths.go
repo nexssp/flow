@@ -11,6 +11,7 @@ import (
 	"github.com/expr-lang/expr/parser"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/internal/identifier"
 	"github.com/nexssp/flow/internal/lexical"
 )
 
@@ -510,12 +511,12 @@ func nextProjectionBareIdentifier(source string, index, parenDepth int) (next, i
 	if isProjectionQuote(source[index]) {
 		return skipProjectionQuoted(source, index), 0, "", false
 	}
-	if !isProjectionIdentifierStart(source[index]) {
+	if !identifier.IsStartByte(source[index]) {
 		return index + 1, 0, "", false
 	}
 	identifierStart = index
 	index++
-	for index < len(source) && isProjectionIdentifierContinue(source[index]) {
+	for index < len(source) && identifier.IsContinueByte(source[index]) {
 		index++
 	}
 	return index, identifierStart, source[identifierStart:index], true

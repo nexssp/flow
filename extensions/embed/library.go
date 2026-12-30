@@ -25,6 +25,7 @@ import (
 	"github.com/nexssp/flow/compiler"
 	fileext "github.com/nexssp/flow/extensions/files"
 	"github.com/nexssp/flow/internal/identifier"
+	"github.com/nexssp/flow/internal/lexical"
 )
 
 const (
@@ -686,12 +687,12 @@ func validateExpression(text string, validate func(string) error) error {
 func scanExpression(text string, index int, validate func(string) error) (int, error) {
 	switch text[index] {
 	case '\'', '"', '`':
-		return skipQuoted(text, index), nil
+		return lexical.SkipQuoted(text, index), nil
 	case '#':
-		return skipComment(text, index), nil
+		return lexical.SkipLineComment(text, index), nil
 	}
 	if _, ok := strings.CutPrefix(text[index:], "//"); ok {
-		return skipComment(text, index), nil
+		return lexical.SkipLineComment(text, index), nil
 	}
 	start, ok := expressionReferenceStart(text, index)
 	if !ok {
@@ -726,29 +727,4 @@ func identifierEnd(text string, start int) int {
 		end++
 	}
 	return end
-}
-
-func skipQuoted(text string, start int) int {
-	quote := text[start]
-	for index := start + 1; index < len(text); {
-		if quote != '`' && text[index] == '\\' {
-			if index+1 == len(text) {
-				return len(text)
-			}
-			index += 2
-			continue
-		}
-		if text[index] == quote {
-			return index + 1
-		}
-		index++
-	}
-	return len(text)
-}
-
-func skipComment(text string, start int) int {
-	for start < len(text) && text[start] != '\n' {
-		start++
-	}
-	return start
 }

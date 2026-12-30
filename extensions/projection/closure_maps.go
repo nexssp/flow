@@ -3,6 +3,7 @@ package projection
 import (
 	"strings"
 
+	"github.com/nexssp/flow/internal/identifier"
 	"github.com/nexssp/flow/internal/lexical"
 )
 
@@ -31,7 +32,7 @@ func wrapCollectionClosureMapLiterals(source string) string {
 			index = next
 			continue
 		}
-		if isProjectionIdentifierStart(source[index]) && !isClosureMemberAccessBefore(source, index) {
+		if identifier.IsStartByte(source[index]) && !isClosureMemberAccessBefore(source, index) {
 			end := scanClosureIdentifierEnd(source, index)
 			name := source[index:end]
 			open := skipClosureSpaceAndComments(source, end)
@@ -102,7 +103,7 @@ func looksLikeClosureMapLiteral(inner string) bool {
 			return false
 		}
 		keyEnd = end
-	case isProjectionIdentifierStart(inner[pos]):
+	case identifier.IsStartByte(inner[pos]):
 		keyEnd = scanClosureIdentifierEnd(inner, pos)
 	default:
 		return false
@@ -122,7 +123,7 @@ func isCollectionClosureBuiltin(name string) bool {
 }
 
 func isClosureMemberAccessBefore(source string, index int) bool {
-	if index > 0 && isProjectionIdentifierContinue(source[index-1]) {
+	if index > 0 && identifier.IsContinueByte(source[index-1]) {
 		return true
 	}
 	return previousProjectionSignificant(source, index) == '.'
@@ -130,7 +131,7 @@ func isClosureMemberAccessBefore(source string, index int) bool {
 
 func scanClosureIdentifierEnd(source string, start int) int {
 	pos := start
-	for pos < len(source) && isProjectionIdentifierContinue(source[pos]) {
+	for pos < len(source) && identifier.IsContinueByte(source[pos]) {
 		pos++
 	}
 	return pos

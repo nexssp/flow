@@ -8,6 +8,7 @@ import (
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/internal/identifier"
 )
 
 type projectionIdentifierSpan struct {
@@ -117,7 +118,7 @@ func projectionIdentifierIsLocal(source, name string, start, end int) bool {
 			nameStart++
 		}
 		nameEnd := nameStart
-		for nameEnd < len(source) && isProjectionIdentifierContinue(source[nameEnd]) {
+		for nameEnd < len(source) && identifier.IsContinueByte(source[nameEnd]) {
 			nameEnd++
 		}
 

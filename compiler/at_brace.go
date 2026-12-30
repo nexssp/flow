@@ -181,11 +181,11 @@ func argumentPathShorthand(path string) (key, ref string, shorthand bool, err er
 	ref = strings.TrimPrefix(path, ".")
 	segments := strings.Split(ref, ".")
 	for _, segment := range segments {
-		if segment == "" || !isFunctionIdentifierStart(segment[0]) {
+		if segment == "" || !identifier.IsStartByte(segment[0]) {
 			return "", "", true, fmt.Errorf("invalid path shorthand %q", path)
 		}
 		for i := 1; i < len(segment); i++ {
-			if !isFunctionIdentifierContinue(segment[i]) && segment[i] != '-' {
+			if !identifier.IsContinueByte(segment[i]) && segment[i] != '-' {
 				return "", "", true, fmt.Errorf("invalid path shorthand %q", path)
 			}
 		}
@@ -464,7 +464,7 @@ func isBareReference(raw string) bool {
 	}
 	for index := range raw {
 		current := raw[index]
-		if current != '.' && current != '-' && !isFunctionIdentifierContinue(current) {
+		if current != '.' && current != '-' && !identifier.IsContinueByte(current) {
 			return false
 		}
 	}
@@ -472,12 +472,12 @@ func isBareReference(raw string) bool {
 }
 
 func isBareIdentifierValue(raw string) bool {
-	if raw == "" || !isFunctionIdentifierStart(raw[0]) {
+	if raw == "" || !identifier.IsStartByte(raw[0]) {
 		return false
 	}
 	for index := 1; index < len(raw); index++ {
 		current := raw[index]
-		if current == '.' || current == '-' || isFunctionIdentifierContinue(current) {
+		if current == '.' || current == '-' || identifier.IsContinueByte(current) {
 			continue
 		}
 		return false
@@ -684,14 +684,6 @@ func (b *braceScanner) hashStartsCommentAt(position int) bool {
 		}
 	}
 	return true
-}
-
-func isFunctionIdentifierStart(value byte) bool {
-	return identifier.IsStartByte(value)
-}
-
-func isFunctionIdentifierContinue(value byte) bool {
-	return identifier.IsContinueByte(value)
 }
 
 func isFunctionWhitespace(value byte) bool {

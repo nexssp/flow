@@ -17,6 +17,7 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/compiler/secret"
+	"github.com/nexssp/flow/internal/lexical"
 	"github.com/nexssp/flow/internal/lru"
 )
 
@@ -626,15 +627,7 @@ func projectionStaticFieldType(valueType reflect.Type, selector string) (reflect
 }
 
 func skipProjectionQuoted(raw string, index int) int {
-	quote := raw[index]
-	for index++; index < len(raw); {
-		var nextQuote byte
-		index, nextQuote = advanceProjectionQuote(raw, index, quote)
-		if nextQuote == 0 {
-			return index
-		}
-	}
-	return len(raw)
+	return lexical.SkipQuoted(raw, index)
 }
 
 func projectionStaticValue(valueType reflect.Type, selectorDepth ...int) any {

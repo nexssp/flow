@@ -484,7 +484,7 @@ func projectionFlowBlockBefore(raw string, brace int) bool {
 		return false
 	}
 
-	if isProjectionIdentifierContinue(raw[position-1]) {
+	if identifier.IsContinueByte(raw[position-1]) {
 		return projectionFlowBlockIdentifierBefore(raw, position)
 	}
 	if raw[position-1] != ')' {
@@ -529,7 +529,7 @@ func projectionFlowBlockBefore(raw string, brace int) bool {
 
 func projectionFlowBlockIdentifierBefore(raw string, position int) bool {
 	start := position - 1
-	for start > 0 && isProjectionIdentifierContinue(raw[start-1]) {
+	for start > 0 && identifier.IsContinueByte(raw[start-1]) {
 		start--
 	}
 	if start > 0 && raw[start-1] == '.' {
@@ -548,7 +548,7 @@ func projectionWordBefore(raw string, position int) string {
 		position--
 	}
 	end := position
-	for position > 0 && isProjectionIdentifierContinue(raw[position-1]) {
+	for position > 0 && identifier.IsContinueByte(raw[position-1]) {
 		position--
 	}
 	return raw[position:end]
@@ -661,15 +661,15 @@ func projectionQuotedLiteralEnd(raw string, start int) (int, bool) {
 }
 
 func projectionBareDataNameEnd(raw string, start int) int {
-	if start >= len(raw) || !isProjectionIdentifierStart(raw[start]) {
+	if start >= len(raw) || !identifier.IsStartByte(raw[start]) {
 		return start
 	}
 	position := start
 	for {
-		for position < len(raw) && isProjectionIdentifierContinue(raw[position]) {
+		for position < len(raw) && identifier.IsContinueByte(raw[position]) {
 			position++
 		}
-		if position+1 >= len(raw) || raw[position] != '.' || !isProjectionIdentifierStart(raw[position+1]) {
+		if position+1 >= len(raw) || raw[position] != '.' || !identifier.IsStartByte(raw[position+1]) {
 			return position
 		}
 		position += 2
@@ -751,11 +751,11 @@ func projectionLocalName(raw string, position int) (name string, next int, err e
 	for position < len(raw) && isProjectionWhitespace(raw[position]) {
 		position++
 	}
-	if position >= len(raw) || !isProjectionIdentifierStart(raw[position]) {
+	if position >= len(raw) || !identifier.IsStartByte(raw[position]) {
 		return "", -1, errors.New("projection: let requires a local identifier")
 	}
 	nameStart := position
-	for position < len(raw) && isProjectionIdentifierContinue(raw[position]) {
+	for position < len(raw) && identifier.IsContinueByte(raw[position]) {
 		position++
 	}
 	name = raw[nameStart:position]
@@ -933,11 +933,11 @@ func (s *projectionReferenceScanner) advance(raw string, position int) (int, boo
 			s.parenDepth--
 		}
 		return position + 1, false
-	case !isProjectionIdentifierStart(c):
+	case !identifier.IsStartByte(c):
 		return position + 1, false
 	}
 	end := position + 1
-	for end < len(raw) && isProjectionIdentifierContinue(raw[end]) {
+	for end < len(raw) && identifier.IsContinueByte(raw[end]) {
 		end++
 	}
 	if raw[position:end] != s.name {
@@ -1023,7 +1023,7 @@ func (s *projectionShorthandScanner) rewriteAt(index int) int {
 		return index + 1
 	case c == '.' && s.isObjectEntryStart():
 		return s.copyPathShorthand(index)
-	case isProjectionIdentifierStart(c):
+	case identifier.IsStartByte(c):
 		if s.isObjectEntryStart() {
 			if s.potentialTypedRootPath != nil {
 				if _, _, root, ok := projectionAnyNamedPathAt(s.raw, index); ok && root != expressionInputName {
@@ -1065,7 +1065,7 @@ func (s *projectionShorthandScanner) copyComment(index int) int {
 
 func (s *projectionShorthandScanner) copyIdentifier(index int) int {
 	end := index + 1
-	for end < len(s.raw) && isProjectionIdentifierContinue(s.raw[end]) {
+	for end < len(s.raw) && identifier.IsContinueByte(s.raw[end]) {
 		end++
 	}
 	field := s.raw[index:end]
@@ -1193,7 +1193,7 @@ func projectionDashedPathToIndexes(path string) string {
 	for i := 0; i < len(path); {
 		if path[i] == '.' {
 			start, end := i+1, i+1
-			for end < len(path) && (isProjectionIdentifierContinue(path[end]) || path[end] == '-') {
+			for end < len(path) && (identifier.IsContinueByte(path[end]) || path[end] == '-') {
 				end++
 			}
 			segment := path[start:end]
@@ -1223,11 +1223,11 @@ func projectionPathAt(raw string, index int) (end int, key string, ok bool) {
 	position := index + 1
 	for {
 		start := position
-		if position >= len(raw) || !isProjectionIdentifierStart(raw[position]) {
+		if position >= len(raw) || !identifier.IsStartByte(raw[position]) {
 			return index, "", false
 		}
 		position++
-		for position < len(raw) && (isProjectionIdentifierContinue(raw[position]) || raw[position] == '-') {
+		for position < len(raw) && (identifier.IsContinueByte(raw[position]) || raw[position] == '-') {
 			position++
 		}
 		key = raw[start:position]
@@ -1260,11 +1260,11 @@ func projectionNamedPathAt(raw string, index int, typedInputNames map[string]str
 }
 
 func projectionAnyNamedPathAt(raw string, index int) (end int, key, root string, ok bool) {
-	if index >= len(raw) || !isProjectionIdentifierStart(raw[index]) {
+	if index >= len(raw) || !identifier.IsStartByte(raw[index]) {
 		return index, "", "", false
 	}
 	rootEnd := index + 1
-	for rootEnd < len(raw) && isProjectionIdentifierContinue(raw[rootEnd]) {
+	for rootEnd < len(raw) && identifier.IsContinueByte(raw[rootEnd]) {
 		rootEnd++
 	}
 	root = raw[index:rootEnd]
@@ -1316,11 +1316,11 @@ func validateProjectionInputSpreadSpacing(raw string, scopes ...map[string]struc
 }
 
 func projectionBindingSpreadNameEnd(after string, scopes []map[string]struct{}) int {
-	if after == "" || !isProjectionIdentifierStart(after[0]) {
+	if after == "" || !identifier.IsStartByte(after[0]) {
 		return 0
 	}
 	end := 1
-	for end < len(after) && isProjectionIdentifierContinue(after[end]) {
+	for end < len(after) && identifier.IsContinueByte(after[end]) {
 		end++
 	}
 	name := after[:end]
@@ -1362,9 +1362,9 @@ func parseProjectionSpreadSource(after string, scopes []map[string]struct{}) (so
 		return after[:end], after[end:], true, nil
 	}
 	if after != "" && !isProjectionWhitespace(after[0]) && after[0] != '{' {
-		if isProjectionIdentifierStart(after[0]) {
+		if identifier.IsStartByte(after[0]) {
 			end := 1
-			for end < len(after) && isProjectionIdentifierContinue(after[end]) {
+			for end < len(after) && identifier.IsContinueByte(after[end]) {
 				end++
 			}
 			if projectionSpreadRefEndsAt(after, end) || after[end] == '.' {
@@ -1399,9 +1399,9 @@ func parseProjectionSpreadEntry(entry string, scopes ...map[string]struct{}) (so
 		if end, ok := projectionBindingSpreadEnd(candidate, scopes); ok {
 			return "", "", true, fmt.Errorf(`projection: binding spread must use "...%s" with no whitespace after "..."`, candidate[:end])
 		}
-		if candidate != "" && isProjectionIdentifierStart(candidate[0]) {
+		if candidate != "" && identifier.IsStartByte(candidate[0]) {
 			end := 1
-			for end < len(candidate) && isProjectionIdentifierContinue(candidate[end]) {
+			for end < len(candidate) && identifier.IsContinueByte(candidate[end]) {
 				end++
 			}
 			if projectionSpreadRefEndsAt(candidate, end) {
@@ -1555,21 +1555,13 @@ func projectionObjectEntryKeyAt(raw string, position int) (key string, next int,
 			return "", position, false
 		}
 		return key, end, true
-	case isProjectionIdentifierStart(raw[position]):
+	case identifier.IsStartByte(raw[position]):
 		start := position
-		for position < len(raw) && isProjectionIdentifierContinue(raw[position]) {
+		for position < len(raw) && identifier.IsContinueByte(raw[position]) {
 			position++
 		}
 		return raw[start:position], position, true
 	default:
 		return "", position, false
 	}
-}
-
-func isProjectionIdentifierStart(c byte) bool {
-	return identifier.IsStartByte(c)
-}
-
-func isProjectionIdentifierContinue(c byte) bool {
-	return identifier.IsContinueByte(c)
 }

@@ -134,11 +134,15 @@ func extractMacroRefs(body string) []string {
 	for i := 0; i < len(body); {
 		switch body[i] {
 		case '"', '\'', '`':
-			i = skipQuoted(body, i)
+			i = lexical.SkipQuoted(body, i)
 		case '#':
-			i = skipLineComment(body, i)
+			i = lexical.SkipLineComment(body, i)
 		case '/':
-			i = skipSlashOrComment(body, i)
+			if i+1 < len(body) && body[i+1] == '/' {
+				i = lexical.SkipLineComment(body, i)
+			} else {
+				i++
+			}
 		case '@':
 			var name string
 			name, i = readMacroRefAt(body, i)
@@ -151,44 +155,6 @@ func extractMacroRefs(body string) []string {
 		}
 	}
 	return refs
-}
-
-// skipQuoted advances past a quoted string starting at s[i] (which must
-// be a quote byte). Backslash escapes apply to single- and double-quoted
-// strings; backticks use expr-lang raw-string boundaries.
-func skipQuoted(s string, i int) int {
-	quote := s[i]
-	i++
-	for i < len(s) {
-		switch {
-		case s[i] == '\\' && quote != '`' && i+1 < len(s):
-			i += 2
-		case s[i] == quote:
-			return i + 1
-		default:
-			i++
-		}
-	}
-	return i
-}
-
-// skipLineComment advances past the remainder of the current line,
-// stopping just before the newline so the outer loop can observe it as
-// ordinary text.
-func skipLineComment(s string, i int) int {
-	for i < len(s) && s[i] != '\n' {
-		i++
-	}
-	return i
-}
-
-// skipSlashOrComment advances past `//...` when s[i:i+2] is a line
-// comment, or past the single slash otherwise.
-func skipSlashOrComment(s string, i int) int {
-	if i+1 < len(s) && s[i+1] == '/' {
-		return skipLineComment(s, i)
-	}
-	return i + 1
 }
 
 // readMacroRefAt reads `@name` starting at s[i] (which must be '@').
