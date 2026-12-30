@@ -78,18 +78,22 @@ func validateTypedExpressionPaths(source string, pos compiler.Position, staticTy
 	if err != nil {
 		return compiler.SourceError(pos, "projection: %v", err)
 	}
+	return validateTypedExpressionPathsNode(tree.Node, source, pos, staticTypes, checkBareIdentifiers)
+}
+
+func validateTypedExpressionPathsNode(root ast.Node, source string, pos compiler.Position, staticTypes map[string]reflect.Type, checkBareIdentifiers bool) error {
 	localTypes := maps.Clone(staticTypes)
 	if localTypes == nil {
 		localTypes = make(map[string]reflect.Type)
 	}
-	if err := collectProjectionLocalTypes(tree.Node, localTypes); err != nil {
+	if err := collectProjectionLocalTypes(root, localTypes); err != nil {
 		return compiler.SourceError(pos, "projection: %v", err)
 	}
 	optionalMembers := make(map[ast.Node]struct{})
 	optionalIdentifiers := make(map[string]struct{})
-	ast.Walk(&tree.Node, projectionNullCoalesceVisitor{members: optionalMembers, identifiers: optionalIdentifiers})
+	ast.Walk(&root, projectionNullCoalesceVisitor{members: optionalMembers, identifiers: optionalIdentifiers})
 	validator := projectionStaticPathValidator{types: localTypes, optionalMembers: optionalMembers}
-	ast.Walk(&tree.Node, &validator)
+	ast.Walk(&root, &validator)
 	if validator.err != nil {
 		return compiler.SourceError(pos, "projection: %w", validator.err)
 	}

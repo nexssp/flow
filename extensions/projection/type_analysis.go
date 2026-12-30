@@ -80,7 +80,11 @@ func analyzeProjectionTypes(
 		env[functionContextName] = context.Background()
 		staticTypes[functionContextName] = reflect.TypeFor[context.Context]()
 	}
-	if err := validateTypedExpressionPaths(source, pos, staticTypes, true); err != nil {
+	parsed, parseErr := parser.Parse(source)
+	if parseErr != nil {
+		return compiler.TypeDescriptor{}, compiler.SourceError(pos, "projection: %v", parseErr)
+	}
+	if err := validateTypedExpressionPathsNode(parsed.Node, source, pos, staticTypes, true); err != nil {
 		return compiler.TypeDescriptor{}, err
 	}
 
@@ -119,14 +123,12 @@ func analyzeProjectionTypes(
 			reflect.New(expressionFunctionType).Interface(),
 		))
 	}
-	if parsed, parseErr := parser.Parse(source); parseErr == nil {
-		visitor := secretExpressionVisitor{staticTypes: staticTypes}
-		ast.Walk(&parsed.Node, &visitor)
-		if visitor.usesSecret {
-			return compiler.TypeDescriptor{}, compiler.SourceError(pos, "projection: secret values cannot be converted, combined, sliced, or formatted")
-		}
-		warnOnReplacedRootFields(parsed.Node, pos, ctx)
+	visitor := secretExpressionVisitor{staticTypes: staticTypes}
+	ast.Walk(&parsed.Node, &visitor)
+	if visitor.usesSecret {
+		return compiler.TypeDescriptor{}, compiler.SourceError(pos, "projection: secret values cannot be converted, combined, sliced, or formatted")
 	}
+	warnOnReplacedRootFields(parsed.Node, pos, ctx)
 
 	program, err := compiler.CompileExpression(source, options...)
 	if err != nil {
@@ -134,10 +136,7 @@ func analyzeProjectionTypes(
 			if pathErr := validateTypedExpressionPaths(source, pos, staticTypes, true); pathErr != nil {
 				return compiler.TypeDescriptor{}, pathErr
 			}
-			if parsed, parseErr := parser.Parse(source); parseErr == nil {
-				return compiler.TypeDescriptor{Type: projectionOutputTypeWithStaticTypes(parsed.Node, staticTypes)}, nil
-			}
-			return compiler.TypeDescriptor{}, nil
+			return compiler.TypeDescriptor{Type: projectionOutputTypeWithStaticTypes(parsed.Node, staticTypes)}, nil
 		}
 		return compiler.TypeDescriptor{}, compiler.SourceError(pos, "projection: %v", err)
 	}
