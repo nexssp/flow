@@ -108,6 +108,11 @@ func containsAssignmentSecretTrigger(src []byte) bool {
 		if i > 0 && isSecretKeyBoundaryByte(src[i-1]) {
 			continue
 		}
+		switch lowerASCII(src[i]) {
+		case 'a', 's', 'p', 't':
+		default:
+			continue
+		}
 		for _, key := range secretAssignmentKeys {
 			end := i + len(key)
 			if end > len(src) || !hasPrefixFoldASCII(src[i:end], key) {
