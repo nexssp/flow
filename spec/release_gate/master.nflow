@@ -118,8 +118,10 @@
   -> @with_label(macro_label, "master")
 @end
 
-{ id: 2, raw: "```json\n{\"ok\":true,\"count\":2}\n```", plan: { query: "rag", year: 2024 } }
-  -> pipeline.master
+@scope :tag="master-scope" {
+  { id: 2, raw: "```json\n{\"ok\":true,\"count\":2}\n```", plan: { query: "rag", year: 2024 } }
+    -> pipeline.master
+}
 
 @assert {
   parsed_ok == true
