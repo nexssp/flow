@@ -1,0 +1,51 @@
+package compiler
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/nexssp/kernel/action"
+)
+
+type contractTestRequest struct {
+	Action     string  `json:"action"`
+	Iterations int     `json:"iterations"`
+	Tolerance  float64 `json:"tolerance"`
+	Enabled    bool    `json:"enabled"`
+}
+
+func contractTestBundle(fields []ArgFieldSpec) Bundle {
+	return Bundle{
+		ID: "contract_test",
+		Libraries: []action.Library{{Name: "contract_test", Actions: []action.AnyAction{
+			action.New("contract_test.run", func(_ context.Context, _ contractTestRequest) (string, error) {
+				return "", nil
+			}).Build(),
+		}}},
+		ArgSchemas: map[string][]ArgFieldSpec{"contract_test.run": fields},
+	}
+}
+
+func TestBundleArgumentSchemasValidateRequestFields(t *testing.T) {
+	t.Parallel()
+	valid := contractTestBundle([]ArgFieldSpec{
+		{Name: "action", Kind: ArgString},
+		{Name: "iterations", Kind: ArgInt},
+		{Name: "tolerance", Kind: ArgFloat},
+		{Name: "enabled", Kind: ArgBool},
+	})
+	if _, err := BundleArgumentSchemas(valid); err != nil {
+		t.Fatalf("valid argument schemas rejected: %v", err)
+	}
+
+	typo := contractTestBundle([]ArgFieldSpec{{Name: "iteration", Kind: ArgInt}})
+	if _, err := BundleArgumentSchemas(typo); err == nil || !strings.Contains(err.Error(), "not a field") {
+		t.Fatalf("typo error = %v, want missing field error", err)
+	}
+
+	wrongKind := contractTestBundle([]ArgFieldSpec{{Name: "tolerance", Kind: ArgInt}})
+	if _, err := BundleArgumentSchemas(wrongKind); err == nil || !strings.Contains(err.Error(), "has kind integer") {
+		t.Fatalf("wrong-kind error = %v, want kind mismatch", err)
+	}
+}

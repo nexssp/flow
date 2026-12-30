@@ -578,6 +578,9 @@ func BundleArgumentSchemas(bundles ...Bundle) (map[string][]ArgFieldSpec, error)
 		if bundle.Alias != "" && !IsValidNamespaceQualifier(bundle.Alias) {
 			return nil, fmt.Errorf("bundle %q: invalid @require namespace qualifier %q", bundle.ID, bundle.Alias)
 		}
+		if err := validateBundleArgumentSchemas(bundle); err != nil {
+			return nil, err
+		}
 		for name, fields := range bundle.ArgSchemas {
 			if !validQualifiedCapabilityName(name) {
 				return nil, fmt.Errorf("bundle %q: argument schema %q must declare a canonical fully-qualified name", bundle.ID, name)
