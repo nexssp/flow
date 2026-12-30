@@ -3,7 +3,6 @@ package fs
 import (
 	"bytes"
 	"regexp"
-	"strings"
 
 	"github.com/nexssp/flow/internal/identifier"
 )
@@ -273,5 +272,5 @@ func MaskSecrets(input string) string {
 	}
 	buf := bytes.NewBuffer(make([]byte, 0, len(input)))
 	MaskSecretsFast([]byte(input), buf)
-	return strings.Clone(buf.String())
+	return buf.String()
 }

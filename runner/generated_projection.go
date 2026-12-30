@@ -799,8 +799,18 @@ func GeneratedProjectionUniq(sequence any) ([]any, error) {
 		return nil, err
 	}
 	result := make([]any, 0, items.Len())
+	seenScalars := make(map[any]struct{})
 	for index := range items.Len() {
 		item := items.At(index)
+		switch item.(type) {
+		case nil, string, bool:
+			if _, duplicate := seenScalars[item]; duplicate {
+				continue
+			}
+			seenScalars[item] = struct{}{}
+			result = append(result, item)
+			continue
+		}
 		duplicate := false
 		for _, existing := range result {
 			if exprruntime.Equal(existing, item) {

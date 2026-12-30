@@ -17,7 +17,7 @@ type executionResolver struct {
 	base  compiler.CapabilityResolver
 	hooks []action.AnyHook
 
-	mu sync.Mutex
+	mu sync.RWMutex
 
 	mountedActions   map[string]action.AnyAction
 	mountedStreams   map[string]action.AnyStreamAction
@@ -167,6 +167,12 @@ func secretCaptureHook(scrubber *secret.Scrubber, requestType, responseType refl
 }
 
 func (r *executionResolver) Action(name string) (action.AnyAction, bool) {
+	r.mu.RLock()
+	if act, ok := r.mountedActions[name]; ok {
+		r.mu.RUnlock()
+		return act, true
+	}
+	r.mu.RUnlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.actionLocked(name)
@@ -196,27 +202,26 @@ func (r *executionResolver) actionLocked(name string) (action.AnyAction, bool) {
 }
 
 func (r *executionResolver) Actions() []action.AnyAction {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if r.actionsSnapshot != nil {
-		return r.actionsSnapshot
-	}
-
-	var baseNames []string
-	if lister, ok := r.base.(interface{ Actions() []action.AnyAction }); ok {
-		actions := lister.Actions()
-		baseNames = make([]string, len(actions))
-		for i := range actions {
-			baseNames[i] = actions[i].Describe().Name
+	return cachedResolverSnapshot(&r.mu, &r.actionsSnapshot, func() []action.AnyAction {
+		var baseNames []string
+		if lister, ok := r.base.(interface{ Actions() []action.AnyAction }); ok {
+			actions := lister.Actions()
+			baseNames = make([]string, len(actions))
+			for i := range actions {
+				baseNames[i] = actions[i].Describe().Name
+			}
 		}
-	}
-
-	r.actionsSnapshot = buildSnapshot(baseNames, r.mountedActions, r.actionLocked)
-	return r.actionsSnapshot
+		return buildSnapshot(baseNames, r.mountedActions, r.actionLocked)
+	})
 }
 
 func (r *executionResolver) Stream(name string) (action.AnyStreamAction, bool) {
+	r.mu.RLock()
+	if stream, ok := r.mountedStreams[name]; ok {
+		r.mu.RUnlock()
+		return stream, true
+	}
+	r.mu.RUnlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.streamLocked(name)
@@ -237,29 +242,28 @@ func (r *executionResolver) streamLocked(name string) (action.AnyStreamAction, b
 }
 
 func (r *executionResolver) Streams() []action.AnyStreamAction {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if r.streamsSnapshot != nil {
-		return r.streamsSnapshot
-	}
-
-	var baseNames []string
-	if lister, ok := r.base.(interface {
-		Streams() []action.AnyStreamAction
-	}); ok {
-		streams := lister.Streams()
-		baseNames = make([]string, len(streams))
-		for i := range streams {
-			baseNames[i] = streams[i].Describe().Name
+	return cachedResolverSnapshot(&r.mu, &r.streamsSnapshot, func() []action.AnyStreamAction {
+		var baseNames []string
+		if lister, ok := r.base.(interface {
+			Streams() []action.AnyStreamAction
+		}); ok {
+			streams := lister.Streams()
+			baseNames = make([]string, len(streams))
+			for i := range streams {
+				baseNames[i] = streams[i].Describe().Name
+			}
 		}
-	}
-
-	r.streamsSnapshot = buildSnapshot(baseNames, r.mountedStreams, r.streamLocked)
-	return r.streamsSnapshot
+		return buildSnapshot(baseNames, r.mountedStreams, r.streamLocked)
+	})
 }
 
 func (r *executionResolver) Operator(name string) (action.NamedOperator, bool) {
+	r.mu.RLock()
+	if operator, ok := r.mountedOperators[name]; ok {
+		r.mu.RUnlock()
+		return operator, true
+	}
+	r.mu.RUnlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.operatorLocked(name)
@@ -280,24 +284,34 @@ func (r *executionResolver) operatorLocked(name string) (action.NamedOperator, b
 }
 
 func (r *executionResolver) Operators() []action.NamedOperator {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if r.operatorsSnapshot != nil {
-		return r.operatorsSnapshot
-	}
-
-	var baseNames []string
-	if lister, ok := r.base.(interface{ Operators() []action.NamedOperator }); ok {
-		ops := lister.Operators()
-		baseNames = make([]string, len(ops))
-		for i := range ops {
-			baseNames[i] = ops[i].Name
+	return cachedResolverSnapshot(&r.mu, &r.operatorsSnapshot, func() []action.NamedOperator {
+		var baseNames []string
+		if lister, ok := r.base.(interface{ Operators() []action.NamedOperator }); ok {
+			ops := lister.Operators()
+			baseNames = make([]string, len(ops))
+			for i := range ops {
+				baseNames[i] = ops[i].Name
+			}
 		}
-	}
+		return buildSnapshot(baseNames, r.mountedOperators, r.operatorLocked)
+	})
+}
 
-	r.operatorsSnapshot = buildSnapshot(baseNames, r.mountedOperators, r.operatorLocked)
-	return r.operatorsSnapshot
+func cachedResolverSnapshot[T any](mu *sync.RWMutex, snapshot *[]T, build func() []T) []T {
+	mu.RLock()
+	if *snapshot != nil {
+		value := *snapshot
+		mu.RUnlock()
+		return value
+	}
+	mu.RUnlock()
+	mu.Lock()
+	defer mu.Unlock()
+	if *snapshot != nil {
+		return *snapshot
+	}
+	*snapshot = build()
+	return *snapshot
 }
 
 func buildSnapshot[T any](baseNames []string, mounted map[string]T, getLocked func(string) (T, bool)) []T {
