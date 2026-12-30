@@ -598,10 +598,14 @@ func versionSatisfiesConstraints(version string, constraints []string) (bool, er
 	return true, nil
 }
 
+//nolint:gocyclo // One pass collects root/include/version constraints around preprocessing.
 func collectVersionConstraints(ctx context.Context, inv *invocation, path string) ([]string, error) {
 	data, err := readSourceFile(path)
 	if err != nil {
 		return nil, err
+	}
+	if !mayContainToolchainConstraints(string(data)) {
+		return nil, nil
 	}
 	inspectCtx := flow_version.WithDeferredCompatibilityCheck(ctx)
 	directives, err := inv.directiveTable()
@@ -669,6 +673,15 @@ func collectVersionConstraints(ctx context.Context, inv *invocation, path string
 	}
 	visit(rootMetadata)
 	return constraints, nil
+}
+
+func mayContainToolchainConstraints(source string) bool {
+	for _, marker := range []string{"@nflow_version", "@include", "@require"} {
+		if strings.Contains(source, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func toolchainPreflightSources(ctx context.Context, path, source string, bundles []compiler.Bundle, directives *compiler.DirectiveTable) ([]compiler.BuildSource, error) {
