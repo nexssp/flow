@@ -30,10 +30,7 @@ func Bundle(_ map[string]string) compiler.Bundle {
 		Directives:   []compiler.Directive{Directive},
 		InheritScope: inheritFunctions,
 		OnPreprocess: func(meta map[string]any) compiler.PreprocessContributions {
-			set, _ := compiler.ExpressionCompilerFromMeta(meta).(*projection.FunctionSet)
-			if set == nil {
-				set = functionSetFromMeta(meta)
-			}
+			set, _ := ExpressionCompilerFromMeta(meta).(*projection.FunctionSet)
 			if set == nil {
 				return compiler.PreprocessContributions{}
 			}
@@ -62,8 +59,9 @@ func Bundle(_ map[string]string) compiler.Bundle {
 // ExpressionCompilerFromMeta returns a compiler for all functions visible in
 // one source, including functions mounted through its @include namespaces.
 func ExpressionCompilerFromMeta(meta map[string]any) compiler.ExpressionCompiler {
-	if existing := compiler.ExpressionCompilerFromMeta(meta); existing != nil {
-		if set, ok := existing.(*projection.FunctionSet); ok && set != nil {
+	existing := compiler.ExpressionCompilerFromMeta(meta)
+	if existing != nil {
+		if set, ok := existing.(*projection.FunctionSet); ok && set != nil && set.HasTypeResolver() {
 			return set
 		}
 	}

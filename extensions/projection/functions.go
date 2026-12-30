@@ -35,6 +35,15 @@ type FunctionDefinition struct {
 	Position   compiler.Position
 }
 
+// FunctionTypeResolver lets source-local @func declarations use schema types
+// without coupling projection analysis to the schema extension.
+type FunctionTypeResolver interface {
+	ResolveFunctionType(name string) (reflect.Type, bool, error)
+	CoerceFunctionValue(name string, value any) (any, error)
+	CoerceFunctionParameter(name string, value any) (any, error)
+	HasSchemaTypes() bool
+}
+
 // FunctionSet is immutable after construction and can be shared by the
 // projections compiled from one source/module. Its cache is deliberately local
 // to that source; identical expression text in another source cannot reuse a
@@ -44,6 +53,7 @@ type FunctionSet struct {
 	byName      map[string]FunctionDefinition
 	internal    map[string]string
 	contextName string
+	resolver    FunctionTypeResolver
 
 	once       sync.Once
 	programs   map[string]*vm.Program
@@ -71,6 +81,19 @@ func NewFunctionSet(definitions []FunctionDefinition) *FunctionSet {
 		set.internal[definition.Name] = fmt.Sprintf("__nflow_func_%d", i)
 	}
 	return set
+}
+
+// NewFunctionSetWithResolver creates a function set that resolves @schema
+// names in parameter and result types through the supplied resolver.
+func NewFunctionSetWithResolver(definitions []FunctionDefinition, resolver FunctionTypeResolver) *FunctionSet {
+	set := NewFunctionSet(definitions)
+	set.resolver = resolver
+	return set
+}
+
+// HasTypeResolver reports whether this function set can resolve schema types.
+func (s *FunctionSet) HasTypeResolver() bool {
+	return s != nil && s.resolver != nil && s.resolver.HasSchemaTypes()
 }
 
 // Definitions returns a deep copy of the source-local functions for build-time
@@ -159,7 +182,13 @@ func MergeFunctionSets(older, newer *FunctionSet) *FunctionSet {
 		definitions = append(definitions, definition)
 		seen[definition.Name] = definition
 	}
-	return NewFunctionSet(definitions)
+	merged := NewFunctionSet(definitions)
+	if newer.resolver != nil {
+		merged.resolver = newer.resolver
+	} else {
+		merged.resolver = older.resolver
+	}
+	return merged
 }
 
 func sameFunctionDefinition(left, right FunctionDefinition) bool {
@@ -280,7 +309,7 @@ func (s *FunctionSet) compileFunctions() error {
 		}
 	}
 	for _, definition := range s.definitions {
-		if err := validateFunctionSignature(definition); err != nil {
+		if err := s.validateFunctionSignature(definition); err != nil {
 			return compiler.SourceError(definition.Position, "@func %s: %v", definition.Name, err)
 		}
 	}
@@ -295,12 +324,18 @@ func (s *FunctionSet) compileFunctions() error {
 		rewritten, _ := s.rewriteCalls(definition.Body)
 		env := make(map[string]any, len(definition.Parameters)+1)
 		for _, parameter := range definition.Parameters {
-			typeOf, _ := functionType(parameter.Type)
+			typeOf, ok, err := s.typeOf(parameter.Type)
+			if err != nil {
+				return compiler.SourceError(definition.Position, "@func %s: %v", definition.Name, err)
+			}
+			if !ok {
+				return compiler.SourceError(definition.Position, "@func %s: unsupported parameter type %q", definition.Name, parameter.Type)
+			}
 			env[parameter.Name] = reflect.Zero(typeOf).Interface()
 		}
 		env[s.contextName] = context.Background()
 		compileOptions := append([]expr.Option{expr.Env(env), expr.DisableBuiltin("now")}, options...)
-		if resultOption := resultTypeOption(definition.Result); resultOption != nil {
+		if resultOption := s.resultTypeOption(definition.Result); resultOption != nil {
 			compileOptions = append(compileOptions, resultOption)
 		}
 		program, compileErr := compiler.CompileExpression(rewritten, compileOptions...)
@@ -312,11 +347,13 @@ func (s *FunctionSet) compileFunctions() error {
 	return nil
 }
 
-func validateFunctionSignature(definition FunctionDefinition) error {
+func (s *FunctionSet) validateFunctionSignature(definition FunctionDefinition) error {
 	if !identifier.IsQualified(definition.Name) {
 		return fmt.Errorf("invalid name %q; use namespace.function", definition.Name)
 	}
-	if _, ok := functionType(definition.Result); !ok {
+	if _, ok, err := s.typeOf(definition.Result); err != nil {
+		return err
+	} else if !ok {
 		return fmt.Errorf("unsupported result type %q", definition.Result)
 	}
 	seen := make(map[string]struct{}, len(definition.Parameters))
@@ -328,7 +365,9 @@ func validateFunctionSignature(definition FunctionDefinition) error {
 			return fmt.Errorf("duplicate parameter %q", parameter.Name)
 		}
 		seen[parameter.Name] = struct{}{}
-		if _, ok := functionType(parameter.Type); !ok {
+		if _, ok, err := s.typeOf(parameter.Type); err != nil {
+			return err
+		} else if !ok {
 			return fmt.Errorf("unsupported parameter type %q for %q", parameter.Type, parameter.Name)
 		}
 	}
@@ -341,7 +380,10 @@ func (s *FunctionSet) expressionOptions() ([]expr.Option, error) {
 		parameterTypes := make([]reflect.Type, len(definition.Parameters)+1)
 		parameterTypes[0] = reflect.TypeFor[context.Context]()
 		for i, parameter := range definition.Parameters {
-			typeOf, ok := functionType(parameter.Type)
+			typeOf, ok, err := s.typeOf(parameter.Type)
+			if err != nil {
+				return nil, compiler.SourceError(definition.Position, "@func %s: %v", definition.Name, err)
+			}
 			if !ok {
 				return nil, compiler.SourceError(definition.Position, "@func %s: unsupported parameter type %q", definition.Name, parameter.Type)
 			}
@@ -349,14 +391,21 @@ func (s *FunctionSet) expressionOptions() ([]expr.Option, error) {
 			// even when every runtime value matches the declared concrete type.
 			// Keep the public call signature dynamic for those parameters and
 			// perform the declared recursive coercion in the invoker.
-			if typeOf.Kind() == reflect.Slice || typeOf.Kind() == reflect.Map || typeOf.Kind() == reflect.Interface {
+			_, primitive := functionvalue.Type(parameter.Type)
+			if !primitive || typeOf.Kind() == reflect.Slice || typeOf.Kind() == reflect.Map || typeOf.Kind() == reflect.Interface {
 				typeOf = reflect.TypeFor[any]()
 			}
 			parameterTypes[i+1] = typeOf
 		}
-		resultType, ok := functionType(definition.Result)
+		resultType, ok, err := s.typeOf(definition.Result)
+		if err != nil {
+			return nil, compiler.SourceError(definition.Position, "@func %s: %v", definition.Name, err)
+		}
 		if !ok {
 			return nil, compiler.SourceError(definition.Position, "@func %s: unsupported result type %q", definition.Name, definition.Result)
+		}
+		if _, primitive := functionvalue.Type(definition.Result); !primitive {
+			resultType = reflect.TypeFor[any]()
 		}
 		signature := reflect.FuncOf(parameterTypes, []reflect.Type{resultType}, false)
 		options = append(options, expr.Function(
@@ -384,8 +433,7 @@ func (s *FunctionSet) makeInvoker(definition FunctionDefinition) func(...any) (a
 		env := make(map[string]any, len(arguments))
 		env[s.contextName] = executionContext
 		for i, parameter := range definition.Parameters {
-			typeOf, _ := functionType(parameter.Type)
-			value, err := coerceFunctionValue(arguments[i+1], typeOf)
+			value, err := s.coerceFunctionParameter(parameter.Type, arguments[i+1])
 			if err != nil {
 				return nil, xerr.Validation(fmt.Sprintf("@func %s: parameter %q: %v", definition.Name, parameter.Name, err))
 			}
@@ -395,8 +443,7 @@ func (s *FunctionSet) makeInvoker(definition FunctionDefinition) func(...any) (a
 		if err != nil {
 			return nil, xerr.BadRequest("@func "+definition.Name+" evaluation failed", err)
 		}
-		resultType, _ := functionType(definition.Result)
-		converted, err := coerceFunctionValue(result, resultType)
+		converted, err := s.coerceFunctionValue(definition.Result, result)
 		if err != nil {
 			return nil, xerr.Validation(fmt.Sprintf("@func %s: result: %v", definition.Name, err))
 		}
@@ -545,10 +592,52 @@ func functionType(name string) (reflect.Type, bool) {
 	return functionvalue.Type(name)
 }
 
+func (s *FunctionSet) typeOf(name string) (reflect.Type, bool, error) {
+	if typeOf, ok := functionType(name); ok {
+		return typeOf, true, nil
+	}
+	if s != nil && s.resolver != nil {
+		return s.resolver.ResolveFunctionType(name)
+	}
+	return nil, false, nil
+}
+
 // ParseFunctionType resolves a supported @func parameter or result type.
 // It accepts the scalar types plus any, recursively nested []T and map[string]T.
 func ParseFunctionType(name string) (reflect.Type, bool) {
 	return functionType(name)
+}
+
+func (s *FunctionSet) resultTypeOption(name string) expr.Option {
+	typeOf, ok := functionType(name)
+	if !ok || typeOf == nil || typeOf.Kind() == reflect.Interface {
+		return nil
+	}
+	return expr.AsKind(typeOf.Kind())
+}
+
+func (s *FunctionSet) coerceFunctionValue(name string, value any) (any, error) {
+	if target, ok := functionType(name); ok {
+		return functionvalue.Coerce(value, target)
+	}
+	if s != nil && s.resolver != nil {
+		return s.resolver.CoerceFunctionValue(name, value)
+	}
+	return nil, fmt.Errorf("unsupported @func type %q", name)
+}
+
+func (s *FunctionSet) coerceFunctionParameter(name string, value any) (any, error) {
+	if target, ok := functionType(name); ok {
+		return functionvalue.Coerce(value, target)
+	}
+	if s != nil && s.resolver != nil {
+		return s.resolver.CoerceFunctionParameter(name, value)
+	}
+	return nil, fmt.Errorf("unsupported @func type %q", name)
+}
+
+func coerceFunctionValue(value any, target reflect.Type) (any, error) {
+	return functionvalue.Coerce(value, target)
 }
 
 func resultTypeOption(name string) expr.Option {
@@ -557,10 +646,6 @@ func resultTypeOption(name string) expr.Option {
 		return nil
 	}
 	return expr.AsKind(typeOf.Kind())
-}
-
-func coerceFunctionValue(value any, target reflect.Type) (any, error) {
-	return functionvalue.Coerce(value, target)
 }
 
 func isFunctionWhitespace(value byte) bool {

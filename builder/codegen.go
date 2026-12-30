@@ -189,6 +189,23 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 	if err != nil {
 		return generatedKernelProgram{}, err
 	}
+	if functionSchemas := generatedFunctionSchemaNames(generatedFunctionDefinitions(functionSet)); len(functionSchemas) > 0 {
+		needs.schemaRegistry = true
+		needs.schemaRuntime = true
+		for _, schema := range flowschema.VisibleSchemasFromMeta(compiled.Meta) {
+			if _, wanted := functionSchemas[schema.Name]; !wanted {
+				continue
+			}
+			if _, exists := schemas[schema.Name]; exists {
+				continue
+			}
+			descriptor, descriptorErr := flowschema.RuntimeSchemaForGenerated(schema)
+			if descriptorErr != nil {
+				return generatedKernelProgram{}, descriptorErr
+			}
+			schemas[schema.Name] = descriptor
+		}
+	}
 	schemaRegistrySource, registryMath, registryTime, err := generatedSchemaRegistryIfNeeded(schemas, needs.schemaRegistry)
 	if err != nil {
 		return generatedKernelProgram{}, err
@@ -527,6 +544,35 @@ func generatedFunctionDefinitions(set *flowprojection.FunctionSet) map[string]fl
 func generatedFunctionDefinitionsFromMeta(meta map[string]any) map[string]flowprojection.FunctionDefinition {
 	set, _ := compiler.ExpressionCompilerFromMeta(meta).(*flowprojection.FunctionSet)
 	return generatedFunctionDefinitions(set)
+}
+
+func generatedFunctionSchemaNames(functions map[string]flowprojection.FunctionDefinition) map[string]struct{} {
+	names := make(map[string]struct{})
+	for _, definition := range functions {
+		for _, parameter := range definition.Parameters {
+			generatedFunctionTypeSchemaNames(parameter.Type, names)
+		}
+		generatedFunctionTypeSchemaNames(definition.Result, names)
+	}
+	return names
+}
+
+func generatedFunctionTypeSchemaNames(typeName string, names map[string]struct{}) {
+	typeName = strings.TrimSpace(typeName)
+	if _, primitive := flowprojection.ParseFunctionType(typeName); primitive {
+		return
+	}
+	if element, ok := strings.CutPrefix(typeName, "[]"); ok {
+		generatedFunctionTypeSchemaNames(element, names)
+		return
+	}
+	if element, ok := strings.CutPrefix(typeName, "map[string]"); ok {
+		generatedFunctionTypeSchemaNames(element, names)
+		return
+	}
+	if typeName != "" {
+		names[typeName] = struct{}{}
+	}
 }
 
 func generatedAssertionsFromMeta(meta map[string]any, source, sourceName string, functions map[string]flowprojection.FunctionDefinition) ([]generatedAssertion, error) {

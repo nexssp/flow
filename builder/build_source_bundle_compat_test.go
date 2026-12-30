@@ -79,7 +79,7 @@ func TestSourceRequirementResolutionRetainsFullBundleMetadata(t *testing.T) {
 				t.Errorf("stream_ops source bundle lost its operator set: libraries=%#v", bundle.Libraries)
 			}
 		case flowruntime.ID:
-			if len(bundle.Libraries) != 1 || len(bundle.Libraries[0].Actions) != 15 {
+			if len(bundle.Libraries) != 1 || len(bundle.Libraries[0].Actions) != 16 {
 				t.Errorf("runtime source bundle lost its action library: libraries=%#v", bundle.Libraries)
 			}
 			if fields := bundle.ArgSchemas["runtime.call"]; len(fields) != 1 || fields[0].Name != "name" || !fields[0].Optional {

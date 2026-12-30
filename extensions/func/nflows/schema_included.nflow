@@ -1,0 +1,5 @@
+@description "schema-typed @func parameters resolve included schema names"
+@include "billing.nflow" AS billing
+@func ir.hasOrder(order billing.Order) bool = order.id != ""
+{ ok: ir.hasOrder({ id: "order-1" }) }
+@assert: result.ok == true

@@ -134,13 +134,20 @@ func generatedProjectionFunctionsCode(functions map[string]flowprojection.Functi
 		var function strings.Builder
 		fmt.Fprintf(&function, "runner.GeneratedProjectionFunction(func(environment map[string]any, arguments []any) (any, error) { if len(arguments) != %d { return nil, runner.GeneratedProjectionFunctionArgumentCount(%s, %d, len(arguments)) }; localEnvironment := runner.GeneratedProjectionFunctionEnvironment(environment);", len(definition.Parameters), strconv.Quote(name), len(definition.Parameters))
 		for index, parameter := range definition.Parameters {
-			fmt.Fprintf(&function, "argument%d, err := runner.GeneratedProjectionCoerceFunctionValue(arguments[%d], %s); if err != nil { return nil, err }; localEnvironment[%s] = argument%d;", index, index, strconv.Quote(parameter.Type), strconv.Quote(parameter.Name), index)
+			fmt.Fprintf(&function, "argument%d, err := %s; if err != nil { return nil, err }; localEnvironment[%s] = argument%d;", index, generatedFunctionCoercion(fmt.Sprintf("arguments[%d]", index), parameter.Type), strconv.Quote(parameter.Name), index)
 		}
-		fmt.Fprintf(&function, "var generatedFunctionResult any\n%s\nreturn runner.GeneratedProjectionCoerceFunctionValue(generatedFunctionResult, %s) })", body, strconv.Quote(definition.Result))
+		fmt.Fprintf(&function, "var generatedFunctionResult any\n%s\nreturn %s })", body, generatedFunctionCoercion("generatedFunctionResult", definition.Result))
 		fmt.Fprintf(&output, "%s:%s,", strconv.Quote(name), function.String())
 	}
 	output.WriteString("}")
 	return output.String(), nil
+}
+
+func generatedFunctionCoercion(expression, typeName string) string {
+	if _, primitive := flowprojection.ParseFunctionType(typeName); primitive {
+		return fmt.Sprintf("runner.GeneratedProjectionCoerceFunctionValue(%s, %s)", expression, strconv.Quote(typeName))
+	}
+	return fmt.Sprintf("runner.GeneratedProjectionCoerceSchemaValue(%s, generatedSchemaRegistry(), %s)", expression, strconv.Quote(typeName))
 }
 
 func generatedProjectionArrayBody(node *exprast.ArrayNode, environment string, functions map[string]flowprojection.FunctionDefinition, charge bool) (string, error) {

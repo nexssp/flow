@@ -1,0 +1,12 @@
+@description "schema-typed @func parameters, slices, and result values"
+@schema Plan {
+  query! string
+  year *int
+}
+@func ir.repeated(p Plan, history []Plan) bool = any(history, #.query == p.query && #.year == p.year)
+@func ir.make(query string) Plan = { query: query, year: 2024 }
+{
+  repeated: ir.repeated({ query: "x", year: 2024 }, [{ query: "x", year: 2024 }]),
+  plan: ir.make("x")
+}
+@assert: result.repeated == true && result.plan.query == "x"

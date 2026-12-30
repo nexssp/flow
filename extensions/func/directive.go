@@ -13,10 +13,7 @@ import (
 	"github.com/nexssp/flow/internal/lexical"
 )
 
-const (
-	functionMetadataKey       = "nflow_functions"
-	supportedTypesDescription = "int, int64, float64, string, bool, any, []T, map[string]T"
-)
+const functionMetadataKey = "nflow_functions"
 
 // FunctionDeclaration is the source-level representation stored by @func.
 type FunctionDeclaration struct {
@@ -109,9 +106,6 @@ func parseBlockDeclaration(raw string) (FunctionDeclaration, error) {
 		return FunctionDeclaration{}, err
 	}
 	declaration.Result = strings.TrimSpace(tail)
-	if !supportedType(declaration.Result) {
-		return FunctionDeclaration{}, fmt.Errorf("unsupported result type %q (supported: %s)", declaration.Result, supportedTypesDescription)
-	}
 	return declaration, nil
 }
 
@@ -125,9 +119,6 @@ func parseDeclaration(raw string) (FunctionDeclaration, error) {
 		return FunctionDeclaration{}, errors.New("expected `= expression` or a braced expression body after the result type")
 	}
 	declaration.Result = strings.TrimSpace(resultText)
-	if !supportedType(declaration.Result) {
-		return FunctionDeclaration{}, fmt.Errorf("unsupported result type %q (supported: %s)", declaration.Result, supportedTypesDescription)
-	}
 	declaration.Body = strings.TrimSpace(bodyText)
 	if declaration.Body == "" {
 		return FunctionDeclaration{}, fmt.Errorf(
@@ -265,9 +256,6 @@ func parseParameters(raw string) ([]projection.FunctionParameter, error) {
 		if _, exists := seen[name]; exists {
 			return nil, fmt.Errorf("duplicate parameter %q", name)
 		}
-		if !supportedType(typeName) {
-			return nil, fmt.Errorf("unsupported parameter type %q for %q (supported: %s)", typeName, name, supportedTypesDescription)
-		}
 		seen[name] = struct{}{}
 		parameters = append(parameters, projection.FunctionParameter{Name: name, Type: typeName})
 	}
@@ -289,11 +277,6 @@ func findFunction(declarations []FunctionDeclaration, name string) (FunctionDecl
 }
 
 func isSpace(value byte) bool { return value == ' ' || value == '\t' }
-
-func supportedType(name string) bool {
-	_, ok := projection.ParseFunctionType(name)
-	return ok
-}
 
 func inheritFunctions(parentMeta, childMeta map[string]any) error {
 	parent := visibleFunctionDefinitions(parentMeta)
@@ -322,7 +305,7 @@ func functionSetFromMeta(meta map[string]any) *projection.FunctionSet {
 	if len(definitions) == 0 {
 		return nil
 	}
-	return projection.NewFunctionSet(definitions)
+	return projection.NewFunctionSetWithResolver(definitions, newSchemaTypeResolver(meta))
 }
 
 func visibleFunctionDefinitions(meta map[string]any) []projection.FunctionDefinition {

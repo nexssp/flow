@@ -1,11 +1,14 @@
 package runner
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
 	"reflect"
+	"strings"
 
+	schemaruntime "github.com/nexssp/flow/extensions/schema/runtime"
 	"github.com/nexssp/flow/internal/functionvalue"
 )
 
@@ -265,4 +268,56 @@ func GeneratedProjectionCoerceFunctionValue(value any, typeName string) (any, er
 		return nil, fmt.Errorf("unsupported @func type %q", typeName)
 	}
 	return functionvalue.Coerce(value, target)
+}
+
+// GeneratedProjectionCoerceSchemaValue validates a @func argument or result
+// declared with a @schema type. It returns normalized JSON-shaped values.
+func GeneratedProjectionCoerceSchemaValue(value any, registry map[string]schemaruntime.Schema, typeName string) (any, error) {
+	return generatedCoerceSchemaValue(value, strings.TrimSpace(typeName), registry)
+}
+
+func generatedCoerceSchemaValue(value any, typeName string, registry map[string]schemaruntime.Schema) (any, error) {
+	if element, ok := strings.CutPrefix(typeName, "[]"); ok {
+		source := reflect.ValueOf(value)
+		if source.Kind() != reflect.Slice && source.Kind() != reflect.Array {
+			return nil, fmt.Errorf("got %T, want []%s", value, element)
+		}
+		result := make([]any, source.Len())
+		for index := range source.Len() {
+			converted, err := generatedCoerceSchemaValue(source.Index(index).Interface(), element, registry)
+			if err != nil {
+				return nil, fmt.Errorf("item %d: %w", index, err)
+			}
+			result[index] = converted
+		}
+		return result, nil
+	}
+	if element, ok := strings.CutPrefix(typeName, "map[string]"); ok {
+		source := reflect.ValueOf(value)
+		if source.Kind() != reflect.Map || source.Type().Key().Kind() != reflect.String {
+			return nil, fmt.Errorf("got %T, want map[string]%s", value, element)
+		}
+		result := make(map[string]any, source.Len())
+		iterator := source.MapRange()
+		for iterator.Next() {
+			converted, err := generatedCoerceSchemaValue(iterator.Value().Interface(), element, registry)
+			if err != nil {
+				return nil, fmt.Errorf("key %q: %w", iterator.Key().String(), err)
+			}
+			result[iterator.Key().String()] = converted
+		}
+		return result, nil
+	}
+	schema, exists := registry[typeName]
+	if !exists {
+		return nil, fmt.Errorf("unsupported @func schema type %q", typeName)
+	}
+	object, err := schemaruntime.NormalizeObject(value)
+	if err != nil {
+		return nil, fmt.Errorf("schema %s: %w", typeName, err)
+	}
+	if err := schemaruntime.ValidateWithoutDefaults(context.Background(), schema, object); err != nil {
+		return nil, err
+	}
+	return object, nil
 }

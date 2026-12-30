@@ -1,0 +1,7 @@
+# @expect-compile-error has no field
+@description "compile-error: schema-typed @func bodies reject unknown fields"
+@schema Plan {
+  query! string
+}
+@func ir.bad(p Plan) string = p.qurey
+{ value: ir.bad({ query: "x" }) }

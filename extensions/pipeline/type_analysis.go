@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"reflect"
-	"strconv"
 	"strings"
 
 	compiler "github.com/nexssp/flow/compiler"
@@ -18,16 +17,16 @@ func pipelineAnalysisInput(contract *schemaBoundaryContract) compiler.TypeDescri
 	if contract.array {
 		var itemType reflect.Type
 		if contract.schema != nil {
-			itemType = schemaAnalysisType(*contract.schema, make(map[string]bool))
+			itemType = schemaext.AnalysisType(*contract.schema, make(map[string]bool))
 		} else {
-			itemType = schemaNamedAnalysisType(contract.itemType)
+			itemType = schemaext.NamedAnalysisType(contract.itemType)
 		}
 		return compiler.TypeDescriptor{Type: reflect.SliceOf(itemType)}
 	}
 	if contract.schema == nil {
 		return pipelineSecretDescriptor(contract)
 	}
-	return compiler.TypeDescriptor{Type: schemaAnalysisType(*contract.schema, make(map[string]bool))}
+	return compiler.TypeDescriptor{Type: schemaext.AnalysisType(*contract.schema, make(map[string]bool))}
 }
 
 func pipelineSecretDescriptor(contract *schemaBoundaryContract) compiler.TypeDescriptor {
@@ -39,15 +38,15 @@ func pipelineSecretDescriptor(contract *schemaBoundaryContract) compiler.TypeDes
 	case contract.array:
 		var itemType reflect.Type
 		if contract.schema != nil {
-			itemType = schemaAnalysisType(*contract.schema, make(map[string]bool))
+			itemType = schemaext.AnalysisType(*contract.schema, make(map[string]bool))
 		} else {
-			itemType = schemaNamedAnalysisType(contract.itemType)
+			itemType = schemaext.NamedAnalysisType(contract.itemType)
 		}
 		payloadType = reflect.SliceOf(itemType)
 	case contract.schema != nil:
-		payloadType = schemaAnalysisType(*contract.schema, make(map[string]bool))
+		payloadType = schemaext.AnalysisType(*contract.schema, make(map[string]bool))
 	case contract.itemType != "":
-		payloadType = schemaNamedAnalysisType(contract.itemType)
+		payloadType = schemaext.NamedAnalysisType(contract.itemType)
 	}
 	if !secret.TypeContains(payloadType) {
 		return compiler.TypeDescriptor{}
@@ -110,10 +109,10 @@ func objectContractFromBoundary(boundary *schemaBoundaryContract, strict, isRequ
 		var itemType reflect.Type
 		if boundary.schema != nil {
 			itemLabel = boundary.schema.Name
-			itemType = schemaAnalysisType(*boundary.schema, make(map[string]bool))
+			itemType = schemaext.AnalysisType(*boundary.schema, make(map[string]bool))
 			itemObject = objectContractFromSchema(*boundary.schema, strict, isRequest, visiting)
 		} else {
-			itemType = schemaNamedAnalysisType(boundary.itemType)
+			itemType = schemaext.NamedAnalysisType(boundary.itemType)
 		}
 		return &compiler.ObjectContract{
 			SchemaName: "[]" + itemLabel,
@@ -161,7 +160,7 @@ func objectContractFromSchema(schema schemaext.Schema, strict, isRequest bool, v
 		if isRequest && hasDefault {
 			required = false
 		}
-		fieldType := schemaFieldAnalysisType(*field, make(map[string]bool))
+		fieldType := schemaext.FieldAnalysisType(*field, make(map[string]bool))
 		typeLabel := field.Type
 		if field.EnumType != "" {
 			typeLabel = field.EnumType
@@ -186,95 +185,4 @@ func objectContractFromSchema(schema schemaext.Schema, strict, isRequest bool, v
 		contract.OrderedFields = append(contract.OrderedFields, jsonName)
 	}
 	return contract
-}
-
-func schemaAnalysisType(schema schemaext.Schema, visiting map[string]bool) reflect.Type {
-	if visiting[schema.Name] {
-		return reflect.TypeFor[any]()
-	}
-	visiting[schema.Name] = true
-	defer delete(visiting, schema.Name)
-
-	fields := make([]reflect.StructField, 0, len(schema.Fields))
-	for index := range schema.Fields {
-		field := &schema.Fields[index]
-		if field.JSONName == "-" {
-			continue
-		}
-		jsonName := field.JSONName
-		if jsonName == "" && field.Name != "" {
-			jsonName = strings.ToLower(field.Name[:1]) + field.Name[1:]
-		}
-		if jsonName == "" {
-			continue
-		}
-		fields = append(fields, reflect.StructField{
-			Name: fmtAnalysisFieldName(len(fields)),
-			Type: schemaFieldAnalysisType(*field, visiting),
-			Tag:  reflect.StructTag("json:" + strconv.Quote(jsonName) + " flow_input_schema:\"true\""),
-		})
-	}
-	if len(fields) == 0 {
-		return reflect.TypeFor[struct{}]()
-	}
-	return reflect.StructOf(fields)
-}
-
-func schemaFieldAnalysisType(field schemaext.Field, visiting map[string]bool) reflect.Type {
-	var fieldType reflect.Type
-	switch {
-	case field.Map:
-		keyType := schemaMapKeyAnalysisType(field.Type)
-		elementType := schemaElementAnalysisType(field, visiting)
-		fieldType = reflect.MapOf(keyType, elementType)
-	case field.Slice:
-		fieldType = reflect.SliceOf(schemaElementAnalysisType(field, visiting))
-	default:
-		fieldType = schemaElementAnalysisType(field, visiting)
-	}
-	if field.Pointer {
-		fieldType = reflect.PointerTo(fieldType)
-	}
-	return fieldType
-}
-
-func schemaElementAnalysisType(field schemaext.Field, visiting map[string]bool) reflect.Type {
-	if field.NestedSchema != nil {
-		return schemaAnalysisType(*field.NestedSchema, visiting)
-	}
-	if field.EnumType != "" {
-		return reflect.TypeFor[string]()
-	}
-	if field.Slice || field.Map {
-		return schemaNamedAnalysisType(field.ElemType)
-	}
-	typeName := strings.TrimSpace(strings.TrimPrefix(field.Type, "*"))
-	return schemaNamedAnalysisType(typeName)
-}
-
-func schemaMapKeyAnalysisType(typeName string) reflect.Type {
-	typeName = strings.TrimPrefix(strings.TrimSpace(typeName), "*")
-	if !strings.HasPrefix(typeName, "map[") {
-		return reflect.TypeFor[string]()
-	}
-	keyName, _, ok := strings.Cut(strings.TrimPrefix(typeName, "map["), "]")
-	if !ok {
-		return reflect.TypeFor[string]()
-	}
-	keyType := schemaNamedAnalysisType(strings.TrimSpace(keyName))
-	if keyType == reflect.TypeFor[any]() || !keyType.Comparable() {
-		return reflect.TypeFor[string]()
-	}
-	return keyType
-}
-
-func schemaNamedAnalysisType(typeName string) reflect.Type {
-	if typ, ok := schemaruntime.ScalarType(typeName); ok {
-		return typ
-	}
-	return reflect.TypeFor[any]()
-}
-
-func fmtAnalysisFieldName(index int) string {
-	return "Field" + strconv.Itoa(index)
 }
