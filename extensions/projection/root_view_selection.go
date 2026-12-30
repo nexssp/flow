@@ -50,7 +50,16 @@ func (cache *programCache) rootViewSelectionWithBindings(
 	if err != nil {
 		return nil, false
 	}
-	referencedNames := referencedIdentifiersFromNode(tree.Node)
+	return cache.rootViewSelectionForProgram(source, tree.Node, referencedIdentifiersFromNode(tree.Node), rootBindings, root)
+}
+
+func (cache *programCache) rootViewSelectionForProgram(
+	source string,
+	tree ast.Node,
+	referencedNames map[string]struct{},
+	rootBindings map[string]struct{},
+	root map[string]any,
+) (*expressionRootViewSelection, bool) {
 	relevantRootBindings := make(map[string]struct{}, len(referencedNames))
 	for name := range referencedNames {
 		if _, isRootBinding := rootBindings[name]; isRootBinding {
@@ -60,7 +69,7 @@ func (cache *programCache) rootViewSelectionWithBindings(
 	cacheKey := projectionRootPathPlanCacheKey(source, relevantRootBindings)
 	plan, exists := cache.rootPathPlans.Get(cacheKey)
 	if !exists {
-		plan.paths, plan.safe = analyzeProjectionCurrentRootNode(tree.Node, rootBindings)
+		plan.paths, plan.safe = analyzeProjectionCurrentRootNode(tree, rootBindings)
 		cache.rootPathPlans.Put(cacheKey, plan)
 	}
 	if !plan.safe {

@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/expr-lang/expr"
+	"github.com/expr-lang/expr/ast"
+	"github.com/expr-lang/expr/parser"
 	"github.com/expr-lang/expr/vm"
 	"github.com/nexssp/kernel/xerr"
 
@@ -36,6 +38,7 @@ func NewExprEvaluator() Evaluator {
 	return newExprEvaluatorWithCache(newProgramCache())
 }
 
+//nolint:gocyclo // Warm evaluation keeps scope preparation and cache lookup in one pass.
 func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 	viewCache := newExpressionViewTypeCache()
 	return func(ctx context.Context, req Request) (any, error) {
@@ -62,10 +65,13 @@ func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 		}
 		var conflictRootBindings projectionRuntimeRootBindings
 		hasMapRoot := false
-		var rootSelection *expressionRootViewSelection
+		var rootMap map[string]any
+		var rootBindings map[string]struct{}
+		var protectedRootBindings map[string]struct{}
 		if root, ok := environment[expressionRootName].(expressionEnvironmentRoot); ok {
-			if rootMap, ok := root.value.(map[string]any); ok {
-				rootBindings, protectedRootBindings := expressionRootMapBindingSets(rootMap, bindingNames)
+			if currentRootMap, ok := root.value.(map[string]any); ok {
+				rootMap = currentRootMap
+				rootBindings, protectedRootBindings = expressionRootMapBindingSets(currentRootMap, bindingNames)
 				conflictRootBindings = projectionRuntimeRootBindings{visible: rootBindings, protected: protectedRootBindings}
 				hasMapRoot = true
 				selectionVisibleNames := make(map[string]struct{}, len(visibleNames)+len(rootBindings))
@@ -75,25 +81,33 @@ func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 				for name := range rootBindings {
 					selectionVisibleNames[name] = struct{}{}
 				}
-				rootSelection, _ = cache.rootViewSelectionWithBindings(body, selectionVisibleNames, pipelineInputNames, bindingNames, rootBindings, rootMap)
 				visibleNames = selectionVisibleNames
-			} else if rootBindings := expressionRootVisibleBindingNames(root.value, bindingNames); len(rootBindings) > 0 {
-				selectionVisibleNames := make(map[string]struct{}, len(visibleNames)+len(rootBindings))
+			} else if visibleRootBindings := expressionRootVisibleBindingNames(root.value, bindingNames); len(visibleRootBindings) > 0 {
+				selectionVisibleNames := make(map[string]struct{}, len(visibleNames)+len(visibleRootBindings))
 				for name := range visibleNames {
 					selectionVisibleNames[name] = struct{}{}
 				}
-				for name := range rootBindings {
+				for name := range visibleRootBindings {
 					selectionVisibleNames[name] = struct{}{}
 				}
 				visibleNames = selectionVisibleNames
 			}
 		}
 
-		program, err := cache.compileScopedWithBindings(body, visibleNames, pipelineInputNames, bindingNames)
+		source, err := buildProgramSourceWithScopes(body, visibleNames, bindingNames, pipelineInputNames)
 		if err != nil {
-			return nil, err
+			return nil, xerr.Validation(fmt.Sprintf("projection %q: %v", strings.TrimSpace(body), err))
 		}
-		referencedNames := expressionReferencedIdentifiers(program)
+		entry, err := cache.compileSource(source)
+		if err != nil {
+			return nil, xerr.Validation(fmt.Sprintf("projection %q: %v", strings.TrimSpace(body), err))
+		}
+		program := entry.program
+		referencedNames := entry.referencedNames
+		var rootSelection *expressionRootViewSelection
+		if hasMapRoot {
+			rootSelection, _ = cache.rootViewSelectionForProgram(source, entry.tree, referencedIdentifiersFromNode(entry.tree), rootBindings, rootMap)
+		}
 		if referencedNames == nil {
 			rootSelection = nil
 		}
@@ -123,8 +137,14 @@ func newExprEvaluatorWithCache(cache *programCache) Evaluator {
 }
 
 type programCache struct {
-	entries       *lru.Cache[string, *vm.Program]
+	entries       *lru.Cache[string, projectionProgramEntry]
 	rootPathPlans *lru.Cache[string, projectionRootPathPlan]
+}
+
+type projectionProgramEntry struct {
+	program         *vm.Program
+	referencedNames map[string]struct{}
+	tree            ast.Node
 }
 
 // Dynamic projection bodies and input binding sets must not grow these
@@ -134,7 +154,7 @@ const maxCachedProjectionEntries = 256
 
 func newProgramCache() *programCache {
 	return &programCache{
-		entries:       lru.New[string, *vm.Program](maxCachedProjectionEntries),
+		entries:       lru.New[string, projectionProgramEntry](maxCachedProjectionEntries),
 		rootPathPlans: lru.New[string, projectionRootPathPlan](maxCachedProjectionEntries),
 	}
 }
@@ -184,6 +204,17 @@ func (c *programCache) compileWithOptions(
 	if sourceRewrite != nil {
 		source = sourceRewrite(source)
 	}
+	entry, err := c.compileSource(source, options...)
+	if err != nil {
+		return nil, xerr.Validation(fmt.Sprintf("projection %q: %v", strings.TrimSpace(raw), err))
+	}
+	return entry.program, nil
+}
+
+func (c *programCache) compileSource(source string, options ...expr.Option) (projectionProgramEntry, error) {
+	if options == nil {
+		options = []expr.Option{expr.AllowUndefinedVariables(), spreadMergeOption}
+	}
 	// Visible input keys only influence the generated source. Caching by that
 	// source means dynamic payload keys cannot create unique program entries or
 	// permanently disable the cache after enough distinct key shapes arrive.
@@ -192,11 +223,16 @@ func (c *programCache) compileWithOptions(
 	}
 	program, err := compiler.CompileExpression(source, options...)
 	if err != nil {
-		return nil, xerr.Validation(fmt.Sprintf("projection %q: %v", strings.TrimSpace(raw), err))
+		return projectionProgramEntry{}, err
+	}
+	tree, err := parser.Parse(source)
+	if err != nil {
+		return projectionProgramEntry{}, err
 	}
 
-	c.entries.Put(source, program)
-	return program, nil
+	entry := projectionProgramEntry{program: program, referencedNames: expressionReferencedIdentifiers(program), tree: tree.Node}
+	c.entries.Put(source, entry)
+	return entry, nil
 }
 
 func projectionLexicalBindingNameSet(ctx context.Context) map[string]struct{} {
