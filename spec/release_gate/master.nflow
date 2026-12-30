@@ -2,6 +2,9 @@
 @include "helpers/master_common.nflow" AS common
 @require data
 @data metrics :from="./fixtures/metrics.jsonl"
+@config {
+  master_channel: "smoke" :desc="Master smoke channel"
+}
 @const RELEASE_LABEL = "master-smoke"
 @profile master_base
   :timeout=1s
@@ -116,6 +119,7 @@
     color: colors.red,
     status: http_status.ok,
     has_timeout: http_status.timeout != nil,
+    channel: @config.master_channel,
     release: "${RELEASE_LABEL}",
     checks: checks,
   }
@@ -138,6 +142,7 @@
   color == "red"
   status == 200
   has_timeout == true
+  channel == "smoke"
   release == "master-smoke"
   macro_label == "master"
   checks.matched == "critical"
