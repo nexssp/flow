@@ -1,6 +1,13 @@
 @description "Master release-gate smoke test: one deterministic run through representative Flow syntax and native actions"
+@include "_master_common.nflow" AS common
 @const RELEASE_LABEL = "master-smoke"
 @symbols labels { ready: "ready" }
+@symbols words { alpha beta gamma }
+@symbols colors { red, green, blue }
+@symbols http_status {
+  ok: int = 200
+  timeout: duration = 5s
+}
 @enum MasterVisibility { shown = "visible", hidden }
 
 @schema MasterPlan {
@@ -8,9 +15,16 @@
   year *int
 }
 
-@func master.double(value int) int = value * 2
+@func master.double(value int) int {
+  let doubled = value * 2;
+  doubled
+}
 @func master.repeated(p MasterPlan, history []MasterPlan) bool = any(history, #.query == p.query && #.year == p.year)
 @func master.makePlan(query string) MasterPlan = { query: query, year: 2024 }
+
+@macro with_label(key: Identifier, label: String) {
+  { ..., $key: $label }
+}
 
 @pipeline master
   . as state
@@ -33,31 +47,49 @@
       else -> error.reraise,
     }),
     lazy: (true ? "yes" : fail ( kind: "Internal", message: "must stay lazy" )),
+    conditional: if (true) { "first" } else { "second" },
+    included: ({ value: 2 } -> common.pipeline.annotate),
   } as checks
   -> {
     ...state,
     parsed_ok: parsed.ok && parsed.count == 2,
     doubled: master.double(state.id),
+    common_double: common.math.double(state.id),
     plan_ok: master.repeated(state.plan, [master.makePlan("rag")]),
     visibility: MasterVisibility.shown,
     label: labels.ready,
+    word: words.alpha,
+    color: colors.red,
+    status: http_status.ok,
+    has_timeout: http_status.timeout != nil,
     release: "${RELEASE_LABEL}",
     checks: checks,
   }
+  -> @with_label(macro_label, "master")
 @end
 
 { id: 2, raw: "```json\n{\"ok\":true,\"count\":2}\n```", plan: { query: "rag", year: 2024 } }
   -> pipeline.master
 
-@assert: result.parsed_ok == true
-@assert: result.doubled == 4
-@assert: result.plan_ok == true
-@assert: result.visibility == "visible"
-@assert: result.label == "ready"
-@assert: result.release == "master-smoke"
-@assert: result.checks.matched == "critical"
-@assert: result.checks.looped.count == 3
-@assert: result.checks.each == [2, 4, 6]
-@assert: result.checks.fallback == "last resort"
-@assert: result.checks.recovered.status == "recovered"
-@assert: result.checks.lazy == "yes"
+@assert {
+  result.parsed_ok == true
+  result.doubled == 4
+  result.common_double == 4
+  result.plan_ok == true
+  result.visibility == "visible"
+  result.label == "ready"
+  result.word == "alpha"
+  result.color == "red"
+  result.status == 200
+  result.has_timeout == true
+  result.release == "master-smoke"
+  result.macro_label == "master"
+  result.checks.matched == "critical"
+  result.checks.looped.count == 3
+  result.checks.each == [2, 4, 6]
+  result.checks.fallback == "last resort"
+  result.checks.recovered.status == "recovered"
+  result.checks.lazy == "yes"
+  result.checks.conditional == "first"
+  result.checks.included.origin == "master-module"
+}
