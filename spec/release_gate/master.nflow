@@ -98,28 +98,28 @@
   -> pipeline.master
 
 @assert {
-  result.parsed_ok == true
-  result.doubled == 4
-  result.common_double == 4
-  result.plan_ok == true
-  result.visibility == "visible"
-  result.label == "ready"
-  result.word == "alpha"
-  result.color == "red"
-  result.status == 200
-  result.has_timeout == true
-  result.release == "master-smoke"
-  result.macro_label == "master"
-  result.checks.matched == "critical"
-  result.checks.looped.count == 3
-  result.checks.each == [2, 4, 6]
-  result.checks.fallback == "last resort"
-  result.checks.recovered.status == "recovered"
-  result.checks.lazy == "yes"
-  result.checks.conditional == "first"
-  result.checks.included.origin == "master-module"
-  result.checks.profiled == "profiled"
-  result.checks.hooked.HookVerified == true
-  result.checks.streamed[0].count == 3
-  result.checks.streamed[0].total == 48
+  parsed_ok == true
+  doubled == 4
+  common_double == 4
+  plan_ok == true
+  visibility == "visible"
+  label == "ready"
+  word == "alpha"
+  color == "red"
+  status == 200
+  has_timeout == true
+  release == "master-smoke"
+  macro_label == "master"
+  checks.matched == "critical"
+  checks.looped.count == 3
+  checks.each == [2, 4, 6]
+  checks.fallback == "last resort"
+  checks.recovered.status == "recovered"
+  checks.lazy == "yes"
+  checks.conditional == "first"
+  checks.included.origin == "master-module"
+  checks.profiled == "profiled"
+  checks.hooked.HookVerified == true
+  checks.streamed[0].count == 3
+  checks.streamed[0].total == 48
 }
