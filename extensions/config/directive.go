@@ -105,7 +105,7 @@ func parseConfigEntry(line string, cfg map[string]string, flags map[string][]str
 	}
 	valuePart, modifierPart := splitInlineModifiers(strings.TrimSpace(line[colonIndex+1:]))
 	raw := strings.TrimSuffix(strings.TrimSpace(valuePart), ",")
-	cfg[key] = strings.Trim(strings.TrimSpace(raw), `"', `)
+	cfg[key] = compiler.TrimQuotes(strings.TrimSpace(raw))
 	modifiers := parseConfigModifiers(modifierPart)
 	if aliases, exists := modifiers["cli"]; exists {
 		parsed := parseFlagAliases(aliases)
