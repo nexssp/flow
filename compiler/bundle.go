@@ -382,11 +382,6 @@ func registerBundle(id string, factory BundleFactory, allowSameFactory bool) {
 	bundleFactories[id] = factory
 }
 
-// RegisterBundle is a compatibility alias for Register.
-func RegisterBundle(id string, factory BundleFactory) {
-	Register(id, factory)
-}
-
 // Lookup returns the factory registered for the exact ID.
 func Lookup(id string) (BundleFactory, bool) {
 	bundleMu.RLock()
@@ -511,26 +506,6 @@ func RuntimeBundleFromBundle(b Bundle) RuntimeBundle {
 		runtime.PipelineWrappers = []PipelineWrapFunc{b.WrapPipeline}
 	}
 	return runtime
-}
-
-// LookupBundleForModule provides backward compatibility for unit tests.
-func LookupBundleForModule(target string) (BundleFactory, bool) {
-	if f, ok := Lookup(target); ok {
-		return f, true
-	}
-	clean := strings.ReplaceAll(target, `\`, "/")
-	clean = strings.TrimRight(clean, "/")
-	if clean == "" {
-		return nil, false
-	}
-	base := path.Base(clean)
-	if base == "nexssflow" {
-		parent := path.Base(path.Dir(clean))
-		if parent != "." && parent != "/" && parent != "" {
-			return Lookup(parent)
-		}
-	}
-	return Lookup(base)
 }
 
 func (b Bundle) AllSelfTests() []SelfTestSection {

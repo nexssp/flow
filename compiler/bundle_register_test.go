@@ -114,44 +114,6 @@ func TestLookup_Missing(t *testing.T) {
 	ktest.RequireFalse(t, ok)
 }
 
-func TestLookupBundleForModule_TrailingNexssflowSegment(t *testing.T) {
-	id := uniqueID(t)
-	compiler.Register(id, func(_ map[string]string) compiler.Bundle {
-		return compiler.Bundle{ID: id}
-	})
-
-	// Convention: github.com/org/repo/nexssflow resolves to the bundle
-	// registered under the parent directory's base name.
-	_, ok := compiler.LookupBundleForModule("github.com/example/" + id + "/nexssflow")
-	ktest.RequireTrue(t, ok)
-}
-
-func TestLookupBundleForModule_DirectMatch(t *testing.T) {
-	id := uniqueID(t)
-	compiler.Register(id, func(_ map[string]string) compiler.Bundle {
-		return compiler.Bundle{ID: id}
-	})
-
-	_, ok := compiler.LookupBundleForModule("github.com/example/" + id)
-	ktest.RequireTrue(t, ok)
-}
-
-func TestLookupBundleForModule_BackslashSeparators(t *testing.T) {
-	id := uniqueID(t)
-	compiler.Register(id, func(_ map[string]string) compiler.Bundle {
-		return compiler.Bundle{ID: id}
-	})
-
-	// Windows-style paths are normalized before lookup.
-	_, ok := compiler.LookupBundleForModule(`github.com\example\` + id + `\nexssflow`)
-	ktest.RequireTrue(t, ok)
-}
-
-func TestLookupBundleForModule_Missing(t *testing.T) {
-	_, ok := compiler.LookupBundleForModule("github.com/nobody/never-registered")
-	ktest.RequireFalse(t, ok)
-}
-
 func TestValidateBundle_EmptyID_Fails(t *testing.T) {
 	err := compiler.ValidateBundle(compiler.Bundle{})
 	ktest.RequireErrorContains(t, err, "ID is required")
