@@ -8,10 +8,16 @@ import (
 	"github.com/nexssp/flow/compiler/secret"
 )
 
+const (
+	scalarTypeString   = "string"
+	scalarTypeDuration = "duration"
+	scalarTypeSecret   = "secret"
+)
+
 // ScalarType maps a schema scalar type name to its Go representation.
 func ScalarType(name string) (reflect.Type, bool) {
 	switch strings.TrimSpace(name) {
-	case "string":
+	case scalarTypeString:
 		return reflect.TypeFor[string](), true
 	case "bool":
 		return reflect.TypeFor[bool](), true
@@ -39,9 +45,9 @@ func ScalarType(name string) (reflect.Type, bool) {
 		return reflect.TypeFor[float32](), true
 	case "float64":
 		return reflect.TypeFor[float64](), true
-	case "duration", "time.Duration":
+	case scalarTypeDuration, "time.Duration":
 		return reflect.TypeFor[time.Duration](), true
-	case "secret":
+	case scalarTypeSecret:
 		return reflect.TypeFor[secret.Value](), true
 	case "any", "interface{}":
 		return reflect.TypeFor[any](), true

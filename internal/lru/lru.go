@@ -35,6 +35,7 @@ func (cache *Cache[K, V]) Get(key K) (V, bool) {
 		return zero, false
 	}
 	cache.order.MoveToFront(element)
+	//nolint:forcetypeassert // List entries are created only as *entry[K, V].
 	return element.Value.(*entry[K, V]).value, true
 }
 
@@ -46,6 +47,7 @@ func (cache *Cache[K, V]) Put(key K, value V) {
 		return
 	}
 	if element, exists := cache.entries[key]; exists {
+		//nolint:forcetypeassert // List entries are created only as *entry[K, V].
 		element.Value.(*entry[K, V]).value = value
 		cache.order.MoveToFront(element)
 		return
@@ -53,6 +55,7 @@ func (cache *Cache[K, V]) Put(key K, value V) {
 	if len(cache.entries) >= cache.limit {
 		if oldest := cache.order.Back(); oldest != nil {
 			cache.order.Remove(oldest)
+			//nolint:forcetypeassert // List entries are created only as *entry[K, V].
 			delete(cache.entries, oldest.Value.(*entry[K, V]).key)
 		}
 	}

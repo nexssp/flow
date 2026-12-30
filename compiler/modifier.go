@@ -406,6 +406,7 @@ func Float64(name string, apply func(*action.Builder[any, any], float64) *action
 func String(name string, apply func(*action.Builder[any, any], string) *action.Builder[any, any]) Modifier {
 	return typedModifier(name, ModifierKindString, func(s string) (string, error) { return s, nil }, apply)
 }
+
 func StringList(name string, apply func(*action.Builder[any, any], []string) *action.Builder[any, any]) Modifier {
 	return Modifier{
 		Name:      name,

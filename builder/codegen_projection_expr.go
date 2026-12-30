@@ -26,7 +26,6 @@ func generatedProjectionExpression(node *compiler.ProjectionExpr, sourceName str
 	return generatedProjectionExpressionWithValues(node, sourceName, state, nil)
 }
 
-//nolint:gocyclo // Root-node dispatch stays flat so supported structured nodes can avoid nested closures.
 func generatedProjectionExpressionWithValues(node *compiler.ProjectionExpr, sourceName string, state *generatedLoweringState, flowValues map[string]string) (string, error) {
 	prepared, err := flowprojection.GeneratedExpressionSource(node.Raw, state.expressionNames, state.pipelineInputNames)
 	if err != nil {
@@ -624,7 +623,7 @@ func generatedProjectionBuiltinCallStatements(name string, arguments []exprast.N
 		", nil)\nif generatedBuiltinChargeErr != nil { return nil, generatedBuiltinChargeErr }\n}", true, nil
 }
 
-//nolint:goconst,gocyclo // Builtin name sets mirror the generated lowering dispatch.
+//nolint:gocyclo // Flat dispatch over the generated projection builtin subset.
 func generatedProjectionBuiltinCallStatementsUncharged(name string, arguments []exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition, target string) (statements string, handled bool, err error) {
 	switch name {
 	case "map", generatedProjectionFilterBuiltin, "all", "any", "none", "one", "count":
@@ -854,7 +853,6 @@ func generatedProjectionBinaryOperatorSupported(operator string) bool {
 	}
 }
 
-//nolint:gocyclo // Flat dispatch over the generated projection builtin subset.
 func generatedProjectionCallbackFunction(expression exprast.Node, environment string, functions map[string]flowprojection.FunctionDefinition) (string, error) {
 	if wrapper, ok := expression.(*exprast.PredicateNode); ok {
 		expression = wrapper.Node

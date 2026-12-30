@@ -326,6 +326,7 @@ func newGeneratedDynamicIf(condition func(map[string]any) (any, error), referenc
 		func(err error) error { return newGeneratedActionError(position, err) },
 	)
 }
+
 func generatedIfReferencedEnvironment(input any, referencedNames []string) map[string]any {
 	requested := make(map[string]struct{}, len(referencedNames))
 	for _, name := range referencedNames {
@@ -372,6 +373,7 @@ func NewGeneratedInlineAssert(
 	}
 	return flowruntime.NewAssert(conditionSource, staticMessage, messageExpressionSource, environment, conditionEval, messageEval)
 }
+
 func generatedIfMapReferencedEnvironment(values map[string]any, requested map[string]struct{}) map[string]any {
 	environment := make(map[string]any, len(requested)+1)
 	for name := range requested {

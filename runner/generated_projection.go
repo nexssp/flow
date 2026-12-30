@@ -436,6 +436,7 @@ func generatedToInt64(value any) (int64, bool) {
 	if !reflected.IsValid() {
 		return 0, false
 	}
+	//nolint:exhaustive // Every non-integer kind is rejected by the default branch.
 	switch reflected.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return reflected.Int(), true

@@ -257,6 +257,7 @@ func GeneratedProjectionConvert(value any, target string) (any, error) {
 			return parsed, nil
 		}
 		reflected := reflect.ValueOf(value)
+		//nolint:exhaustive // Non-numeric kinds are rejected by the default branch.
 		switch reflected.Kind() {
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 			return int(reflected.Int()), nil
@@ -285,6 +286,7 @@ func GeneratedProjectionConvert(value any, target string) (any, error) {
 			return parsed, nil
 		}
 		reflected := reflect.ValueOf(value)
+		//nolint:exhaustive // Non-numeric kinds are rejected by the default branch.
 		switch reflected.Kind() {
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 			return float64(reflected.Int()), nil

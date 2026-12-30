@@ -925,11 +925,6 @@ func lspClosestSchemaName(name string, candidates []string) (string, bool) {
 	return best, true
 }
 
-func lspDamerauLevenshtein(left, right string) int {
-	var scratch lspDistanceScratch
-	return scratch.distance([]rune(left), []rune(right))
-}
-
 // lspDistanceScratch reuses the three DP rows across candidates, so closest-
 // name lookup allocates only when a candidate is longer than any seen before.
 type lspDistanceScratch struct {

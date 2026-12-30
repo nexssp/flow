@@ -186,6 +186,7 @@ func (m *Expr) Build(ctx context.Context, bCtx *compiler.BuildContext) (action.A
 	}
 	return compiler.TrackActionComposition(bCtx, program, composition), nil
 }
+
 func buildMatchCaseBody(ctx context.Context, bCtx *compiler.BuildContext, body compiler.Expr) (action.AnyAction, error) {
 	if atom, ok := body.(*compiler.Atom); ok && atom != nil &&
 		len(atom.Params) == 0 && len(atom.ParamValues) == 0 &&

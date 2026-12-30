@@ -597,6 +597,7 @@ func runtimeBoundaryOptions(contract *schemaBoundaryContract, strict bool) (sche
 	}
 	return options, nil
 }
+
 func validateRequestPayload(ctx context.Context, contract schemaBoundaryContract, selection schemaSelection, payload any) (any, error) {
 	options, err := runtimeBoundaryOptions(&contract, selection.strict)
 	if err != nil {

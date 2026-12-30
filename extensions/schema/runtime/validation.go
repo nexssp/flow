@@ -192,7 +192,7 @@ func CheckFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 	switch field.Kind {
 	case KindString:
 		if _, ok := value.(string); !ok {
-			detail.Validation = "string"
+			detail.Validation = scalarTypeString
 			detail.Value = fmt.Sprintf("must be a string (got %s)", FriendlyType(value))
 			return detail, true
 		}
@@ -214,7 +214,7 @@ func CheckFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 		}
 	case KindDuration:
 		if _, ok := value.(time.Duration); !ok {
-			detail.Validation = "duration"
+			detail.Validation = scalarTypeDuration
 			detail.Value = fmt.Sprintf("must be a duration (got %s)", FriendlyType(value))
 			return detail, true
 		}
@@ -226,7 +226,7 @@ func CheckFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 		}
 	case KindSecret:
 		if _, ok := value.(secret.Value); !ok {
-			detail.Validation = "secret"
+			detail.Validation = scalarTypeSecret
 			detail.Value = fmt.Sprintf("must be a secret value (got %s)", FriendlyType(value))
 			return detail, true
 		}
@@ -258,7 +258,7 @@ func checkMapFieldKind(field Field, value any) (xerr.ValidationDetail, bool) {
 func ValidateScalarValue(typeName string, value any) error {
 	var kind Kind
 	switch strings.TrimSpace(typeName) {
-	case "string":
+	case scalarTypeString:
 		kind = KindString
 	case "int", "int8", "int16", "int32", "int64",
 		"uint", "uint8", "uint16", "uint32", "uint64",
@@ -266,9 +266,9 @@ func ValidateScalarValue(typeName string, value any) error {
 		kind = KindNumber
 	case "bool":
 		kind = KindBool
-	case "secret":
+	case scalarTypeSecret:
 		kind = KindSecret
-	case "duration", "time.Duration":
+	case scalarTypeDuration, "time.Duration":
 		kind = KindDuration
 	case "any", "interface{}":
 		kind = KindAny
@@ -392,7 +392,7 @@ func FriendlyType(value any) string {
 		return "null"
 	}
 	if _, ok := value.(secret.Value); ok {
-		return "secret"
+		return scalarTypeSecret
 	}
 	kind := reflect.ValueOf(value).Kind()
 	if kind == reflect.Slice {
@@ -400,11 +400,11 @@ func FriendlyType(value any) string {
 	}
 	switch value.(type) {
 	case string:
-		return "string"
+		return scalarTypeString
 	case bool:
 		return "boolean"
 	case time.Duration:
-		return "duration"
+		return scalarTypeDuration
 	case int, int8, int16, int32, int64,
 		uint, uint8, uint16, uint32, uint64,
 		float32, float64:

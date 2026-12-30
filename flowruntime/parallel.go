@@ -2,6 +2,7 @@ package flowruntime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -48,7 +49,7 @@ func NewNamedParallel(generated []NamedParallelBranch) action.AnyAction {
 		return action.New("parallel", func(context.Context, any) (any, error) { return nil, err }).Build()
 	}
 	if len(generated) == 0 {
-		return invalid(fmt.Errorf("generated named parallel requires at least one branch"))
+		return invalid(errors.New("generated named parallel requires at least one branch"))
 	}
 	branches := make([]namedParallelActionBranch, len(generated))
 	labels := make(map[string]struct{}, len(generated))

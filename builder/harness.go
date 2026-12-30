@@ -2711,7 +2711,7 @@ func formatGoModPath(path string) string {
 
 func replacementSelectorFromDirective(directive string) (replacementSelector, bool) {
 	parts := strings.Fields(directive)
-	if len(parts) < 4 || parts[0] != "replace" { //nolint:goconst // Command verb literal.
+	if len(parts) < 4 || parts[0] != "replace" {
 		return replacementSelector{}, false
 	}
 	selector := replacementSelector{path: parts[1]}

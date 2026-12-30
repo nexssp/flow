@@ -104,7 +104,6 @@ func (g *ErrorGuardExpr) AnalyzeTypes(ctx compiler.TypeAnalysisContext) (compile
 	return compiler.UnifyBranchTypesInContext(ctx, g.Pos, "on_error branches", branchTypes...)
 }
 
-//nolint:gocyclo // Builds each explicit error guard arm and records optional introspection.
 func (g *ErrorGuardExpr) Build(ctx context.Context, buildCtx *compiler.BuildContext) (action.AnyAction, error) {
 	if g.Protected == nil {
 		return nil, xerr.Validation("on_error: missing protected expression")
