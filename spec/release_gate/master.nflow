@@ -1,6 +1,20 @@
 @description "Master release-gate smoke test: one deterministic run through representative Flow syntax and native actions"
 @include "_master_common.nflow" AS common
+@require data
+@data metrics :from="./fixtures/metrics.jsonl"
 @const RELEASE_LABEL = "master-smoke"
+@profile master_base
+  :timeout=1s
+  :retry=1
+@profile master_policy
+  :parent=master_base
+  :tag="master-smoke"
+@hook:hook.verify
+@approval master_approval {
+  role: reviewer
+  reason: master smoke approval declaration
+  expires: 30m
+}
 @symbols labels { ready: "ready" }
 @symbols words { alpha beta gamma }
 @symbols colors { red, green, blue }
@@ -26,6 +40,11 @@
   { ..., $key: $label }
 }
 
+@pipeline profiled
+  :profile=master_policy
+  "profiled"
+@end
+
 @pipeline master
   . as state
   -> { content: state.raw }
@@ -49,6 +68,13 @@
     lazy: (true ? "yes" : fail ( kind: "Internal", message: "must stay lazy" )),
     conditional: if (true) { "first" } else { "second" },
     included: ({ value: 2 } -> common.pipeline.annotate),
+    profiled: pipeline.profiled,
+    hooked: ({ probe: "input" } -> hook.probe),
+    streamed: (data.rows(name: "metrics")
+      -> stream.map ( expression: "item.amount * 2" )
+      -> stream.filter ( expression: "item >= 10" )
+      -> stream.fold ( initial: { count: 0, total: 0 }, expression: "{ count: acc.count + 1, total: acc.total + item }" )
+      -> collect),
   } as checks
   -> {
     ...state,
@@ -92,4 +118,8 @@
   result.checks.lazy == "yes"
   result.checks.conditional == "first"
   result.checks.included.origin == "master-module"
+  result.checks.profiled == "profiled"
+  result.checks.hooked.HookVerified == true
+  result.checks.streamed[0].count == 3
+  result.checks.streamed[0].total == 48
 }
