@@ -618,6 +618,9 @@ func runPreparedSource(ctx context.Context, cfg runner.Config, src, name string,
 	}
 
 	if execErr != nil {
+		if prepared != nil {
+			execErr = addRequirementCapabilityHint(execErr, prepared.Metadata(), name)
+		}
 		return reportPreparedExecutionFailure(ex, execErr, src, name, durability, useColorErr, verbosity, observer)
 	}
 

@@ -182,6 +182,48 @@ func TestJSONClean_MapPassthrough(t *testing.T) {
 	ktest.RequireEqual(t, m["model"], "x")
 }
 
+func TestJSONParse(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		in   any
+	}{
+		{name: "string", in: `{"kind":"plan","count":2}`},
+		{name: "bytes", in: []byte(`{"kind":"plan","count":2}`)},
+		{name: "text argument", in: map[string]any{"text": `{"kind":"plan","count":2}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := run(t, JSONParse, tc.in)
+			ktest.RequireNoError(t, err)
+			object, ok := got.(map[string]any)
+			ktest.RequireCondition(t, ok, "result type = %T, want map", got)
+			ktest.RequireEqual(t, object["kind"], "plan")
+			ktest.RequireEqual[any](t, object["count"], float64(2))
+		})
+	}
+}
+
+func TestJSONParseRejectsInvalidInput(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		in      any
+		wantErr string
+	}{
+		{name: "fenced input", in: "```json\n{\"a\":1}\n```", wantErr: "json.clean"},
+		{name: "trailing value", in: `{"a":1} {"b":2}`, wantErr: "trailing content"},
+		{name: "empty input", in: "   ", wantErr: "input is empty"},
+		{name: "wrong type", in: 42, wantErr: "expected a JSON string"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := run(t, JSONParse, tc.in)
+			ktest.RequireErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
 func TestReadStringArg(t *testing.T) {
 	t.Parallel()
 	in := map[string]any{"k": "v", "num": 42}

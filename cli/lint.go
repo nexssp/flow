@@ -387,7 +387,7 @@ func runLintInProcess(ctx context.Context, inv *invocation, args []string) int {
 		return fatalSourceError("preprocess/config", err, string(src), path)
 	}
 
-	issues := lintFileWithContext(ctx, path, string(src), cfg)
+	issues := lintFileWithContext(ctx, path, string(src), cfg, metadata)
 	if lintIssuesExitCode(issues) == 0 {
 		if err := lintGoActionHandlers(ctx, inv, path, metadata); err != nil {
 			issues = append(issues, lintHarnessBuildIssue(path, err))
@@ -454,7 +454,7 @@ func runLintBatchForInvocationWithHarnessError(ctx context.Context, inv *invocat
 			issues = append(issues, lintIssueFromError(path, lintIssueCompile, err))
 			continue
 		}
-		fileIssues := lintFileWithContext(ctx, path, string(src), cfg)
+		fileIssues := lintFileWithContext(ctx, path, string(src), cfg, metadata)
 		issues = append(issues, fileIssues...)
 		if lintIssuesExitCode(fileIssues) == 0 {
 			if err := lintGoActionHandlers(ctx, inv, path, metadata); err != nil {
@@ -481,15 +481,16 @@ func computeLineMods(cfg runner.Config, meta map[string]any) []compiler.LineLook
 }
 
 func lintFile(path, src string, cfg runner.Config) []LintIssue {
-	return lintFileWithContext(context.Background(), path, src, cfg)
+	return lintFileWithContext(context.Background(), path, src, cfg, nil)
 }
 
-func lintFileWithContext(ctx context.Context, path, src string, cfg runner.Config) []LintIssue {
+func lintFileWithContext(ctx context.Context, path, src string, cfg runner.Config, metadata map[string]any) []LintIssue {
 	var warnings []compiler.CompileWarning
 	ctx = compiler.WithCompileWarningObserver(ctx, func(warning compiler.CompileWarning) {
 		warnings = append(warnings, warning)
 	})
 	if _, err := runner.Compile(ctx, cfg, src, path); err != nil {
+		err = addRequirementCapabilityHint(err, metadata, path)
 		return []LintIssue{lintIssueFromError(path, lintIssueCompile, err)}
 	}
 	issues := lintStringReduceIssues(path, src)

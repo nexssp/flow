@@ -1,11 +1,16 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"maps"
 	"strings"
 
 	"github.com/nexssp/kernel/action"
+	"github.com/nexssp/kernel/xerr"
 )
 
 // JSONClean strips the boilerplate that reasoning models habitually
@@ -45,6 +50,78 @@ var JSONClean = action.New("json.clean", func(_ context.Context, in any) (any, e
 }).Description("Strip markdown fences and prose around a JSON body").
 	Tag("base", "json").
 	Build()
+
+const maxJSONParseBytes = 16 << 20
+
+// JSONParse strictly parses a JSON string or []byte into a Flow value. A
+// map input must carry the named argument text. Unlike JSONClean, it never
+// strips markdown fences or surrounding prose.
+var JSONParse = action.New("json.parse", func(_ context.Context, in any) (any, error) {
+	raw, err := readJSONParseInput(in)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxJSONParseBytes {
+		return nil, xerr.Validation(fmt.Sprintf("json.parse: input exceeds %d-byte limit", maxJSONParseBytes))
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, xerr.Validation("json.parse: input is empty")
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	var out any
+	if err := decoder.Decode(&out); err != nil {
+		message := fmt.Sprintf("json.parse: invalid JSON: %v", err)
+		if jsonParseSuggestsClean(trimmed) {
+			message += " (hint: if the input comes from an LLM response with markdown fences or prose, pipe through json.clean first)"
+		}
+		return nil, xerr.Validation(message, err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return nil, xerr.Validation("json.parse: unexpected trailing content after JSON value")
+	}
+	return out, nil
+}).Description("Strictly parse a JSON string (or []byte / text arg) into a Flow value").
+	Tag("base", "json").
+	Build()
+
+func readJSONParseInput(in any) ([]byte, error) {
+	switch value := in.(type) {
+	case string:
+		return []byte(value), nil
+	case []byte:
+		return value, nil
+	case map[string]any:
+		raw, exists := value["text"]
+		if !exists {
+			return nil, xerr.BadRequest("json.parse: expected a JSON string/[]byte input, or named argument text: ... (got map without 'text')")
+		}
+		switch text := raw.(type) {
+		case string:
+			return []byte(text), nil
+		case []byte:
+			return text, nil
+		default:
+			return nil, xerr.BadRequest(fmt.Sprintf("json.parse: 'text' must be a string or []byte (got %T)", raw))
+		}
+	default:
+		return nil, xerr.BadRequest(fmt.Sprintf("json.parse: expected a JSON string/[]byte input, or named argument text: ... (got %T)", in))
+	}
+}
+
+func jsonParseSuggestsClean(trimmed []byte) bool {
+	if bytes.Contains(trimmed, []byte("```")) {
+		return true
+	}
+	switch trimmed[0] {
+	case '{', '[', '"', 't', 'f', 'n', '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		return false
+	default:
+		return true
+	}
+}
 
 func cleanJSONString(s string) string {
 	s = strings.TrimSpace(s)

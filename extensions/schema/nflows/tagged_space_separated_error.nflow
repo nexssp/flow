@@ -1,0 +1,3 @@
+# @expect-compile-error unexpected text
+@description "compile-error: reject text after the first schema tag literal"
+@schema Filters { year *int `json:"year"` theme *string `json:"theme"` }

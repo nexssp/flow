@@ -236,7 +236,7 @@ func TestLanguageServerDiscoversRequirementsInIncludedSource(t *testing.T) {
 	source := "@include \"nested.nflow\" AS nested\nnested.pipeline.nested_chain\n"
 	err = inv.host.Run(t.Context(), func(ctx context.Context) error {
 		server := newFlowLanguageServer(ctx, inv)
-		if diagnostics := server.compileDiagnostics(uri, source); len(diagnostics) != 0 {
+		if diagnostics := server.compileDiagnostics(ctx, uri, source); len(diagnostics) != 0 {
 			t.Fatalf("nested @require diagnostics = %#v, want none", diagnostics)
 		}
 		return nil
@@ -253,7 +253,7 @@ func TestLanguageServerExplainsExternalRequirementLimitation(t *testing.T) {
 	}
 	err = inv.host.Run(t.Context(), func(ctx context.Context) error {
 		server := newFlowLanguageServer(ctx, inv)
-		diagnostics := server.compileDiagnostics("file:///tmp/external.nflow", "@require github.com/acme/fancy v1.2.3\ntrue\n")
+		diagnostics := server.compileDiagnostics(ctx, "file:///tmp/external.nflow", "@require github.com/acme/fancy v1.2.3\ntrue\n")
 		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Message, "nflow lint") {
 			t.Fatalf("external @require diagnostics = %#v, want explicit nflow lint guidance", diagnostics)
 		}

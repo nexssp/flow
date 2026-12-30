@@ -1,0 +1,3 @@
+@description "json.parse accepts a named text argument"
+{ content: "{\"kind\":\"plan\",\"count\":2}" } -> json.parse(text: .content)
+@assert: result.kind == "plan" && result.count == 2

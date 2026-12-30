@@ -431,7 +431,7 @@ func (s *flowLanguageServer) handleDidOpen(message lspMessage) error {
 	s.documents[uri] = text
 	s.documentVersion[uri] = version
 	delete(s.schemaCache, uri)
-	return s.publishDiagnostics(uri, s.compileDiagnostics(uri, text), &version)
+	return s.publishDiagnostics(uri, s.compileDiagnostics(s.ctx, uri, text), &version)
 }
 
 func (s *flowLanguageServer) handleDidChange(message lspMessage) error {
@@ -472,7 +472,7 @@ func (s *flowLanguageServer) handleDidChange(message lspMessage) error {
 	s.documents[uri] = text
 	s.documentVersion[uri] = version
 	delete(s.schemaCache, uri)
-	return s.publishDiagnostics(uri, s.compileDiagnostics(uri, text), &version)
+	return s.publishDiagnostics(uri, s.compileDiagnostics(s.ctx, uri, text), &version)
 }
 
 func (s *flowLanguageServer) handleDidClose(message lspMessage) error {
@@ -613,15 +613,22 @@ func (s *flowLanguageServer) invalidParams(message lspMessage, err error) error 
 	return nil
 }
 
-func (s *flowLanguageServer) compileDiagnostics(uri, source string) []lspDiagnostic {
+func (s *flowLanguageServer) compileDiagnostics(ctx context.Context, uri, source string) []lspDiagnostic {
 	diagnostics := make([]lspDiagnostic, 0, 2)
 	if s.inv != nil {
 		entry := s.schemaCacheEntry(uri, source)
 		if entry.prepareError != nil {
 			diagnostics = append(diagnostics, diagnosticFromError(source, lspRequirementError(entry.prepareError)))
 		} else if entry.prepared != nil {
-			if _, err := runner.CompilePrepared(s.ctx, entry.config, entry.prepared); err != nil {
+			var warnings []compiler.CompileWarning
+			compileCtx := compiler.WithCompileWarningObserver(ctx, func(warning compiler.CompileWarning) {
+				warnings = append(warnings, warning)
+			})
+			if _, err := runner.CompilePrepared(compileCtx, entry.config, entry.prepared); err != nil {
 				diagnostics = append(diagnostics, diagnosticFromError(source, err))
+			}
+			for _, warning := range warnings {
+				diagnostics = append(diagnostics, diagnosticFromWarning(source, warning))
 			}
 		}
 	}
@@ -851,6 +858,17 @@ func diagnosticFromError(source string, err error) lspDiagnostic {
 		Severity: 1,
 		Source:   lspSource,
 		Message:  err.Error(),
+	}
+}
+
+func diagnosticFromWarning(source string, warning compiler.CompileWarning) lspDiagnostic {
+	start, end := compilerPositionRangeToLSP(source, warning.Position)
+	return lspDiagnostic{
+		Range:    lspRange{Start: start, End: end},
+		Severity: 2,
+		Code:     warning.Kind,
+		Source:   lspSource,
+		Message:  warning.Message,
 	}
 }
 

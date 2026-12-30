@@ -130,7 +130,10 @@ func parseDeclaration(raw string) (FunctionDeclaration, error) {
 	}
 	declaration.Body = strings.TrimSpace(bodyText)
 	if declaration.Body == "" {
-		return FunctionDeclaration{}, errors.New("function body expression is required")
+		return FunctionDeclaration{}, fmt.Errorf(
+			"function body expression is required on the same line after '='; for multi-line bodies use braces:\n  @func %s(...) %s {\n    ...\n  }",
+			declaration.Name, declaration.Result,
+		)
 	}
 	return declaration, nil
 }

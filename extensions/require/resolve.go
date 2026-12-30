@@ -55,9 +55,19 @@ func validateOptions(r *Requirement, bundle compiler.Bundle) error {
 	}
 	for k := range r.Options {
 		if !slices.Contains(bundle.AcceptedOptions, k) {
-			return xerr.BadRequest(fmt.Sprintf(
+			detail := fmt.Sprintf(
 				"@require %s: unknown option %q (accepted: %v)",
-				r.Import, k, bundle.AcceptedOptions))
+				r.Import, k, bundle.AcceptedOptions)
+			if !r.IsLocal() {
+				version := r.ResolvedVersion
+				if version == "" {
+					version = r.Version
+				}
+				if version != "" {
+					detail += fmt.Sprintf(" (selected version: %s; this option may require a newer release — run `nflow require check <file>`)", version)
+				}
+			}
+			return xerr.BadRequest(detail)
 		}
 	}
 	return nil

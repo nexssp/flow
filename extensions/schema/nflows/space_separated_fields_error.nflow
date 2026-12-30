@@ -1,0 +1,3 @@
+# @expect-compile-error separate multiple fields with commas
+@description "compile-error: schema fields need comma or newline separators"
+@schema Filters { year *int theme *string authors *string }

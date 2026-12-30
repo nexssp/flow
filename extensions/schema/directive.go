@@ -308,9 +308,16 @@ func parseSchemaField(line string) (*Field, error) {
 
 	var tags map[string]string
 	if tagStart := strings.IndexByte(line, '`'); tagStart >= 0 {
-		tagEnd := strings.LastIndexByte(line, '`')
-		if tagEnd <= tagStart {
+		relativeEnd := strings.IndexByte(line[tagStart+1:], '`')
+		if relativeEnd < 0 {
 			return nil, fmt.Errorf("unclosed tag literal in %q", line)
+		}
+		tagEnd := tagStart + 1 + relativeEnd
+		if trailing := strings.TrimSpace(line[tagEnd+1:]); trailing != "" {
+			return nil, fmt.Errorf(
+				"unexpected text %q after tag literal; separate multiple fields with commas or put one field per line (for example: @schema Filters { name string `json:\"name\"`, year *int })",
+				trailing,
+			)
 		}
 		parsed, err := parseStructTags(line[tagStart+1 : tagEnd])
 		if err != nil {
@@ -350,6 +357,18 @@ func parseSchemaField(line string) (*Field, error) {
 		}
 		return field, nil
 	default:
+		if strings.ContainsRune(line, ';') {
+			return nil, fmt.Errorf(
+				"invalid field syntax %q; @schema separates fields with commas or newlines, not ';' (for example: @schema Filters { year *int, theme *string })",
+				line,
+			)
+		}
+		if len(parts) > 2 {
+			return nil, fmt.Errorf(
+				"expected `Name Type` or `Embed`, got %q; separate multiple fields with commas on one line or put one field per line (for example: @schema Filters { year *int, theme *string })",
+				line,
+			)
+		}
 		return nil, fmt.Errorf("expected `Name Type` or `Embed`, got %q", line)
 	}
 }

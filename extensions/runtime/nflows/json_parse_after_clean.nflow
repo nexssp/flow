@@ -1,0 +1,3 @@
+@description "json.clean followed by json.parse decodes fenced model JSON"
+"```json\n{\"ok\":true}\n```" -> json.clean -> json.parse
+@assert: result.ok == true

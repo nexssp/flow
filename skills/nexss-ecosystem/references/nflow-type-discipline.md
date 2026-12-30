@@ -43,8 +43,9 @@ Collection arguments are converted and validated recursively against the declare
   join(concat(kept, [replace(toJSON(event), "\n", " ")]), "\n")
 }
 
-@func events.nextSeq(last_line string) int =
+@func events.nextSeq(last_line string) int {
   (fromJSON(last_line).seq ?? 0) + 1
+}
 ```
 
 `@func` remains pure: it cannot perform I/O or invoke actions, and the nondeterministic `now()` builtin is disabled. It is local to its source module; an `@include` exposes it through the include namespace. Use a typed helper pipeline when the calculation needs actions, schemas, or workflow composition.

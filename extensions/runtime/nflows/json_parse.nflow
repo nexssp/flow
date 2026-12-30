@@ -1,0 +1,3 @@
+@description "json.parse decodes JSON strings into structured Flow values"
+`{"kind":"plan","count":2}` -> json.parse
+@assert: result.kind == "plan" && result.count == 2

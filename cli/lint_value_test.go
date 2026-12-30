@@ -19,7 +19,7 @@ func lintOne(t *testing.T, src string, bundles ...compiler.Bundle) []LintIssue {
 		if configErr != nil {
 			return configErr
 		}
-		issues = lintFileWithContext(ctx, "test.nflow", src, cfg)
+		issues = lintFileWithContext(ctx, "test.nflow", src, cfg, nil)
 		return nil
 	})
 	ktest.RequireNoError(t, err)

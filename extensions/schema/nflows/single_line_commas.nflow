@@ -1,0 +1,4 @@
+@description "@schema supports comma-separated one-line fields"
+@schema Filters { year *int, theme *string, authors *string }
+{ year: 2024, theme: "rag", authors: "Ada" } -> Filters.validate
+@assert: result.year == 2024

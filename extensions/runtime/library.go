@@ -1,7 +1,7 @@
 // Package runtime ships the primitive actions every .nflow pipeline
 // starts from: runtime.noop, runtime.debug, runtime.fail,
 // runtime.pick, runtime.wrap, runtime.with, runtime.env, runtime.uuid,
-// runtime.call, runtime.dispatch_by_prefix, json.clean, runtime.sleep,
+// runtime.call, runtime.dispatch_by_prefix, json.clean, json.parse, runtime.sleep,
 // runtime.flatten, and runtime.is_terminal. This is a native bundle —
 // always mounted by native.Bundles().
 //
@@ -64,6 +64,7 @@ func library() action.Library {
 			Call,
 			DispatchByPrefix,
 			JSONClean,
+			JSONParse,
 			Sleep,
 			Flatten,
 			IsTerminal,

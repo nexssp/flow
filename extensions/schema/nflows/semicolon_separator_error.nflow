@@ -1,0 +1,3 @@
+# @expect-compile-error not ';'
+@description "compile-error: schema fields do not accept semicolon separators"
+@schema Filters { year *int; theme *string }
