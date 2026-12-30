@@ -27,6 +27,7 @@ var (
 	symbolRegistryMu     sync.RWMutex
 	symbolRegistry       = make(map[string]SymbolNamespace)
 	symbolNamespaceNames []string
+	symbolRuntimeValues  = make(map[string]any)
 )
 
 // RegisterNamespace adds a symbolic namespace. Registering an existing name
@@ -99,11 +100,16 @@ func registerNamespacesChecked(registrations []symbolNamespaceRegistration) erro
 
 func rebuildNamespaceNamesLocked() {
 	names := make([]string, 0, len(symbolRegistry))
+	runtimeValues := make(map[string]any, len(symbolRegistry))
 	for name := range symbolRegistry {
 		names = append(names, name)
 	}
 	slices.Sort(names)
 	symbolNamespaceNames = names
+	for name, ns := range symbolRegistry {
+		runtimeValues[name] = RuntimeSymbolValue(ns.Symbols)
+	}
+	symbolRuntimeValues = runtimeValues
 }
 
 func cloneSymbolNamespace(ns SymbolNamespace) SymbolNamespace {
@@ -168,11 +174,11 @@ func WithSymbolNamespaces(env map[string]any) map[string]any {
 
 	out := make(map[string]any, len(env)+len(symbolRegistry))
 	maps.Copy(out, env)
-	for name, ns := range symbolRegistry {
+	for name, value := range symbolRuntimeValues {
 		if _, exists := out[name]; exists {
 			continue
 		}
-		out[name] = RuntimeSymbolValue(ns.Symbols)
+		out[name] = value
 	}
 	return out
 }
@@ -332,9 +338,7 @@ func MergeSymbolNamespaces(ctx context.Context, env map[string]any) map[string]a
 	local := LocalSymbolsFrom(ctx)
 	symbolRegistryMu.RLock()
 	out := make(map[string]any, len(env)+len(symbolRegistry)+len(bundle)+len(local))
-	for name, ns := range symbolRegistry {
-		out[name] = RuntimeSymbolValue(ns.Symbols)
-	}
+	maps.Copy(out, symbolRuntimeValues)
 	symbolRegistryMu.RUnlock()
 	for name, ns := range bundle {
 		out[name] = RuntimeSymbolValue(ns.Symbols)
