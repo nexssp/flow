@@ -28,22 +28,15 @@ import (
 // idempotency claims among callers in this process; it is not a distributed
 // lock service across separate processes.
 type FileJournal struct {
-	mu           sync.RWMutex
-	root         *xfs.Root
-	closed       bool
-	claims       map[string]fileIdempotencyClaim
-	claimSweepAt int
+	mu     sync.RWMutex
+	root   *xfs.Root
+	closed bool
+	claims claimTable
 }
 
 type fileIdempotencyRecord struct {
 	Entry     action.IdempotencyEntry `json:"entry"`
 	ExpiresAt time.Time               `json:"expires_at"`
-}
-
-type fileIdempotencyClaim struct {
-	token       string
-	requestHash string
-	expiresAt   time.Time
 }
 
 var (
@@ -76,7 +69,7 @@ func NewFileJournal(dir string) (*FileJournal, error) {
 			return nil, xerr.Internal("create file journal subdirectory", err)
 		}
 	}
-	return &FileJournal{root: root, claims: make(map[string]fileIdempotencyClaim)}, nil
+	return &FileJournal{root: root}, nil
 }
 
 // Close releases the rooted filesystem handle. The journal must not be used
@@ -201,9 +194,6 @@ func (j *FileJournal) Claim(ctx context.Context, key, requestHash string, leaseT
 	if err := contextErr(ctx); err != nil {
 		return action.IdempotencyClaim{}, err
 	}
-	if leaseTTL <= 0 {
-		leaseTTL = action.DefaultIdempotencyLeaseTTL
-	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if err := contextErr(ctx); err != nil {
@@ -213,36 +203,21 @@ func (j *FileJournal) Claim(ctx context.Context, key, requestHash string, leaseT
 		return action.IdempotencyClaim{}, err
 	}
 	now := time.Now()
-	maybeSweepExpiredClaims(j.claims, &j.claimSweepAt, now, func(claim fileIdempotencyClaim) time.Time {
-		return claim.expiresAt
-	})
-	record, found, err := j.readIdempotencyLocked(ctx, key)
-	if err != nil {
-		return action.IdempotencyClaim{}, xerr.Unavailable("read file idempotency record", err)
-	}
-	if found && (record.ExpiresAt.IsZero() || now.Before(record.ExpiresAt)) {
-		if record.Entry.RequestHash != "" && record.Entry.RequestHash != requestHash {
-			return action.IdempotencyClaim{State: action.IdempotencyClaimConflict}, nil
-		}
-		return action.IdempotencyClaim{State: action.IdempotencyClaimCompleted, Entry: record.Entry}, nil
-	}
-	if claim, exists := j.claims[key]; exists {
-		if now.Before(claim.expiresAt) {
-			if claim.requestHash != requestHash {
-				return action.IdempotencyClaim{State: action.IdempotencyClaimConflict}, nil
+	return j.claims.claim(now, key, requestHash, leaseTTL, "file",
+		func() (action.IdempotencyClaim, bool, error) {
+			record, found, err := j.readIdempotencyLocked(ctx, key)
+			if err != nil {
+				return action.IdempotencyClaim{}, false, xerr.Unavailable("read file idempotency record", err)
 			}
-			return action.IdempotencyClaim{State: action.IdempotencyClaimInProgress}, nil
-		}
-		delete(j.claims, key)
-	}
-	token, err := newFileJournalToken()
-	if err != nil {
-		return action.IdempotencyClaim{}, xerr.Internal("create file idempotency claim", err)
-	}
-	j.claims[key] = fileIdempotencyClaim{
-		token: token, requestHash: requestHash, expiresAt: now.Add(leaseTTL),
-	}
-	return action.IdempotencyClaim{State: action.IdempotencyClaimAcquired, Token: token}, nil
+			if found && (record.ExpiresAt.IsZero() || now.Before(record.ExpiresAt)) {
+				if record.Entry.RequestHash != "" && record.Entry.RequestHash != requestHash {
+					return action.IdempotencyClaim{State: action.IdempotencyClaimConflict}, true, nil
+				}
+				return action.IdempotencyClaim{State: action.IdempotencyClaimCompleted, Entry: record.Entry}, true, nil
+			}
+			return action.IdempotencyClaim{}, false, nil
+		},
+	)
 }
 
 // Complete persists the response and releases the active claim.
@@ -261,19 +236,24 @@ func (j *FileJournal) Complete(ctx context.Context, key, token string, entry act
 	if err := j.ensureOpenLocked(); err != nil {
 		return err
 	}
-	claim, found := j.claims[key]
-	if !found || claim.token != token || !time.Now().Before(claim.expiresAt) {
+	now := time.Now()
+	completed, err := j.claims.complete(now, key, token, func(claim claimRecord) error {
+		if entry.RequestHash == "" {
+			entry.RequestHash = claim.requestHash
+		}
+		if err := j.writeIdempotencyLocked(ctx, key, fileIdempotencyRecord{
+			Entry: entry, ExpiresAt: now.Add(ttl),
+		}); err != nil {
+			return xerr.Unavailable("write file idempotency response", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !completed {
 		return xerr.Conflict("file idempotency claim is missing or expired")
 	}
-	if entry.RequestHash == "" {
-		entry.RequestHash = claim.requestHash
-	}
-	if err := j.writeIdempotencyLocked(ctx, key, fileIdempotencyRecord{
-		Entry: entry, ExpiresAt: time.Now().Add(ttl),
-	}); err != nil {
-		return xerr.Unavailable("write file idempotency response", err)
-	}
-	delete(j.claims, key)
 	return nil
 }
 
@@ -290,14 +270,9 @@ func (j *FileJournal) Release(ctx context.Context, key, token string) error {
 	if err := j.ensureOpenLocked(); err != nil {
 		return err
 	}
-	claim, found := j.claims[key]
-	if !found {
-		return nil
-	}
-	if claim.token != token {
+	if j.claims.release(key, token) {
 		return xerr.Conflict("file idempotency claim token does not match")
 	}
-	delete(j.claims, key)
 	return nil
 }
 
@@ -317,12 +292,9 @@ func (j *FileJournal) RenewClaim(ctx context.Context, key, token string, leaseTT
 	if err := j.ensureOpenLocked(); err != nil {
 		return err
 	}
-	claim, found := j.claims[key]
-	if !found || claim.token != token || !time.Now().Before(claim.expiresAt) {
+	if !j.claims.renew(time.Now(), key, token, leaseTTL) {
 		return xerr.Conflict("file idempotency claim is missing or expired")
 	}
-	claim.expiresAt = time.Now().Add(leaseTTL)
-	j.claims[key] = claim
 	return nil
 }
 
