@@ -603,18 +603,6 @@ func TestGenerateKernelProgramLowersStreamPipelines(t *testing.T) {
 	}
 }
 
-func TestValidateGeneratedAtomCapabilityAllowsStreamNames(t *testing.T) {
-	compiled := compileCodegenSource(t, "@require fs\nfs.walk ( dir: \".\" ) -> collect")
-	for _, name := range []string{"fs.walk", "fs.filter", "collect"} {
-		if err := validateGeneratedAtomCapability(&compiler.Atom{Name: name}, compiled.Resolver); err != nil {
-			t.Errorf("validateGeneratedAtomCapability(%q) = %v, want nil", name, err)
-		}
-	}
-	if err := validateGeneratedAtomCapability(&compiler.Atom{Name: "runtime.noop"}, compiled.Resolver); err != nil {
-		t.Fatalf("validateGeneratedAtomCapability rejected an ordinary action: %v", err)
-	}
-}
-
 func TestGenerateKernelProgramLowersSchemaValidateAction(t *testing.T) {
 	const source = "@require schema\n@schema Payload {\n  Name string `json:\"name\"`\n}\n{ name: \"Ada\" } -> schema.validate(name: \"Payload\")"
 	compiled := compileCodegenSource(t, source)

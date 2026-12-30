@@ -1889,9 +1889,6 @@ func generatedAtomActionExpression(node *compiler.Atom, sourceName string, schem
 	if err = validateGeneratedAtom(node); err != nil {
 		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "%v", err)
 	}
-	if err = validateGeneratedAtomCapability(node, state.resolver); err != nil {
-		return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "%v", err)
-	}
 	if node.Name == "schema.validate" {
 		actionExpr, generationErr := generatedSchemaValidateActionExpression(node, sourceName, state, modifiers)
 		if generationErr != nil {
@@ -2695,11 +2692,6 @@ func validateGeneratedAtom(atom *compiler.Atom) error {
 	if len(unsupported) != 0 {
 		return fmt.Errorf("precompiled build cannot generate action %q with %s; use nflow build --embedded", atom.Name, strings.Join(unsupported, ", "))
 	}
-	return nil
-}
-
-func validateGeneratedAtomCapability(atom *compiler.Atom, resolver compiler.CapabilityResolver) error {
-	_, _ = atom, resolver
 	return nil
 }
 
