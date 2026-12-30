@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +22,7 @@ import (
 
 	flowfiles "github.com/nexssp/flow/extensions/files"
 	"github.com/nexssp/flow/internal/httpstatus"
+	"github.com/nexssp/flow/internal/netguard"
 )
 
 // DownloadFile is one HTTP resource in a generic download manifest. Path is
@@ -119,29 +119,7 @@ func safeDownloadRedirect(req *http.Request, via []*http.Request) error {
 }
 
 func downloadRedirectHostIsInternal(ctx context.Context, host string) bool {
-	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
-	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
-		return true
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		return downloadAddrIsInternal(ip)
-	}
-	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil || len(addresses) == 0 {
-		return true
-	}
-	for _, address := range addresses {
-		ip, ok := netip.AddrFromSlice(address.IP)
-		if !ok || downloadAddrIsInternal(ip) {
-			return true
-		}
-	}
-	return false
-}
-
-func downloadAddrIsInternal(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	return !ip.IsGlobalUnicast() || ip.IsPrivate()
+	return netguard.HostIsInternal(ctx, host)
 }
 
 const downloadProgressInterval int64 = 1 << 20

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -20,6 +19,7 @@ import (
 	"github.com/nexssp/flow/compiler/secret"
 	"github.com/nexssp/flow/extensions/external/internal/support"
 	"github.com/nexssp/flow/internal/httpstatus"
+	"github.com/nexssp/flow/internal/netguard"
 )
 
 // HTTPResult carries the status and the decoded body. JSON responses
@@ -72,29 +72,11 @@ func sameHTTPOrigin(a, b *url.URL) bool {
 }
 
 func isInternalHTTPHost(ctx context.Context, host string) bool {
-	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
-	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
-		return true
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		return isInternalHTTPAddr(ip)
-	}
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil || len(ips) == 0 {
-		return true
-	}
-	for _, result := range ips {
-		ip, ok := netip.AddrFromSlice(result.IP)
-		if !ok || isInternalHTTPAddr(ip) {
-			return true
-		}
-	}
-	return false
+	return netguard.HostIsInternal(ctx, host)
 }
 
 func isInternalHTTPAddr(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	return !ip.IsGlobalUnicast() || ip.IsPrivate()
+	return netguard.AddrIsInternal(ip)
 }
 
 const httpResponseMaxBytes = 16 << 20
