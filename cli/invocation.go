@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -20,29 +21,37 @@ import (
 )
 
 type invocation struct {
-	host                  *runner.Host
-	toolchainEnabled      bool
-	injected              []compiler.Bundle
-	modeBundles           []compiler.Bundle
-	targets               map[string]struct{}
-	nativeFactory         func() []compiler.Bundle
-	replaceRequiredNative bool
-	native                []compiler.Bundle
-	nativeErr             error
-	nativeMade            bool
-	directives            *compiler.DirectiveTable
-	selftest              []compiler.Bundle
-	selftestFactory       func([]compiler.Bundle) []compiler.Bundle
-	selfErr               error
-	selfMade              bool
-	required              map[string]compiler.Bundle
-	metadataMu            sync.Mutex
-	metadataCache         map[string]cachedSourceMetadata
+	host                     *runner.Host
+	toolchainEnabled         bool
+	injected                 []compiler.Bundle
+	modeBundles              []compiler.Bundle
+	targets                  map[string]struct{}
+	nativeFactory            func() []compiler.Bundle
+	replaceRequiredNative    bool
+	native                   []compiler.Bundle
+	nativeErr                error
+	nativeMade               bool
+	directives               *compiler.DirectiveTable
+	selftest                 []compiler.Bundle
+	selftestFactory          func([]compiler.Bundle) []compiler.Bundle
+	selfErr                  error
+	selfMade                 bool
+	required                 map[string]compiler.Bundle
+	metadataMu               sync.Mutex
+	metadataCache            map[string]cachedSourceMetadata
+	harnessMu                sync.Mutex
+	harnessRequirementsCache map[string]cachedHarnessRequirements
 }
 
 type cachedSourceMetadata struct {
 	source string
 	meta   map[string]any
+}
+
+type cachedHarnessRequirements struct {
+	source       string
+	requirements []require.Requirement
+	hasGoActions bool
 }
 
 func newInvocation(bundles []compiler.Bundle, targets []string) (*invocation, error) {
@@ -344,19 +353,28 @@ func (inv *invocation) requirementsForHarness(ctx context.Context, path string) 
 }
 
 func (inv *invocation) requirementsAndGoActionsForHarness(ctx context.Context, path string) ([]require.Requirement, bool, error) {
+	sourceBytes, readErr := readSourceFile(path)
+	if readErr != nil {
+		return nil, false, readErr
+	}
+	source := string(sourceBytes)
+	inv.harnessMu.Lock()
+	cached, hasCached := inv.harnessRequirementsCache[path]
+	inv.harnessMu.Unlock()
+	if hasCached && cached.source == source {
+		return slices.Clone(cached.requirements), cached.hasGoActions, nil
+	}
 	meta, err := inv.sourceMetadataFromFile(ctx, path)
 	if err == nil {
 		requirements, requirementsErr := require.SourceRequirements(meta)
 		if requirementsErr == nil {
-			return requirements, goactions.HasActionsInSourceGraph(meta), nil
+			hasGoActions := goactions.HasActionsInSourceGraph(meta)
+			inv.cacheHarnessRequirements(path, source, requirements, hasGoActions)
+			return requirements, hasGoActions, nil
 		}
 		err = requirementsErr
 	}
-	source, readErr := readSourceFile(path)
-	if readErr != nil {
-		return nil, false, readErr
-	}
-	rootRequirements, discoveryErr := inv.discoverRootRequirements(ctx, string(source), path)
+	rootRequirements, discoveryErr := inv.discoverRootRequirements(ctx, source, path)
 	if discoveryErr != nil {
 		return nil, false, err
 	}
@@ -367,12 +385,27 @@ func (inv *invocation) requirementsAndGoActionsForHarness(ctx context.Context, p
 	if configErr != nil {
 		return nil, false, configErr
 	}
-	_, meta, preprocessErr := compiler.PreprocessWithOptions(ctx, cfg.Directives, string(source), path, cfg.CompileOpts...)
+	_, meta, preprocessErr := compiler.PreprocessWithOptions(ctx, cfg.Directives, source, path, cfg.CompileOpts...)
 	if preprocessErr != nil {
 		return nil, false, preprocessErr
 	}
 	requirements, requirementsErr := require.SourceRequirements(meta)
-	return requirements, goactions.HasActionsInSourceGraph(meta), requirementsErr
+	hasGoActions := goactions.HasActionsInSourceGraph(meta)
+	if requirementsErr == nil {
+		inv.cacheHarnessRequirements(path, source, requirements, hasGoActions)
+	}
+	return requirements, hasGoActions, requirementsErr
+}
+
+func (inv *invocation) cacheHarnessRequirements(path, source string, requirements []require.Requirement, hasGoActions bool) {
+	inv.harnessMu.Lock()
+	if inv.harnessRequirementsCache == nil {
+		inv.harnessRequirementsCache = make(map[string]cachedHarnessRequirements)
+	}
+	inv.harnessRequirementsCache[path] = cachedHarnessRequirements{
+		source: source, requirements: slices.Clone(requirements), hasGoActions: hasGoActions,
+	}
+	inv.harnessMu.Unlock()
 }
 
 // prepareRequiredSource first discovers root requirements, then preprocesses
