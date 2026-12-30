@@ -29,11 +29,15 @@ func TestPipelineExampleValidatedAgainstRequestSchema(t *testing.T) {
 				t.Fatalf("NewDynamicResolver() error = %v", err)
 			}
 			var calls int
-			compile := func(name, _ string, mods ...string) (action.AnyAction, error) {
-				act := action.New(name, func(_ context.Context, input any) (any, error) {
+			compile := func(request compiler.PipelineCompileReq) (action.AnyAction, error) {
+				act := action.New(request.Name, func(_ context.Context, input any) (any, error) {
 					calls++
 					return input, nil
 				}).Build()
+				mods := make([]string, len(request.Modifiers))
+				for index, modifier := range request.Modifiers {
+					mods[index] = modifier.Raw
+				}
 				return compiler.NewModifierTable(modifiers_meta.Modifiers()...).ApplyAll(act, mods)
 			}
 			req := compiler.MaterializeReq{

@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -20,6 +21,9 @@ const (
 	assertRed   = "\x1b[31m"
 	assertGreen = "\x1b[32m"
 	assertReset = "\x1b[0m"
+
+	assertionPhaseRuntime = "runtime"
+	assertionPhaseSyntax  = "syntax"
 )
 
 // GeneratedAssertionsMetadataKey carries build-time lowered @assert checks.
@@ -80,113 +84,96 @@ func RunAssertionsContextWithExpressionCompiler(ctx context.Context, w io.Writer
 // RunAssertionsContextWithExpressionCompilerAndActionHistory evaluates assertions
 // while distinguishing a complete history from its retained bounded suffix.
 func RunAssertionsContextWithExpressionCompilerAndActionHistory(ctx context.Context, w io.Writer, result any, durationMS int64, actions []string, actionHistoryComplete bool, asserts []string, positions []compiler.Position, expressionCompiler compiler.ExpressionCompiler, verbosity int, localSymbols ...map[string]compiler.SymbolNamespace) int {
-	if len(asserts) == 0 {
-		return 0
-	}
-
-	color := terminal.IsTerminal(w)
-
-	env := assertionEnvironment(ctx, result, durationMS, actions, firstSymbolNamespace(localSymbols))
-
-	if verbosity >= 1 {
-		_, _ = fmt.Fprintf(w, "\n🧪 ASSERTIONS (%d)\n", len(asserts))
-	}
-
-	resultActionsShadowed := false
-	if resultMap, ok := env["result"].(map[string]any); ok {
-		_, resultActionsShadowed = resultMap["actions"]
-	}
-	failed := 0
-	for i, src := range asserts {
-		location := assertionSourcePrefix(positions, i)
-		if !actionHistoryComplete && assertionReferencesBareActions(src, resultActionsShadowed) {
-			_, _ = fmt.Fprintf(w, "  %s %s%s  (unavailable: action history exceeded the observer retention limit)\n",
-				paintAssert("✗", assertRed, color), location, src)
-			failed++
-			continue
+	cases := make([]assertionCase, len(asserts))
+	for i, source := range asserts {
+		current := assertionCase{source: source, position: assertionPosition(positions, i)}
+		current.unavailable = func(shadowed bool) bool { return assertionReferencesBareActions(source, shadowed) }
+		current.evaluate = func(env map[string]any) (any, string, error) {
+			return evaluateAssertion(ctx, source, env, expressionCompiler)
 		}
-		out, phase, err := evaluateAssertion(ctx, src, env, expressionCompiler)
-		if err != nil {
-			if phase == "runtime" {
-				_, _ = fmt.Fprintf(w, "  %s %s%s  (runtime: %v)\n",
-					paintAssert("✗", assertRed, color), location, src, err)
-			} else {
-				_, _ = fmt.Fprintf(w, "  %s %s%s  (syntax: %v)\n",
-					paintAssert("✗", assertRed, color), location, src, err)
-			}
-			failed++
-			continue
-		}
-		if b, ok := out.(bool); ok && b {
-			if verbosity >= 1 {
-				_, _ = fmt.Fprintf(w, "  %s %s\n",
-					paintAssert("✓", assertGreen, color), src)
-			}
-			continue
-		}
-		_, _ = fmt.Fprintf(w, "  %s %s%s  (got %v)\n",
-			paintAssert("✗", assertRed, color), location, src, out)
-		failed++
+		cases[i] = current
 	}
-
-	if failed > 0 {
-		_, _ = fmt.Fprintf(w, "  %s\n",
-			paintAssert(fmt.Sprintf("exit status: %d", 1), assertRed, color))
-		return 1
-	}
-
-	if verbosity >= 1 {
-		_, _ = fmt.Fprintf(w, "  %s\n",
-			paintAssert("✓ all assertions passed", assertGreen, color))
-	}
-	return 0
+	return runAssertionCases(ctx, w, result, durationMS, actions, actionHistoryComplete, cases, verbosity, localSymbols)
 }
 
 // RunGeneratedAssertionsContext renders and runs build-time lowered @assert
 // checks without compiling expressions at runtime.
 func RunGeneratedAssertionsContext(ctx context.Context, w io.Writer, result any, durationMS int64, actions []string, actionHistoryComplete bool, assertions []GeneratedAssertion, verbosity int, localSymbols ...map[string]compiler.SymbolNamespace) int {
-	if len(assertions) == 0 {
+	cases := make([]assertionCase, len(assertions))
+	for i, assertion := range assertions {
+		current := assertionCase{source: assertion.Source, position: assertion.Position}
+		current.unavailable = func(shadowed bool) bool { return assertion.ReferencesActions && !shadowed }
+		current.evaluate = func(env map[string]any) (any, string, error) {
+			if assertion.Evaluate == nil {
+				return nil, assertionPhaseRuntime, errors.New("generated assertion evaluator is unavailable")
+			}
+			out, err := assertion.Evaluate(env)
+			if err != nil {
+				return nil, assertionPhaseRuntime, err
+			}
+			return out, "", nil
+		}
+		cases[i] = current
+	}
+	return runAssertionCases(ctx, w, result, durationMS, actions, actionHistoryComplete, cases, verbosity, localSymbols)
+}
+
+type assertionCase struct {
+	source      string
+	position    compiler.Position
+	unavailable func(resultActionsShadowed bool) bool
+	evaluate    func(env map[string]any) (any, string, error)
+}
+
+func assertionPosition(positions []compiler.Position, index int) compiler.Position {
+	if index >= len(positions) {
+		return compiler.Position{}
+	}
+	return positions[index]
+}
+
+func runAssertionCases(ctx context.Context, w io.Writer, result any, durationMS int64, actions []string, actionHistoryComplete bool, cases []assertionCase, verbosity int, localSymbols []map[string]compiler.SymbolNamespace) int {
+	if len(cases) == 0 {
 		return 0
 	}
 	color := terminal.IsTerminal(w)
 	env := assertionEnvironment(ctx, result, durationMS, actions, firstSymbolNamespace(localSymbols))
 	if verbosity >= 1 {
-		_, _ = fmt.Fprintf(w, "\n🧪 ASSERTIONS (%d)\n", len(assertions))
+		_, _ = fmt.Fprintf(w, "\n🧪 ASSERTIONS (%d)\n", len(cases))
 	}
 	resultActionsShadowed := false
 	if resultMap, ok := env["result"].(map[string]any); ok {
 		_, resultActionsShadowed = resultMap["actions"]
 	}
 	failed := 0
-	for _, assertion := range assertions {
-		location := assertionPositionPrefix(assertion.Position)
-		if !actionHistoryComplete && assertion.ReferencesActions && !resultActionsShadowed {
+	for _, current := range cases {
+		location := assertionPositionPrefix(current.position)
+		if !actionHistoryComplete && current.unavailable != nil && current.unavailable(resultActionsShadowed) {
 			_, _ = fmt.Fprintf(w, "  %s %s%s  (unavailable: action history exceeded the observer retention limit)\n",
-				paintAssert("✗", assertRed, color), location, assertion.Source)
+				paintAssert("✗", assertRed, color), location, current.source)
 			failed++
 			continue
 		}
-		if assertion.Evaluate == nil {
-			_, _ = fmt.Fprintf(w, "  %s %s%s  (runtime: generated assertion evaluator is unavailable)\n",
-				paintAssert("✗", assertRed, color), location, assertion.Source)
-			failed++
-			continue
-		}
-		out, err := assertion.Evaluate(env)
+		out, phase, err := current.evaluate(env)
 		if err != nil {
-			_, _ = fmt.Fprintf(w, "  %s %s%s  (runtime: %v)\n",
-				paintAssert("✗", assertRed, color), location, assertion.Source, err)
+			if phase == assertionPhaseRuntime {
+				_, _ = fmt.Fprintf(w, "  %s %s%s  (runtime: %v)\n",
+					paintAssert("✗", assertRed, color), location, current.source, err)
+			} else {
+				_, _ = fmt.Fprintf(w, "  %s %s%s  (syntax: %v)\n",
+					paintAssert("✗", assertRed, color), location, current.source, err)
+			}
 			failed++
 			continue
 		}
 		if b, ok := out.(bool); ok && b {
 			if verbosity >= 1 {
-				_, _ = fmt.Fprintf(w, "  %s %s\n", paintAssert("✓", assertGreen, color), assertion.Source)
+				_, _ = fmt.Fprintf(w, "  %s %s\n", paintAssert("✓", assertGreen, color), current.source)
 			}
 			continue
 		}
 		_, _ = fmt.Fprintf(w, "  %s %s%s  (got %v)\n",
-			paintAssert("✗", assertRed, color), location, assertion.Source, out)
+			paintAssert("✗", assertRed, color), location, current.source, out)
 		failed++
 	}
 	if failed > 0 {
@@ -322,21 +309,21 @@ func evaluateAssertion(ctx context.Context, src string, env map[string]any, expr
 	if expressionCompiler != nil {
 		program, compileErr := compiler.CompileRuntimeExpression(cleanExpr, compiler.Position{}, expressionCompiler)
 		if compileErr != nil {
-			return nil, "syntax", compileErr
+			return nil, assertionPhaseSyntax, compileErr
 		}
 		output, runErr := program.EvaluateEnvironment(ctx, env)
 		if runErr != nil {
-			return nil, "runtime", runErr
+			return nil, assertionPhaseRuntime, runErr
 		}
 		return output, "", nil
 	}
 	program, err := compiler.CompileExpression(cleanExpr, expr.Env(env))
 	if err != nil {
-		return nil, "syntax", err
+		return nil, assertionPhaseSyntax, err
 	}
 	output, err := compiler.RunExpression(ctx, program, env)
 	if err != nil {
-		return nil, "runtime", err
+		return nil, assertionPhaseRuntime, err
 	}
 	return output, "", nil
 }

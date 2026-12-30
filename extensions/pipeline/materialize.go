@@ -25,7 +25,7 @@ func materialize(req compiler.MaterializeReq) error {
 	if len(pipelines) == 0 {
 		return nil
 	}
-	if req.Compile == nil && req.CompileValues == nil && req.CompileWithAnalysisInput == nil && req.CompileWithAnalysisBindings == nil {
+	if req.Compile == nil {
 		return errors.New("@pipeline: compiler is not available")
 	}
 
@@ -185,10 +185,6 @@ func materializePipelineWithSchemas(req compiler.MaterializeReq, definition *pip
 		}
 		modifiers = filtered
 	}
-	modifierRaws := make([]string, len(modifiers))
-	for i, modifier := range modifiers {
-		modifierRaws[i] = modifier.Raw
-	}
 	resolvedSchemas, err := resolvePipelineSchemasWithMap(schemaMap, definition.name, definition.signature)
 	if err != nil {
 		if definition.pos.Line > 0 {
@@ -198,7 +194,6 @@ func materializePipelineWithSchemas(req compiler.MaterializeReq, definition *pip
 	}
 	requestSelection := resolvedSchemas.requestSelection
 	responseSelection := resolvedSchemas.responseSelection
-	compileMods := modifierRaws
 	requestSchema := resolvedSchemas.requestSchema
 	responseSchema := resolvedSchemas.responseSchema
 	if definition.signature.inputName != "" {
@@ -224,7 +219,7 @@ func materializePipelineWithSchemas(req compiler.MaterializeReq, definition *pip
 		outputDescriptor := cachedPipelineContractDescriptor(contractCache, responseSchema, responseSelection, false)
 		expectedOutput = &outputDescriptor
 	}
-	program, err := compilePipelineProgram(req, definition, canonicalName, compileValues, compileMods, analysisInput, analysisBindings, expectedOutput)
+	program, err := compilePipelineProgram(req, definition, canonicalName, compileValues, analysisInput, analysisBindings, expectedOutput)
 	if err != nil {
 		return pipelineCompileFailure(definition, pending, err)
 	}
@@ -378,26 +373,15 @@ func withPipelineInputBinding(inner action.AnyAction, name string) action.AnyAct
 	}).Build()
 }
 
-func compilePipelineProgram(req compiler.MaterializeReq, definition *pipelineDefinition, canonicalName string, compileValues []compiler.ModifierValue, compileMods []string, analysisInput compiler.TypeDescriptor, analysisBindings map[string]compiler.TypeDescriptor, expectedOutput *compiler.TypeDescriptor) (action.AnyAction, error) {
-	if req.CompileWithAnalysisOutput != nil {
-		return req.CompileWithAnalysisOutput(canonicalName, definition.source, compileValues, analysisInput, analysisBindings, expectedOutput)
-	}
-	if req.CompileWithAnalysisBindings != nil {
-		return req.CompileWithAnalysisBindings(canonicalName, definition.source, compileValues, analysisInput, analysisBindings)
-	}
-	if req.CompileWithAnalysisInput != nil {
-		return req.CompileWithAnalysisInput(canonicalName, definition.source, compileValues, analysisInput)
-	}
-	if req.CompileValues != nil {
-		return req.CompileValues(canonicalName, definition.source, compileValues)
-	}
-	for _, modifier := range compileValues {
-		if modifier.Typed {
-			return nil, compiler.SourceError(definition.pos,
-				"@pipeline %q: compiler does not support typed modifier values", definition.name)
-		}
-	}
-	return req.Compile(canonicalName, definition.source, compileMods...)
+func compilePipelineProgram(req compiler.MaterializeReq, definition *pipelineDefinition, canonicalName string, compileValues []compiler.ModifierValue, analysisInput compiler.TypeDescriptor, analysisBindings map[string]compiler.TypeDescriptor, expectedOutput *compiler.TypeDescriptor) (action.AnyAction, error) {
+	return req.Compile(compiler.PipelineCompileReq{
+		Name:      canonicalName,
+		Source:    definition.source,
+		Modifiers: compileValues,
+		Input:     analysisInput,
+		Bindings:  analysisBindings,
+		Output:    expectedOutput,
+	})
 }
 
 func pipelineCompileFailure(definition *pipelineDefinition, pending map[string]struct{}, err error) (bool, error) {

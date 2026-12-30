@@ -23,9 +23,9 @@ func TestMaterializePipelinesResolvesForwardLocalReferences(t *testing.T) {
 	req := compiler.MaterializeReq{
 		Meta:     map[string]any{},
 		Resolver: resolver,
-		Compile: func(name, _ string, _ ...string) (action.AnyAction, error) {
-			compileOrder = append(compileOrder, name)
-			if name == "pipeline.local_chain" {
+		Compile: func(request compiler.PipelineCompileReq) (action.AnyAction, error) {
+			compileOrder = append(compileOrder, request.Name)
+			if request.Name == "pipeline.local_chain" {
 				if _, ok := resolver.Action("pipeline.local_support"); !ok {
 					return nil, compiler.NewUnresolvedCapabilityError(
 						"pipeline.local_support",
@@ -85,9 +85,9 @@ func TestMaterializeAcceptsBindingsOnlyCompiler(t *testing.T) {
 	err = materialize(compiler.MaterializeReq{
 		Meta:     map[string]any{"pipelines": map[string]string{"only_bindings": `"ok"`}},
 		Resolver: resolver,
-		CompileWithAnalysisBindings: func(name, _ string, _ []compiler.ModifierValue, _ compiler.TypeDescriptor, _ map[string]compiler.TypeDescriptor) (action.AnyAction, error) {
+		Compile: func(request compiler.PipelineCompileReq) (action.AnyAction, error) {
 			called = true
-			return action.New(name, func(_ context.Context, input any) (any, error) { return input, nil }).Build(), nil
+			return action.New(request.Name, func(_ context.Context, input any) (any, error) { return input, nil }).Build(), nil
 		},
 	})
 	ktest.RequireNoError(t, err)
@@ -116,8 +116,8 @@ func TestMaterializeMarksDottedPipelineDeclaration(t *testing.T) {
 	err = materialize(compiler.MaterializeReq{
 		Meta:     map[string]any{"pipelines": map[string]string{"jobs.process": `"ok"`}},
 		Resolver: resolver,
-		Compile: func(name, _ string, _ ...string) (action.AnyAction, error) {
-			return action.New(name, func(_ context.Context, input any) (any, error) { return input, nil }).Build(), nil
+		Compile: func(request compiler.PipelineCompileReq) (action.AnyAction, error) {
+			return action.New(request.Name, func(_ context.Context, input any) (any, error) { return input, nil }).Build(), nil
 		},
 	})
 	ktest.RequireNoError(t, err)

@@ -411,7 +411,10 @@ func compileSourceWithCache(ctx context.Context, cfg Config, prepared *compiler.
 	}
 	topContribs := prepared.Contributions()
 
-	compileSubValuesWithInputBindingsAndOutput := func(subName, subSource string, modifiers []compiler.ModifierValue, analysisInput compiler.TypeDescriptor, analysisBindings map[string]compiler.TypeDescriptor, analysisOutput *compiler.TypeDescriptor) (action.AnyAction, error) {
+	compileSub := func(sub compiler.PipelineCompileReq) (action.AnyAction, error) {
+		subName, subSource := sub.Name, sub.Source
+		modifiers, analysisInput := sub.Modifiers, sub.Input
+		analysisBindings, analysisOutput := sub.Bindings, sub.Output
 		var pipelineInputBindings map[string]struct{}
 		if len(analysisBindings) > 0 {
 			pipelineInputBindings = make(map[string]struct{}, len(analysisBindings))
@@ -474,23 +477,6 @@ func compileSourceWithCache(ctx context.Context, cfg Config, prepared *compiler.
 		}
 		return program, nil
 	}
-	compileSubValuesWithInputAndBindings := func(subName, subSource string, modifiers []compiler.ModifierValue, analysisInput compiler.TypeDescriptor, analysisBindings map[string]compiler.TypeDescriptor) (action.AnyAction, error) {
-		return compileSubValuesWithInputBindingsAndOutput(subName, subSource, modifiers, analysisInput, analysisBindings, nil)
-	}
-	compileSubValuesWithInput := func(subName, subSource string, modifiers []compiler.ModifierValue, analysisInput compiler.TypeDescriptor) (action.AnyAction, error) {
-		return compileSubValuesWithInputAndBindings(subName, subSource, modifiers, analysisInput, nil)
-	}
-	compileSubValues := func(subName, subSource string, modifiers []compiler.ModifierValue) (action.AnyAction, error) {
-		return compileSubValuesWithInput(subName, subSource, modifiers, compiler.TypeDescriptor{})
-	}
-	compileSub := func(subName, subSource string, mods ...string) (action.AnyAction, error) {
-		values := make([]compiler.ModifierValue, len(mods))
-		for i, raw := range mods {
-			values[i] = compiler.ModifierValue{Raw: raw}
-		}
-		return compileSubValues(subName, subSource, values)
-	}
-
 	eventSpecs := eventSpecsForConfig(cfg)
 
 	for _, m := range cfg.Materializers {
@@ -498,16 +484,12 @@ func compileSourceWithCache(ctx context.Context, cfg Config, prepared *compiler.
 			continue
 		}
 		if matErr := m(compiler.MaterializeReq{
-			Ctx:                         ctx,
-			Meta:                        meta,
-			Resolver:                    resolver,
-			Compile:                     compileSub,
-			CompileValues:               compileSubValues,
-			CompileWithAnalysisInput:    compileSubValuesWithInput,
-			CompileWithAnalysisBindings: compileSubValuesWithInputAndBindings,
-			CompileWithAnalysisOutput:   compileSubValuesWithInputBindingsAndOutput,
-			EventSpecs:                  eventSpecs,
-			Introspection:               prepared.ActionIntrospectionEnabled(),
+			Ctx:           ctx,
+			Meta:          meta,
+			Resolver:      resolver,
+			Compile:       compileSub,
+			EventSpecs:    eventSpecs,
+			Introspection: prepared.ActionIntrospectionEnabled(),
 		}); matErr != nil {
 			return Compilation{Meta: meta, Resolver: resolver}, fmt.Errorf("materialize: %w", matErr)
 		}

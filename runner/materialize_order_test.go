@@ -20,7 +20,7 @@ func TestOrderedMaterializersUsesPhasesNotBundleIDs(t *testing.T) {
 	var compilations int
 	req := compiler.MaterializeReq{
 		Ctx: ctx, Meta: meta, Resolver: resolver, Alias: "ignored", Introspection: true,
-		Compile: func(_, _ string, _ ...string) (action.AnyAction, error) {
+		Compile: func(compiler.PipelineCompileReq) (action.AnyAction, error) {
 			compilations++
 			return nil, nil
 		},
@@ -34,7 +34,7 @@ func TestOrderedMaterializersUsesPhasesNotBundleIDs(t *testing.T) {
 			ktest.RequireCondition(t, got.Introspection, "introspection flag lost")
 			ktest.RequireEqual(t, got.Meta["value"], any("original"))
 			got.Meta[id] = true
-			_, compileErr := got.Compile("name", "source")
+			_, compileErr := got.Compile(compiler.PipelineCompileReq{Name: "name", Source: "source"})
 			return compileErr
 		}
 	}
