@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -122,20 +123,25 @@ func downloadRedirectHostIsInternal(ctx context.Context, host string) bool {
 	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
 		return true
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		return !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return downloadAddrIsInternal(ip)
 	}
 	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil || len(addresses) == 0 {
 		return true
 	}
 	for _, address := range addresses {
-		ip := address.IP
-		if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		ip, ok := netip.AddrFromSlice(address.IP)
+		if !ok || downloadAddrIsInternal(ip) {
 			return true
 		}
 	}
 	return false
+}
+
+func downloadAddrIsInternal(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return !ip.IsGlobalUnicast() || ip.IsPrivate()
 }
 
 const downloadProgressInterval int64 = 1 << 20
