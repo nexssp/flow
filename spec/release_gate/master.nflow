@@ -123,3 +123,4 @@
   checks.streamed[0].count == 3
   checks.streamed[0].total == 48
 }
+@assert: { result != nil, .parsed_ok == true, result.checks.profiled == "profiled" }
