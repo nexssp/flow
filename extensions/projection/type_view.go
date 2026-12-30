@@ -9,12 +9,14 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/expr-lang/expr/builtin"
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/compiler/secret"
 	"github.com/nexssp/flow/internal/identifier"
+	"github.com/nexssp/flow/internal/lexical"
 )
 
 const (
@@ -734,17 +736,33 @@ func referencedNameRequested(referencedNames map[string]struct{}, name string) b
 // literals can cause an unnecessary view, but a bare `input` cannot be missed.
 func projectionSourceUsesOriginalInput(source string) bool {
 	for offset := 0; offset < len(source); {
-		match := strings.Index(source[offset:], expressionInputName)
-		if match < 0 {
-			return false
+		switch source[offset] {
+		case '"', '\'', '`':
+			offset = lexical.SkipQuoted(source, offset)
+			continue
+		case '/':
+			if offset+1 < len(source) && source[offset+1] == '/' {
+				offset = lexical.SkipLineComment(source, offset)
+				continue
+			}
+			if offset+1 < len(source) && source[offset+1] == '*' {
+				offset = lexical.SkipBlockComment(source, offset)
+				continue
+			}
 		}
-		start := offset + match
-		end := start + len(expressionInputName)
-		if (start == 0 || !expressionIdentifierByte(source[start-1])) &&
-			(end == len(source) || !expressionIdentifierByte(source[end])) {
-			return true
+		if strings.HasPrefix(source[offset:], expressionInputName) {
+			end := offset + len(expressionInputName)
+			if (offset == 0 || !expressionIdentifierByte(source[offset-1])) &&
+				(end == len(source) || !expressionIdentifierByte(source[end])) {
+				return true
+			}
 		}
-		offset = end
+		if source[offset] >= 0x80 {
+			_, size := utf8.DecodeRuneInString(source[offset:])
+			offset += size
+			continue
+		}
+		offset++
 	}
 	return false
 }
