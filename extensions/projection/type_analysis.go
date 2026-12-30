@@ -124,6 +124,7 @@ func analyzeProjectionTypes(
 		if visitor.usesSecret {
 			return compiler.TypeDescriptor{}, compiler.SourceError(pos, "projection: secret values cannot be converted, combined, sliced, or formatted")
 		}
+		warnOnReplacedRootFields(parsed.Node, pos, ctx)
 	}
 
 	program, err := compiler.CompileExpression(source, options...)
@@ -140,6 +141,80 @@ func analyzeProjectionTypes(
 		return compiler.TypeDescriptor{}, compiler.SourceError(pos, "projection: %v", err)
 	}
 	return compiler.TypeDescriptor{Type: projectionOutputTypeWithStaticTypes(program.Node(), staticTypes)}, nil
+}
+
+func warnOnReplacedRootFields(root ast.Node, pos compiler.Position, ctx compiler.TypeAnalysisContext) {
+	if ctx.Warn == nil || len(ctx.PossiblyDroppedFields) == 0 {
+		return
+	}
+	locals := make(map[string]struct{})
+	ast.Walk(&root, &replacedRootFieldLocalCollector{names: locals})
+	visitor := &replacedRootFieldVisitor{position: pos, ctx: ctx, seen: make(map[string]struct{}), locals: locals}
+	ast.Walk(&root, visitor)
+}
+
+type replacedRootFieldLocalCollector struct {
+	names map[string]struct{}
+}
+
+//nolint:gocritic // ast.Visitor requires a *ast.Node parameter.
+func (collector *replacedRootFieldLocalCollector) Visit(node *ast.Node) {
+	if declaration, ok := (*node).(*ast.VariableDeclaratorNode); ok {
+		collector.names[declaration.Name] = struct{}{}
+	}
+}
+
+type replacedRootFieldVisitor struct {
+	position compiler.Position
+	ctx      compiler.TypeAnalysisContext
+	seen     map[string]struct{}
+	locals   map[string]struct{}
+}
+
+//nolint:gocritic // ast.Visitor requires a *ast.Node parameter.
+func (visitor *replacedRootFieldVisitor) Visit(node *ast.Node) {
+	var field string
+	switch current := (*node).(type) {
+	case *ast.IdentifierNode:
+		field = current.Value
+	case *ast.MemberNode:
+		identifier, ok := current.Node.(*ast.IdentifierNode)
+		if !ok || identifier.Value != expressionRootName {
+			return
+		}
+		property, ok := current.Property.(*ast.StringNode)
+		if !ok {
+			return
+		}
+		field = property.Value
+	default:
+		return
+	}
+	if _, local := visitor.locals[field]; local {
+		return
+	}
+	if _, bound := visitor.ctx.Bindings[field]; bound {
+		return
+	}
+	if _, bound := visitor.ctx.PipelineBindings[field]; bound {
+		return
+	}
+	info, dropped := visitor.ctx.PossiblyDroppedFields[field]
+	if !dropped {
+		return
+	}
+	if _, warned := visitor.seen[field]; warned {
+		return
+	}
+	visitor.seen[field] = struct{}{}
+	visitor.ctx.Warn(compiler.CompileWarning{
+		Position: visitor.position,
+		Kind:     "state-replaced",
+		Message: fmt.Sprintf(
+			"field .%s was set before %s, which may replace the payload; bind the earlier value with `as state` and reference `state.%s` (or merge with `{ ...state, ... }`)",
+			field, info.Action, field,
+		),
+	})
 }
 
 func warnOnProjectionLetShadowing(raw string, pos compiler.Position, ctx compiler.TypeAnalysisContext) {

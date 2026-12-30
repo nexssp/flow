@@ -38,6 +38,16 @@ type TypeAnalysisContext struct {
 	StrictTypes     bool
 	Warn            func(CompileWarning)
 	projectionInput bool
+	// PossiblyDroppedFields records fields that an earlier payload-replacing
+	// action may have discarded. Projection analysis uses it for warnings only.
+	PossiblyDroppedFields map[string]DroppedFieldInfo
+}
+
+// DroppedFieldInfo identifies the action that may have replaced a previously
+// available payload field.
+type DroppedFieldInfo struct {
+	Action   string
+	Position Position
 }
 
 // TypedExpressionAnalyzer is an optional static-analysis contract for AST
@@ -320,6 +330,7 @@ func analyzeTypedPipeWithBindings(
 	state := ctx.Input
 	localBindings := cloneTypeBindings(ctx.Bindings)
 	localBindingNames := clonePipelineBindingNames(ctx.PipelineBindings)
+	droppedFields := maps.Clone(ctx.PossiblyDroppedFields)
 	projectionInput := false
 	for _, step := range flattenPipe(pipe) {
 		inner, binding := unwrapBinding(step)
@@ -334,6 +345,7 @@ func analyzeTypedPipeWithBindings(
 		stepContext.projectionInput = projectionInput
 		stepContext.Bindings = localBindings
 		stepContext.PipelineBindings = localBindingNames
+		stepContext.PossiblyDroppedFields = droppedFields
 		var output TypeDescriptor
 		var bindingName string
 		var bindingType TypeDescriptor
@@ -354,10 +366,77 @@ func analyzeTypedPipeWithBindings(
 			localBindings[bindingName] = bindingType
 			localBindingNames[bindingName] = struct{}{}
 		}
+		if name, position, replaces := stateReplacingAction(ctx.Resolver, inner); replaces && descriptorIsDynamic(output) {
+			previousFields := descriptorFieldNames(state)
+			if len(previousFields) > 0 {
+				if droppedFields == nil {
+					droppedFields = make(map[string]DroppedFieldInfo)
+				}
+				for _, field := range previousFields {
+					if _, exists := droppedFields[field]; !exists {
+						droppedFields[field] = DroppedFieldInfo{Action: name, Position: position}
+					}
+				}
+			}
+		}
+		for _, field := range descriptorFieldNames(output) {
+			delete(droppedFields, field)
+		}
 		state = output
 		projectionInput = isProjectionOutput(inner)
 	}
 	return state, localBindings, nil
+}
+
+func descriptorIsDynamic(descriptor TypeDescriptor) bool {
+	if descriptor.Type == nil {
+		return true
+	}
+	kind := descriptor.Type.Kind()
+	return kind == reflect.Interface || kind == reflect.Map
+}
+
+func descriptorFieldNames(descriptor TypeDescriptor) []string {
+	names := make(map[string]struct{})
+	if descriptor.Object != nil {
+		for name := range descriptor.Object.Fields {
+			names[name] = struct{}{}
+		}
+	}
+	valueType := descriptor.Type
+	for valueType != nil && valueType.Kind() == reflect.Pointer {
+		valueType = valueType.Elem()
+	}
+	if valueType != nil && valueType.Kind() == reflect.Struct {
+		if contract := ObjectContractFromStructType(valueType, false); contract != nil {
+			for name := range contract.Fields {
+				names[name] = struct{}{}
+			}
+		}
+	}
+	result := make([]string, 0, len(names))
+	for name := range names {
+		result = append(result, name)
+	}
+	return result
+}
+
+func stateReplacingAction(resolver CapabilityResolver, node Expr) (actionName string, position Position, replaces bool) {
+	atom, ok := node.(*Atom)
+	if !ok || atom == nil || atom.Name == "" {
+		return "", Position{}, false
+	}
+	if atom.Name == "schema.validate" || strings.HasSuffix(atom.Name, ".validate") || isIdentityAction(resolver, atom) {
+		return "", Position{}, false
+	}
+	if resolver != nil {
+		if act, exists := resolver.Action(atom.Name); exists {
+			if meta := act.Describe(); meta != nil && slices.Contains(meta.Tags, "preserves_input") {
+				return "", Position{}, false
+			}
+		}
+	}
+	return atom.Name, atom.Pos, true
 }
 
 func isProjectionOutput(node Expr) bool {

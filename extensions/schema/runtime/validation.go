@@ -60,7 +60,7 @@ func NewValidateAction(schema Schema) action.AnyAction {
 			return nil, xerr.BadRequest("schema: payload is nil")
 		}
 		return ApplyDefaultsAndValidate(ctx, schema, input)
-	}).Description("Validate payload against " + schema.Name).Build()
+	}).Description("Validate payload against "+schema.Name).Tag("schema", "validation", "preserves_input").Build()
 }
 
 // ApplyDefaultsAndValidate copies an object, applies defaults only to absent

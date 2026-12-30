@@ -31,3 +31,17 @@ func TestLintWarnsForUnknownArgumentOnNonStrictPipeline(t *testing.T) {
 	ktest.RequireStringContains(t, issues[0].Message, "unknown argument(s) for OptionalRequest: typo")
 	ktest.RequireEqual(t, lintIssuesExitCode(issues), 0)
 }
+
+func TestLintWarnsWhenPayloadReplacingStepDropsStateField(t *testing.T) {
+	source := `@pipeline probe
+  { history: [], attempts: 0 }
+  -> json.parse(text: "{}")
+  -> { attempts: .attempts + 1 }
+@end
+pipeline.probe`
+	issues := lintOne(t, source)
+	ktest.RequireLen(t, issues, 1)
+	ktest.RequireEqual(t, issues[0].Kind, lintIssueWarning)
+	ktest.RequireStringContains(t, issues[0].Message, "field .attempts was set before json.parse")
+	ktest.RequireEqual(t, lintIssuesExitCode(issues), 0)
+}

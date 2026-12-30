@@ -64,5 +64,5 @@ var ValidateAction = action.New("schema.validate", func(ctx context.Context, req
 
 	return effective, nil
 }).Description("Validate payload against a declared @schema").
-	Tag("schema", "validation").
+	Tag("schema", "validation", "preserves_input").
 	Build()

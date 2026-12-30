@@ -29,7 +29,7 @@ func materialize(req compiler.MaterializeReq) error {
 				return nil, err
 			}
 			return effective, nil
-		}).Description("Validate payload against " + targetSchema.Name).Build()
+		}).Description("Validate payload against "+targetSchema.Name).Tag("schema", "validation", "preserves_input").Build()
 
 		err := req.Resolver.Mount(action.Library{
 			Name:    compiler.DeclarationOwner(req.Meta, "schema", targetSchema.Name, "schema."+targetSchema.Name),

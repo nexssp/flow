@@ -18,5 +18,5 @@ import (
 var With = action.New("runtime.with", func(_ context.Context, in any) (any, error) {
 	return in, nil
 }).Description("Merge (...) args into the input map").
-	Tag("base", "shape").
+	Tag("base", "shape", "preserves_input").
 	Build()
