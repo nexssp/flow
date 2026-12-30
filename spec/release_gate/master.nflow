@@ -85,6 +85,10 @@
     included: ({ value: 2 } -> common.pipeline.annotate),
     profiled: pipeline.profiled,
     hooked: ({ probe: "input" } -> hook.probe),
+    invalid_plan: ({ query: 123 } -> MasterPlan.validate ? on_error {
+      xerr.KindValidation -> { status: "rejected" },
+      else -> error.reraise,
+    }),
     greeted: pipeline.greet(name: "Grace", count: 4),
     spreaded: ({ defaults: { name: "Julia", attempts: 2 }, enabled: true, labels: { team: "flow" } }
       -> with(
@@ -146,6 +150,7 @@
   checks.included.origin == "master-module"
   checks.profiled == "profiled"
   checks.hooked.HookVerified == true
+  checks.invalid_plan.status == "rejected"
   checks.greeted.name == "Grace"
   checks.greeted.count == 4
   checks.spreaded.name == "Julia"
