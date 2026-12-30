@@ -3283,7 +3283,7 @@ func generatedValueExpression(value *compiler.Value) (sourceExpr string, imports
 			return "", false, false, errors.New("object spreads are outside the supported generated subset")
 		}
 		var source strings.Builder
-		fmt.Fprintf(&source, "func() map[string]any { value := make(map[string]any, %d)\n", len(value.Map))
+		source.WriteString("map[string]any{")
 		needsMath := false
 		needsTime := false
 		for _, entry := range value.Map {
@@ -3291,27 +3291,28 @@ func generatedValueExpression(value *compiler.Value) (sourceExpr string, imports
 			if err != nil {
 				return "", false, false, err
 			}
-			fmt.Fprintf(&source, "value[%s] = %s\n", strconv.Quote(entry.Key), expression)
+			fmt.Fprintf(&source, "%s: %s,", strconv.Quote(entry.Key), expression)
 			needsMath = needsMath || usesMath
 			needsTime = needsTime || usesTime
 		}
-		source.WriteString("return value}()")
+		source.WriteString("}")
 		return source.String(), needsMath, needsTime, nil
 	case compiler.ValueSlice:
 		var source strings.Builder
-		fmt.Fprintf(&source, "func() []any { value := make([]any, %d)\n", len(value.Slice))
+		source.WriteString("[]any{")
 		needsMath := false
 		needsTime := false
-		for index, item := range value.Slice {
+		for _, item := range value.Slice {
 			expression, usesMath, usesTime, err := generatedValueExpression(item)
 			if err != nil {
 				return "", false, false, err
 			}
-			fmt.Fprintf(&source, "value[%d] = %s\n", index, expression)
+			source.WriteString(expression)
+			source.WriteByte(',')
 			needsMath = needsMath || usesMath
 			needsTime = needsTime || usesTime
 		}
-		source.WriteString("return value}()")
+		source.WriteString("}")
 		return source.String(), needsMath, needsTime, nil
 	default:
 		return "", false, false, fmt.Errorf("value kind %d is outside the supported literal set", value.Kind)

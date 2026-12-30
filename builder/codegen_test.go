@@ -232,8 +232,8 @@ func TestGenerateKernelProgramEmitsLiteralInputAndArguments(t *testing.T) {
 	for _, want := range []string{
 		"runner.NewGeneratedLiteral(",
 		"runner.NewGeneratedActionWithArguments(",
-		"func() map[string]any",
-		"func() []any",
+		"map[string]any{",
+		"[]any{",
 		"float64(2.5)",
 		"float64(3.5)",
 	} {
