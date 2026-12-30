@@ -51,3 +51,29 @@ func TestParseScopeHeaderRejectsUnconsumedTokensAndAcceptsColonValues(t *testing
 	ktest.RequireNoError(t, err)
 	ktest.RequireEqual(t, mods, []string{"route=POST", "path=/a:b"})
 }
+
+func TestScopeBodyIgnoresBracesInsideMultilineBlockComments(t *testing.T) {
+	t.Parallel()
+
+	lines := []string{
+		`@scope :retry=3 {`,
+		`  /* comment starts`,
+		`  }`,
+		`  comment ends */`,
+		`  runtime.noop`,
+		`}`,
+	}
+	out := map[string]any{}
+	res, err := handleDirective(context.Background(), compiler.DirectiveReq{
+		Lines: lines,
+		I:     0,
+		Out:   out,
+		File:  "block-comment.nflow",
+	})
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, res.BlankLines, []int{0, 5})
+
+	spans := spansFromMeta(out)
+	ktest.RequireEqual(t, len(spans), 1)
+	ktest.RequireEqual(t, spans[0].end, 5)
+}
