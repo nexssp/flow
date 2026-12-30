@@ -41,6 +41,8 @@ type TypeAnalysisContext struct {
 	// PossiblyDroppedFields records fields that an earlier payload-replacing
 	// action may have discarded. Projection analysis uses it for warnings only.
 	PossiblyDroppedFields map[string]DroppedFieldInfo
+	// StateReplacedWarned deduplicates replacement warnings across one pipeline.
+	StateReplacedWarned map[string]struct{}
 }
 
 // DroppedFieldInfo identifies the action that may have replaced a previously
@@ -331,6 +333,10 @@ func analyzeTypedPipeWithBindings(
 	localBindings := cloneTypeBindings(ctx.Bindings)
 	localBindingNames := clonePipelineBindingNames(ctx.PipelineBindings)
 	droppedFields := maps.Clone(ctx.PossiblyDroppedFields)
+	stateReplacedWarned := maps.Clone(ctx.StateReplacedWarned)
+	if stateReplacedWarned == nil {
+		stateReplacedWarned = make(map[string]struct{})
+	}
 	projectionInput := false
 	for _, step := range flattenPipe(pipe) {
 		inner, binding := unwrapBinding(step)
@@ -346,6 +352,7 @@ func analyzeTypedPipeWithBindings(
 		stepContext.Bindings = localBindings
 		stepContext.PipelineBindings = localBindingNames
 		stepContext.PossiblyDroppedFields = droppedFields
+		stepContext.StateReplacedWarned = stateReplacedWarned
 		var output TypeDescriptor
 		var bindingName string
 		var bindingType TypeDescriptor

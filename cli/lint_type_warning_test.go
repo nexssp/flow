@@ -42,6 +42,21 @@ pipeline.probe`
 	issues := lintOne(t, source)
 	ktest.RequireLen(t, issues, 1)
 	ktest.RequireEqual(t, issues[0].Kind, lintIssueWarning)
-	ktest.RequireStringContains(t, issues[0].Message, "field .attempts was set before json.parse")
+	ktest.RequireStringContains(t, issues[0].Message, "fields .attempts, .history were set before json.parse")
+	ktest.RequireEqual(t, lintIssuesExitCode(issues), 0)
+}
+
+func TestLintAggregatesReplacedStateFieldsPerReplacingAction(t *testing.T) {
+	source := `@pipeline probe
+  { history: [], attempts: 0 }
+  -> json.parse(text: "{}")
+  -> { first: .attempts + 1, second: .attempts + 2, length: len(.history) }
+@end
+pipeline.probe`
+	issues := lintOne(t, source)
+	ktest.RequireLen(t, issues, 1)
+	ktest.RequireEqual(t, issues[0].Kind, lintIssueWarning)
+	ktest.RequireStringContains(t, issues[0].Message, "fields .attempts, .history were set before json.parse")
+	ktest.RequireStringContains(t, issues[0].Message, "`state.attempts`, `state.history`")
 	ktest.RequireEqual(t, lintIssuesExitCode(issues), 0)
 }

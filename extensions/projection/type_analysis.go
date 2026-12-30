@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -149,7 +150,10 @@ func warnOnReplacedRootFields(root ast.Node, pos compiler.Position, ctx compiler
 	}
 	locals := make(map[string]struct{})
 	ast.Walk(&root, &replacedRootFieldLocalCollector{names: locals})
-	visitor := &replacedRootFieldVisitor{position: pos, ctx: ctx, seen: make(map[string]struct{}), locals: locals}
+	if ctx.StateReplacedWarned == nil {
+		ctx.StateReplacedWarned = make(map[string]struct{})
+	}
+	visitor := &replacedRootFieldVisitor{position: pos, ctx: ctx, locals: locals}
 	ast.Walk(&root, visitor)
 }
 
@@ -167,7 +171,6 @@ func (collector *replacedRootFieldLocalCollector) Visit(node *ast.Node) {
 type replacedRootFieldVisitor struct {
 	position compiler.Position
 	ctx      compiler.TypeAnalysisContext
-	seen     map[string]struct{}
 	locals   map[string]struct{}
 }
 
@@ -203,16 +206,43 @@ func (visitor *replacedRootFieldVisitor) Visit(node *ast.Node) {
 	if !dropped {
 		return
 	}
-	if _, warned := visitor.seen[field]; warned {
+	if _, warned := visitor.ctx.StateReplacedWarned[field]; warned {
 		return
 	}
-	visitor.seen[field] = struct{}{}
+	fields := make([]string, 0, 1)
+	for candidate, candidateInfo := range visitor.ctx.PossiblyDroppedFields {
+		if candidateInfo.Action != info.Action || candidateInfo.Position != info.Position {
+			continue
+		}
+		if _, warned := visitor.ctx.StateReplacedWarned[candidate]; warned {
+			continue
+		}
+		fields = append(fields, candidate)
+	}
+	sort.Strings(fields)
+	for _, candidate := range fields {
+		visitor.ctx.StateReplacedWarned[candidate] = struct{}{}
+	}
+	fieldNames := make([]string, len(fields))
+	statePaths := make([]string, len(fields))
+	for index, name := range fields {
+		fieldNames[index] = "." + name
+		statePaths[index] = "`state." + name + "`"
+	}
+	label := "field"
+	verb := "was"
+	valueLabel := "value"
+	if len(fields) > 1 {
+		label = "fields"
+		verb = "were"
+		valueLabel = "values"
+	}
 	visitor.ctx.Warn(compiler.CompileWarning{
 		Position: visitor.position,
 		Kind:     "state-replaced",
 		Message: fmt.Sprintf(
-			"field .%s was set before %s, which may replace the payload; bind the earlier value with `as state` and reference `state.%s` (or merge with `{ ...state, ... }`)",
-			field, info.Action, field,
+			"%s %s %s set before %s, which may replace the payload; bind the earlier %s with `. as state` and reference %s (or merge with `{ ...state, ... }`)",
+			label, strings.Join(fieldNames, ", "), verb, info.Action, valueLabel, strings.Join(statePaths, ", "),
 		),
 	})
 }
