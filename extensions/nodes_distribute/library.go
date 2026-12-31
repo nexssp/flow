@@ -23,23 +23,12 @@ const ID = "nodes_distribute"
 var fixturesFS embed.FS
 
 func Bundle(_ map[string]string) compiler.Bundle {
+	runtimeBundle := RuntimeBundle(nil)
 	return compiler.Bundle{
-		ID:        ID,
-		Libraries: []action.Library{Library()},
-		ArgSchemas: map[string][]compiler.ArgFieldSpec{
-			"distribute.map": {
-				{Name: "action", Kind: compiler.ArgCapabilityRef},
-				{Name: "concurrency", Kind: compiler.ArgInt},
-				{Name: "rate_limit", Kind: compiler.ArgInt},
-				{Name: "timeout_ms", Kind: compiler.ArgInt},
-				{Name: "retries", Kind: compiler.ArgInt},
-				{Name: "fail_fast", Kind: compiler.ArgBool},
-			},
-			"distribute.reduce": {
-				{Name: "strategy", Kind: compiler.ArgString},
-			},
-		},
-		Fixtures: fixturesFS,
+		ID:         runtimeBundle.ID,
+		Libraries:  runtimeBundle.Libraries,
+		ArgSchemas: runtimeBundle.ArgSchemas,
+		Fixtures:   fixturesFS,
 	}
 }
 
