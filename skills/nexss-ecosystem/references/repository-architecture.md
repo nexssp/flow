@@ -6,7 +6,7 @@ Use this index to choose where to investigate across the owner-listed Nexss GitH
 
 Each entry was inspected with srcpack’s `#arch` profile and a remote selector without `?ref`, so srcpack resolved that repository’s current default revision. The profile maps declarations and signatures, not implementation bodies or comments. It can guide source selection, but it does not prove runtime behavior, bundle registration, or deployment availability. Re-run the selector before relying on a moving source detail; use [Source investigation with srcpack](source-investigation.md) for deeper checks.
 
-This index and the package catalogue cover the same full 21-repository set supplied by the owner. The catalogue gives package purposes and integration cautions; this index summarizes source areas for investigation.
+This index and the package catalogue cover the same full 22-repository set supplied by the owner. The catalogue gives package purposes and integration cautions; this index summarizes source areas for investigation.
 
 To refresh one repository’s architecture map, pack it separately:
 
@@ -14,7 +14,7 @@ To refresh one repository’s architecture map, pack it separately:
 srcpack pack 'github:nexssp/auth#arch' -o /tmp/auth-arch.md
 ```
 
-The complete 21-selector set exceeds srcpack’s current 1.1M-token selection guard when packed in one invocation; use one repository selector per invocation. Do not add `?ref=`, a tag, or a commit unless a task explicitly needs historical or reproducible source.
+The complete 22-selector set exceeds srcpack’s current 1.1M-token selection guard when packed in one invocation; use one repository selector per invocation. Do not add `?ref=`, a tag, or a commit unless a task explicitly needs historical or reproducible source.
 
 ## Repository map
 
@@ -22,6 +22,7 @@ The complete 21-selector set exceeds srcpack’s current 1.1M-token selection gu
 |---|---|
 | [kernel](https://github.com/nexssp/kernel) | `action`, `ai/dag`, `broadcast`, `node`, `observe`, `ringbuf`, `secret`, `stream`, `timing`, `xctx`, `xerr`, `xfile`, `xfs`, and `xtest`. See the package catalogue for package roles. |
 | [flow](https://github.com/nexssp/flow) | `builder`, `cli`, `cmd`, `compiler`, `extensions`, `formatter`, `internal`, `native`, and `runner`. See [Flow repository guidance](flow-repository-guide.md) and the language/runtime references for behavioral details. |
+| [flow-extras](https://github.com/nexssp/flow-extras) | `fsstats` and `poolctx` helper packages, each with a package-local `nexssflow` adapter; runnable `@require` examples. Optional/retired helpers stay outside the Flow module; see the [package catalogue](package-catalogue.md). |
 | [srcpack](https://github.com/nexssp/srcpack) | `bundles`, `cmd`, `nexssflow`, `nflows`, and `parser`; source packing, parsing, CLI, and Flow adapter surfaces. |
 | [ai](https://github.com/nexssp/ai) | `engine`, `gateway`, `memory`, `retrieval`, `weights`, `extensions`, `nexssflow`, `nflows`, and `cmd`; the map also contains skill assets. |
 | [transport](https://github.com/nexssp/transport) | `thttp`, `tcli`, `tbus`, `tmsg`, `tworker`, `cron`, `bus`, `codec`, `identity`, `message`, and `internal`; adapter-specific Flow packages also appear under transport areas. |
@@ -42,4 +43,4 @@ The complete 21-selector set exceeds srcpack’s current 1.1M-token selection gu
 | [db](https://github.com/nexssp/db) | The map shows a `nexssflow` SQL bundle, driver placeholder rewriting, and a `.nflow` quickstart. Do not infer additional standalone Go packages or driver support from this small map; verify current source and host wiring. |
 | [desktop](https://github.com/nexssp/desktop) | File/folder picker contracts, loopback listener, logging, shortcut parsing/platform hooks, and persisted window placement; includes a `nexssflow` adapter and NFlow examples. The map shows platform-specific implementation files, so check the target OS before relying on an operation. |
 
-For package purposes, installation notes, and Flow availability cautions across all 21 repositories, use the [package catalogue](package-catalogue.md). For task-oriented combinations of already-defined srcpack views, use the [Nexss srcpack view catalogue](srcpack-views.md); this index does not define or claim new saved Flow views.
+For package purposes, installation notes, and Flow availability cautions across all 22 repositories, use the [package catalogue](package-catalogue.md). For task-oriented combinations of already-defined srcpack views, use the [Nexss srcpack view catalogue](srcpack-views.md); this index does not define or claim new saved Flow views.

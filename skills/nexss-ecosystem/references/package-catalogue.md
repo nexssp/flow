@@ -2,7 +2,7 @@
 
 ## Scope and how to read it
 
-This catalogue covers the full 21-repository owner-listed Nexss set: `kernel`, `flow`, `srcpack`, `ai`, `transport`, `transportnats`, `testkit`, `transportai`, `transportquic`, `validation`, `storage`, `cost`, `observability`, `sandbox`, `repo`, `lang`, `ops`, `auth`, `ssh`, `db`, and `desktop`. Entries are an evidence-linked discovery aid—not proof of a package release, host registration, or runtime availability. Recheck moving source and the target host before relying on an entry; no versions or commits are pinned.
+This catalogue covers the full 22-repository owner-listed Nexss set: `kernel`, `flow`, `flow-extras`, `srcpack`, `ai`, `transport`, `transportnats`, `testkit`, `transportai`, `transportquic`, `validation`, `storage`, `cost`, `observability`, `sandbox`, `repo`, `lang`, `ops`, `auth`, `ssh`, `db`, and `desktop`. Entries are an evidence-linked discovery aid—not proof of a package release, host registration, or runtime availability. Recheck moving source and the target host before relying on an entry; no versions or commits are pinned.
 
 Source availability does not prove that a module has a published release or that a bundle is available to a particular flow. The notes distinguish Go packages, CLI commands, Flow bundles, examples/specs, and documentation. Package paths are repository-relative unless shown as a full import path. Recheck moving source, toolchain, and release status before relying on an entry. No release tags, versions, or commit hashes are pinned here.
 
@@ -46,6 +46,20 @@ Go implementation of the `.nflow` language, runtime, and CLI. The CLI has docume
 | [`spec`](https://github.com/nexssp/flow/tree/main/spec) | Integrated acceptance specifications and scenario-local bundles; not a reusable library/bundle. |
 
 Evidence: [README](https://github.com/nexssp/flow/blob/main/README.md) · [GitHub Releases](https://github.com/nexssp/flow/releases/latest) · [extension guide](https://github.com/nexssp/flow/blob/main/extensions/README.md) · [spec README](https://github.com/nexssp/flow/blob/main/spec/README.md).
+
+### [Nexss Flow Extras](https://github.com/nexssp/flow-extras)
+
+Opt-in helper packages and optional Flow bundles kept outside the main Flow module. Each capability package owns a `nexssflow` adapter, so a Flow requirement names the capability package and resolves to its adapter (`github.com/nexssp/flow-extras/fsstats` → `.../fsstats/nexssflow`).
+
+| Package | What it provides |
+|---|---|
+| [`fsstats`](https://github.com/nexssp/flow-extras/tree/main/fsstats) | Filesystem statistics helpers (`StatEntry`, `GenerateStatsSummary`) and the `extra.summary` Flow action. |
+| [`fsstats/nexssflow`](https://github.com/nexssp/flow-extras/tree/main/fsstats/nexssflow) | Flow adapter for `fsstats`; bundle ID `extras_fs`. |
+| [`poolctx`](https://github.com/nexssp/flow-extras/tree/main/poolctx) | Host-injected pool context helpers (`WithPools`, `PoolsFromContext`) and the `extra.pool.names` Flow action. |
+| [`poolctx/nexssflow`](https://github.com/nexssp/flow-extras/tree/main/poolctx/nexssflow) | Flow adapter for `poolctx`; bundle ID `extras_contracts`. |
+| [`examples`](https://github.com/nexssp/flow-extras/tree/main/examples) | Runnable `@require ../fsstats` NFlow example. |
+
+The package directories are deliberately `fsstats` and `poolctx`, not `fs`/`contracts`: Flow normalizes the requirement path to a bundle ID, so a package named `fs` would collide with Flow's built-in `fs` bundle. Evidence: [README](https://github.com/nexssp/flow-extras/blob/main/README.md) · [fsstats adapter](https://github.com/nexssp/flow-extras/blob/main/fsstats/nexssflow/bundle.go) · [poolctx adapter](https://github.com/nexssp/flow-extras/blob/main/poolctx/nexssflow/bundle.go) · [example](https://github.com/nexssp/flow-extras/blob/main/examples/file_stats.nflow).
 
 ### [srcpack](https://github.com/nexssp/srcpack)
 

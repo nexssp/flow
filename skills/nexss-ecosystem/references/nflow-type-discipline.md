@@ -17,6 +17,12 @@ Use this reference when designing or reviewing an NFlow application, auditing an
 - `nflow lint --types=strict` is a migration gate, not a reason to weaken contracts. Run it per independent entrypoint and fix real shape mismatches first. If projection inference reports a dynamic value for a construct whose runtime type is known, first look for an equivalent typed `@func` helper; if the limitation is in Flow itself, report a minimal repro instead of adding a loose schema.
 - An application can have several independently compiled root programs. `@nflow_version` belongs on each root, not in included modules. If a workspace needs one exact runtime pin, add `nflow.lock` with the Flow toolchain pin command; keep the per-root compatibility declaration.
 
+### Go action request contracts
+
+- Give actions and stream sources with fixed options a concrete request struct. Use `compiler.DeriveArgSchemas(action...)` or `compiler.DeriveStreamArgSchemas(source...)` to derive scalar contracts, then add explicit `ArgSchemas` for capability references, secrets, and special kinds. Flow's bundle composition and runtime-bundle mounting validate declared field names and scalar kinds against the request structs.
+- Keep `any` / `map[string]any` requests for pass-through or payload-shaped capabilities such as runtime transforms, logging, progress, and pass-through I/O. They intentionally accept arbitrary input; a struct decode would silently drop unknown fields. `Input any` or `Body any` may also be the right type for an open payload field beside a typed request struct.
+- Keep source `Bundle` and parser-free `RuntimeBundle` contracts aligned—normally by deriving both from the same typed request definitions or reusing the runtime contract map.
+
 ### Audit checklist for an existing application
 
 1. List the root entrypoints and their runtime constraints.
