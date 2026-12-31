@@ -7,6 +7,7 @@ package io
 
 import (
 	"embed"
+	"maps"
 
 	"github.com/nexssp/kernel/action"
 
@@ -37,6 +38,7 @@ func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
 		{Name: "path", Kind: compiler.ArgString},
 		{Name: "text", Kind: compiler.ArgString},
 	}
+	maps.Copy(argSchemas, compiler.DeriveStreamArgSchemas(InSource()))
 	return compiler.RuntimeBundle{
 		ID:         ID,
 		Libraries:  []action.Library{library},

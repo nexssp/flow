@@ -54,6 +54,7 @@ func Bundle(_ map[string]string) compiler.Bundle {
 		ID:                        ID,
 		PrecompiledBareActionSafe: true,
 		Libraries:                 []action.Library{Library()},
+		ArgSchemas:                compiler.DeriveArgSchemas(ValidateAction),
 		Directives:                []compiler.Directive{Directive, EnumDirective},
 		InheritScope:              inheritVisibleSchemas,
 		DeclarationResolvers: map[string]compiler.DeclarationResolver{

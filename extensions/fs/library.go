@@ -13,6 +13,7 @@ package fs
 
 import (
 	"embed"
+	"maps"
 
 	"github.com/nexssp/kernel/action"
 
@@ -37,10 +38,12 @@ func Bundle(_ map[string]string) compiler.Bundle {
 // RuntimeBundle exposes the complete filesystem capability library without
 // Flow fixtures or compile-time registration metadata.
 func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	argSchemas := compiler.DeriveArgSchemas(Download, ReadLinesAction, RedactSecretsAction)
+	maps.Copy(argSchemas, compiler.DeriveStreamArgSchemas(WalkSource()))
 	return compiler.RuntimeBundle{
 		ID:         ID,
 		Libraries:  []action.Library{Library()},
-		ArgSchemas: compiler.DeriveArgSchemas(Download, ReadLinesAction, RedactSecretsAction),
+		ArgSchemas: argSchemas,
 	}
 }
 

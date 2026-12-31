@@ -20,9 +20,10 @@ func init() {
 
 func Bundle(_ map[string]string) compiler.Bundle {
 	return compiler.Bundle{
-		ID:        ID,
-		Libraries: []action.Library{Library()},
-		Fixtures:  fixturesFS,
+		ID:         ID,
+		Libraries:  []action.Library{Library()},
+		ArgSchemas: compiler.DeriveArgSchemas(SummarizeAction),
+		Fixtures:   fixturesFS,
 	}
 }
 

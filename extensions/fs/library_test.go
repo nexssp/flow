@@ -36,6 +36,14 @@ func TestBundle_DeclaresTypedFSArguments(t *testing.T) {
 			})
 			ktest.RequireEqual(t, len(schemas["fs.download"]), 8)
 			ktest.RequireEqual(t, schemas["fs.download"][1], compiler.ArgFieldSpec{Name: "max_bytes", Kind: compiler.ArgInt})
+			ktest.RequireEqual(t, schemas["fs.walk"], []compiler.ArgFieldSpec{
+				{Name: "dir", Kind: compiler.ArgString},
+				{Name: "include_hidden", Kind: compiler.ArgBool},
+				{Name: "include_all", Kind: compiler.ArgBool},
+				{Name: "fail_on_error", Kind: compiler.ArgBool},
+				{Name: "ext", Kind: compiler.ArgString},
+				{Name: "max_depth", Kind: compiler.ArgInt},
+			})
 		})
 	}
 }

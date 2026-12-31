@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/nexssp/kernel/xtest/ktest"
+
+	"github.com/nexssp/flow/compiler"
 )
 
 func TestBundle_WiresDirectiveModifierFixtures(t *testing.T) {
@@ -18,6 +20,9 @@ func TestBundle_WiresDirectiveModifierFixtures(t *testing.T) {
 	ktest.RequireEqual(t, b.Directives[1].Name, "enum")
 	ktest.RequireEqual(t, len(b.Modifiers), 0)
 	ktest.RequireCondition(t, b.Fixtures != nil, "Fixtures is nil")
+	ktest.RequireEqual(t, b.ArgSchemas["schema.validate"], []compiler.ArgFieldSpec{
+		{Name: "name", Kind: compiler.ArgString},
+	})
 }
 
 func TestFixtures_Discoverable(t *testing.T) {

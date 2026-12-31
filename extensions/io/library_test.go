@@ -51,6 +51,9 @@ func TestBundle_DeclaresTypedIOArguments(t *testing.T) {
 				{Name: "path", Kind: compiler.ArgString},
 				{Name: "text", Kind: compiler.ArgString},
 			})
+			ktest.RequireEqual(t, schemas["io.stdin"], []compiler.ArgFieldSpec{
+				{Name: "format", Kind: compiler.ArgString},
+			})
 		})
 	}
 }
