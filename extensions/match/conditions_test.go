@@ -26,7 +26,7 @@ func TestKindSymbolsResolveAndMatchEveryBuiltIn(t *testing.T) {
 			if err != nil {
 				t.Fatalf("compile %q: %v", symbol, err)
 			}
-			env := WithKindEnvironment(map[string]any{
+			env := WithSymbolEnvironment(t.Context(), map[string]any{
 				"error": map[string]any{"kind": kind},
 			})
 			if got := FirstMatchingCase([]ConditionCase{{Program: program}}, env); got != 0 {
@@ -46,7 +46,7 @@ func TestCustomKindFallsThroughToElseAndIsNotClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile built-in condition: %v", err)
 	}
-	env := WithKindEnvironment(map[string]any{
+	env := WithSymbolEnvironment(t.Context(), map[string]any{
 		"error": map[string]any{"kind": xerr.Kind("VendorSpecific")},
 	})
 	cases := []ConditionCase{{Program: program}, {IsDefault: true}}
@@ -65,7 +65,7 @@ func TestStringConditionRemainsCompatible(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile legacy string condition: %v", err)
 	}
-	env := WithKindEnvironment(map[string]any{
+	env := WithSymbolEnvironment(t.Context(), map[string]any{
 		"error": map[string]any{"kind": "Timeout"},
 	})
 	if got := FirstMatchingCase([]ConditionCase{{Program: program}}, env); got != 0 {
@@ -80,7 +80,7 @@ func TestLegacyStringKindCanMatchKernelSymbol(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile symbolic condition: %v", err)
 	}
-	env := WithKindEnvironment(map[string]any{
+	env := WithSymbolEnvironment(t.Context(), map[string]any{
 		"error": map[string]any{"kind": "Timeout"},
 	})
 	if got := FirstMatchingCase([]ConditionCase{{Program: program}}, env); got != 0 {
@@ -137,12 +137,6 @@ func TestWithSymbolEnvironment_CallerKeyWins(t *testing.T) {
 		"symenv_caller": "caller_value",
 	})
 	ktest.RequireEqual(t, env["symenv_caller"], "caller_value")
-}
-
-func TestWithKindEnvironment_MatchesSymbolEnvironment(t *testing.T) {
-	t.Parallel()
-	in := map[string]any{"error": map[string]any{"kind": xerr.KindTimeout}}
-	ktest.RequireEqual(t, WithKindEnvironment(in), WithSymbolEnvironment(t.Context(), in))
 }
 
 func TestWithSymbolEnvironment_BindsFileLocal(t *testing.T) {

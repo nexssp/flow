@@ -138,14 +138,6 @@ func WithSymbolEnvironment(ctx context.Context, env map[string]any) map[string]a
 	return out
 }
 
-// WithKindEnvironment is retained for backward compatibility with callers
-// that predate the file-local symbol path.
-//
-// Deprecated: use WithSymbolEnvironment(ctx, env).
-func WithKindEnvironment(env map[string]any) map[string]any {
-	return WithSymbolEnvironment(context.Background(), env)
-}
-
 func errorKindValue(env map[string]any) (any, bool) {
 	if info, ok := env["error"].(map[string]any); ok {
 		if value, found := info["kind"]; found {
