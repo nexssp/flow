@@ -31,6 +31,27 @@ func TestRealtime_TickerSourceMetadataSurvivesDescribeAndClone(t *testing.T) {
 	requireTickerMetadata(t, source)
 }
 
+func TestBundle_DeclaresTypedWheelArguments(t *testing.T) {
+	bundle := realtime.Bundle(nil)
+	runtimeBundle := realtime.RuntimeBundle(nil)
+	for name, schemas := range map[string]map[string][]compiler.ArgFieldSpec{
+		"Bundle":        bundle.ArgSchemas,
+		"RuntimeBundle": runtimeBundle.ArgSchemas,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ktest.RequireEqual(t, schemas["realtime.wheel.schedule"], []compiler.ArgFieldSpec{
+				{Name: "delay_ms", Kind: compiler.ArgInt},
+			})
+			ktest.RequireEqual(t, schemas["realtime.wheel.cancel"], []compiler.ArgFieldSpec{
+				{Name: "timer_id", Kind: compiler.ArgInt},
+			})
+			ktest.RequireEqual(t, schemas["realtime.wheel.advance"], []compiler.ArgFieldSpec{
+				{Name: "dt_ms", Kind: compiler.ArgInt},
+			})
+		})
+	}
+}
+
 func requireTickerMetadata(t *testing.T, source action.AnyStreamAction) {
 	t.Helper()
 	meta := source.Describe()

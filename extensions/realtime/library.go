@@ -16,10 +16,12 @@ var fixturesFS embed.FS
 const ID = "realtime"
 
 func Bundle(_ map[string]string) compiler.Bundle {
+	runtimeBundle := RuntimeBundle(nil)
 	return compiler.Bundle{
-		ID:        ID,
-		Libraries: []action.Library{Library()},
-		Fixtures:  fixturesFS,
+		ID:         runtimeBundle.ID,
+		Libraries:  runtimeBundle.Libraries,
+		ArgSchemas: runtimeBundle.ArgSchemas,
+		Fixtures:   fixturesFS,
 	}
 }
 
