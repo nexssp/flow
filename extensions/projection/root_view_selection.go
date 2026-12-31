@@ -120,11 +120,13 @@ func expressionNestedRootViewSelection(value any, path []string) *expressionRoot
 	if !safe {
 		return nil
 	}
-	selection := &expressionRootViewSelection{topLevelFields: make(map[string]struct{})}
 	if !exists {
+		return &expressionRootViewSelection{topLevelFields: make(map[string]struct{})}
+	}
+	selection := &expressionRootViewSelection{topLevelFields: map[string]struct{}{field: {}}}
+	if len(path) == 1 {
 		return selection
 	}
-	selection.topLevelFields[field] = struct{}{}
 	selection.nestedFields = map[string]*expressionRootViewSelection{
 		field: expressionNestedRootViewSelection(current[field], path[1:]),
 	}
