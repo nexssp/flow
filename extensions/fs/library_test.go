@@ -3,6 +3,7 @@ package fs
 import (
 	"testing"
 
+	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/kernel/xtest/ktest"
 )
 
@@ -14,6 +15,28 @@ func TestBundle_WiresLibraryAndFixtures(t *testing.T) {
 	ktest.RequireEqual(t, b.Libraries[0].Name, ID)
 	ktest.RequireCondition(t, b.Fixtures != nil, "Fixtures is nil")
 	ktest.RequireCondition(t, b.SelfTest == nil, "duplicate inline SelfTest remains")
+}
+
+func TestBundle_DeclaresTypedFSArguments(t *testing.T) {
+	bundle := Bundle(nil)
+	runtimeBundle := RuntimeBundle(nil)
+	for name, schemas := range map[string]map[string][]compiler.ArgFieldSpec{
+		"Bundle":        bundle.ArgSchemas,
+		"RuntimeBundle": runtimeBundle.ArgSchemas,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ktest.RequireEqual(t, schemas["fs.read_lines"], []compiler.ArgFieldSpec{
+				{Name: "path", Kind: compiler.ArgString},
+				{Name: "comment_prefix", Kind: compiler.ArgString},
+			})
+			ktest.RequireEqual(t, schemas["redact.secrets"], []compiler.ArgFieldSpec{
+				{Name: "text", Kind: compiler.ArgString},
+				{Name: "disabled", Kind: compiler.ArgBool},
+			})
+			ktest.RequireEqual(t, len(schemas["fs.download"]), 8)
+			ktest.RequireEqual(t, schemas["fs.download"][1], compiler.ArgFieldSpec{Name: "max_bytes", Kind: compiler.ArgInt})
+		})
+	}
 }
 
 func TestLibrary_HasSourceAndOperators(t *testing.T) {
