@@ -510,6 +510,13 @@ contracts can be derived directly from JSON/Go field types with
 right choice for capability references, secrets, and dynamic map/slice
 arguments.
 
+Prefer a concrete request struct for actions and sources whose options have a
+fixed shape. Keep `map[string]any` / `any` for pass-through or payload-shaped
+actions such as logging, progress, and runtime primitives: a struct decode
+drops unknown fields and would change their semantics. Derived contracts only
+cover scalar fields, so add explicit `ArgSchemas` for secrets, capability
+references, and other special kinds.
+
 Capability references are compile-time bindings. They must appear in the
 action's parenthesized named arguments; a value in the pipeline input cannot
 satisfy a required capability field. For example, `dispatch.run` requires its
