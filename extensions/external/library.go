@@ -40,8 +40,14 @@ func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
 		Libraries: []action.Library{Library()},
 		ArgSchemas: map[string][]compiler.ArgFieldSpec{
 			"http.request": {
+				{Name: "url", Kind: compiler.ArgString},
+				{Name: "method", Kind: compiler.ArgString},
 				{Name: "bearer", Kind: compiler.ArgSecret},
 				{Name: "authorization", Kind: compiler.ArgSecret},
+			},
+			"external.exec": {
+				{Name: "cmd", Kind: compiler.ArgString},
+				{Name: "command", Kind: compiler.ArgString},
 			},
 		},
 	}
