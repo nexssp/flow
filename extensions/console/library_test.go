@@ -6,9 +6,10 @@ import (
 	"io"
 	"testing"
 
-	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/kernel/xerr"
 	"github.com/nexssp/kernel/xtest/ktest"
+
+	"github.com/nexssp/flow/compiler"
 )
 
 type failingWriter struct {

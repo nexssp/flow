@@ -1033,7 +1033,7 @@ func writeStandaloneNativeBundle(builder *strings.Builder, bundle nativeBundleIn
 }
 
 func writeStandaloneRuntimeBundle(builder *strings.Builder, bundle nativeBundleInfo, index int) {
-	constructor := runtimeBundleConstructor(bundle.pkg)
+	constructor := runtimeBundleConstructor()
 	if len(bundle.options) == 0 && bundle.alias == "" {
 		fmt.Fprintf(builder, "\t\tnative%d.%s(nil),\n", index, constructor)
 		return
@@ -1046,7 +1046,7 @@ func writeStandaloneRuntimeBundle(builder *strings.Builder, bundle nativeBundleI
 	builder.WriteString("\t\t\treturn bundle\n\t\t}(),\n")
 }
 
-func runtimeBundleConstructor(packagePath string) string {
+func runtimeBundleConstructor() string {
 	return "RuntimeBundle"
 }
 

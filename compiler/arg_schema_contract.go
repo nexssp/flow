@@ -25,26 +25,15 @@ func validateArgumentSchemas(bundleID string, libraries []action.Library, argSch
 	if len(argSchemas) == 0 {
 		return nil
 	}
-	for name, fields := range argSchemas {
-		seen := make(map[string]struct{}, len(fields))
-		for _, field := range fields {
-			if field.Name == "" || strings.TrimSpace(field.Name) != field.Name {
-				return fmt.Errorf("bundle %q: argument %s has invalid field name %q", bundleID, name, field.Name)
-			}
-			if _, duplicate := seen[field.Name]; duplicate {
-				return fmt.Errorf("bundle %q: argument %s declares field %q more than once", bundleID, name, field.Name)
-			}
-			seen[field.Name] = struct{}{}
-			if field.Kind > ArgSecret {
-				return fmt.Errorf("bundle %q: argument %s.%s has invalid kind %d", bundleID, name, field.Name, field.Kind)
-			}
-		}
+	if err := validateArgumentSchemaMetadata(bundleID, argSchemas); err != nil {
+		return err
 	}
 	if len(libraries) == 0 {
 		return nil
 	}
 	actions := make(map[string]action.AnyAction)
-	for _, library := range libraries {
+	for index := range libraries {
+		library := &libraries[index]
 		for _, candidate := range library.Actions {
 			if meta := candidate.Describe(); meta != nil {
 				actions[meta.Name] = candidate
@@ -81,9 +70,27 @@ func validateArgumentSchemas(bundleID string, libraries []action.Library, argSch
 	return nil
 }
 
+func validateArgumentSchemaMetadata(bundleID string, argSchemas map[string][]ArgFieldSpec) error {
+	for name, fields := range argSchemas {
+		seen := make(map[string]struct{}, len(fields))
+		for _, field := range fields {
+			if field.Name == "" || strings.TrimSpace(field.Name) != field.Name {
+				return fmt.Errorf("bundle %q: argument %s has invalid field name %q", bundleID, name, field.Name)
+			}
+			if _, duplicate := seen[field.Name]; duplicate {
+				return fmt.Errorf("bundle %q: argument %s declares field %q more than once", bundleID, name, field.Name)
+			}
+			seen[field.Name] = struct{}{}
+			if field.Kind > ArgSecret {
+				return fmt.Errorf("bundle %q: argument %s.%s has invalid kind %d", bundleID, name, field.Name, field.Kind)
+			}
+		}
+	}
+	return nil
+}
+
 func requestStructField(requestType reflect.Type, name string) (reflect.StructField, bool) {
-	for index := 0; index < requestType.NumField(); index++ {
-		field := requestType.Field(index)
+	for field := range requestType.Fields() {
 		if !field.IsExported() {
 			continue
 		}
@@ -117,6 +124,7 @@ func validateArgumentKindMatchesField(bundleID, capability string, spec ArgField
 	case ArgCapabilityRefList:
 		matches = fieldType.Kind() == reflect.Slice && fieldType.Elem().Kind() == reflect.String
 	case ArgInt:
+		//nolint:exhaustive // only integer kinds are accepted
 		switch fieldType.Kind() {
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
@@ -125,6 +133,7 @@ func validateArgumentKindMatchesField(bundleID, capability string, spec ArgField
 			matches = false
 		}
 	case ArgFloat:
+		//nolint:exhaustive // only numeric kinds are accepted
 		switch fieldType.Kind() {
 		case reflect.Float32, reflect.Float64,
 			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,

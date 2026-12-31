@@ -10,6 +10,8 @@ import (
 	"github.com/nexssp/flow/compiler/contracts"
 )
 
+const messageKey = "message"
+
 // StepAction renders one progress line and passes its input through
 // unchanged, minus the message key.
 //
@@ -48,7 +50,7 @@ func extractStepInput(req any) (message string, cleaned any, err error) {
 	}
 	out := make(map[string]any, len(m))
 	for k, v := range m {
-		if k == "message" {
+		if k == messageKey {
 			continue
 		}
 		out[k] = v
@@ -62,7 +64,7 @@ func extractStepInput(req any) (message string, cleaned any, err error) {
 }
 
 func readMessageOption(values map[string]any, capability string) (string, error) {
-	value, exists := values["message"]
+	value, exists := values[messageKey]
 	if !exists {
 		return "", nil
 	}
@@ -147,7 +149,7 @@ func stripWrapKeys(m map[string]any) any {
 	out := make(map[string]any, len(m))
 	for k, v := range m {
 		switch k {
-		case "action", "message", "__root__":
+		case "action", messageKey, "__root__":
 			continue
 		}
 		out[k] = v

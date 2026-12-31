@@ -3,8 +3,9 @@ package decide
 import (
 	"testing"
 
-	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/kernel/xtest/ktest"
+
+	"github.com/nexssp/flow/compiler"
 )
 
 func TestBundle_WiresActionAndFixture(t *testing.T) {

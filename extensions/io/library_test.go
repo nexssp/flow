@@ -5,8 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/kernel/xtest/ktest"
+
+	"github.com/nexssp/flow/compiler"
 )
 
 func TestFixtures_EmbeddedAndDescribed(t *testing.T) {

@@ -160,40 +160,7 @@ func primitiveArgValueMatches(kind ArgKind, value *Value) bool {
 		return true
 	}
 	if value.Kind == ValueTyped {
-		reflected := reflect.ValueOf(value.Typed)
-		if !reflected.IsValid() {
-			return false
-		}
-		switch kind {
-		case ArgString:
-			return reflected.Kind() == reflect.String
-		case ArgBool:
-			return reflected.Kind() == reflect.Bool
-		case ArgFloat:
-			switch reflected.Kind() {
-			case reflect.Float32, reflect.Float64,
-				reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-				reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-				return true
-			}
-			return false
-		case ArgInt:
-			switch reflected.Kind() {
-			case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-				return true
-			case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-				return reflected.Uint() <= uint64(1<<63-1)
-			case reflect.Float32, reflect.Float64:
-				return isIntegerNumber(reflected.Float())
-			case reflect.Invalid, reflect.Bool, reflect.Uintptr, reflect.Complex64, reflect.Complex128,
-				reflect.Array, reflect.Chan, reflect.Func, reflect.Interface, reflect.Map,
-				reflect.Pointer, reflect.Slice, reflect.String, reflect.Struct, reflect.UnsafePointer:
-				return false
-			}
-		case ArgAny, ArgCapabilityRef, ArgCapabilityRefList, ArgSecret:
-			return false
-		}
-		return false
+		return typedArgValueMatches(kind, value.Typed)
 	}
 
 	switch kind {
@@ -205,6 +172,45 @@ func primitiveArgValueMatches(kind ArgKind, value *Value) bool {
 		return value.Kind == ValueNumber && !math.IsNaN(value.Num) && !math.IsInf(value.Num, 0)
 	case ArgBool:
 		return value.Kind == ValueBool
+	case ArgAny, ArgCapabilityRef, ArgCapabilityRefList, ArgSecret:
+		return false
+	}
+	return false
+}
+
+func typedArgValueMatches(kind ArgKind, typed any) bool {
+	reflected := reflect.ValueOf(typed)
+	if !reflected.IsValid() {
+		return false
+	}
+	switch kind {
+	case ArgString:
+		return reflected.Kind() == reflect.String
+	case ArgBool:
+		return reflected.Kind() == reflect.Bool
+	case ArgFloat:
+		//nolint:exhaustive // only numeric kinds are accepted
+		switch reflected.Kind() {
+		case reflect.Float32, reflect.Float64,
+			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return true
+		default:
+			return false
+		}
+	case ArgInt:
+		switch reflected.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			return true
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return reflected.Uint() <= uint64(1<<63-1)
+		case reflect.Float32, reflect.Float64:
+			return isIntegerNumber(reflected.Float())
+		case reflect.Invalid, reflect.Bool, reflect.Uintptr, reflect.Complex64, reflect.Complex128,
+			reflect.Array, reflect.Chan, reflect.Func, reflect.Interface, reflect.Map,
+			reflect.Pointer, reflect.Slice, reflect.String, reflect.Struct, reflect.UnsafePointer:
+			return false
+		}
 	case ArgAny, ArgCapabilityRef, ArgCapabilityRefList, ArgSecret:
 		return false
 	}

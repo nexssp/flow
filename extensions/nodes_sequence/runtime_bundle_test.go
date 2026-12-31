@@ -3,8 +3,9 @@ package nodes_sequence
 import (
 	"testing"
 
-	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/kernel/xtest/ktest"
+
+	"github.com/nexssp/flow/compiler"
 )
 
 func TestRuntimeBundle_SharesTypedSequenceContracts(t *testing.T) {

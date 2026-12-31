@@ -36,6 +36,8 @@ func Bundle(_ map[string]string) compiler.Bundle {
 
 // RuntimeBundle returns only runtime capabilities and metadata for generated
 // executables. Compile-time bundle fields are intentionally absent.
+//
+//nolint:revive // RuntimeBundle is the consistent extension runtime constructor name.
 func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
 	return compiler.RuntimeBundle{
 		ID:        ID,
