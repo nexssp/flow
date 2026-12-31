@@ -18,21 +18,13 @@ const ID = "nodes_sequence"
 //go:embed nflows
 var fixturesFS embed.FS
 
-func init() {
-	compiler.Register(ID, Bundle)
-}
-
 func Bundle(_ map[string]string) compiler.Bundle {
+	runtimeBundle := RuntimeBundle(nil)
 	return compiler.Bundle{
-		ID:        ID,
-		Libraries: []action.Library{Library()},
-		ArgSchemas: map[string][]compiler.ArgFieldSpec{
-			"sequence.range": {
-				{Name: "start", Kind: compiler.ArgInt},
-				{Name: "count", Kind: compiler.ArgInt},
-			},
-		},
-		Fixtures: fixturesFS,
+		ID:         runtimeBundle.ID,
+		Libraries:  runtimeBundle.Libraries,
+		ArgSchemas: runtimeBundle.ArgSchemas,
+		Fixtures:   fixturesFS,
 	}
 }
 
