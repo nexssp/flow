@@ -8,5 +8,14 @@ import (
 
 // RuntimeBundle exposes only parser-free runtime capabilities to generated builds.
 func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
-	return compiler.RuntimeBundle{ID: ID, Libraries: []action.Library{{Name: ID, Actions: []action.AnyAction{DecideAction}}}}
+	return compiler.RuntimeBundle{
+		ID:        ID,
+		Libraries: []action.Library{{Name: ID, Actions: []action.AnyAction{DecideAction}}},
+		ArgSchemas: map[string][]compiler.ArgFieldSpec{
+			"decide.run": {
+				{Name: "backend", Kind: compiler.ArgString},
+				{Name: "timeout_ms", Kind: compiler.ArgInt},
+			},
+		},
+	}
 }
