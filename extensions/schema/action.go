@@ -10,17 +10,6 @@ import (
 
 var schemasContextKey = xctx.NewKey[map[string]Schema]("flow.schemas.active")
 
-func WithContextSchemas(ctx context.Context, schemas []Schema) context.Context {
-	if len(schemas) == 0 {
-		return ctx
-	}
-	m := make(map[string]Schema, len(schemas))
-	for _, s := range schemas {
-		m[s.Name] = s
-	}
-	return schemasContextKey.With(ctx, m)
-}
-
 func WithContextSchemaMap(ctx context.Context, schemas map[string]Schema) context.Context {
 	if len(schemas) == 0 {
 		return ctx
