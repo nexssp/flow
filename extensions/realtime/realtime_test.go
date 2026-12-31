@@ -48,6 +48,10 @@ func TestBundle_DeclaresTypedWheelArguments(t *testing.T) {
 			ktest.RequireEqual(t, schemas["realtime.wheel.advance"], []compiler.ArgFieldSpec{
 				{Name: "dt_ms", Kind: compiler.ArgInt},
 			})
+			ktest.RequireEqual(t, schemas["realtime.ticks"], []compiler.ArgFieldSpec{
+				{Name: "hz", Kind: compiler.ArgInt},
+				{Name: "max_catchup_ms", Kind: compiler.ArgInt},
+			})
 		})
 	}
 }
