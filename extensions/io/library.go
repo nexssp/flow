@@ -31,18 +31,16 @@ func Bundle(_ map[string]string) compiler.Bundle {
 // RuntimeBundle exposes the complete IO action/source/operator library without
 // Flow fixtures or compile-time registration metadata.
 func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	library := Library()
+	argSchemas := compiler.DeriveArgSchemas(ReadFileAction)
+	argSchemas["io.write_file"] = []compiler.ArgFieldSpec{
+		{Name: "path", Kind: compiler.ArgString},
+		{Name: "text", Kind: compiler.ArgString},
+	}
 	return compiler.RuntimeBundle{
-		ID:        ID,
-		Libraries: []action.Library{Library()},
-		ArgSchemas: map[string][]compiler.ArgFieldSpec{
-			"io.read_file": {
-				{Name: "path", Kind: compiler.ArgString},
-			},
-			"io.write_file": {
-				{Name: "path", Kind: compiler.ArgString},
-				{Name: "text", Kind: compiler.ArgString},
-			},
-		},
+		ID:         ID,
+		Libraries:  []action.Library{library},
+		ArgSchemas: argSchemas,
 	}
 }
 

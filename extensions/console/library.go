@@ -52,14 +52,11 @@ func Bundle(_ map[string]string) compiler.Bundle {
 }
 
 func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
+	library := Library()
 	return compiler.RuntimeBundle{
-		ID:        ID,
-		Libraries: []action.Library{Library()},
-		ArgSchemas: map[string][]compiler.ArgFieldSpec{
-			"console.stderr": {
-				{Name: "message", Kind: compiler.ArgString},
-			},
-		},
+		ID:         ID,
+		Libraries:  []action.Library{library},
+		ArgSchemas: compiler.DeriveArgSchemas(library.Actions...),
 	}
 }
 
