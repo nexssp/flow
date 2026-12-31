@@ -21,9 +21,10 @@ var fixturesFS embed.FS
 func Bundle(_ map[string]string) compiler.Bundle {
 	runtimeBundle := RuntimeBundle(nil)
 	return compiler.Bundle{
-		ID:        runtimeBundle.ID,
-		Libraries: runtimeBundle.Libraries,
-		Fixtures:  fixturesFS,
+		ID:         runtimeBundle.ID,
+		Libraries:  runtimeBundle.Libraries,
+		ArgSchemas: runtimeBundle.ArgSchemas,
+		Fixtures:   fixturesFS,
 	}
 }
 
@@ -33,6 +34,15 @@ func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
 	return compiler.RuntimeBundle{
 		ID:        ID,
 		Libraries: []action.Library{Library()},
+		ArgSchemas: map[string][]compiler.ArgFieldSpec{
+			"io.read_file": {
+				{Name: "path", Kind: compiler.ArgString},
+			},
+			"io.write_file": {
+				{Name: "path", Kind: compiler.ArgString},
+				{Name: "text", Kind: compiler.ArgString},
+			},
+		},
 	}
 }
 

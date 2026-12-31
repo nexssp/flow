@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/kernel/xtest/ktest"
 )
 
@@ -32,4 +33,23 @@ func TestFixtures_EmbeddedAndDescribed(t *testing.T) {
 	})
 	ktest.RequireNoError(t, err)
 	ktest.RequireEqual(t, found, 3)
+}
+
+func TestBundle_DeclaresTypedIOArguments(t *testing.T) {
+	bundle := Bundle(nil)
+	runtimeBundle := RuntimeBundle(nil)
+	for name, schemas := range map[string]map[string][]compiler.ArgFieldSpec{
+		"Bundle":        bundle.ArgSchemas,
+		"RuntimeBundle": runtimeBundle.ArgSchemas,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ktest.RequireEqual(t, schemas["io.read_file"], []compiler.ArgFieldSpec{
+				{Name: "path", Kind: compiler.ArgString},
+			})
+			ktest.RequireEqual(t, schemas["io.write_file"], []compiler.ArgFieldSpec{
+				{Name: "path", Kind: compiler.ArgString},
+				{Name: "text", Kind: compiler.ArgString},
+			})
+		})
+	}
 }
