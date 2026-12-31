@@ -38,28 +38,9 @@ func Bundle(_ map[string]string) compiler.Bundle {
 // Flow fixtures or compile-time registration metadata.
 func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
 	return compiler.RuntimeBundle{
-		ID:        ID,
-		Libraries: []action.Library{Library()},
-		ArgSchemas: map[string][]compiler.ArgFieldSpec{
-			"fs.download": {
-				{Name: "timeout", Kind: compiler.ArgString},
-				{Name: "max_bytes", Kind: compiler.ArgInt},
-				{Name: "url", Kind: compiler.ArgString},
-				{Name: "path", Kind: compiler.ArgString},
-				{Name: "expected_bytes", Kind: compiler.ArgInt},
-				{Name: "force", Kind: compiler.ArgBool},
-				{Name: "output_dir", Kind: compiler.ArgString},
-				{Name: "receipt_path", Kind: compiler.ArgString},
-			},
-			"fs.read_lines": {
-				{Name: "path", Kind: compiler.ArgString},
-				{Name: "comment_prefix", Kind: compiler.ArgString},
-			},
-			"redact.secrets": {
-				{Name: "text", Kind: compiler.ArgString},
-				{Name: "disabled", Kind: compiler.ArgBool},
-			},
-		},
+		ID:         ID,
+		Libraries:  []action.Library{Library()},
+		ArgSchemas: compiler.DeriveArgSchemas(Download, ReadLinesAction, RedactSecretsAction),
 	}
 }
 

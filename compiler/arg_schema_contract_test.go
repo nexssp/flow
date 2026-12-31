@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -72,5 +73,28 @@ func TestRuntimeBundleArgumentSchemasValidateRequestFields(t *testing.T) {
 	}
 	if err := ValidateRuntimeBundleArgumentSchemas(runtimeBundle); err == nil || !strings.Contains(err.Error(), "not a field") {
 		t.Fatalf("runtime typo error = %v, want missing field error", err)
+	}
+}
+
+func TestDeriveArgSchemasFromTypedRequestStruct(t *testing.T) {
+	t.Parallel()
+	actionValue := action.New("contract_test.run", func(_ context.Context, _ contractTestRequest) (string, error) {
+		return "", nil
+	}).Build()
+	derived := DeriveArgSchemas(actionValue)
+	want := []ArgFieldSpec{
+		{Name: "action", Kind: ArgString},
+		{Name: "iterations", Kind: ArgInt},
+		{Name: "tolerance", Kind: ArgFloat},
+		{Name: "enabled", Kind: ArgBool},
+	}
+	if !reflect.DeepEqual(derived["contract_test.run"], want) {
+		t.Fatalf("derived contracts = %#v, want %#v", derived["contract_test.run"], want)
+	}
+	dynamic := action.New("contract_test.dynamic", func(_ context.Context, _ map[string]any) (string, error) {
+		return "", nil
+	}).Build()
+	if _, exists := DeriveArgSchemas(dynamic)["contract_test.dynamic"]; exists {
+		t.Fatal("map request unexpectedly produced scalar contracts")
 	}
 }
