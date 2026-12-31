@@ -1001,7 +1001,7 @@ build. With `nflow` v0.139.1 the project is moved to `0.139.1`:
 
 - `@nflow_version` constraints become `==0.139.1`-style pins. The leading
   comparison operator and optional `v` prefix of the first term are
-  preserved (`>=0.127.2` becomes `>=0.139.1`, `>=v1.0.0` becomes
+  preserved (`>=0.127.2` becomes `>=0.139.1`, `>=v0.120.0` becomes
   `>=v0.139.1`); upper bounds (`<`, `<=`) become an exact `==` pin, and
   multi-term constraints collapse to their first operator.
 - Versioned `@require` selectors of modules owned by
