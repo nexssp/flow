@@ -59,3 +59,18 @@ func TestBundleArgumentSchemasValidateRequestFields(t *testing.T) {
 		t.Fatalf("invalid-kind error = %v, want kind range error", err)
 	}
 }
+
+func TestRuntimeBundleArgumentSchemasValidateRequestFields(t *testing.T) {
+	t.Parallel()
+	bundle := contractTestBundle([]ArgFieldSpec{{Name: "iterations", Kind: ArgInt}})
+	runtimeBundle := RuntimeBundle{ID: bundle.ID, Libraries: bundle.Libraries, ArgSchemas: bundle.ArgSchemas}
+	if err := ValidateRuntimeBundleArgumentSchemas(runtimeBundle); err != nil {
+		t.Fatalf("valid runtime argument schema rejected: %v", err)
+	}
+	runtimeBundle.ArgSchemas = map[string][]ArgFieldSpec{
+		bundle.ID + ".run": {{Name: "iteration", Kind: ArgInt}},
+	}
+	if err := ValidateRuntimeBundleArgumentSchemas(runtimeBundle); err == nil || !strings.Contains(err.Error(), "not a field") {
+		t.Fatalf("runtime typo error = %v, want missing field error", err)
+	}
+}

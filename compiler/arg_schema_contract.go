@@ -12,36 +12,46 @@ import (
 // bundle's published argument contracts and the typed request struct of the
 // action that owns them. Dynamic actions (request type any) remain compatible.
 func validateBundleArgumentSchemas(bundle *Bundle) error {
-	if len(bundle.ArgSchemas) == 0 {
+	return validateArgumentSchemas(bundle.ID, bundle.Libraries, bundle.ArgSchemas)
+}
+
+// ValidateRuntimeBundleArgumentSchemas applies the same contract validation to
+// parser-free runtime bundles used by generated builds.
+func ValidateRuntimeBundleArgumentSchemas(bundle RuntimeBundle) error {
+	return validateArgumentSchemas(bundle.ID, bundle.Libraries, bundle.ArgSchemas)
+}
+
+func validateArgumentSchemas(bundleID string, libraries []action.Library, argSchemas map[string][]ArgFieldSpec) error {
+	if len(argSchemas) == 0 {
 		return nil
 	}
-	for name, fields := range bundle.ArgSchemas {
+	for name, fields := range argSchemas {
 		seen := make(map[string]struct{}, len(fields))
 		for _, field := range fields {
 			if field.Name == "" || strings.TrimSpace(field.Name) != field.Name {
-				return fmt.Errorf("bundle %q: argument %s has invalid field name %q", bundle.ID, name, field.Name)
+				return fmt.Errorf("bundle %q: argument %s has invalid field name %q", bundleID, name, field.Name)
 			}
 			if _, duplicate := seen[field.Name]; duplicate {
-				return fmt.Errorf("bundle %q: argument %s declares field %q more than once", bundle.ID, name, field.Name)
+				return fmt.Errorf("bundle %q: argument %s declares field %q more than once", bundleID, name, field.Name)
 			}
 			seen[field.Name] = struct{}{}
 			if field.Kind > ArgSecret {
-				return fmt.Errorf("bundle %q: argument %s.%s has invalid kind %d", bundle.ID, name, field.Name, field.Kind)
+				return fmt.Errorf("bundle %q: argument %s.%s has invalid kind %d", bundleID, name, field.Name, field.Kind)
 			}
 		}
 	}
-	if len(bundle.Libraries) == 0 {
+	if len(libraries) == 0 {
 		return nil
 	}
 	actions := make(map[string]action.AnyAction)
-	for _, library := range bundle.Libraries {
+	for _, library := range libraries {
 		for _, candidate := range library.Actions {
 			if meta := candidate.Describe(); meta != nil {
 				actions[meta.Name] = candidate
 			}
 		}
 	}
-	for name, fields := range bundle.ArgSchemas {
+	for name, fields := range argSchemas {
 		capability, ok := actions[name]
 		if !ok {
 			continue
@@ -61,9 +71,9 @@ func validateBundleArgumentSchemas(bundle *Bundle) error {
 			requestField, exists := requestStructField(requestType, field.Name)
 			if !exists {
 				return fmt.Errorf("bundle %q: argument %s.%s is not a field of request %s",
-					bundle.ID, name, field.Name, requestType)
+					bundleID, name, field.Name, requestType)
 			}
-			if err := validateArgumentKindMatchesField(bundle.ID, name, field, requestField.Type); err != nil {
+			if err := validateArgumentKindMatchesField(bundleID, name, field, requestField.Type); err != nil {
 				return err
 			}
 		}

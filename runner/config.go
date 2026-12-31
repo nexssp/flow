@@ -112,6 +112,9 @@ func mountGeneratedBundles(resolver *compiler.DynamicResolver, bundles []compile
 	seenSubjects := make(map[string]string)
 	for i := range bundles {
 		bundle := &bundles[i]
+		if err := compiler.ValidateRuntimeBundleArgumentSchemas(*bundle); err != nil {
+			return generatedBundleMetadata{}, err
+		}
 		if err := validateGeneratedBundleIdentity(bundle, seenBundles, seenAliases); err != nil {
 			return generatedBundleMetadata{}, err
 		}
