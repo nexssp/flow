@@ -25,7 +25,7 @@ var fixturesFS embed.FS
 const ID = "runtime"
 
 func Bundle(_ map[string]string) compiler.Bundle {
-	runtimeBundle := PrecompiledBundle(nil)
+	runtimeBundle := RuntimeBundle(nil)
 	return compiler.Bundle{
 		ID:         runtimeBundle.ID,
 		Libraries:  runtimeBundle.Libraries,
@@ -34,9 +34,9 @@ func Bundle(_ map[string]string) compiler.Bundle {
 	}
 }
 
-// PrecompiledBundle returns only runtime capabilities and metadata for generated
+// RuntimeBundle returns only runtime capabilities and metadata for generated
 // executables. Compile-time bundle fields are intentionally absent.
-func PrecompiledBundle(_ map[string]string) compiler.RuntimeBundle {
+func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
 	return compiler.RuntimeBundle{
 		ID:        ID,
 		Libraries: []action.Library{library()},

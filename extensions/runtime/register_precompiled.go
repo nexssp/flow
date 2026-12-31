@@ -5,5 +5,5 @@ package runtime
 import compiler "github.com/nexssp/flow/compiler"
 
 func init() {
-	compiler.RegisterRuntime(ID, PrecompiledBundle)
+	compiler.RegisterRuntime(ID, RuntimeBundle)
 }

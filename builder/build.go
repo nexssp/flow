@@ -1047,9 +1047,6 @@ func writeStandaloneRuntimeBundle(builder *strings.Builder, bundle nativeBundleI
 }
 
 func runtimeBundleConstructor(packagePath string) string {
-	if packagePath == "github.com/nexssp/flow/extensions/runtime" {
-		return "PrecompiledBundle"
-	}
 	return "RuntimeBundle"
 }
 

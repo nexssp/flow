@@ -21,7 +21,7 @@ func TestBundle_WiresLibrary(t *testing.T) {
 
 func TestBundle_DeclaresTypedRuntimeArguments(t *testing.T) {
 	bundle := Bundle(nil)
-	runtimeBundle := PrecompiledBundle(nil)
+	runtimeBundle := RuntimeBundle(nil)
 	ktest.RequireEqual(t, len(bundle.ArgSchemas), len(runtimeBundle.ArgSchemas))
 	ktest.RequireEqual(t, bundle.ArgSchemas["runtime.call"], runtimeBundle.ArgSchemas["runtime.call"])
 	checks := map[string][]compiler.ArgFieldSpec{
