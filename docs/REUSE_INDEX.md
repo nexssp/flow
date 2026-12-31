@@ -11,6 +11,7 @@ Do not treat a Flow extension, bundle, or application-local helper as the defaul
 ## Reusable foundations
 
 - **Domainless runtime primitives:** [Nexss Kernel](https://github.com/nexssp/kernel) owns actions, registries, streams, retries, timeouts, caching, hooks, classified errors, typed context, and rooted filesystem operations. Check its current package API and tests before adding a Flow-local primitive.
+- **Optional Flow helpers:** [Nexss Flow Extras](https://github.com/nexssp/flow-extras) owns opt-in packages extracted from Flow, such as `fsstats` (`extra.summary`) and `poolctx` (`extra.pool.names`). Each capability has its own `nexssflow` adapter; require the capability package path (for example `github.com/nexssp/flow-extras/fsstats`) without adding optional helpers back into Flow core.
 
 ## Flow-owned behavior
 
