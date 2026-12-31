@@ -58,7 +58,11 @@ func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
 		ID:        ID,
 		Libraries: []action.Library{Library()},
 		ArgSchemas: map[string][]compiler.ArgFieldSpec{
-			"progress.wrap": {{Name: "action", Kind: compiler.ArgCapabilityRef}},
+			"progress.step": {{Name: "message", Kind: compiler.ArgString}},
+			"progress.wrap": {
+				{Name: "action", Kind: compiler.ArgCapabilityRef},
+				{Name: "message", Kind: compiler.ArgString},
+			},
 		},
 		PipelineWrappers: []compiler.PipelineWrapFunc{wrapPipelineWithReporter},
 	}

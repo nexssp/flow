@@ -16,8 +16,12 @@ func TestBundle_WiresLibraryAndFixtures(t *testing.T) {
 	ktest.RequireNotNil(t, b.Fixtures)
 
 	fields := b.ArgSchemas["progress.wrap"]
-	ktest.RequireLen(t, fields, 1)
+	ktest.RequireLen(t, fields, 2)
 	ktest.RequireEqual(t, fields[0].Name, "action")
+	ktest.RequireEqual(t, fields[1], compiler.ArgFieldSpec{Name: "message", Kind: compiler.ArgString})
+	ktest.RequireEqual(t, b.ArgSchemas["progress.step"], []compiler.ArgFieldSpec{
+		{Name: "message", Kind: compiler.ArgString},
+	})
 
 	sections := b.AllSelfTests()
 	ktest.RequireLen(t, sections, 1)
@@ -33,7 +37,10 @@ func TestRuntimeBundleWiresRuntimeCapabilities(t *testing.T) {
 	ktest.RequireLen(t, b.Libraries, 1)
 	ktest.RequireLen(t, b.Libraries[0].Actions, 2)
 	ktest.RequireLen(t, b.PipelineWrappers, 1)
-	ktest.RequireLen(t, b.ArgSchemas["progress.wrap"], 1)
+	ktest.RequireLen(t, b.ArgSchemas["progress.wrap"], 2)
+	ktest.RequireEqual(t, b.ArgSchemas["progress.step"], []compiler.ArgFieldSpec{
+		{Name: "message", Kind: compiler.ArgString},
+	})
 }
 
 func TestRegisteredFactoryPreservesFullSourceBundle(t *testing.T) {
