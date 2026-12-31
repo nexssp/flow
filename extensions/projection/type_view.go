@@ -735,6 +735,9 @@ func referencedNameRequested(referencedNames map[string]struct{}, name string) b
 // projectionSourceUsesOriginalInput uses a conservative token scan: string
 // literals can cause an unnecessary view, but a bare `input` cannot be missed.
 func projectionSourceUsesOriginalInput(source string) bool {
+	if lowered, err := compiler.RewriteInterpolatedStrings(source); err == nil {
+		source = lowered
+	}
 	for offset := 0; offset < len(source); {
 		switch source[offset] {
 		case '"', '\'', '`':

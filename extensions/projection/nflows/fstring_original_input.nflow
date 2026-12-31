@@ -1,0 +1,12 @@
+@description "f-string interpolation can reference the original pipeline input"
+@pipeline render_fstring
+  { nested: { value: "X" }, label: "Y" } as extracted
+  -> { text: f"${input.label} ${extracted.nested.value}" }
+@end
+
+@pipeline run
+  { label: "Y" } -> pipeline.render_fstring
+@end
+
+pipeline.run
+@assert: result.text == "Y X"

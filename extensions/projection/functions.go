@@ -262,6 +262,9 @@ func RewriteFunctionReferences(source string, references map[string]string) stri
 	if len(references) == 0 {
 		return source
 	}
+	if lowered, err := compiler.RewriteInterpolatedStrings(source); err == nil {
+		source = lowered
+	}
 	var output strings.Builder
 	output.Grow(len(source))
 	for index := 0; index < len(source); {
@@ -495,6 +498,9 @@ func (s *FunctionSet) rewriteCalls(source string) (rewritten string, calls []str
 func (s *FunctionSet) rewriteCallsWithContext(source, contextName string) (rewritten string, calls []string) {
 	if s == nil || len(s.definitions) == 0 {
 		return source, nil
+	}
+	if lowered, err := compiler.RewriteInterpolatedStrings(source); err == nil {
+		source = lowered
 	}
 	if contextName == "" {
 		contextName = s.contextName

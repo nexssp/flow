@@ -1,0 +1,11 @@
+@description "f-strings in @func bodies resolve local and imported qualified calls"
+@include "shipping.nflow" AS pricing
+
+@func local.shout(value string) string = upper(value)
+@func local.loud(value string) string = f"${local.shout(value)}!"
+
+{
+  local: local.loud("Flow"),
+  imported: pricing.commerce.receipt(21)
+}
+@assert: result.local == "FLOW!" && result.imported == "total 42"

@@ -1,0 +1,3 @@
+@include "math.nflow" AS shared
+
+@func commerce.receipt(amount int) string = f"total ${shared.math.double(amount)}"
