@@ -238,6 +238,9 @@ func (c *programCache) compileSource(source string, options ...expr.Option) (pro
 func projectionLexicalBindingNameSet(ctx context.Context) map[string]struct{} {
 	names := compiler.ExpressionBindingNames(ctx)
 	unavailable := compiler.ExpressionUnavailableBindingNames(ctx)
+	if len(names) == 0 && len(unavailable) == 0 {
+		return nil
+	}
 	set := make(map[string]struct{}, len(names)+len(unavailable))
 	for _, group := range [][]string{names, unavailable} {
 		for _, name := range group {
