@@ -41,7 +41,8 @@ func Bundle(_ map[string]string) compiler.Bundle {
 			Name:    ID,
 			Actions: []action.AnyAction{WASM},
 		}},
-		Shutdowns: []compiler.ShutdownFunc{shutdownWASM},
+		ArgSchemas: compiler.DeriveArgSchemas(WASM),
+		Shutdowns:  []compiler.ShutdownFunc{shutdownWASM},
 	}
 }
 
@@ -74,21 +75,25 @@ var (
 // WASM executes a WebAssembly module compiled with WASI. The first
 // call compiles the module and caches it; every call instantiates a
 // fresh instance so module state does not leak between invocations.
-var WASM = action.New("external.wasm", func(ctx context.Context, in map[string]any) (external.ExecResult, error) {
-	path := support.ReadStringField(in, "path")
-	if path == "" {
+type Request struct {
+	Path  string `json:"path"`
+	Input any    `json:"input"`
+}
+
+var WASM = action.New("external.wasm", func(ctx context.Context, req Request) (external.ExecResult, error) {
+	if req.Path == "" {
 		return external.ExecResult{}, xerr.BadRequest("wasm: 'path' parameter is required")
 	}
 
-	entry, err := acquireWASM(ctx, path)
+	entry, err := acquireWASM(ctx, req.Path)
 	if err != nil {
 		return external.ExecResult{}, err
 	}
 	defer releaseWASM(ctx, entry)
 
 	var stdin []byte
-	if input, ok := in["input"]; ok && input != nil {
-		stdin = support.InputBytes(input)
+	if req.Input != nil {
+		stdin = support.InputBytes(req.Input)
 	}
 
 	var stdout, stderr support.OutputCapture
@@ -130,14 +135,14 @@ var WASM = action.New("external.wasm", func(ctx context.Context, in map[string]a
 		}
 		return result, xerr.Internal(fmt.Sprintf(
 			"wasm %q exited with code %d: %s%s",
-			path, result.ExitCode, strings.TrimSpace(result.Stderr), truncation))
+			req.Path, result.ExitCode, strings.TrimSpace(result.Stderr), truncation))
 	}
 
 	if stdout.Truncated() || stderr.Truncated() {
-		return result, xerr.Internal(fmt.Sprintf("wasm %q: %v; %v", path, runErr,
+		return result, xerr.Internal(fmt.Sprintf("wasm %q: %v; %v", req.Path, runErr,
 			support.OutputTruncatedError("wasm", stdout.Truncated(), stderr.Truncated())))
 	}
-	return result, xerr.Internal(fmt.Sprintf("wasm %q: %v", path, runErr))
+	return result, xerr.Internal(fmt.Sprintf("wasm %q: %v", req.Path, runErr))
 }).
 	Description("Execute sandboxed WebAssembly module with stdin/stdout JSON bridging").
 	Tag("external", "wasm", "sandbox").

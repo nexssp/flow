@@ -21,6 +21,9 @@ func TestBundleIsOptInAndMountsAlongsideNative(t *testing.T) {
 	if got := bundle.Libraries[0].Actions[0].Describe().Name; got != "external.wasm" {
 		t.Fatalf("bundle action = %q, want external.wasm", got)
 	}
+	if len(bundle.ArgSchemas["external.wasm"]) != 1 || bundle.ArgSchemas["external.wasm"][0].Name != "path" {
+		t.Fatalf("external.wasm arg schemas = %#v", bundle.ArgSchemas["external.wasm"])
+	}
 
 	bundles := append(native.Bundles(), bundle)
 	if _, err := runner.BuildConfig(bundles); err != nil {
