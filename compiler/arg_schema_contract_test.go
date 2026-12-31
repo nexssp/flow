@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"context"
+	"iter"
 	"reflect"
 	"strings"
 	"testing"
@@ -96,5 +97,29 @@ func TestDeriveArgSchemasFromTypedRequestStruct(t *testing.T) {
 	}).Build()
 	if _, exists := DeriveArgSchemas(dynamic)["contract_test.dynamic"]; exists {
 		t.Fatal("map request unexpectedly produced scalar contracts")
+	}
+}
+
+func TestBundleArgumentSchemasValidateStreamRequestFields(t *testing.T) {
+	t.Parallel()
+	stream := action.NewStream("contract_test.ticks", func(_ context.Context, _ contractTestRequest) (iter.Seq2[int, error], error) {
+		return nil, nil
+	})
+	bundle := Bundle{
+		ID: "contract_test",
+		Libraries: []action.Library{{
+			Name:    "contract_test",
+			Sources: []action.AnyStreamAction{stream},
+		}},
+		ArgSchemas: map[string][]ArgFieldSpec{
+			"contract_test.ticks": {{Name: "iterations", Kind: ArgInt}},
+		},
+	}
+	if _, err := BundleArgumentSchemas(bundle); err != nil {
+		t.Fatalf("valid stream argument schema rejected: %v", err)
+	}
+	bundle.ArgSchemas["contract_test.ticks"] = []ArgFieldSpec{{Name: "missing", Kind: ArgInt}}
+	if _, err := BundleArgumentSchemas(bundle); err == nil || !strings.Contains(err.Error(), "not a field") {
+		t.Fatalf("stream typo error = %v, want missing field error", err)
 	}
 }

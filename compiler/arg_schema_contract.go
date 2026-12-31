@@ -31,21 +31,18 @@ func validateArgumentSchemas(bundleID string, libraries []action.Library, argSch
 	if len(libraries) == 0 {
 		return nil
 	}
-	actions := make(map[string]action.AnyAction)
+	capabilities := make(map[string]typedDescribable)
 	for index := range libraries {
 		library := &libraries[index]
 		for _, candidate := range library.Actions {
-			if meta := candidate.Describe(); meta != nil {
-				actions[meta.Name] = candidate
-			}
+			addTypedDescribable(capabilities, candidate)
+		}
+		for _, candidate := range library.Sources {
+			addTypedDescribable(capabilities, candidate)
 		}
 	}
 	for name, fields := range argSchemas {
-		capability, ok := actions[name]
-		if !ok {
-			continue
-		}
-		typed, ok := capability.(action.TypedPayload)
+		typed, ok := capabilities[name]
 		if !ok {
 			continue
 		}
@@ -68,6 +65,19 @@ func validateArgumentSchemas(bundleID string, libraries []action.Library, argSch
 		}
 	}
 	return nil
+}
+
+func addTypedDescribable(capabilities map[string]typedDescribable, candidate action.Describable) {
+	if candidate == nil {
+		return
+	}
+	typed, ok := candidate.(typedDescribable)
+	if !ok {
+		return
+	}
+	if meta := typed.Describe(); meta != nil {
+		capabilities[meta.Name] = typed
+	}
 }
 
 func validateArgumentSchemaMetadata(bundleID string, argSchemas map[string][]ArgFieldSpec) error {
