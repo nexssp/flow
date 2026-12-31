@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/kernel/xtest/ktest"
 )
 
@@ -16,6 +17,33 @@ func TestBundle_WiresLibrary(t *testing.T) {
 	ktest.RequireEqual(t, b.Libraries[0].Name, ID)
 	ktest.RequireCondition(t, b.Fixtures != nil, "Fixtures is nil")
 	ktest.RequireCondition(t, b.SelfTest == nil, "duplicate inline SelfTest remains")
+}
+
+func TestBundle_DeclaresTypedRuntimeArguments(t *testing.T) {
+	bundle := Bundle(nil)
+	runtimeBundle := PrecompiledBundle(nil)
+	ktest.RequireEqual(t, len(bundle.ArgSchemas), len(runtimeBundle.ArgSchemas))
+	ktest.RequireEqual(t, bundle.ArgSchemas["runtime.call"], runtimeBundle.ArgSchemas["runtime.call"])
+	checks := map[string][]compiler.ArgFieldSpec{
+		"runtime.sleep": {
+			{Name: "duration_ms", Kind: compiler.ArgInt},
+		},
+		"runtime.env": {
+			{Name: "name", Kind: compiler.ArgString},
+			{Name: "required", Kind: compiler.ArgBool},
+		},
+		"runtime.fail": {
+			{Name: "message", Kind: compiler.ArgString},
+			{Name: "kind", Kind: compiler.ArgString},
+		},
+		"runtime.wrap": {
+			{Name: "key", Kind: compiler.ArgString},
+		},
+	}
+	for name, fields := range checks {
+		ktest.RequireEqual(t, bundle.ArgSchemas[name], fields)
+		ktest.RequireEqual(t, runtimeBundle.ArgSchemas[name], fields)
+	}
 }
 
 func TestLibrary_ActionCount(t *testing.T) {

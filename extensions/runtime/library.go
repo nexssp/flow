@@ -42,6 +42,40 @@ func PrecompiledBundle(_ map[string]string) compiler.RuntimeBundle {
 		Libraries: []action.Library{library()},
 		ArgSchemas: map[string][]compiler.ArgFieldSpec{
 			"runtime.call": {{Name: "name", Kind: compiler.ArgCapabilityRef, Optional: true}},
+			"runtime.debug": {
+				{Name: "label", Kind: compiler.ArgString},
+			},
+			"runtime.print": {
+				{Name: "label", Kind: compiler.ArgString},
+				{Name: "limit", Kind: compiler.ArgInt},
+				{Name: "depth", Kind: compiler.ArgInt},
+				{Name: "strings", Kind: compiler.ArgInt},
+				{Name: "stream", Kind: compiler.ArgString},
+			},
+			"runtime.fail": {
+				{Name: "message", Kind: compiler.ArgString},
+				{Name: "kind", Kind: compiler.ArgString},
+			},
+			"runtime.wrap": {
+				{Name: "key", Kind: compiler.ArgString},
+			},
+			"runtime.pick": {
+				{Name: "field", Kind: compiler.ArgString},
+			},
+			"runtime.env": {
+				{Name: "name", Kind: compiler.ArgString},
+				{Name: "required", Kind: compiler.ArgBool},
+			},
+			"runtime.uuid": {
+				{Name: "as", Kind: compiler.ArgString},
+			},
+			"runtime.sleep": {
+				{Name: "duration_ms", Kind: compiler.ArgInt},
+			},
+			"runtime.dispatch_by_prefix": {
+				{Name: "prefix", Kind: compiler.ArgString},
+				{Name: "key", Kind: compiler.ArgString},
+			},
 		},
 	}
 }
