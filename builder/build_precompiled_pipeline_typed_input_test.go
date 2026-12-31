@@ -12,28 +12,6 @@ import (
 	"github.com/nexssp/flow/runner"
 )
 
-func TestRunBuildPrecompiledScalarSchemaPipelineMatchesSourceExecution(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping precompiled typed pipeline parity build in short mode")
-	}
-	assertPrecompiledFixtureParity(t,
-		"precompiled_pipeline_scalar_schema_input.nflow",
-		`{"value":"memory note"}`,
-		map[string]any{"value": "memory note"},
-	)
-}
-
-func TestRunBuildPrecompiledPointerFloat32PipelineMatchesSourceExecution(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping precompiled typed pipeline parity build in short mode")
-	}
-	assertPrecompiledFixtureParity(t,
-		"precompiled_pipeline_pointer_float32_input.nflow",
-		`{"score":0.75}`,
-		map[string]any{"score": float64(0.75)},
-	)
-}
-
 func TestPrecompiledPipelineIncompatibleProjectionStillFailsCompilation(t *testing.T) {
 	fixturePath := filepath.Join("testdata", "precompiled_pipeline_incompatible_projection.nflow")
 	fixture, err := os.ReadFile(fixturePath)

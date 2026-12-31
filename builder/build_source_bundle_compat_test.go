@@ -67,8 +67,10 @@ func TestSourceRequirementResolutionRetainsFullBundleMetadata(t *testing.T) {
 			if len(bundle.Libraries) != 1 || len(bundle.Libraries[0].Actions) != 2 {
 				t.Errorf("external source bundle lost actions: libraries=%#v", bundle.Libraries)
 			}
-			if fields := bundle.ArgSchemas["http.request"]; len(fields) != 2 || fields[0].Name != "bearer" || fields[1].Name != "authorization" {
-				t.Errorf("external source bundle lost HTTP secret argument schemas: %#v", fields)
+			if fields := bundle.ArgSchemas["http.request"]; len(fields) != 4 ||
+				fields[0].Name != "url" || fields[1].Name != "method" ||
+				fields[2].Name != "bearer" || fields[3].Name != "authorization" {
+				t.Errorf("external source bundle lost HTTP argument schemas: %#v", fields)
 			}
 		case flowio.ID:
 			if len(bundle.Libraries) != 1 || len(bundle.Libraries[0].Actions) != 3 || len(bundle.Libraries[0].Sources) != 1 || len(bundle.Libraries[0].Operators) != 2 {

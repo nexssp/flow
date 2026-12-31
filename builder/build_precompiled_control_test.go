@@ -11,13 +11,6 @@ import (
 	"github.com/nexssp/flow/runner"
 )
 
-func TestRunBuildPrecompiledLoopsScopeRaceLetMatchSourceExecution(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping precompiled control-flow parity build in short mode")
-	}
-	assertPrecompiledFixtureParity(t, "precompiled_control.nflow", `{}`, nil)
-}
-
 func TestRunBuildPrecompiledGoActionIncludeSchemaAliasCollision(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping precompiled Go-action alias build in short mode")

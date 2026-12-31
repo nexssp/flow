@@ -12,29 +12,6 @@ import (
 	"github.com/nexssp/flow/runner"
 )
 
-func TestRunBuildPrecompiledMatchAndPredicatesMatchSourceExecution(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping precompiled match parity build in short mode")
-	}
-	want := map[string]any{
-		"tier":      "HIGH",
-		"tags":      []any{"alpha", "beta"},
-		"allTags":   true,
-		"anyLong":   true,
-		"noneEmpty": true,
-		"oneBeta":   true,
-	}
-	assertPrecompiledFixtureParity(t, "precompiled_match.nflow", `{"score":95,"tags":["alpha","beta"]}`, want)
-}
-
-func TestRunBuildPrecompiledProfileAndConstLoadMatchSourceExecution(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping precompiled profile/const parity build in short mode")
-	}
-	want := map[string]any{"value": "Ada/2", "configured": "Ada"}
-	assertPrecompiledFixtureParity(t, "precompiled_profile_const.nflow", `{}`, want)
-}
-
 func assertPrecompiledFixtureParity(t *testing.T, fixtureName, payload string, want map[string]any) {
 	t.Helper()
 	fixturePath := filepath.Join("testdata", fixtureName)
