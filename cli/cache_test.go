@@ -46,6 +46,7 @@ func TestCacheCLIInfoAndClean(t *testing.T) {
 	createCacheTestEntry(t, harnessRoot, "first-cli", runnerName, 128)
 	createCacheTestEntry(t, harnessRoot, "second-thin", runnerName, 64)
 	t.Setenv("NFLOW_HARNESS_CACHE", harnessRoot)
+	t.Setenv("NFLOW_HARNESS_CACHE_TTL", "720h")
 
 	toolchainRoot := filepath.Join(userCache, "nflow", "toolchains")
 	ktest.RequireNoError(t, os.MkdirAll(filepath.Join(toolchainRoot, "v0.1.0", "windows-amd64"), 0o700))
@@ -55,7 +56,7 @@ func TestCacheCLIInfoAndClean(t *testing.T) {
 		ktest.RequireEqual(t, runCLI(context.Background(), nil, []string{"cache", "info"}), 0)
 	})
 	ktest.RequireEqual(t, "", stderr)
-	for _, want := range []string{"Harness cache:", "entries: 2", "size:    192 B", "first-cli", "second-thin", "Toolchain cache:", "entries: 1", "size:    32 B"} {
+	for _, want := range []string{"Harness cache:", "entries: 2", "size:    192 B", "ttl:     720h0m0s", "first-cli", "second-thin", "Toolchain cache:", "entries: 1", "size:    32 B"} {
 		ktest.RequireStringContains(t, stdout, want)
 	}
 

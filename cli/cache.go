@@ -67,6 +67,11 @@ func runCacheInfo(args []string) int {
 	} else {
 		fmt.Fprintf(os.Stdout, "  budget:  %s\n", formatCacheBytes(report.Budget))
 	}
+	if report.TTL <= 0 {
+		fmt.Fprintln(os.Stdout, "  ttl:     disabled")
+	} else {
+		fmt.Fprintf(os.Stdout, "  ttl:     %s\n", report.TTL)
+	}
 	entries := append([]builder.HarnessCacheEntry(nil), report.Entries...)
 	sort.Slice(entries, func(i, j int) bool {
 		if !entries[i].LastUsed.Equal(entries[j].LastUsed) {

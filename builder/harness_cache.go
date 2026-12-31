@@ -28,6 +28,10 @@ const (
 	// An empty value uses defaultHarnessCacheMaxBytes; 0 disables eviction.
 	HarnessCacheMaxBytesEnv = "NFLOW_HARNESS_CACHE_MAX_BYTES"
 
+	// HarnessCacheTTLEnv overrides the optional age limit for cached runners.
+	// Empty or 0 disables age-based eviction; values are Go durations.
+	HarnessCacheTTLEnv = "NFLOW_HARNESS_CACHE_TTL"
+
 	// defaultHarnessCacheMaxBytes bounds cached harness runners to 10 GiB.
 	defaultHarnessCacheMaxBytes int64 = 10 << 30
 )
@@ -44,6 +48,7 @@ type HarnessCacheEntry struct {
 type HarnessCacheReport struct {
 	Root       string
 	Budget     int64
+	TTL        time.Duration
 	TotalBytes int64
 	Entries    []HarnessCacheEntry
 }
@@ -66,6 +71,19 @@ func harnessCacheMaxBytes() int64 {
 	if err != nil || value < 0 {
 		slog.Warn("harness: ignoring invalid "+HarnessCacheMaxBytesEnv, "value", raw)
 		return defaultHarnessCacheMaxBytes
+	}
+	return value
+}
+
+func harnessCacheTTL() time.Duration {
+	raw := strings.TrimSpace(os.Getenv(HarnessCacheTTLEnv))
+	if raw == "" {
+		return 0
+	}
+	value, err := time.ParseDuration(raw)
+	if err != nil || value < 0 {
+		slog.Warn("harness: ignoring invalid "+HarnessCacheTTLEnv, "value", raw)
+		return 0
 	}
 	return value
 }
@@ -96,6 +114,7 @@ func InspectHarnessCache() (HarnessCacheReport, error) {
 	report := HarnessCacheReport{
 		Root:       root,
 		Budget:     harnessCacheMaxBytes(),
+		TTL:        harnessCacheTTL(),
 		Entries:    entries,
 		TotalBytes: 0,
 	}
@@ -209,11 +228,17 @@ func tryLockHarnessEntry(root, key string) (func(), bool) {
 	}, true
 }
 
-// pruneHarnessCache evicts least-recently-used entries until the cache fits in
-// budget. keepKey is never evicted. Entries locked by an active build are
-// skipped. It returns the number of entries removed and bytes freed.
+// pruneHarnessCache applies the configured budget and optional TTL.
 func pruneHarnessCache(root string, budget int64, keepKey string) (removed int, freed int64, err error) {
-	if budget <= 0 {
+	return pruneHarnessCacheWithTTL(root, budget, harnessCacheTTL(), keepKey, time.Now())
+}
+
+// pruneHarnessCacheWithTTL evicts entries older than ttl and least-recently-used
+// entries until the cache fits in budget. keepKey is never evicted. Entries
+// locked by an active build are skipped. It returns the number of entries
+// removed and bytes freed.
+func pruneHarnessCacheWithTTL(root string, budget int64, ttl time.Duration, keepKey string, now time.Time) (removed int, freed int64, err error) {
+	if budget <= 0 && ttl <= 0 {
 		return 0, 0, nil
 	}
 	entries, err := harnessCacheEntries(root)
@@ -224,9 +249,6 @@ func pruneHarnessCache(root string, budget int64, keepKey string) (removed int, 
 	for i := range entries {
 		total += entries[i].Size
 	}
-	if total <= budget {
-		return 0, 0, nil
-	}
 	// Oldest first; deterministic tie-break on the key.
 	sort.Slice(entries, func(i, j int) bool {
 		if !entries[i].LastUsed.Equal(entries[j].LastUsed) {
@@ -234,11 +256,12 @@ func pruneHarnessCache(root string, budget int64, keepKey string) (removed int, 
 		}
 		return entries[i].Key < entries[j].Key
 	})
-	for i := range entries {
-		if total <= budget {
+	for _, entry := range entries {
+		expired := ttl > 0 && now.Sub(entry.LastUsed) > ttl
+		overBudget := budget > 0 && total > budget
+		if !expired && !overBudget {
 			break
 		}
-		entry := entries[i]
 		if entry.Key == keepKey {
 			continue
 		}

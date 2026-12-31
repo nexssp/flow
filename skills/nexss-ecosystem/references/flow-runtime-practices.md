@@ -26,6 +26,7 @@ See the current [CLI guide](https://github.com/nexssp/flow/blob/main/docs/cli.md
 
 - Harness runners are cached by a content-derived key covering local module source, `go.mod`/`go.work`, requirement providers, native bundle selection, driver/build settings, and generated Go actions. Editing only `.nflow` source normally reuses a runner; changing a linked Go module or build configuration creates a new entry.
 - The default runner-cache budget is 10 GiB, with least-recently-used eviction. `NFLOW_HARNESS_CACHE_MAX_BYTES` overrides it in bytes; `0` disables eviction and invalid values warn and fall back to the default. The process environment, shell, and Windows user registry can differ—inspect `nflow cache info` rather than assuming the default is active.
+- Optional age-based eviction is controlled by `NFLOW_HARNESS_CACHE_TTL` as a Go duration (for example `720h`). Empty/unset or `0` disables it; invalid or negative values warn and disable it. Expired entries are evicted on the next cache prune, while the currently installed runner is kept.
 - `nflow cache info` shows entries, sizes, last use, and the active budget. `nflow cache clean --harness` removes unlocked runners; `--toolchains` and `--all` cover the toolchain cache separately.
 
 ## Respect data and validation boundaries

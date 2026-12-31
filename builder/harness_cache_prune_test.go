@@ -38,6 +38,7 @@ func TestHarnessLockUsesDedicatedLockDirectory(t *testing.T) {
 }
 
 func TestPruneHarnessCacheEvictsLeastRecentlyUsed(t *testing.T) {
+	t.Setenv(HarnessCacheTTLEnv, "")
 	root := t.TempDir()
 	base := time.Unix(1_700_000_000, 0)
 	createFakeHarnessEntry(t, root, "oldest-cli", 100, base)
@@ -64,6 +65,7 @@ func TestPruneHarnessCacheEvictsLeastRecentlyUsed(t *testing.T) {
 }
 
 func TestPruneHarnessCacheKeepsRequestedEntry(t *testing.T) {
+	t.Setenv(HarnessCacheTTLEnv, "")
 	root := t.TempDir()
 	base := time.Unix(1_700_000_000, 0)
 	createFakeHarnessEntry(t, root, "current-cli", 100, base)
@@ -82,6 +84,7 @@ func TestPruneHarnessCacheKeepsRequestedEntry(t *testing.T) {
 }
 
 func TestPruneHarnessCacheSkipsLockedEntry(t *testing.T) {
+	t.Setenv(HarnessCacheTTLEnv, "")
 	root := t.TempDir()
 	base := time.Unix(1_700_000_000, 0)
 	createFakeHarnessEntry(t, root, "locked-cli", 100, base)
@@ -103,6 +106,7 @@ func TestPruneHarnessCacheSkipsLockedEntry(t *testing.T) {
 }
 
 func TestPruneHarnessCacheNoopWithinBudget(t *testing.T) {
+	t.Setenv(HarnessCacheTTLEnv, "")
 	root := t.TempDir()
 	createFakeHarnessEntry(t, root, "one-cli", 10, time.Unix(1_700_000_000, 0))
 	removed, freed, err := pruneHarnessCache(root, 100, "")
@@ -115,6 +119,7 @@ func TestInspectAndCleanHarnessCache(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv(harnessCacheEnv, root)
 	t.Setenv(HarnessCacheMaxBytesEnv, "1024")
+	t.Setenv(HarnessCacheTTLEnv, "720h")
 	base := time.Unix(1_700_000_000, 0)
 	createFakeHarnessEntry(t, root, "first-cli", 100, base)
 	createFakeHarnessEntry(t, root, "second-thin", 50, base.Add(time.Hour))
@@ -124,6 +129,7 @@ func TestInspectAndCleanHarnessCache(t *testing.T) {
 	ktest.RequireNoError(t, err)
 	ktest.RequireEqual(t, report.Root, root)
 	ktest.RequireEqual(t, report.Budget, int64(1024))
+	ktest.RequireEqual(t, report.TTL, 720*time.Hour)
 	ktest.RequireEqual(t, report.TotalBytes, int64(150))
 	ktest.RequireEqual(t, len(report.Entries), 2)
 
@@ -175,4 +181,39 @@ func TestHarnessCacheMaxBytesConfiguration(t *testing.T) {
 	ktest.RequireEqual(t, harnessCacheMaxBytes(), int64(0))
 	t.Setenv(HarnessCacheMaxBytesEnv, "not-a-number")
 	ktest.RequireEqual(t, harnessCacheMaxBytes(), defaultHarnessCacheMaxBytes)
+}
+
+func TestHarnessCacheTTLConfiguration(t *testing.T) {
+	t.Setenv(HarnessCacheTTLEnv, "")
+	ktest.RequireEqual(t, harnessCacheTTL(), time.Duration(0))
+	t.Setenv(HarnessCacheTTLEnv, "720h")
+	ktest.RequireEqual(t, harnessCacheTTL(), 720*time.Hour)
+	t.Setenv(HarnessCacheTTLEnv, "0")
+	ktest.RequireEqual(t, harnessCacheTTL(), time.Duration(0))
+	t.Setenv(HarnessCacheTTLEnv, "not-a-duration")
+	ktest.RequireEqual(t, harnessCacheTTL(), time.Duration(0))
+	t.Setenv(HarnessCacheTTLEnv, "-1h")
+	ktest.RequireEqual(t, harnessCacheTTL(), time.Duration(0))
+}
+
+func TestPruneHarnessCacheEvictsExpiredEntriesEvenWithUnlimitedBudget(t *testing.T) {
+	root := t.TempDir()
+	base := time.Unix(1_700_000_000, 0)
+	now := base.Add(10 * time.Hour)
+	createFakeHarnessEntry(t, root, "current-cli", 100, base)
+	createFakeHarnessEntry(t, root, "stale-cli", 100, base.Add(2*time.Hour))
+	createFakeHarnessEntry(t, root, "fresh-cli", 100, base.Add(9*time.Hour))
+
+	removed, freed, err := pruneHarnessCacheWithTTL(root, 0, time.Hour, "current-cli", now)
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, removed, 1)
+	ktest.RequireEqual(t, freed, int64(100))
+	for _, kept := range []string{"current-cli", "fresh-cli"} {
+		if _, err := os.Stat(filepath.Join(root, kept, harnessRunnerName())); err != nil {
+			t.Fatalf("entry %s must be kept: %v", kept, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "stale-cli")); !os.IsNotExist(err) {
+		t.Fatalf("expired entry was not evicted: %v", err)
+	}
 }

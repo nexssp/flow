@@ -111,7 +111,9 @@ source paths are trimmed, VCS metadata is disabled, and only the native bundles
 used by the source are linked. The cache is bounded to 10 GiB by default; when a
 new runner would exceed the budget, least-recently-used runners are evicted.
 Set `NFLOW_HARNESS_CACHE_MAX_BYTES` to change the byte budget (`0` disables
-eviction). Build locks live in a separate `locks/` directory so cache entries
+eviction). Set `NFLOW_HARNESS_CACHE_TTL` to a Go duration (for example `720h`)
+to also evict runners that have not been used for longer than that age;
+empty, `0`, invalid, or negative values disable age-based eviction. Build locks live in a separate `locks/` directory so cache entries
 can be removed on Windows while no build holds them.
 
 ```sh
@@ -1138,7 +1140,8 @@ closed because their shared process cannot safely apply two configurations at
 once.
 
 Harness runners are cached per key; the LRU budget defaults to 10 GiB and is
-controlled by `NFLOW_HARNESS_CACHE_MAX_BYTES`. Use `nflow cache info` to inspect
+controlled by `NFLOW_HARNESS_CACHE_MAX_BYTES`. Optional age-based cleanup is
+controlled by `NFLOW_HARNESS_CACHE_TTL`. Use `nflow cache info` to inspect
 the cache and `nflow cache clean [--harness|--toolchains|--all]` to reclaim space.
 
 For external-module `nflow run` calls, the CLI may use a thin runner when
