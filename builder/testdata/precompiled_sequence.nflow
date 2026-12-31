@@ -1,0 +1,10 @@
+@description "precompiled parity for nodes_sequence runtime bundle"
+@require nodes_sequence
+
+sequence.range ( start: 7, count: 4 )
+
+@assert {
+  len(result) == 4
+  result[0] == 7
+  result[3] == 10
+}
