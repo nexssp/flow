@@ -166,6 +166,9 @@ func TestTouchHarnessCacheEntryUpdatesLastUsed(t *testing.T) {
 func TestHarnessCacheMaxBytesConfiguration(t *testing.T) {
 	t.Setenv(HarnessCacheMaxBytesEnv, "")
 	ktest.RequireEqual(t, harnessCacheMaxBytes(), defaultHarnessCacheMaxBytes)
+	if defaultHarnessCacheMaxBytes != 10<<30 {
+		t.Fatalf("default cache budget = %d, want 10 GiB", defaultHarnessCacheMaxBytes)
+	}
 	t.Setenv(HarnessCacheMaxBytesEnv, "4096")
 	ktest.RequireEqual(t, harnessCacheMaxBytes(), int64(4096))
 	t.Setenv(HarnessCacheMaxBytesEnv, "0")

@@ -28,8 +28,8 @@ const (
 	// An empty value uses defaultHarnessCacheMaxBytes; 0 disables eviction.
 	HarnessCacheMaxBytesEnv = "NFLOW_HARNESS_CACHE_MAX_BYTES"
 
-	// defaultHarnessCacheMaxBytes bounds cached harness runners to 2 GiB.
-	defaultHarnessCacheMaxBytes int64 = 2 << 30
+	// defaultHarnessCacheMaxBytes bounds cached harness runners to 10 GiB.
+	defaultHarnessCacheMaxBytes int64 = 10 << 30
 )
 
 // HarnessCacheEntry describes one cached harness runner directory.

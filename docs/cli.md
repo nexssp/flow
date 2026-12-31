@@ -108,7 +108,7 @@ rather than choosing one file's configuration for the others.
 
 Harness builds are release builds: symbols are stripped (`-ldflags="-s -w"`),
 source paths are trimmed, VCS metadata is disabled, and only the native bundles
-used by the source are linked. The cache is bounded to 2 GiB by default; when a
+used by the source are linked. The cache is bounded to 10 GiB by default; when a
 new runner would exceed the budget, least-recently-used runners are evicted.
 Set `NFLOW_HARNESS_CACHE_MAX_BYTES` to change the byte budget (`0` disables
 eviction). Build locks live in a separate `locks/` directory so cache entries
@@ -1137,7 +1137,7 @@ format, lint, and LSP invocations with conflicting options for one bundle fail
 closed because their shared process cannot safely apply two configurations at
 once.
 
-Harness runners are cached per key; the LRU budget defaults to 2 GiB and is
+Harness runners are cached per key; the LRU budget defaults to 10 GiB and is
 controlled by `NFLOW_HARNESS_CACHE_MAX_BYTES`. Use `nflow cache info` to inspect
 the cache and `nflow cache clean [--harness|--toolchains|--all]` to reclaim space.
 

@@ -29,7 +29,7 @@ var envGroups = []struct {
 			{"NFLOW_HARNESS_TIMINGS", "Set to 1 to print harness prepare/build timing details to stderr."},
 			{"NFLOW_STDIN_WAIT", "How long `run` waits for piped stdin to deliver its first byte before proceeding without it, as a non-negative Go duration (e.g. 2s); 0s waits indefinitely. Default: 250ms. Invalid values warn and use the default."},
 			{"NFLOW_HARNESS_CACHE", "Harness cache root; empty/unset: OS user cache directory + nflow/harness, falling back to the temporary directory + nflow/harness."},
-			{"NFLOW_HARNESS_CACHE_MAX_BYTES", "Harness cache disk budget in bytes for LRU eviction of cached runners; empty/unset: 2 GiB (2147483648); 0 disables eviction; invalid values warn and use the default."},
+			{"NFLOW_HARNESS_CACHE_MAX_BYTES", "Harness cache disk budget in bytes for LRU eviction of cached runners; empty/unset: 10 GiB (10737418240); 0 disables eviction; invalid values warn and use the default."},
 			{"NFLOW_HARNESS", "Internal child-runner marker; any non-empty value skips external harness delegation. Default: unset; do not set manually."},
 			{"LOG_LEVEL", "CLI log threshold: debug, warn, error (case-insensitive); debug also shows the using NFlow notice when the current core is selected; default, empty or unrecognized: info."},
 			{"LOG_FORMAT", "CLI log format: json (case-insensitive); default or any other value: text."},
