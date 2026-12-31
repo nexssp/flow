@@ -503,10 +503,12 @@ field name and scalar kind against the owning action's typed request struct,
 so typos or drifted contracts fail at compile time instead of being silently
 ignored.
 
-For unary actions with a concrete request struct, scalar contracts can be
-derived directly from its JSON/Go field types with
-`compiler.DeriveArgSchemas(action...)`. Explicit `ArgSchemas` remain the right
-choice for capability references, secrets, and dynamic map/slice arguments.
+For unary actions or stream sources with a concrete request struct, scalar
+contracts can be derived directly from JSON/Go field types with
+`compiler.DeriveArgSchemas(action...)` or
+`compiler.DeriveStreamArgSchemas(source...)`. Explicit `ArgSchemas` remain the
+right choice for capability references, secrets, and dynamic map/slice
+arguments.
 
 Capability references are compile-time bindings. They must appear in the
 action's parenthesized named arguments; a value in the pipeline input cannot

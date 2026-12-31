@@ -12,20 +12,49 @@ import (
 // need capability-reference, secret, or other special semantics should keep an
 // explicit contract for those fields.
 func DeriveArgSchemas(actions ...action.AnyAction) map[string][]ArgFieldSpec {
-	schemas := make(map[string][]ArgFieldSpec, len(actions))
+	candidates := make([]typedDescribable, 0, len(actions))
 	for _, candidate := range actions {
 		if candidate == nil {
 			continue
 		}
+		typed, ok := candidate.(typedDescribable)
+		if !ok {
+			continue
+		}
+		candidates = append(candidates, typed)
+	}
+	return deriveArgSchemas(candidates)
+}
+
+// DeriveStreamArgSchemas is the stream-source equivalent of DeriveArgSchemas.
+func DeriveStreamArgSchemas(streams ...action.AnyStreamAction) map[string][]ArgFieldSpec {
+	candidates := make([]typedDescribable, 0, len(streams))
+	for _, candidate := range streams {
+		if candidate == nil {
+			continue
+		}
+		typed, ok := candidate.(typedDescribable)
+		if !ok {
+			continue
+		}
+		candidates = append(candidates, typed)
+	}
+	return deriveArgSchemas(candidates)
+}
+
+type typedDescribable interface {
+	Describe() *action.Meta
+	ReqPayload() any
+}
+
+func deriveArgSchemas(candidates []typedDescribable) map[string][]ArgFieldSpec {
+	schemas := make(map[string][]ArgFieldSpec, len(candidates))
+	for _, candidate := range candidates {
 		meta := candidate.Describe()
 		if meta == nil {
 			continue
 		}
-		typed, ok := candidate.(action.TypedPayload)
-		if !ok {
-			continue
-		}
-		requestType := reflect.TypeOf(typed.ReqPayload())
+		requestType := reflect.TypeOf(candidate.ReqPayload())
 		for requestType != nil && requestType.Kind() == reflect.Pointer {
 			requestType = requestType.Elem()
 		}
