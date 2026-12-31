@@ -334,7 +334,8 @@ func walkLintSources(root string, add func(string)) (int, error) {
 		if entry.Type()&fs.ModeSymlink != 0 ||
 			!strings.HasSuffix(name, ".nflow") ||
 			strings.HasPrefix(name, "_") ||
-			isLintFlatFixtureCompanion(path) {
+			isLintFlatFixtureCompanion(path) ||
+			isExpectedCompileErrorFixture(path) {
 			return nil
 		}
 		found++
@@ -342,6 +343,15 @@ func walkLintSources(root string, add func(string)) (int, error) {
 		return nil
 	})
 	return found, err
+}
+
+func isExpectedCompileErrorFixture(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	firstLine, _, _ := strings.Cut(string(data), "\n")
+	return strings.HasPrefix(strings.TrimSpace(firstLine), "# @expect-compile-error ")
 }
 
 func isLintFlatFixtureCompanion(path string) bool {

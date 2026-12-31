@@ -67,6 +67,36 @@ func TestDiscoverLintFilesRecursiveAndExclusions(t *testing.T) {
 	}
 }
 
+func TestDiscoverLintFilesSkipsExpectedCompileErrorFixturesInDirectories(t *testing.T) {
+	root := t.TempDir()
+	expected := filepath.Join(root, "invalid", "expected.nflow")
+	regular := filepath.Join(root, "regular.nflow")
+	if err := os.MkdirAll(filepath.Dir(expected), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(expected, []byte("# @expect-compile-error unknown action\nmissing.action\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(regular, []byte("runtime.noop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	discovered, err := discoverLintFiles([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(discovered, []string{regular}) {
+		t.Fatalf("directory discovery = %#v, want only %q", discovered, regular)
+	}
+	explicit, err := discoverLintFiles([]string{expected})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(explicit, []string{expected}) {
+		t.Fatalf("explicit expected-error fixture = %#v, want %q", explicit, expected)
+	}
+}
+
 func TestDiscoverLintFilesExactDirectoryAndNoMatch(t *testing.T) {
 	root := t.TempDir()
 	nested := filepath.Join(root, "nested", "deeper")
