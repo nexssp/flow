@@ -6,11 +6,28 @@ import (
 	"io"
 	"testing"
 
+	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/kernel/xerr"
+	"github.com/nexssp/kernel/xtest/ktest"
 )
 
 type failingWriter struct {
 	err error
+}
+
+func TestBundle_DeclaresTypedConsoleArguments(t *testing.T) {
+	bundle := Bundle(nil)
+	runtimeBundle := RuntimeBundle(nil)
+	for name, schemas := range map[string]map[string][]compiler.ArgFieldSpec{
+		"Bundle":        bundle.ArgSchemas,
+		"RuntimeBundle": runtimeBundle.ArgSchemas,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ktest.RequireEqual(t, schemas["console.stderr"], []compiler.ArgFieldSpec{
+				{Name: "message", Kind: compiler.ArgString},
+			})
+		})
+	}
 }
 
 func (writer failingWriter) Write([]byte) (int, error) {

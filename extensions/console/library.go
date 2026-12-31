@@ -42,11 +42,25 @@ func WithStderrWriter(ctx context.Context, writer io.Writer) context.Context {
 }
 
 func Bundle(_ map[string]string) compiler.Bundle {
-	return compiler.Bundle{ID: ID, Libraries: []action.Library{Library()}, Fixtures: fixtures}
+	runtimeBundle := RuntimeBundle(nil)
+	return compiler.Bundle{
+		ID:         runtimeBundle.ID,
+		Libraries:  runtimeBundle.Libraries,
+		ArgSchemas: runtimeBundle.ArgSchemas,
+		Fixtures:   fixtures,
+	}
 }
 
 func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
-	return compiler.RuntimeBundle{ID: ID, Libraries: []action.Library{Library()}}
+	return compiler.RuntimeBundle{
+		ID:        ID,
+		Libraries: []action.Library{Library()},
+		ArgSchemas: map[string][]compiler.ArgFieldSpec{
+			"console.stderr": {
+				{Name: "message", Kind: compiler.ArgString},
+			},
+		},
+	}
 }
 
 func Library() action.Library {
