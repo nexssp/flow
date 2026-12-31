@@ -64,6 +64,28 @@ func TestExec_ArgvPreservesArguments(t *testing.T) {
 	}
 }
 
+func TestExec_ArgvAcceptsJSONStyleStringArray(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	want := []string{"json-array-arg", "second arg"}
+	args := []any{"-test.run=^TestExecArgvHelper$", "--", "external-exec-argv-helper"}
+	for _, arg := range want {
+		args = append(args, arg)
+	}
+	result, err := runExec(t, map[string]any{"cmd": executable, "args": args})
+	ktest.RequireNoError(t, err)
+
+	var got []string
+	if err := json.Unmarshal([]byte(result.Stdout), &got); err != nil {
+		t.Fatalf("decode child arguments %q: %v", result.Stdout, err)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("child arguments = %#v; want %#v", got, want)
+	}
+}
+
 func TestExecArgvHelper(_ *testing.T) {
 	marker := slices.Index(os.Args, "external-exec-argv-helper")
 	if marker < 0 {

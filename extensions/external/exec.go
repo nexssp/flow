@@ -21,29 +21,35 @@ const execWaitDelay = 2 * time.Second
 
 type outputCapture = support.OutputCapture
 
+type ExecRequest struct {
+	Cmd     string   `json:"cmd"`
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
+	Input   any      `json:"input"`
+}
+
 // Exec runs cmd through the platform shell, or executes cmd directly with args
 // when an argument array is supplied.
-var Exec = action.New("external.exec", func(ctx context.Context, in map[string]any) (ExecResult, error) {
-	command := support.ReadStringField(in, "cmd", "command")
+var Exec = action.New("external.exec", func(ctx context.Context, req ExecRequest) (ExecResult, error) {
+	command := req.Cmd
+	if command == "" {
+		command = req.Command
+	}
 	if command == "" {
 		return ExecResult{}, xerr.BadRequest("exec: 'cmd' parameter is required")
 	}
 
 	var cmd *exec.Cmd
-	if rawArgs, ok := in["args"]; ok {
-		args, ok := readStringArgs(rawArgs)
-		if !ok {
-			return ExecResult{}, xerr.BadRequest("exec: 'args' parameter must be an array of strings")
-		}
-		cmd = exec.CommandContext(ctx, command, args...)
+	if req.Args != nil {
+		cmd = exec.CommandContext(ctx, command, req.Args...)
 	} else {
 		cmd = shellCommand(ctx, command)
 	}
 	cmd.WaitDelay = execWaitDelay
 	configureExecProcess(cmd)
 
-	if input, ok := in["input"]; ok && input != nil {
-		cmd.Stdin = bytes.NewReader(support.InputBytes(input))
+	if req.Input != nil {
+		cmd.Stdin = bytes.NewReader(support.InputBytes(req.Input))
 	}
 
 	var stdout, stderr outputCapture
@@ -94,25 +100,6 @@ var Exec = action.New("external.exec", func(ctx context.Context, in map[string]a
 	Description("Execute external shell/CLI command").
 	Tag("external", "exec", "os").
 	Build()
-
-func readStringArgs(value any) ([]string, bool) {
-	switch args := value.(type) {
-	case []string:
-		return args, true
-	case []any:
-		out := make([]string, len(args))
-		for i, arg := range args {
-			text, ok := arg.(string)
-			if !ok {
-				return nil, false
-			}
-			out[i] = text
-		}
-		return out, true
-	default:
-		return nil, false
-	}
-}
 
 func asExitError(err error, target **exec.ExitError) bool {
 	exitErr := &exec.ExitError{}

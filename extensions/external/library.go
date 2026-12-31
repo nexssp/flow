@@ -11,6 +11,7 @@ package external
 
 import (
 	"embed"
+	"maps"
 
 	"github.com/nexssp/kernel/action"
 
@@ -35,21 +36,19 @@ func Bundle(_ map[string]string) compiler.Bundle {
 // RuntimeBundle keeps both external actions and their secret argument schemas
 // available without embedding Flow fixtures or compile-time registrations.
 func RuntimeBundle(_ map[string]string) compiler.RuntimeBundle {
-	return compiler.RuntimeBundle{
-		ID:        ID,
-		Libraries: []action.Library{Library()},
-		ArgSchemas: map[string][]compiler.ArgFieldSpec{
-			"http.request": {
-				{Name: "url", Kind: compiler.ArgString},
-				{Name: "method", Kind: compiler.ArgString},
-				{Name: "bearer", Kind: compiler.ArgSecret},
-				{Name: "authorization", Kind: compiler.ArgSecret},
-			},
-			"external.exec": {
-				{Name: "cmd", Kind: compiler.ArgString},
-				{Name: "command", Kind: compiler.ArgString},
-			},
+	argSchemas := map[string][]compiler.ArgFieldSpec{
+		"http.request": {
+			{Name: "url", Kind: compiler.ArgString},
+			{Name: "method", Kind: compiler.ArgString},
+			{Name: "bearer", Kind: compiler.ArgSecret},
+			{Name: "authorization", Kind: compiler.ArgSecret},
 		},
+	}
+	maps.Copy(argSchemas, compiler.DeriveArgSchemas(Exec))
+	return compiler.RuntimeBundle{
+		ID:         ID,
+		Libraries:  []action.Library{Library()},
+		ArgSchemas: argSchemas,
 	}
 }
 
