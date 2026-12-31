@@ -22,7 +22,7 @@ func safeHTTPErrorURL(requestURL string) string {
 	return parsed.String()
 }
 
-func sanitizeHTTPError(err error, input map[string]any, requestURLs ...string) error {
+func sanitizeHTTPError(err error, input any, requestURLs ...string) error {
 	if err == nil {
 		return nil
 	}

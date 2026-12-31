@@ -17,7 +17,6 @@ import (
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler/secret"
-	"github.com/nexssp/flow/extensions/external/internal/support"
 	"github.com/nexssp/flow/internal/httpstatus"
 	"github.com/nexssp/flow/internal/netguard"
 )
@@ -81,43 +80,54 @@ func isInternalHTTPAddr(ip netip.Addr) bool {
 
 const httpResponseMaxBytes = 16 << 20
 
+// HTTPRequestPayload is the decoded request for http.request. Body, headers and
+// secret values stay dynamic because they carry caller-defined content.
+type HTTPRequestPayload struct {
+	URL           string `json:"url"`
+	Method        string `json:"method"`
+	Body          any    `json:"body"`
+	Headers       any    `json:"headers"`
+	Bearer        any    `json:"bearer"`
+	Authorization any    `json:"authorization"`
+}
+
 // HTTPRequest performs an HTTP request and maps the status to a
 // classified error kind (429 → TooManyRequests, 5xx → Unavailable, …).
 // The response body is always returned, even on error, so a fallback
 // pipeline can inspect it.
-var HTTPRequest = action.New("http.request", func(ctx context.Context, in map[string]any) (HTTPResult, error) {
-	reqURL := support.ReadStringField(in, "url")
+var HTTPRequest = action.New("http.request", func(ctx context.Context, payload HTTPRequestPayload) (HTTPResult, error) {
+	reqURL := payload.URL
 	if reqURL == "" {
 		return HTTPResult{}, xerr.BadRequest("http.request: 'url' parameter is required")
 	}
 
-	method := strings.ToUpper(support.ReadStringField(in, "method"))
+	method := strings.ToUpper(payload.Method)
 	if method == "" {
 		method = http.MethodGet
 	}
 
-	body, err := buildBody(in["body"])
+	body, err := buildBody(payload.Body)
 	if err != nil {
 		return HTTPResult{}, xerr.BadRequest("http.request: invalid body: " + err.Error())
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, body)
 	if err != nil {
-		return HTTPResult{}, xerr.Internal("http.request: build request", sanitizeHTTPError(err, in, reqURL))
+		return HTTPResult{}, xerr.Internal("http.request: build request", sanitizeHTTPError(err, payload, reqURL))
 	}
 
-	err = applyHTTPHeaders(req, in["headers"])
+	err = applyHTTPHeaders(req, payload.Headers)
 	if err != nil {
 		return HTTPResult{}, err
 	}
-	auth, err := applyHTTPAuthorization(req, in)
+	auth, err := applyHTTPAuthorization(req, payload.Bearer, payload.Authorization)
 	if err != nil {
 		return HTTPResult{}, err
 	}
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		safeErr := sanitizeHTTPError(err, in, reqURL, req.URL.String())
+		safeErr := sanitizeHTTPError(err, payload, reqURL, req.URL.String())
 		return HTTPResult{}, xerr.Unavailable(
 			fmt.Sprintf("http.request: %s %s failed", method, safeHTTPErrorURL(req.URL.String())),
 			safeErr,
@@ -127,7 +137,7 @@ var HTTPRequest = action.New("http.request", func(ctx context.Context, in map[st
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, httpResponseMaxBytes+1))
 	if err != nil {
-		return HTTPResult{}, xerr.Internal("http.request: read body", sanitizeHTTPError(err, in, reqURL, req.URL.String()))
+		return HTTPResult{}, xerr.Internal("http.request: read body", sanitizeHTTPError(err, payload, reqURL, req.URL.String()))
 	}
 	if len(raw) > httpResponseMaxBytes {
 		return HTTPResult{}, xerr.Validation(fmt.Sprintf("http.request: response body exceeds %d-byte limit", httpResponseMaxBytes))
@@ -184,14 +194,14 @@ func setHTTPHeader(req *http.Request, name, value string) error {
 	return nil
 }
 
-func applyHTTPAuthorization(req *http.Request, input map[string]any) (httpAuthorization, error) {
+func applyHTTPAuthorization(req *http.Request, bearer, authorization any) (httpAuthorization, error) {
 	var auth httpAuthorization
 	var err error
-	auth.bearer, auth.hasBearer, err = readHTTPSecret(input, "bearer")
+	auth.bearer, auth.hasBearer, err = readHTTPSecret("bearer", bearer)
 	if err != nil {
 		return auth, err
 	}
-	auth.authorization, auth.hasAuthorization, err = readHTTPSecret(input, "authorization")
+	auth.authorization, auth.hasAuthorization, err = readHTTPSecret("authorization", authorization)
 	if err != nil {
 		return auth, err
 	}
@@ -211,9 +221,8 @@ func applyHTTPAuthorization(req *http.Request, input map[string]any) (httpAuthor
 	return auth, nil
 }
 
-func readHTTPSecret(input map[string]any, name string) (secret.Value, bool, error) {
-	raw, present := input[name]
-	if !present || raw == nil {
+func readHTTPSecret(name string, raw any) (secret.Value, bool, error) {
+	if raw == nil {
 		return secret.Value{}, false, nil
 	}
 	value, ok := raw.(secret.Value)
