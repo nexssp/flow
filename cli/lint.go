@@ -142,6 +142,7 @@ func runLintInInvocation(ctx context.Context, inv *invocation, args []string) in
 	if err != nil {
 		return fatalf("%v", err)
 	}
+	files = withoutExpectedCompileErrorFixtures(files)
 	if validationErr := validateSourceRootFiles(options.sourceRoot, files); validationErr != nil {
 		fmt.Fprintf(os.Stderr, "nflow lint: %v\n", validationErr)
 		return 2
@@ -352,6 +353,19 @@ func isExpectedCompileErrorFixture(path string) bool {
 	}
 	firstLine, _, _ := strings.Cut(string(data), "\n")
 	return strings.HasPrefix(strings.TrimSpace(firstLine), "# @expect-compile-error ")
+}
+
+// withoutExpectedCompileErrorFixtures also covers file lists forwarded by a
+// parent nflow process, where explicit paths do not pass through directory
+// discovery.
+func withoutExpectedCompileErrorFixtures(files []string) []string {
+	kept := files[:0]
+	for _, path := range files {
+		if !isExpectedCompileErrorFixture(path) {
+			kept = append(kept, path)
+		}
+	}
+	return kept
 }
 
 func isLintFlatFixtureCompanion(path string) bool {

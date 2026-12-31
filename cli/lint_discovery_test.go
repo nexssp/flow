@@ -97,6 +97,21 @@ func TestDiscoverLintFilesSkipsExpectedCompileErrorFixturesInDirectories(t *test
 	}
 }
 
+func TestWithoutExpectedCompileErrorFixturesFiltersForwardedFiles(t *testing.T) {
+	root := t.TempDir()
+	expected := filepath.Join(root, "expected.nflow")
+	regular := filepath.Join(root, "regular.nflow")
+	if err := os.WriteFile(expected, []byte("# @expect-compile-error missing\nruntime.missing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(regular, []byte("runtime.noop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := withoutExpectedCompileErrorFixtures([]string{expected, regular}); !reflect.DeepEqual(got, []string{regular}) {
+		t.Fatalf("filtered files = %#v, want only %q", got, regular)
+	}
+}
+
 func TestDiscoverLintFilesExactDirectoryAndNoMatch(t *testing.T) {
 	root := t.TempDir()
 	nested := filepath.Join(root, "nested", "deeper")
