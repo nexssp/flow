@@ -12,6 +12,7 @@ import (
 )
 
 func TestHarnessKeyLocalSubpackageTracksModuleInputs(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	t.Parallel()
 	for _, name := range []string{"shared/version.go", "go.mod", "go.sum"} {
 		t.Run(name, func(t *testing.T) {

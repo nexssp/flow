@@ -11,6 +11,7 @@ import (
 )
 
 func TestHarnessKeyWorkspaceReplaceContent(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	t.Parallel()
 	for _, style := range []string{"relative", "absolute", "versioned"} {
 		t.Run(style, func(t *testing.T) {
@@ -76,6 +77,7 @@ func TestHarnessKeyWorkspaceReplaceContent(t *testing.T) {
 }
 
 func TestHarnessKeyWorkspaceSharedTargetsStable(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	t.Parallel()
 	root := t.TempDir()
 	target := filepath.Join(root, "dependency")
@@ -157,6 +159,7 @@ func Bundle(_ map[string]string) compiler.Bundle {
 }
 
 func TestHarnessKeyWorkspaceModuleReplacementStable(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	t.Parallel()
 	root := t.TempDir()
 	app := filepath.Join(root, "app")
@@ -173,6 +176,7 @@ func TestHarnessKeyWorkspaceModuleReplacementStable(t *testing.T) {
 }
 
 func TestHarnessKeyWorkspaceMissingRootsStableAndTrackCreation(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	t.Parallel()
 	root := t.TempDir()
 	work := filepath.Join(root, "go.work")
@@ -196,6 +200,7 @@ func TestHarnessKeyWorkspaceMissingRootsStableAndTrackCreation(t *testing.T) {
 }
 
 func TestHarnessKeyWorkspaceVersionedReplaceTargets(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	t.Parallel()
 	root := t.TempDir()
 	var paths []string

@@ -11,6 +11,7 @@ import (
 )
 
 func TestRunGoOutputContextDiagnostics(t *testing.T) {
+	skipSlowBuilderTestInShort(t)
 	const modulePath = "example.invalid/quietresolver"
 	const version = "v1.0.0"
 	const resolverMod = "module example.invalid/resolvercheck\n\ngo 1.23\n"
