@@ -63,70 +63,97 @@ func parseAtomPolicy(modifiers []string, modifierValues []compiler.ModifierValue
 	}
 	for i, raw := range modifiers {
 		name, value := compiler.SplitModifierValue(raw)
+		var err error
 		switch name {
 		case "retry":
-			policy.hasRetry = true
-			retries, explicit, err := compiler.ParseModifierRetryCount(value)
-			if err != nil {
-				return atomPolicy{}, xerr.Validation(err.Error(), err)
-			}
-			if !explicit {
-				continue
-			}
-			policy.retries = retries
+			err = applyRetryPolicy(&policy, value)
 		case "timeout":
-			if policy.hasTimeout {
-				return atomPolicy{}, errorsForDuplicate(name)
-			}
-			if i < len(modifierValues) && modifierValues[i].Typed {
-				typedTimeout, ok := modifierValues[i].Value.(time.Duration)
-				if !ok || typedTimeout <= 0 {
-					return atomPolicy{}, xerr.Validation(fmt.Sprintf("%s expects a positive duration, got %q", name, modifierValues[i].Value))
-				}
-				policy.timeout = typedTimeout
-			} else {
-				timeout, err := compiler.ParseModifierDuration(name, value)
-				if err != nil {
-					return atomPolicy{}, xerr.Validation(err.Error(), err)
-				}
-				policy.timeout = timeout
-			}
-			policy.hasTimeout = true
+			err = applyTimeoutPolicy(&policy, name, value, i, modifierValues)
 		case "concurrency":
-			if policy.hasConcurrent {
-				return atomPolicy{}, errorsForDuplicate(name)
-			}
-			limit, err := compiler.ParseModifierConcurrency(value)
-			if err != nil {
-				return atomPolicy{}, xerr.Validation(err.Error(), err)
-			}
-			policy.hasConcurrent = true
-			policy.concurrency = limit
+			err = applyConcurrencyPolicy(&policy, value)
 		case "circuit_breaker":
-			if policy.hasBreaker {
-				return atomPolicy{}, errorsForDuplicate(name)
-			}
-			policy.hasBreaker = true
-			policy.breakerKey = strings.TrimSpace(value)
+			err = applyCircuitBreakerPolicy(&policy, value)
 		default:
-			policy.remaining = append(policy.remaining, raw)
-			if len(modifierValues) > 0 {
-				if i < len(modifierValues) {
-					policy.remainingValues = append(policy.remainingValues, modifierValues[i])
-				} else {
-					policy.remainingValues = append(policy.remainingValues, compiler.ModifierValue{Raw: raw})
-				}
-			}
-			if len(modifierSources) > 0 {
-				if i < len(modifierSources) {
-					policy.remainingSources = append(policy.remainingSources, modifierSources[i])
-				} else {
-					policy.remainingSources = append(policy.remainingSources, compiler.ModifierSource{Kind: "atom"})
-				}
-			}
+			appendRemainingPolicy(&policy, raw, i, modifierValues, modifierSources)
+		}
+		if err != nil {
+			return atomPolicy{}, err
 		}
 	}
 	return policy, nil
+}
+
+func applyRetryPolicy(policy *atomPolicy, value string) error {
+	policy.hasRetry = true
+	retries, explicit, err := compiler.ParseModifierRetryCount(value)
+	if err != nil {
+		return xerr.Validation(err.Error(), err)
+	}
+	if explicit {
+		policy.retries = retries
+	}
+	return nil
+}
+
+func applyTimeoutPolicy(policy *atomPolicy, name, value string, index int, modifierValues []compiler.ModifierValue) error {
+	if policy.hasTimeout {
+		return errorsForDuplicate(name)
+	}
+	if index < len(modifierValues) && modifierValues[index].Typed {
+		typedTimeout, ok := modifierValues[index].Value.(time.Duration)
+		if !ok || typedTimeout <= 0 {
+			return xerr.Validation(fmt.Sprintf("%s expects a positive duration, got %q", name, modifierValues[index].Value))
+		}
+		policy.timeout = typedTimeout
+	} else {
+		timeout, err := compiler.ParseModifierDuration(name, value)
+		if err != nil {
+			return xerr.Validation(err.Error(), err)
+		}
+		policy.timeout = timeout
+	}
+	policy.hasTimeout = true
+	return nil
+}
+
+func applyConcurrencyPolicy(policy *atomPolicy, value string) error {
+	if policy.hasConcurrent {
+		return errorsForDuplicate("concurrency")
+	}
+	limit, err := compiler.ParseModifierConcurrency(value)
+	if err != nil {
+		return xerr.Validation(err.Error(), err)
+	}
+	policy.hasConcurrent = true
+	policy.concurrency = limit
+	return nil
+}
+
+func applyCircuitBreakerPolicy(policy *atomPolicy, value string) error {
+	if policy.hasBreaker {
+		return errorsForDuplicate("circuit_breaker")
+	}
+	policy.hasBreaker = true
+	policy.breakerKey = strings.TrimSpace(value)
+	return nil
+}
+
+func appendRemainingPolicy(policy *atomPolicy, raw string, index int, modifierValues []compiler.ModifierValue, modifierSources []compiler.ModifierSource) {
+	policy.remaining = append(policy.remaining, raw)
+	if len(modifierValues) > 0 {
+		if index < len(modifierValues) {
+			policy.remainingValues = append(policy.remainingValues, modifierValues[index])
+		} else {
+			policy.remainingValues = append(policy.remainingValues, compiler.ModifierValue{Raw: raw})
+		}
+	}
+	if len(modifierSources) > 0 {
+		if index < len(modifierSources) {
+			policy.remainingSources = append(policy.remainingSources, modifierSources[index])
+		} else {
+			policy.remainingSources = append(policy.remainingSources, compiler.ModifierSource{Kind: "atom"})
+		}
+	}
 }
 
 func errorsForDuplicate(name string) error {
