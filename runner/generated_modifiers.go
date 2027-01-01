@@ -92,7 +92,7 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 		case "dedup":
 			builder = builder.Dedup(requestkey.Default)
 		case "idempotent":
-			builder = builder.Idempotent()
+			builder = builder.IdempotentWithStore(newGeneratedIdempotencyStore())
 		case "rate_limit":
 			builder = builder.RateLimit(float64(modifier.IntValue), modifier.IntValue)
 		case "name":

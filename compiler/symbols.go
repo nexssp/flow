@@ -270,7 +270,7 @@ func symbolsFromMeta(meta map[string]any, cache map[*PreparedSource]map[string]S
 // value. Explicit type metadata is unwrapped for compatibility with existing
 // consumers.
 func ResolveSymbolValue(meta map[string]any, reference string) (any, bool) {
-	return resolveSymbolValue(context.TODO(), meta, reference)
+	return resolveSymbolValue(context.Background(), meta, reference)
 }
 
 // ResolveSymbolValueContext resolves a symbol reference with ctx and returns
@@ -290,7 +290,7 @@ func resolveSymbolValue(ctx context.Context, meta map[string]any, reference stri
 // ResolveSymbolDeclaration preserves an explicit TypedSymbolValue wrapper for
 // compile-time use sites that must check the declared type.
 func ResolveSymbolDeclaration(meta map[string]any, reference string) (any, bool) {
-	return resolveSymbolDeclaration(context.TODO(), meta, reference)
+	return resolveSymbolDeclaration(context.Background(), meta, reference)
 }
 
 func resolveSymbolDeclaration(ctx context.Context, meta map[string]any, reference string) (any, bool) {

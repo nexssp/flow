@@ -584,7 +584,7 @@ type expressionEnvironmentRoot struct {
 }
 
 func normalizeExpressionEnvironmentWithCache(environment map[string]any, typeCache *expressionViewTypeCache, protectedBindings ...map[string]struct{}) map[string]any {
-	return normalizeExpressionEnvironmentWithContext(context.TODO(), environment, typeCache, protectedBindings...)
+	return normalizeExpressionEnvironmentWithContext(context.Background(), environment, typeCache, protectedBindings...)
 }
 
 func normalizeExpressionEnvironmentWithContext(ctx context.Context, environment map[string]any, typeCache *expressionViewTypeCache, protectedBindings ...map[string]struct{}) map[string]any {

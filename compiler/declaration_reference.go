@@ -25,7 +25,7 @@ func validateDeclarationReferencesWithBindings(
 	meta map[string]any,
 	initialBindings map[string]TypeDescriptor,
 ) error {
-	return validateDeclarationReferencesWithContext(context.TODO(), root, argSchemas, resolvers, meta, initialBindings)
+	return validateDeclarationReferencesWithContext(context.Background(), root, argSchemas, resolvers, meta, initialBindings)
 }
 
 func validateDeclarationReferencesWithContext(

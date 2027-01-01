@@ -741,6 +741,13 @@ func ExecuteGeneratedProgram(ctx context.Context, cfg GeneratedConfig, program G
 		return Execution{}, newGeneratedDiagnosticError(cfg.secretScrubber, identityErr, "setup")
 	}
 	ctx = generatedJournalKey.With(ctx, cfg.Journal)
+	// Inject the configured store and scope the idempotency token to it on
+	// a cloned scope: the caller's token is never mutated, nested calls
+	// re-scope from the bare token instead of stacking prefixes, and a nil
+	// store preserves an outer execution's store and scoping. A typed-nil
+	// cfg.IdempotencyStore is not detected here (interface-nil check only),
+	// matching the journal key above.
+	ctx = withGeneratedIdempotencyScope(ctx, cfg.IdempotencyStore)
 	ctx = generatedSchemaRootInputKey.With(ctx, payload)
 	if defaults, ok := program.meta["generated.config_cli_defaults"].(map[string]string); ok && len(defaults) != 0 {
 		values, hasValues := generatedCLIValuesKey.From(ctx)
