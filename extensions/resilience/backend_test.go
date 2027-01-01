@@ -4,8 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/kernel/action"
+
+	"github.com/nexssp/flow/compiler"
 )
 
 type pluggableBackend struct {
