@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,8 +17,8 @@ import (
 // takeRuntimeConfigFlags removes --config flags from args and returns the
 // flattened host configuration they select. Both --config PATH and
 // --config=PATH are accepted.
-func takeRuntimeConfigFlags(args []string) (map[string]string, []string, error) {
-	remaining := make([]string, 0, len(args))
+func takeRuntimeConfigFlags(args []string) (result map[string]string, remaining []string, err error) {
+	remaining = make([]string, 0, len(args))
 	path := ""
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -25,21 +26,21 @@ func takeRuntimeConfigFlags(args []string) (map[string]string, []string, error) 
 		switch {
 		case arg == "--config":
 			if i+1 >= len(args) {
-				return nil, nil, fmt.Errorf("--config requires a path")
+				return nil, nil, errors.New("--config requires a path")
 			}
 			candidate = args[i+1]
 			i++
 		case strings.HasPrefix(arg, "--config="):
 			candidate = strings.TrimPrefix(arg, "--config=")
 			if candidate == "" {
-				return nil, nil, fmt.Errorf("--config requires a path")
+				return nil, nil, errors.New("--config requires a path")
 			}
 		default:
 			remaining = append(remaining, arg)
 			continue
 		}
 		if path != "" {
-			return nil, nil, fmt.Errorf("--config may only be provided once")
+			return nil, nil, errors.New("--config may only be provided once")
 		}
 		path = candidate
 	}
@@ -61,8 +62,8 @@ func loadRuntimeConfig(path string) (map[string]string, error) {
 	ext := strings.ToLower(filepath.Ext(path))
 	var raw map[string]any
 	if ext == ".yaml" || ext == ".yml" {
-		if err := yaml.Unmarshal(data, &raw); err != nil {
-			return nil, fmt.Errorf("--config %q: %w", path, err)
+		if unmarshalErr := yaml.Unmarshal(data, &raw); unmarshalErr != nil {
+			return nil, fmt.Errorf("--config %q: %w", path, unmarshalErr)
 		}
 		if raw == nil {
 			return nil, fmt.Errorf("--config %q: document must be an object", path)

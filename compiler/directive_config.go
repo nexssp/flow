@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -21,34 +22,43 @@ const HostConfigMetaKey = "config.host"
 // not accept options remain explicit.
 func SplitFromConfigClause(header string) (base, path string, found bool, err error) {
 	trimmed := strings.TrimSpace(header)
+	index := fromConfigKeywordOffset(trimmed)
+	if index < 0 {
+		return trimmed, "", false, nil
+	}
+	path, err = parseQuotedFromConfigPath(strings.TrimSpace(trimmed[index+len("from_config"):]))
+	if err != nil {
+		return "", "", true, err
+	}
+	return strings.TrimSpace(trimmed[:index]), path, true, nil
+}
+
+func fromConfigKeywordOffset(trimmed string) int {
 	const keyword = "from_config"
-	index := -1
 	for search := 0; search < len(trimmed); {
 		relative := strings.Index(trimmed[search:], keyword)
 		if relative < 0 {
-			break
+			return -1
 		}
 		at := search + relative
 		beforeOK := at == 0 || trimmed[at-1] == ' ' || trimmed[at-1] == '\t'
 		after := at + len(keyword)
 		afterOK := after == len(trimmed) || trimmed[after] == ' ' || trimmed[after] == '\t'
 		if beforeOK && afterOK {
-			index = at
-			break
+			return at
 		}
 		search = after
 	}
-	if index < 0 {
-		return trimmed, "", false, nil
-	}
+	return -1
+}
 
-	value := strings.TrimSpace(trimmed[index+len(keyword):])
+func parseQuotedFromConfigPath(value string) (string, error) {
 	if value == "" {
-		return "", "", true, fmt.Errorf("from_config requires a quoted config path")
+		return "", errors.New("from_config requires a quoted config path")
 	}
 	quote := value[0]
 	if quote != '"' && quote != '\'' && quote != '`' {
-		return "", "", true, fmt.Errorf("from_config path must be quoted")
+		return "", errors.New("from_config path must be quoted")
 	}
 	end := -1
 	escaped := false
@@ -68,15 +78,15 @@ func SplitFromConfigClause(header string) (base, path string, found bool, err er
 		}
 	}
 	if end < 0 {
-		return "", "", true, fmt.Errorf("from_config path has an unterminated quote")
+		return "", errors.New("from_config path has an unterminated quote")
 	}
 	if tail := strings.TrimSpace(value[end+1:]); tail != "" {
-		return "", "", true, fmt.Errorf("unexpected text after from_config path: %q", tail)
+		return "", fmt.Errorf("unexpected text after from_config path: %q", tail)
 	}
 	if end == 1 {
-		return "", "", true, fmt.Errorf("from_config path must not be empty")
+		return "", errors.New("from_config path must not be empty")
 	}
-	return strings.TrimSpace(trimmed[:index]), value[1:end], true, nil
+	return value[1:end], nil
 }
 
 // DirectiveConfigSection returns the flattened @config/@config.load section
@@ -84,11 +94,11 @@ func SplitFromConfigClause(header string) (base, path string, found bool, err er
 func DirectiveConfigSection(meta map[string]any, path string) (map[string]string, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return nil, fmt.Errorf("from_config path must not be empty")
+		return nil, errors.New("from_config path must not be empty")
 	}
 	config := DirectiveConfigValues(meta)
 	if len(config) == 0 {
-		return nil, fmt.Errorf("from_config requires loaded @config values (use @config.load or --config before this directive)")
+		return nil, errors.New("from_config requires loaded @config values (use @config.load or --config before this directive)")
 	}
 	if _, scalar := config[path]; scalar {
 		return nil, fmt.Errorf("config path %q is a scalar, not a section", path)
@@ -96,8 +106,8 @@ func DirectiveConfigSection(meta map[string]any, path string) (map[string]string
 	prefix := path + "."
 	section := make(map[string]string)
 	for key, value := range config {
-		if strings.HasPrefix(key, prefix) {
-			section[strings.TrimPrefix(key, prefix)] = value
+		if relative, found := strings.CutPrefix(key, prefix); found {
+			section[relative] = value
 		}
 	}
 	if len(section) == 0 {
