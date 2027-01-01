@@ -329,7 +329,7 @@ func TestGeneratedIdempotencyStoreReleaseTokenMismatch(t *testing.T) {
 	t.Parallel()
 	// Direct contract check for the fallback path: releasing with the
 	// wrong token is a Conflict and must not drop the live claim.
-	store := newGeneratedIdempotencyStore()
+	store := newGeneratedIdempotencyStore("test")
 	ctx := generatedIdempotencyStoreKey.With(t.Context(), &plainGetSetStore{entries: make(map[string]action.IdempotencyEntry)})
 	claim, err := store.Claim(ctx, "k", "hash", time.Minute)
 	if err != nil {

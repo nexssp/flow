@@ -21,9 +21,15 @@ import (
 // precompiled action. Values are parsed by the builder so generated code never
 // needs Flow's modifier registry or parser.
 type GeneratedModifier struct {
-	Name                     string
-	StringValue              string
-	StringValues             []string
+	Name         string
+	StringValue  string
+	StringValues []string
+	// Callsite is the stable logical identity of the atom this modifier
+	// was lowered from ("<pos>|<atom name>", the source runner's static
+	// step name). Codegen stamps it on every modifier of an atom; only
+	// :idempotent consumes it, to derive the canonical storage key.
+	// Hand-built graphs may leave it empty.
+	Callsite                 string
 	IntValue                 int
 	Int32Value               int32
 	DurationNanos            int64
@@ -120,8 +126,17 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 			// never re-checks, and it fails before the handler runs and
 			// before anything is stored when either value carries a
 			// secret.Value.
+			//
+			// When codegen recorded the atom's callsite, install the
+			// shared step-identity middleware outermost so the merged
+			// store derives the same canonical key as the source runner
+			// for the same .nflow source (A1). Hand-built graphs without
+			// a callsite keep the store-identity-only derivation.
+			if callsite := strings.TrimSpace(modifier.Callsite); callsite != "" {
+				builder = builder.UseFirst(generatedStepIdentityMiddleware(callsite))
+			}
 			builder = builder.UseOnExecution(generatedSecretBearingGuard(builder))
-			builder = builder.IdempotentWithStore(newGeneratedIdempotencyStore())
+			builder = builder.IdempotentWithStore(newGeneratedIdempotencyStore(strings.TrimSpace(modifier.Callsite)))
 		case "rate_limit":
 			builder = applyGeneratedRateLimit(builder, modifier.IntValue)
 		case "name":

@@ -111,7 +111,7 @@ func runnerAtomAdvisor(journal action.Journal, idempotencyStore action.Idempoten
 		staticStepName := fmt.Sprintf("%s|%s", atom.Pos.String(), atom.Name)
 
 		if hasIdempotent {
-			store := newScopedIdempotencyStore(idempotencyStore, staticStepName)
+			store := newSourceIdempotencyStore(idempotencyStore, staticStepName)
 			builder.Use(action.IdempotencyMiddleware[any, any](store, action.IdempotencyConfig{
 				Enabled:   true,
 				Namespace: atom.Name,
@@ -134,10 +134,7 @@ func runnerStepMiddleware(journal action.Journal, staticStepName string) action.
 			if flowevents.IsRouteInvocation(ctx) {
 				return next(ctx, req)
 			}
-			counters, _ := durableCountersContextKey.From(ctx)
-			if counters == nil {
-				counters = &durableStepCounters{}
-			}
+			ctx, counters := ensureStepCounters(ctx)
 			ordinal := counters.next(staticStepName)
 			stepName := fmt.Sprintf("%s#%d", staticStepName, ordinal)
 			stepCtx := stepIdentityContextKey.With(ctx, stepName)

@@ -7,11 +7,9 @@ import (
 	"fmt"
 	"hash/fnv"
 	"path/filepath"
-	"time"
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xctx"
-	"github.com/nexssp/kernel/xerr"
 )
 
 // generatedIdempotencyStoreKey carries the store configured for the current
@@ -34,149 +32,24 @@ type generatedIdempotencyScope struct {
 	hasScope    bool
 }
 
-// generatedIdempotencyStore adapts kernel idempotency to the runtime store.
-//
-// Coordination parity with the source runner: kernel checks
-// store.(IdempotencyCoordinator) once at build time, so this type implements
-// the full coordinator contract and forwards per call. When the resolved
-// store coordinates claims (FileJournal, kernel memory store), Claim,
-// Complete, Release, and RenewClaim delegate directly, preserving
-// cross-process exclusivity. When it does not, an in-process claimTable —
-// the same machinery scopedIdempotencyStore uses — provides lease exclusivity
-// within this process and persists completion through Set.
-//
-// RenewClaim has one deliberate asymmetry: kernel's lease-renewal goroutine
-// starts only when the delegating store itself implements
-// IdempotencyLeaseRenewer (it always does, so the goroutine always runs) and
-// stops — with a warning — on the first renewal error. A plain
-// coordinator without a renewer must therefore not error here: returning a
-// Conflict would spam "idempotency_lease_renewal_failed" warnings for every
-// long-running handler. The in-process fallback table renews instead; if the
-// handler outlives its lease the claim simply expires, exactly as it would
-// with the source runner's non-renewing scoped store.
+// The delegating store itself — claim state machine and canonical storage
+// keys — lives in idempotency_store.go (scopedIdempotencyStore), shared
+// with the source runner. This file keeps only the context plumbing unique
+// to precompiled execution: resolving the per-execution store and scoping
+// the caller's token so kernel's shared flights stay store-isolated.
 //
 // Store isolation: kernel's shared flights are keyed by
 // scopedIdempotencyKey(namespace, scopeHash, token) before the store is
 // consulted, so store-level key rewriting cannot isolate flights across
 // different configured stores. ExecuteGeneratedProgram therefore scopes the
 // context idempotency token by resolved-store identity before the action
-// runs (see generatedStoreScopedToken), which makes flight, storage, and
-// claim keys all store-scoped consistently. Direct DoAny calls that bypass
+// runs (see generatedStoreScopedToken), which makes flight keys
+// store-scoped. Storage keys are derived separately by the canonical key
+// function from the bare token, so source and precompiled runs against one
+// store converge on the same storage key (Step 4, A1) while flights stay
+// isolated per store. Direct DoAny calls that bypass
 // ExecuteGeneratedProgram keep kernel's default flight sharing; the
 // generated-program entry point is the production path.
-type generatedIdempotencyStore struct {
-	fallback action.IdempotencyStore
-	claims   claimTable
-}
-
-var (
-	_ action.IdempotencyStore        = (*generatedIdempotencyStore)(nil)
-	_ action.IdempotencyCoordinator  = (*generatedIdempotencyStore)(nil)
-	_ action.IdempotencyLeaseRenewer = (*generatedIdempotencyStore)(nil)
-)
-
-func newGeneratedIdempotencyStore() *generatedIdempotencyStore {
-	// TTL 0 selects kernel's 24h default in NewMemoryIdempotencyStore,
-	// matching the per-builder store Builder.Idempotent() created before
-	// this delegating store existed.
-	return &generatedIdempotencyStore{fallback: action.NewMemoryIdempotencyStore(0)}
-}
-
-func (s *generatedIdempotencyStore) resolve(ctx context.Context) action.IdempotencyStore {
-	if configured, ok := generatedIdempotencyStoreKey.From(ctx); ok && configured != nil {
-		return configured
-	}
-	return s.fallback
-}
-
-func (s *generatedIdempotencyStore) Get(ctx context.Context, key string) (action.IdempotencyEntry, bool) {
-	return s.resolve(ctx).Get(ctx, key)
-}
-
-func (s *generatedIdempotencyStore) Set(ctx context.Context, key string, entry action.IdempotencyEntry, ttl time.Duration) {
-	s.resolve(ctx).Set(ctx, key, entry, ttl)
-}
-
-func (s *generatedIdempotencyStore) Claim(ctx context.Context, key, requestHash string, leaseTTL time.Duration) (action.IdempotencyClaim, error) {
-	if err := contextErr(ctx); err != nil {
-		return action.IdempotencyClaim{}, err
-	}
-	inner := s.resolve(ctx)
-	if coordinator, ok := inner.(action.IdempotencyCoordinator); ok {
-		return coordinator.Claim(ctx, key, requestHash, leaseTTL)
-	}
-	return s.claims.claim(time.Now(), key, requestHash, leaseTTL, "generated",
-		func() (action.IdempotencyClaim, bool, error) {
-			if entry, found := inner.Get(ctx, key); found {
-				if entry.RequestHash != "" && entry.RequestHash != requestHash {
-					return action.IdempotencyClaim{State: action.IdempotencyClaimConflict}, true, nil
-				}
-				return action.IdempotencyClaim{State: action.IdempotencyClaimCompleted, Entry: entry}, true, nil
-			}
-			return action.IdempotencyClaim{}, false, nil
-		},
-	)
-}
-
-func (s *generatedIdempotencyStore) Complete(ctx context.Context, key, token string, entry action.IdempotencyEntry, ttl time.Duration) error {
-	if err := contextErr(ctx); err != nil {
-		return err
-	}
-	inner := s.resolve(ctx)
-	if coordinator, ok := inner.(action.IdempotencyCoordinator); ok {
-		return coordinator.Complete(ctx, key, token, entry, ttl)
-	}
-	completed, err := s.claims.complete(time.Now(), key, token, func(claim claimRecord) error {
-		if entry.RequestHash == "" {
-			entry.RequestHash = claim.requestHash
-		}
-		inner.Set(ctx, key, entry, ttl)
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	if !completed {
-		return xerr.Conflict("generated idempotency claim is missing or expired")
-	}
-	return nil
-}
-
-func (s *generatedIdempotencyStore) Release(ctx context.Context, key, token string) error {
-	if err := contextErr(ctx); err != nil {
-		return err
-	}
-	if coordinator, ok := s.resolve(ctx).(action.IdempotencyCoordinator); ok {
-		return coordinator.Release(ctx, key, token)
-	}
-	// claimTable.release reports a token mismatch (true), not success —
-	// the opposite polarity of complete/renew. A missing claim is a
-	// successful no-op, matching kernel's coordinator contract.
-	if s.claims.release(key, token) {
-		return xerr.Conflict("generated idempotency claim token does not match")
-	}
-	return nil
-}
-
-func (s *generatedIdempotencyStore) RenewClaim(ctx context.Context, key, token string, leaseTTL time.Duration) error {
-	if err := contextErr(ctx); err != nil {
-		return err
-	}
-	inner := s.resolve(ctx)
-	if renewer, ok := inner.(action.IdempotencyLeaseRenewer); ok {
-		return renewer.RenewClaim(ctx, key, token, leaseTTL)
-	}
-	if _, coordinates := inner.(action.IdempotencyCoordinator); coordinates {
-		// The store coordinates claims but cannot renew them. Succeed
-		// silently (see the type comment): the lease expires on its own
-		// and a later Complete fails closed with a Conflict.
-		return nil
-	}
-	if !s.claims.renew(time.Now(), key, token, leaseTTL) {
-		return xerr.Conflict("generated idempotency claim is missing or expired")
-	}
-	return nil
-}
 
 // generatedStoreIdentity returns a stable identity for the resolved store,
 // used to scope the caller's idempotency token per store. FileJournal
@@ -221,11 +94,12 @@ func shortStoreHash(value string) string {
 // prefix within kernel's 1–255 printable-ASCII validation are replaced
 // by a digest of store identity plus token, so a previously valid
 // 255-byte caller key keeps working instead of failing validation.
-// Keys kernel would already reject (>255 bytes, or bytes outside
+// Keys kernel would already reject (empty, >255 bytes, or bytes outside
 // printable ASCII 0x21–0x7e) pass through untouched so kernel rejects
-// them exactly as it would without a configured store.
+// them exactly as it would without a configured store — the same
+// invalid-key policy as canonicalIdempotencyKey (A4a).
 func generatedStoreScopedToken(storeID, bareKey string) string {
-	if len(bareKey) > 255 || !isPrintableASCIIKey(bareKey) {
+	if !isValidIdempotencyKey(bareKey) {
 		return bareKey
 	}
 	prefix := storeID + "."
@@ -234,30 +108,6 @@ func generatedStoreScopedToken(storeID, bareKey string) string {
 	}
 	sum := sha256.Sum256([]byte(prefix + bareKey))
 	return prefix + hex.EncodeToString(sum[:])
-}
-
-// isPrintableASCIIKey mirrors kernel's validateIdempotencyKey byte range
-// (action/idempotency.go) so scoping never launders an invalid key into
-// a valid digest token.
-func isPrintableASCIIKey(key string) bool {
-	for i := range len(key) {
-		if key[i] < 0x21 || key[i] > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-
-// bareIdempotencyToken returns the caller's unscoped token and the scope
-// that produced the current token, if this execution tree scoped it.
-func bareIdempotencyToken(ctx context.Context) (string, generatedIdempotencyScope, bool) {
-	token := xctx.IdempotencyKeyFrom(ctx)
-	if scope, ok := generatedIdempotencyScopeKey.From(ctx); ok && scope.hasScope && token == scope.scopedToken {
-		return scope.bareKey, scope, true
-	}
-	// No recorded scope, or code inside the execution replaced the token
-	// with xctx.WithIdempotencyKey: the current token is the bare key.
-	return token, generatedIdempotencyScope{}, false
 }
 
 // withGeneratedIdempotencyScope returns ctx carrying store as the resolved
@@ -272,7 +122,7 @@ func withGeneratedIdempotencyScope(ctx context.Context, store action.Idempotency
 		return ctx
 	}
 	ctx = generatedIdempotencyStoreKey.With(ctx, store)
-	bareKey, _, scoped := bareIdempotencyToken(ctx)
+	bareKey, scoped := bareIdempotencyToken(ctx)
 	if bareKey == "" {
 		return ctx
 	}
@@ -303,11 +153,11 @@ func withGeneratedIdempotencyScope(ctx context.Context, store action.Idempotency
 // reads trace events after ExecuteGeneratedProgram returns will not see
 // in-execution events.
 //
-// Note on cross-runner parity: precompiled executions scope tokens with
-// a genf/genp prefix while the source runner keys through
-// scopedIdempotencyStore, so source and precompiled runs sharing one
-// FileJournal do not deduplicate against each other. That separation
-// predates this scoping (the key derivations always differed).
+// Note on cross-runner parity: storage keys converge since Step 4 — the
+// canonical key is derived from the bare token on both paths — so source
+// and precompiled runs sharing one store deduplicate against each other.
+// Token scoping here remains only to isolate kernel's shared flights per
+// configured store.
 func withIdempotencyKeyCloned(ctx context.Context, key string) context.Context {
 	snapshot := xctx.SnapshotFrom(ctx)
 	if !snapshot.Present {

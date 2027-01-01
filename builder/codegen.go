@@ -1238,9 +1238,14 @@ func generatedPipelinesFromMeta(meta map[string]any) map[string]generatedPipelin
 }
 
 type generatedModifierInstruction struct {
-	Name                     string
-	StringValue              string
-	StringValues             []string
+	Name         string
+	StringValue  string
+	StringValues []string
+	// Callsite is the stable logical identity of the atom these modifiers
+	// were lowered from ("<pos>|<atom name>"), stamped by
+	// generatedModifierInstructionsForAtom and emitted verbatim into the
+	// generated modifier literal. Only :idempotent consumes it.
+	Callsite                 string
 	IntValue                 int
 	Int32Value               int32
 	DurationNanos            int64
@@ -1265,7 +1270,19 @@ func generatedModifierInstructionsForAtom(atom *compiler.Atom, meta map[string]a
 			values[i] = compiler.ModifierValue{Raw: raw}
 		}
 	}
-	return generatedModifierInstructionsFromValues(values, meta)
+	instructions, err := generatedModifierInstructionsFromValues(values, meta)
+	if err != nil {
+		return nil, err
+	}
+	// Stamp the atom's stable callsite identity (the source runner's
+	// static step name) so generated :idempotent derives the same
+	// canonical storage key as the source runner for the same .nflow
+	// source (Step 4, A1). Every emission site inherits it from here.
+	callsite := fmt.Sprintf("%s|%s", atom.Pos.String(), atom.Name)
+	for i := range instructions {
+		instructions[i].Callsite = callsite
+	}
+	return instructions, nil
 }
 
 func generatedModifierInstructionsForPipeline(definition generatedPipelineDefinition, meta map[string]any) ([]generatedModifierInstruction, error) {
@@ -1470,6 +1487,9 @@ func generatedModifierInstructionsExpression(instructions []generatedModifierIns
 		instruction := &instructions[i]
 		source.WriteString("runner.GeneratedModifier{Name:")
 		source.WriteString(strconv.Quote(instruction.Name))
+		if instruction.Callsite != "" {
+			fmt.Fprintf(&source, ",Callsite:%s", strconv.Quote(instruction.Callsite))
+		}
 		if instruction.StringValue != "" {
 			fmt.Fprintf(&source, ",StringValue:%s", strconv.Quote(instruction.StringValue))
 		}
@@ -1596,6 +1616,13 @@ func generatedExpressionAction(
 		modifiers, err := generatedModifierInstructionsFromValues(values, state.meta)
 		if err != nil {
 			return "", compiler.SourceError(generatedExpressionPosition(node, sourceName), "precompiled build cannot lower modifiers: %v; use nflow build --embedded", err)
+		}
+		// Decorated expressions have no atom callsite of their own; the
+		// position is the stable identity available here, matching the
+		// source runner's Pos.String() for the same construct.
+		callsite := node.Pos.String() + "|"
+		for i := range modifiers {
+			modifiers[i].Callsite = callsite
 		}
 		if len(modifiers) == 0 {
 			return inner, nil
