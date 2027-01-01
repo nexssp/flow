@@ -19,6 +19,9 @@ type Config struct {
 	Retry          retry.Config
 	CircuitBreaker action.CircuitBreakerConfig
 	Registry       *action.CircuitBreakerRegistry
+	// Backend overrides Registry for distributed or otherwise pluggable
+	// breaker state. It is host-only and intentionally has no nflow tag.
+	Backend action.CircuitBreakerBackend
 }
 
 type breakerOptions struct {

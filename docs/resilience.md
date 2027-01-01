@@ -16,6 +16,12 @@ Flow also does not ship Redis/database implementations for shared journals, limi
 
 `@require resilience` loads Flow’s optional resilience bundle. It connects Flow’s retry and circuit-breaker modifiers to Kernel policies and lets you set bundle defaults, such as retry/backoff behavior and breaker thresholds. It does **not** define a workflow profile, automatically wrap every action in a flow, or share policy state across processes.
 
+Embedding hosts can supply a distributed breaker backend through
+`resilience.Config.Backend` (a Kernel `action.CircuitBreakerBackend`) or
+`BundleWithConfig`. The NFlow modifiers stay the same; `:circuit_breaker=key`
+uses the configured backend while retries and timeouts remain unchanged. A
+bare `@require resilience` continues to use the process-local Kernel registry.
+
 Profiles are a separate, reusable Flow feature: `@profile` names a set of modifiers, and `:profile=NAME` applies that set to an `@pipeline`. Define profiles before the pipeline that uses them. Profiles can inherit from a parent, and a child or pipeline-local modifier overrides the inherited modifier with the same name.
 
 ```nflow

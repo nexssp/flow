@@ -169,22 +169,40 @@ func (policy atomPolicy) kernelConfig(cfg Config, builder *action.Builder[any, a
 		resilienceConfig.MaxConcurrent = policy.concurrency
 	}
 	if policy.hasBreaker {
-		state, err := breakerState(cfg, policy.breakerKey, builder)
+		key, err := resolvedBreakerKey(policy.breakerKey, builder)
 		if err != nil {
 			return action.ResilienceConfig{}, err
 		}
-		resilienceConfig.CircuitBreaker = state
+		if cfg.Backend != nil {
+			resilienceConfig.CircuitBreakerBackend = &action.CircuitBreakerBackendConfig{
+				Backend: cfg.Backend, Key: key, Config: cfg.CircuitBreaker,
+			}
+		} else {
+			state, err := breakerState(cfg, key, builder)
+			if err != nil {
+				return action.ResilienceConfig{}, err
+			}
+			resilienceConfig.CircuitBreaker = state
+		}
 	}
 	return resilienceConfig, nil
 }
 
+func resolvedBreakerKey(key string, builder *action.Builder[any, any]) (string, error) {
+	if key != "" {
+		return key, nil
+	}
+	meta := builder.Describe()
+	if meta == nil || strings.TrimSpace(meta.Name) == "" {
+		return "", errMissingActionName
+	}
+	return strings.TrimSpace(meta.Name), nil
+}
+
 func breakerState(cfg Config, key string, builder *action.Builder[any, any]) (*action.CircuitBreakerState, error) {
-	if key == "" {
-		meta := builder.Describe()
-		if meta == nil || strings.TrimSpace(meta.Name) == "" {
-			return nil, errMissingActionName
-		}
-		key = strings.TrimSpace(meta.Name)
+	key, err := resolvedBreakerKey(key, builder)
+	if err != nil {
+		return nil, err
 	}
 	state, err := cfg.registry().GetOrCreate(key, cfg.CircuitBreaker)
 	if err != nil {
