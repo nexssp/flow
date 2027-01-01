@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -319,6 +320,13 @@ func preprocess(
 	meta = initialMeta
 	if meta == nil {
 		meta = make(map[string]any)
+	}
+	if hostConfig, _ := compileConfigFromCtx(ctx); len(hostConfig) > 0 {
+		existing, _ := meta[HostConfigMetaKey].(map[string]string)
+		merged := make(map[string]string, len(existing)+len(hostConfig))
+		maps.Copy(merged, existing)
+		maps.Copy(merged, hostConfig)
+		meta[HostConfigMetaKey] = merged
 	}
 	if dt == nil {
 		return preprocessWithoutDirectives(ctx, file, source, meta)

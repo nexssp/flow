@@ -254,6 +254,10 @@ func runFlowInInvocation(ctx context.Context, inv *invocation, args []string) in
 		inv.modeBundles = append(append([]compiler.Bundle(nil), previousModeBundles...), testext.Bundle(nil))
 		defer func() { inv.modeBundles = previousModeBundles }()
 	}
+	ctx, err := runtimeConfigContext(ctx, args)
+	if err != nil {
+		return fatalf("run options: %v", err)
+	}
 
 	target, _, _, err := splitArgs(args)
 	if err != nil {
@@ -518,6 +522,13 @@ func runSourceInProcess(ctx context.Context, src, name string, args []string) in
 func runSourceInInvocation(ctx context.Context, inv *invocation, src, name string, payload map[string]any, flags []string) int {
 	suppressOutput := hasFlag(flags, suppressOutputFlag)
 	flags = withoutFlag(flags, suppressOutputFlag)
+	runtimeConfig, flags, err := takeRuntimeConfigFlags(flags)
+	if err != nil {
+		return fatalf("run options: %v", err)
+	}
+	if len(runtimeConfig) > 0 {
+		ctx = compiler.WithCompileConfig(ctx, runtimeConfig, nil)
+	}
 	durability, flags, err := runner.ParseDurabilityOptions(flags)
 	if err != nil {
 		return fatalf("run options: %v", err)
@@ -550,6 +561,9 @@ func runSourceInInvocation(ctx context.Context, inv *invocation, src, name strin
 	}
 
 	cfg.CompileOpts = append(cfg.CompileOpts, compiler.WithCLIArgs(flags))
+	if len(runtimeConfig) > 0 {
+		cfg.CompileOpts = append(cfg.CompileOpts, compiler.WithConfigMap(runtimeConfig))
+	}
 
 	if hasFlag(flags, "-info") || hasFlag(flags, "--info") {
 		return printSourceInfo(ctx, cfg, src, name, clean, meta, hasFlag(flags, flagJSON))
@@ -1012,7 +1026,7 @@ func splitArgsWithMode(args []string, consumeTarget, parseJSONPayload bool) (tar
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case a == "--journal-dir" || a == "--execution-id" || a == "--approval" || a == "--assert" || a == typesFlag:
+		case a == "--journal-dir" || a == "--execution-id" || a == "--approval" || a == "--assert" || a == "--config" || a == typesFlag:
 			if i+1 < len(args) {
 				flags = append(flags, a+"="+args[i+1])
 				i++

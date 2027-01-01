@@ -251,6 +251,17 @@ func flattenConfig(prefix string, value any, out map[string]string) error {
 	return nil
 }
 
+// Flatten returns the same dot-joined, string-valued view used by
+// @config.load. It is the host-facing counterpart for injectable configuration
+// supplied through compiler.WithConfigMap.
+func Flatten(prefix string, value map[string]any) (map[string]string, error) {
+	out := make(map[string]string)
+	if err := flattenConfig(prefix, value, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func flattenConfigInto(prefix string, value any, out map[string]string) error {
 	switch v := value.(type) {
 	case map[string]any:

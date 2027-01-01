@@ -46,6 +46,48 @@ value rather than a runtime lookup:
 An expression that names an unknown config key fails compilation. Config values
 are strings in expressions; quote or convert them as needed for the operation.
 
+### Directive `from_config` binding
+
+Directives that opt into the compiler helper can take their options from a
+flattened `@config.load` section with `from_config "path"`. Load the config
+before the directive that consumes it:
+
+```nflow
+@config.load:path="occ_rag.yaml" :prefix="occ"
+
+@llm generator from_config "occ.generator" {
+  timeout: "60s"
+}
+```
+
+The selected section supplies the directive's option names; values written in
+the directive block override them. A directive with a complete config section
+may omit its block entirely. The path is a compile-time lookup in the
+`@config`/`@config.load` metadata, not a runtime lookup, so this form shares the
+rebuild requirements of other compile-time configuration.
+
+`compiler.SplitFromConfigClause` parses the shared clause and
+`compiler.DirectiveConfigSection` returns the selected flattened section. Each
+directive still decides which option names it accepts and how it validates
+them; directives that do not call these helpers reject `from_config` through
+their normal option parser. This keeps the syntax and errors uniform without
+forcing directives with incompatible source formats to share an option schema.
+
+Hosts can supply the same flattened values without editing the flow:
+
+```sh
+nflow run flow.nflow --config app.yaml
+```
+
+`--config` accepts YAML, JSON, or TOML and is read on every invocation. Host
+values are merged on top of `@config` and `@config.load` values, so a run flag
+can override a source default; source collisions are still rejected. Host-side
+runner users can pass `compiler.WithConfigMap(values)` in `runner.Config`
+compile options (or install the same map with `compiler.WithCompileConfig` for
+preprocessing). This is invocation-time configuration: source-mode `nflow run`
+sees edits on the next invocation, while an already-built standalone binary
+does not reload the file.
+
 ## Runtime data
 
 Runtime values are supplied by the current input, action results, or runtime

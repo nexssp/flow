@@ -50,7 +50,7 @@ type completionSpec struct {
 }
 
 var completionCommands = []completionSpec{
-	{name: "run", description: "run a .nflow pipeline", flags: []string{"-v", "-vv", "-vvv", "--assert=", "--approval=", "--journal-dir=", "--execution-id=", "--preserve-stdin", "--suppress-output", "--types="}, files: true},
+	{name: "run", description: "run a .nflow pipeline", flags: []string{"-v", "-vv", "-vvv", "--assert=", "--approval=", "--config=", "--journal-dir=", "--execution-id=", "--preserve-stdin", "--suppress-output", "--types="}, files: true},
 	{name: "test", description: "run .nflow acceptance entrypoints in a directory", dirs: true},
 	{name: "build", description: "compile a .nflow into a standalone executable", flags: []string{"-o", "--output=", "--debug", "-d", "--no-trimpath", "--all-bundles", "--embedded", "--precompiled"}, files: true},
 	{name: "lint", description: "check .nflow sources", flags: []string{flagSourceRoot, "--types="}, files: true},

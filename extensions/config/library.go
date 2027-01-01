@@ -55,7 +55,7 @@ func RegisterYAMLLoader(fn func([]byte) (map[string]any, error)) {
 // compile pipeline via WithConfigMap. The compiler resolves @config.x
 // references through it.
 func forwardConfigToCompiler(meta map[string]any) compiler.PreprocessContributions {
-	cfg, _ := meta["config"].(map[string]string)
+	cfg := compiler.DirectiveConfigValues(meta)
 	if len(cfg) == 0 {
 		return compiler.PreprocessContributions{}
 	}

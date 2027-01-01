@@ -32,6 +32,7 @@ var helpRegistry = map[string]helpText{
 	  --assert=EXPR | --assert EXPR  assertion evaluated after the run
 	  --json              emit the result as JSON on stdout
 	  --info              describe the pipeline instead of executing
+	  --config FILE       load flattened YAML/JSON config for @config/from_config
 	  --preserve-stdin    leave piped stdin for a workflow transport
   --suppress-output   suppress the runner's final result on stdout
 	  --journal-dir DIR   persist durable step results in DIR
