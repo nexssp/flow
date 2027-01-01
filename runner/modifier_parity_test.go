@@ -94,8 +94,11 @@ func TestModifierParityAcceptance(t *testing.T) {
 		{"coalesce", `"in" -> probe.hit :coalesce`, []runner.GeneratedModifier{{Name: "coalesce"}}, false},
 		{"dedup", `"in" -> probe.hit :dedup`, []runner.GeneratedModifier{{Name: "dedup"}}, false},
 		{"idempotent", `"in" -> probe.hit :idempotent`, []runner.GeneratedModifier{{Name: "idempotent"}}, false},
+		{"idempotent-params", `"in" -> probe.hit :idempotent(ttl=24h,lease=30s,flight=45s,flights=128)`, []runner.GeneratedModifier{{Name: "idempotent", IdempotencyTTLNanos: int64(24 * time.Hour), IdempotencyLeaseTTLNanos: int64(30 * time.Second), IdempotencyFlightTimeoutNanos: int64(45 * time.Second), IdempotencyMaxConcurrentFlights: 128}}, false},
 		{"rate_limit", `"in" -> probe.hit :rate_limit=100`, []runner.GeneratedModifier{{Name: "rate_limit", IntValue: 100}}, false},
 		{"circuit_breaker", `"in" -> probe.hit :circuit_breaker=payments`, []runner.GeneratedModifier{{Name: "circuit_breaker", StringValue: "payments", CircuitFailureThreshold: 5, CircuitResetTimeoutNanos: int64(30 * time.Second)}}, false},
+		{"circuit_breaker-params", `"in" -> probe.hit :circuit_breaker=payments(threshold=3,reset=10s)`, []runner.GeneratedModifier{{Name: "circuit_breaker", StringValue: "payments", CircuitFailureThreshold: 3, CircuitResetTimeoutNanos: int64(10 * time.Second)}}, false},
+		{"circuit_breaker-bare-params", `"in" -> probe.hit :circuit_breaker(threshold=3)`, []runner.GeneratedModifier{{Name: "circuit_breaker", CircuitFailureThreshold: 3, CircuitResetTimeoutNanos: int64(30 * time.Second)}}, false},
 		{"name", `"in" -> probe.hit :name=renamed`, []runner.GeneratedModifier{{Name: "name", StringValue: "renamed"}}, false},
 		{"desc", `"in" -> probe.hit :desc=hello`, []runner.GeneratedModifier{{Name: "desc", StringValue: "hello"}}, false},
 		{"description", `"in" -> probe.hit :description=hello`, []runner.GeneratedModifier{{Name: "description", StringValue: "hello"}}, false},
@@ -179,6 +182,9 @@ func TestModifierParityInvalidValuesRejectedByBoth(t *testing.T) {
 		{"rate-limit-negative", `"in" -> probe.hit :rate_limit=-5`, []runner.GeneratedModifier{{Name: "rate_limit", IntValue: -5}}, "must be positive"},
 		{"scope-invalid", `"in" -> probe.hit :scope=bogus`, []runner.GeneratedModifier{{Name: "scope", StringValue: "bogus"}}, "invalid scope"},
 		{"flag-with-value", `"in" -> probe.hit :dedup=yes`, []runner.GeneratedModifier{{Name: "dedup", StringValue: "yes"}}, "flag does not take a value"},
+		{"idempotent-unknown-param", `"in" -> probe.hit :idempotent(bogus=1)`, []runner.GeneratedModifier{{Name: "idempotent", IdempotencyTTLNanos: -1}}, "unknown idempotent parameter"},
+		{"idempotent-bad-ttl", `"in" -> probe.hit :idempotent(ttl=0s)`, []runner.GeneratedModifier{{Name: "idempotent", IdempotencyTTLNanos: -1}}, "positive duration"},
+		{"circuit-unknown-param", `"in" -> probe.hit :circuit_breaker(bogus=1)`, []runner.GeneratedModifier{{Name: "circuit_breaker", CircuitFailureThreshold: -1}}, "unknown circuit_breaker parameter"},
 		{"list-empty", `"in" -> probe.hit :tag=`, []runner.GeneratedModifier{{Name: "tag"}}, ""},
 		{"example-bad-json", `"in" -> probe.hit :example='notjson'`, []runner.GeneratedModifier{{Name: "example", StringValue: "notjson"}}, "JSON"},
 	}
@@ -302,6 +308,49 @@ func TestModifierParityDuplicateUniqueSourceRejectsGeneratedStacks(t *testing.T)
 // TestModifierParityRetryTransientSemantics asserts :retry retries a
 // transient failure identically on both paths, and does not retry a
 // validation failure on either path.
+// TestModifierParityUnsupportedParamsSourceRejected pins the
+// no-silent-drop rule for parenthesized parameters on modifiers
+// that do not accept them. The source runner rejects at compile
+// time (here through the retry advisor, which consumes :retry
+// before the modifier table runs); the precompiled builder rejects
+// the same DSL text in generatedParseModifierInstruction (covered
+// in builder/codegen_modifier_parity_test.go). The generated
+// runner's direct Go API cannot express this case — a hand-built
+// retry instruction is identical with or without DSL params — so
+// there is no generated-side rejection to assert.
+func TestModifierParityUnsupportedParamsSourceRejected(t *testing.T) {
+	t.Parallel()
+	// parityConfig uses native.SelftestBundles(), which loads both
+	// the retry extension advisor and the resilience bundle
+	// advisor. Every consuming advisor must reject parameters on
+	// modifiers that do not accept them — including a superseded
+	// earlier :retry whose parameters must not vanish just because
+	// a later :retry wins.
+	cases := []struct {
+		name   string
+		source string
+	}{
+		{"retry-extension", `"in" -> probe.hit :retry=2(n=2)`},
+		{"retry-superseded", `"in" -> probe.hit :retry=1(bogus=1) :retry=2`},
+		{"resilience-timeout", `"in" -> probe.hit :timeout=5s(bogus=1)`},
+		{"resilience-concurrency", `"in" -> probe.hit :concurrency=4(x=1)`},
+		{"resilience-retry", `"in" -> probe.hit :retry=2(n=2)`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var hits atomic.Int32
+			err := runParitySource(t, parityConfig(t, &hits), tc.source)
+			if err == nil || !strings.Contains(err.Error(), "does not accept parameters") {
+				t.Fatalf("source err = %v, want does-not-accept-parameters rejection", err)
+			}
+			if hits.Load() != 0 {
+				t.Fatalf("handler hits = %d, want 0 (rejected before execution)", hits.Load())
+			}
+		})
+	}
+}
+
 func TestModifierParityRetryTransientSemantics(t *testing.T) {
 	t.Parallel()
 	newFlaky := func(attempts *atomic.Int32, transient bool) action.AnyAction {

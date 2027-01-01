@@ -82,14 +82,16 @@ type fakeBreakerBackend struct {
 	acquires  int
 	completes int
 	keys      []string
+	configs   []action.CircuitBreakerConfig
 	deny      bool
 }
 
-func (f *fakeBreakerBackend) Acquire(_ context.Context, key string, _ action.CircuitBreakerConfig) (action.CircuitBreakerPermit, bool, error) {
+func (f *fakeBreakerBackend) Acquire(_ context.Context, key string, config action.CircuitBreakerConfig) (action.CircuitBreakerPermit, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.acquires++
 	f.keys = append(f.keys, key)
+	f.configs = append(f.configs, config)
 	if f.deny {
 		return nil, false, nil
 	}
@@ -188,6 +190,40 @@ func TestSourceRateLimitLimiterErrorIsDescriptive(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "rate limiter") {
 		t.Fatalf("err = %v, want descriptive rate limiter error", err)
 	}
+}
+
+// TestSourceHostBackedModifiersRejectParams pins the no-silent-drop
+// rule for the host-consuming advisor: with a host RateLimiter or
+// cache layers configured, parenthesized parameters on :rate_limit
+// and :cache must be rejected by the advisor that consumes them,
+// not silently dropped before the modifier table runs.
+func TestSourceHostBackedModifiersRejectParams(t *testing.T) {
+	t.Run("rate_limit", func(t *testing.T) {
+		var hits atomic.Int32
+		cfg := policyTestConfig(t, &hits)
+		cfg.RateLimiter = &fakeRateLimiter{}
+
+		_, err := runSource(t, cfg, `"in" -> probe.hit :rate_limit=10(bogus=1)`)
+		if err == nil || !strings.Contains(err.Error(), "does not accept parameters") {
+			t.Fatalf("err = %v, want does-not-accept-parameters rejection", err)
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("handler hits = %d, want 0 (rejected before execution)", hits.Load())
+		}
+	})
+	t.Run("cache", func(t *testing.T) {
+		var hits atomic.Int32
+		cfg := policyTestConfig(t, &hits)
+		cfg.CacheLayers = []action.CacheLayer[any]{newFakeCacheLayer()}
+
+		_, err := runSource(t, cfg, `"in" -> probe.hit :cache=1m(bogus=1)`)
+		if err == nil || !strings.Contains(err.Error(), "does not accept parameters") {
+			t.Fatalf("err = %v, want does-not-accept-parameters rejection", err)
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("handler hits = %d, want 0 (rejected before execution)", hits.Load())
+		}
+	})
 }
 
 func TestSourceCacheUsesHostLayersWithoutDoubleExecution(t *testing.T) {
@@ -740,5 +776,78 @@ func TestSourceCircuitBreakerRegistrySharedAcrossExecutions(t *testing.T) {
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("handler hits = %d, want 0", hits.Load())
+	}
+}
+
+// --- Step 6: parameterized :circuit_breaker / :idempotent -------------
+
+// TestSourceCircuitBreakerParamsReachHostBackend proves the DSL
+// parameters (":circuit_breaker=payments(threshold=3, reset=10s)")
+// reach the host backend's Acquire config on the source path, while
+// the legacy bare/key forms keep the normalized defaults.
+func TestSourceCircuitBreakerParamsReachHostBackend(t *testing.T) {
+	var hits atomic.Int32
+	cfg := policyTestConfig(t, &hits)
+	backend := &fakeBreakerBackend{}
+	cfg.CircuitBreakerBackend = backend
+
+	if _, err := runSource(t, cfg, `"in" -> probe.hit :circuit_breaker=payments(threshold=3,reset=10s)`); err != nil {
+		t.Fatalf("Execute with params: %v", err)
+	}
+	backend.mu.Lock()
+	if len(backend.configs) != 1 {
+		backend.mu.Unlock()
+		t.Fatalf("backend configs = %v, want exactly one Acquire", backend.configs)
+	}
+	got := backend.configs[0]
+	backend.mu.Unlock()
+	if got.FailureThreshold != 3 || got.ResetTimeout != 10*time.Second {
+		t.Fatalf("backend config = %+v, want threshold 3 / reset 10s from DSL params", got)
+	}
+
+	// Legacy form without params keeps the kernel defaults.
+	if _, err := runSource(t, cfg, `"in" -> probe.hit :circuit_breaker=payments`); err != nil {
+		t.Fatalf("Execute legacy: %v", err)
+	}
+	backend.mu.Lock()
+	defer backend.mu.Unlock()
+	if len(backend.configs) != 2 {
+		t.Fatalf("backend configs = %v, want two Acquires", backend.configs)
+	}
+	legacy := backend.configs[1]
+	if legacy.FailureThreshold != 5 || legacy.ResetTimeout != 30*time.Second {
+		t.Fatalf("legacy backend config = %+v, want normalized defaults (5, 30s)", legacy)
+	}
+}
+
+// TestGeneratedCircuitBreakerParamsReachHostBackend proves the
+// precompiled path forwards the parsed DSL parameters (here carried
+// on the GeneratedModifier, as codegen emits them) to the host
+// backend instead of the settings-only values.
+func TestGeneratedCircuitBreakerParamsReachHostBackend(t *testing.T) {
+	var hits atomic.Int32
+	cfg, program := generatedGraph(t, &hits, []runner.GeneratedModifier{{
+		Name:                     "circuit_breaker",
+		StringValue:              "payments",
+		CircuitFailureThreshold:  3,
+		CircuitResetTimeoutNanos: int64(10 * time.Second),
+	}})
+	backend := &fakeBreakerBackend{}
+	cfg.CircuitBreakerBackend = backend
+
+	if _, err := runner.ExecuteGeneratedProgram(t.Context(), cfg, program, map[string]any{"v": 1}); err != nil {
+		t.Fatalf("ExecuteGeneratedProgram: %v", err)
+	}
+	backend.mu.Lock()
+	defer backend.mu.Unlock()
+	if len(backend.configs) != 1 {
+		t.Fatalf("backend configs = %v, want exactly one Acquire", backend.configs)
+	}
+	got := backend.configs[0]
+	if got.FailureThreshold != 3 || got.ResetTimeout != 10*time.Second {
+		t.Fatalf("backend config = %+v, want threshold 3 / reset 10s from DSL params", got)
+	}
+	if len(backend.keys) != 1 || backend.keys[0] != "payments" {
+		t.Fatalf("backend keys = %v, want [payments]", backend.keys)
 	}
 }

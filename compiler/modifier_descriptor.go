@@ -212,6 +212,145 @@ func ParseModifierRateLimit(value string) (int, error) {
 	return n, nil
 }
 
+// IdempotencyKnobs carries the optional per-action :idempotent
+// parameters (written ":idempotent(ttl=24h, lease=30s, flight=30s,
+// flights=128)"). Every field is optional: a zero value means "use
+// the kernel default" (TTL 24h, lease 2m, flight timeout 2m, 256
+// concurrent flights — see action.DefaultIdempotency*), so a bare
+// :idempotent parses to the zero knobs and behaves exactly as it did
+// before parameters existed. Defaults live in the kernel, not here:
+// Flow only forwards explicit values into action.IdempotencyConfig,
+// whose Effective* helpers and store setup apply the defaults.
+type IdempotencyKnobs struct {
+	TTL                  time.Duration
+	LeaseTTL             time.Duration
+	FlightTimeout        time.Duration
+	MaxConcurrentFlights int
+}
+
+// ParseModifierIdempotencyKnobs parses :idempotent parenthesized
+// parameters. Accepted keys: ttl (stored-entry lifetime), lease
+// (in-flight lease TTL), flight (single-flight wait timeout), and
+// flights (max concurrent flights). Durations must be positive and
+// flights a positive count, mirroring the other duration/count
+// descriptor rules. An unknown key is an error naming the accepted
+// keys, so a typo fails at compile time instead of being ignored.
+func ParseModifierIdempotencyKnobs(params map[string]string) (IdempotencyKnobs, error) {
+	var knobs IdempotencyKnobs
+	for key, value := range params {
+		switch key {
+		case "ttl", "lease", "flight":
+			duration, err := ParseModifierDuration("idempotent "+key, value)
+			if err != nil {
+				return IdempotencyKnobs{}, err
+			}
+			switch key {
+			case "ttl":
+				knobs.TTL = duration
+			case "lease":
+				knobs.LeaseTTL = duration
+			case "flight":
+				knobs.FlightTimeout = duration
+			}
+		case "flights":
+			flights, err := strconv.Atoi(value)
+			if err != nil || flights <= 0 {
+				return IdempotencyKnobs{}, fmt.Errorf("idempotent flights expects a positive count, got %q", value)
+			}
+			knobs.MaxConcurrentFlights = flights
+		default:
+			return IdempotencyKnobs{}, fmt.Errorf("unknown idempotent parameter %q (want ttl, lease, flight, or flights)", key)
+		}
+	}
+	return knobs, nil
+}
+
+// CircuitBreakerParams carries the optional per-action
+// :circuit_breaker parameters (written
+// ":circuit_breaker(threshold=3, reset=10s)" or after a legacy key,
+// ":circuit_breaker=payments(threshold=3)"). The explicit flags
+// distinguish "parameter omitted" (the host/@require configuration
+// or the kernel Normalized defaults apply) from a parameter that
+// happens to equal a default. The breaker key is NOT a parameter:
+// it keeps its legacy spelling (the :circuit_breaker value, or the
+// action name when bare), so existing programs cannot change meaning.
+type CircuitBreakerParams struct {
+	Threshold         int
+	ResetTimeout      time.Duration
+	ThresholdExplicit bool
+	ResetExplicit     bool
+}
+
+// ParseModifierCircuitBreakerParams parses :circuit_breaker
+// parenthesized parameters. Accepted keys: threshold (consecutive
+// failures before the breaker opens; positive) and reset (open-state
+// wait before a trial call; positive duration). An unknown key is an
+// error naming the accepted keys.
+func ParseModifierCircuitBreakerParams(params map[string]string) (CircuitBreakerParams, error) {
+	var parsed CircuitBreakerParams
+	for key, value := range params {
+		switch key {
+		case "threshold":
+			threshold, err := strconv.Atoi(value)
+			if err != nil || threshold <= 0 {
+				return CircuitBreakerParams{}, fmt.Errorf("circuit_breaker threshold expects a positive count, got %q", value)
+			}
+			parsed.Threshold = threshold
+			parsed.ThresholdExplicit = true
+		case "reset":
+			reset, err := ParseModifierDuration("circuit_breaker reset", value)
+			if err != nil {
+				return CircuitBreakerParams{}, err
+			}
+			parsed.ResetTimeout = reset
+			parsed.ResetExplicit = true
+		default:
+			return CircuitBreakerParams{}, fmt.Errorf("unknown circuit_breaker parameter %q (want threshold or reset)", key)
+		}
+	}
+	return parsed, nil
+}
+
+// ValidateModifierParams validates parenthesized modifier
+// parameters for name through the same SSOT parsers every consumer
+// uses, so an unknown key or a bad value is rejected identically on
+// the source, advisor, and precompiled paths. A modifier that does
+// not accept parameters rejects any params instead of silently
+// dropping them: params are consumed by the parser before the atom's
+// argument map is built, so ignoring them would hide authoring
+// mistakes. Empty params always pass.
+func ValidateModifierParams(name string, params map[string]string) error {
+	if len(params) == 0 {
+		return nil
+	}
+	switch name {
+	case "idempotent":
+		_, err := ParseModifierIdempotencyKnobs(params)
+		return err
+	case "circuit_breaker":
+		_, err := ParseModifierCircuitBreakerParams(params)
+		return err
+	default:
+		return fmt.Errorf("modifier :%s does not accept parameters (%s)", name, describeModifierParams(params))
+	}
+}
+
+// describeModifierParams renders a parameter map compactly for error
+// messages ("ttl=24h, lease=30s", keys sorted). Values are echoed
+// because they are the author's own DSL text, never runtime data.
+func describeModifierParams(params map[string]string) string {
+	keys := make([]string, 0, len(params))
+	for key := range params {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, key+"="+params[key])
+	}
+	return strings.Join(parts, ", ")
+}
+
 // SplitModifierValue splits a raw ":name=value" modifier string.
 // Exported counterpart of the internal split used by the modifier
 // table so advisors and the precompiled builder share one rule.

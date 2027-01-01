@@ -23,6 +23,9 @@ type atomPolicy struct {
 	hasConcurrent    bool
 	breakerKey       string
 	hasBreaker       bool
+	breakerThreshold int
+	breakerReset     time.Duration
+	hasBreakerParams bool
 }
 
 func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) error {
@@ -66,13 +69,31 @@ func parseAtomPolicy(modifiers []string, modifierValues []compiler.ModifierValue
 		var err error
 		switch name {
 		case "retry":
+			// This advisor consumes :retry/:timeout/:concurrency
+			// before the modifier table's parameter validation runs,
+			// so parenthesized parameters on them must be rejected
+			// here through the same SSOT rule instead of being
+			// silently dropped. :circuit_breaker is exempt: it
+			// accepts threshold/reset, parsed by its policy func.
+			if perr := compiler.ValidateModifierParams(name, modifierParams(modifierValues, i)); perr != nil {
+				err = xerr.Validation(perr.Error(), perr)
+				break
+			}
 			err = applyRetryPolicy(&policy, value)
 		case "timeout":
+			if perr := compiler.ValidateModifierParams(name, modifierParams(modifierValues, i)); perr != nil {
+				err = xerr.Validation(perr.Error(), perr)
+				break
+			}
 			err = applyTimeoutPolicy(&policy, name, value, i, modifierValues)
 		case "concurrency":
+			if perr := compiler.ValidateModifierParams(name, modifierParams(modifierValues, i)); perr != nil {
+				err = xerr.Validation(perr.Error(), perr)
+				break
+			}
 			err = applyConcurrencyPolicy(&policy, value)
 		case "circuit_breaker":
-			err = applyCircuitBreakerPolicy(&policy, value)
+			err = applyCircuitBreakerPolicy(&policy, value, modifierParams(modifierValues, i))
 		default:
 			appendRemainingPolicy(&policy, raw, i, modifierValues, modifierSources)
 		}
@@ -81,6 +102,16 @@ func parseAtomPolicy(modifiers []string, modifierValues []compiler.ModifierValue
 		}
 	}
 	return policy, nil
+}
+
+// modifierParams returns the parenthesized parameters carried by the
+// modifier at index, or nil when the modifier was written without
+// parentheses (or the values slice is absent/short).
+func modifierParams(values []compiler.ModifierValue, index int) map[string]string {
+	if index < len(values) {
+		return values[index].Params
+	}
+	return nil
 }
 
 func applyRetryPolicy(policy *atomPolicy, value string) error {
@@ -129,12 +160,23 @@ func applyConcurrencyPolicy(policy *atomPolicy, value string) error {
 	return nil
 }
 
-func applyCircuitBreakerPolicy(policy *atomPolicy, value string) error {
+func applyCircuitBreakerPolicy(policy *atomPolicy, value string, params map[string]string) error {
 	if policy.hasBreaker {
 		return errorsForDuplicate("circuit_breaker")
 	}
+	// Explicit DSL parameters (":circuit_breaker(threshold=3,
+	// reset=10s)") override the bundle-configured breaker policy;
+	// omitted parameters keep the bundle values. The key keeps its
+	// legacy spelling (the modifier value, or the action name).
+	breakerParams, err := compiler.ParseModifierCircuitBreakerParams(params)
+	if err != nil {
+		return xerr.Validation(err.Error(), err)
+	}
 	policy.hasBreaker = true
 	policy.breakerKey = strings.TrimSpace(value)
+	policy.breakerThreshold = breakerParams.Threshold
+	policy.breakerReset = breakerParams.ResetTimeout
+	policy.hasBreakerParams = breakerParams.ThresholdExplicit || breakerParams.ResetExplicit
 	return nil
 }
 
@@ -187,12 +229,24 @@ func (policy atomPolicy) kernelConfig(cfg Config, builder *action.Builder[any, a
 		if err != nil {
 			return action.ResilienceConfig{}, err
 		}
+		// DSL parameters override the bundle-configured policy field
+		// by field; omitted fields keep the bundle values, and the
+		// kernel Normalized defaults still apply underneath both.
+		breakerConfig := cfg.CircuitBreaker
+		if policy.hasBreakerParams {
+			if policy.breakerThreshold > 0 {
+				breakerConfig.FailureThreshold = policy.breakerThreshold
+			}
+			if policy.breakerReset > 0 {
+				breakerConfig.ResetTimeout = policy.breakerReset
+			}
+		}
 		if cfg.Backend != nil {
 			resilienceConfig.CircuitBreakerBackend = &action.CircuitBreakerBackendConfig{
-				Backend: cfg.Backend, Key: key, Config: cfg.CircuitBreaker,
+				Backend: cfg.Backend, Key: key, Config: breakerConfig,
 			}
 		} else {
-			state, err := breakerState(cfg, key, builder)
+			state, err := breakerState(cfg, key, builder, breakerConfig)
 			if err != nil {
 				return action.ResilienceConfig{}, err
 			}
@@ -213,12 +267,12 @@ func resolvedBreakerKey(key string, builder *action.Builder[any, any]) (string, 
 	return strings.TrimSpace(meta.Name), nil
 }
 
-func breakerState(cfg Config, key string, builder *action.Builder[any, any]) (*action.CircuitBreakerState, error) {
+func breakerState(cfg Config, key string, builder *action.Builder[any, any], breakerConfig action.CircuitBreakerConfig) (*action.CircuitBreakerState, error) {
 	key, err := resolvedBreakerKey(key, builder)
 	if err != nil {
 		return nil, err
 	}
-	state, err := cfg.registry().GetOrCreate(key, cfg.CircuitBreaker)
+	state, err := cfg.registry().GetOrCreate(key, breakerConfig)
 	if err != nil {
 		return nil, fmt.Errorf("circuit breaker %q: %w", key, err)
 	}

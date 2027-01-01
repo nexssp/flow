@@ -1255,6 +1255,13 @@ type generatedModifierInstruction struct {
 	RetryAll                 bool
 	CircuitFailureThreshold  int
 	CircuitResetTimeoutNanos int64
+	// Idempotency knobs from ":idempotent(ttl=..., lease=...,
+	// flight=..., flights=...)"; zero means kernel default and is
+	// omitted from the emitted literal.
+	IdempotencyTTLNanos             int64
+	IdempotencyLeaseTTLNanos        int64
+	IdempotencyFlightTimeoutNanos   int64
+	IdempotencyMaxConcurrentFlights int
 }
 
 func generatedModifierInstructionsForAtom(atom *compiler.Atom, meta map[string]any) ([]generatedModifierInstruction, error) {
@@ -1328,7 +1335,7 @@ func generatedModifierInstructionsFromValues(values []compiler.ModifierValue, me
 				}
 			}
 		}
-		instruction, err := generatedParseModifierInstruction(name, rawValue, settings)
+		instruction, err := generatedParseModifierInstruction(name, rawValue, value.Params, settings)
 		if err != nil {
 			return nil, err
 		}
@@ -1380,13 +1387,20 @@ func generatedModifierNativeText(value any) string {
 // host-configured policy filled from @require options. A modifier
 // absent from the descriptor table is rejected with the embedded-mode
 // hint, exactly as before.
-func generatedParseModifierInstruction(name, raw string, settings generatedResilienceSettings) (generatedModifierInstruction, error) {
+func generatedParseModifierInstruction(name, raw string, params map[string]string, settings generatedResilienceSettings) (generatedModifierInstruction, error) {
 	instruction := generatedModifierInstruction{Name: name}
 	descriptor, ok := compiler.ModifierDescriptorByName(name)
 	if !ok {
 		return instruction, fmt.Errorf("precompiled build does not yet support modifier :%s; use nflow build --embedded", name)
 	}
 	if err := compiler.ValidateModifierDescriptorValue(name, raw); err != nil {
+		return instruction, fmt.Errorf("modifier :%s: %w", name, err)
+	}
+	// Parenthesized parameters are validated through the same SSOT
+	// parsers the source path uses, and rejected for modifiers that
+	// do not accept them — the precompiled path must never silently
+	// drop a ":name(k=v)" parameter the source path would honor.
+	if err := compiler.ValidateModifierParams(name, params); err != nil {
 		return instruction, fmt.Errorf("modifier :%s: %w", name, err)
 	}
 	switch descriptor.Kind {
@@ -1397,15 +1411,13 @@ func generatedParseModifierInstruction(name, raw string, settings generatedResil
 		}
 		instruction.DurationNanos = int64(duration)
 	case compiler.ModifierKindFlag:
-		if raw != "" {
-			return instruction, fmt.Errorf("modifier :%s: flag does not take a value, got %q", name, raw)
+		if err := generatedParseFlagModifier(name, raw, params, &instruction); err != nil {
+			return instruction, err
 		}
 	case compiler.ModifierKindStringList:
-		items := compiler.SplitListModifierValue(raw)
-		if len(items) == 0 {
-			return instruction, fmt.Errorf("modifier :%s: expected at least one value", name)
+		if err := generatedParseStringListModifier(name, raw, &instruction); err != nil {
+			return instruction, err
 		}
-		instruction.StringValues = items
 	case compiler.ModifierKindInt:
 		if err := generatedParseIntModifier(name, raw, descriptor, settings, &instruction); err != nil {
 			return instruction, err
@@ -1423,7 +1435,9 @@ func generatedParseModifierInstruction(name, raw string, settings generatedResil
 		}
 		instruction.StringValue = raw
 	case compiler.ModifierKindString:
-		generatedParseStringModifier(raw, descriptor, settings, &instruction)
+		if err := generatedParseStringModifier(raw, params, descriptor, settings, &instruction); err != nil {
+			return instruction, err
+		}
 	case compiler.ModifierKindAny, compiler.ModifierKindInt64, compiler.ModifierKindFloat64:
 		// No built-in descriptor uses these kinds; keep the switch
 		// exhaustive so a future descriptor kind cannot silently
@@ -1433,6 +1447,44 @@ func generatedParseModifierInstruction(name, raw string, settings generatedResil
 		return instruction, fmt.Errorf("precompiled build does not yet support modifier :%s; use nflow build --embedded", name)
 	}
 	return instruction, nil
+}
+
+// generatedParseFlagModifier validates a bare flag modifier and folds
+// any ":idempotent(...)" knobs into the instruction.
+func generatedParseFlagModifier(name, raw string, params map[string]string, instruction *generatedModifierInstruction) error {
+	if raw != "" {
+		return fmt.Errorf("modifier :%s: flag does not take a value, got %q", name, raw)
+	}
+	if name == "idempotent" {
+		return generatedIdempotencyKnobs(name, params, instruction)
+	}
+	return nil
+}
+
+// generatedParseStringListModifier splits a comma-separated modifier
+// value, rejecting an empty list.
+func generatedParseStringListModifier(name, raw string, instruction *generatedModifierInstruction) error {
+	items := compiler.SplitListModifierValue(raw)
+	if len(items) == 0 {
+		return fmt.Errorf("modifier :%s: expected at least one value", name)
+	}
+	instruction.StringValues = items
+	return nil
+}
+
+// generatedIdempotencyKnobs folds validated ":idempotent(ttl=..., lease=...)"
+// parameters into the generated instruction. Zero fields keep the
+// kernel defaults, exactly like the bare flag on the source path.
+func generatedIdempotencyKnobs(name string, params map[string]string, instruction *generatedModifierInstruction) error {
+	knobs, err := compiler.ParseModifierIdempotencyKnobs(params)
+	if err != nil {
+		return fmt.Errorf("modifier :%s: %w", name, err)
+	}
+	instruction.IdempotencyTTLNanos = int64(knobs.TTL)
+	instruction.IdempotencyLeaseTTLNanos = int64(knobs.LeaseTTL)
+	instruction.IdempotencyFlightTimeoutNanos = int64(knobs.FlightTimeout)
+	instruction.IdempotencyMaxConcurrentFlights = knobs.MaxConcurrentFlights
+	return nil
 }
 
 func generatedParseIntModifier(name, raw string, descriptor compiler.ModifierDescriptor, settings generatedResilienceSettings, instruction *generatedModifierInstruction) error {
@@ -1467,14 +1519,29 @@ func generatedParseIntModifier(name, raw string, descriptor compiler.ModifierDes
 	return nil
 }
 
-func generatedParseStringModifier(raw string, descriptor compiler.ModifierDescriptor, settings generatedResilienceSettings, instruction *generatedModifierInstruction) {
+func generatedParseStringModifier(raw string, params map[string]string, descriptor compiler.ModifierDescriptor, settings generatedResilienceSettings, instruction *generatedModifierInstruction) error {
 	if descriptor.GeneratedCircuit {
 		instruction.StringValue = strings.TrimSpace(raw)
 		instruction.CircuitFailureThreshold = settings.breakerFailureThreshold
 		instruction.CircuitResetTimeoutNanos = int64(settings.breakerResetTimeout)
-		return
+		// Explicit DSL parameters (":circuit_breaker(threshold=3,
+		// reset=10s)") override the @require-configured settings
+		// field by field; omitted fields keep the settings, exactly
+		// like the resilience advisor on the source path.
+		breakerParams, err := compiler.ParseModifierCircuitBreakerParams(params)
+		if err != nil {
+			return fmt.Errorf("modifier :%s: %w", descriptor.Name, err)
+		}
+		if breakerParams.ThresholdExplicit {
+			instruction.CircuitFailureThreshold = breakerParams.Threshold
+		}
+		if breakerParams.ResetExplicit {
+			instruction.CircuitResetTimeoutNanos = int64(breakerParams.ResetTimeout)
+		}
+		return nil
 	}
 	instruction.StringValue = raw
+	return nil
 }
 
 func generatedModifierInstructionsExpression(instructions []generatedModifierInstruction) string {
@@ -1527,6 +1594,18 @@ func generatedModifierInstructionsExpression(instructions []generatedModifierIns
 		}
 		if instruction.CircuitResetTimeoutNanos != 0 {
 			fmt.Fprintf(&source, ",CircuitResetTimeoutNanos:%d", instruction.CircuitResetTimeoutNanos)
+		}
+		if instruction.IdempotencyTTLNanos != 0 {
+			fmt.Fprintf(&source, ",IdempotencyTTLNanos:%d", instruction.IdempotencyTTLNanos)
+		}
+		if instruction.IdempotencyLeaseTTLNanos != 0 {
+			fmt.Fprintf(&source, ",IdempotencyLeaseTTLNanos:%d", instruction.IdempotencyLeaseTTLNanos)
+		}
+		if instruction.IdempotencyFlightTimeoutNanos != 0 {
+			fmt.Fprintf(&source, ",IdempotencyFlightTimeoutNanos:%d", instruction.IdempotencyFlightTimeoutNanos)
+		}
+		if instruction.IdempotencyMaxConcurrentFlights != 0 {
+			fmt.Fprintf(&source, ",IdempotencyMaxConcurrentFlights:%d", instruction.IdempotencyMaxConcurrentFlights)
 		}
 		source.WriteString("},")
 	}

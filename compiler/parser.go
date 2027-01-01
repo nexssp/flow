@@ -487,18 +487,28 @@ func (p *Parser) parsePostfixModifiers(expr Expr) (Expr, error) {
 		}
 		name := p.Cur().Lit
 		p.Next()
+		quoted := false
 		if p.Cur().Type == TokEquals {
 			p.Next()
-			quoted := p.Cur().Type == TokString
+			quoted = p.Cur().Type == TokString
 			value, err := p.consumeValue()
 			if err != nil {
 				return nil, err
 			}
 			name += "=" + value
-			values = append(values, ModifierValue{Raw: name, Quoted: quoted})
-		} else {
-			values = append(values, ModifierValue{Raw: name})
 		}
+		// Same parenthesized-parameter rule as parseModifier: a
+		// "(k=v, ...)" list directly after the modifier name is
+		// consumed into the modifier's Params.
+		var params map[string]string
+		if p.atModifierParams() {
+			parsedParams, err := p.parseModifierParams()
+			if err != nil {
+				return nil, err
+			}
+			params = parsedParams
+		}
+		values = append(values, ModifierValue{Raw: name, Quoted: quoted, Params: params})
 		mods = append(mods, name)
 	}
 	return &DecoratedExpr{Inner: expr, Modifiers: mods, ModifierValues: values, Pos: startPos}, nil
@@ -924,9 +934,68 @@ func (p *Parser) parseModifier(a *Atom) error {
 		}
 		m += "=" + value
 	}
+	// Parenthesized parameters directly after the modifier name
+	// (":idempotent(ttl=24h)") belong to the modifier. Only the
+	// established key=value shape is consumed here; any other
+	// parenthesized form keeps falling through to the atom's own
+	// argument object in parseAtomSuffix, exactly as before.
+	var params map[string]string
+	if p.atModifierParams() {
+		parsedParams, err := p.parseModifierParams()
+		if err != nil {
+			return err
+		}
+		params = parsedParams
+	}
 	a.Modifiers = append(a.Modifiers, m)
-	a.ModifierValues = append(a.ModifierValues, ModifierValue{Raw: m, Quoted: quoted})
+	a.ModifierValues = append(a.ModifierValues, ModifierValue{Raw: m, Quoted: quoted, Params: params})
 	return nil
+}
+
+// atModifierParams reports whether the cursor sits on a parenthesized
+// key=value list that should be read as parameters of the modifier
+// just parsed, mirroring the shape test parseParenthesizedArgs uses
+// to recognize legacy named arguments.
+func (p *Parser) atModifierParams() bool {
+	return p.Cur().Type == TokLParen &&
+		p.Peek(1).Type == TokIdent && p.Peek(2).Type == TokEquals
+}
+
+// parseModifierParams consumes "(k=v, ...)" after a modifier name
+// into the modifier's own parameter map. The token loop mirrors
+// parseLegacyParams (the atom-argument form) but writes to the
+// modifier's Params, never to Atom.Params, so modifier parameters
+// cannot collide with or leak into the action's request arguments.
+func (p *Parser) parseModifierParams() (map[string]string, error) {
+	p.Next() // consume '('
+	params := make(map[string]string)
+	for p.Cur().Type != TokRParen && p.Cur().Type != TokEOF {
+		if p.Cur().Type != TokIdent {
+			return nil, p.errorf(p.Cur().Line, "expected modifier parameter name")
+		}
+		key := p.Cur().Lit
+		p.Next()
+		if _, exists := params[key]; exists {
+			return nil, p.errorf(p.Cur().Line, "duplicate modifier parameter %q", key)
+		}
+		if p.Cur().Type != TokEquals {
+			return nil, p.errorf(p.Cur().Line, "expected '=' after modifier parameter %q", key)
+		}
+		p.Next()
+		value, err := p.consumeLegacyValue()
+		if err != nil {
+			return nil, err
+		}
+		params[key] = value
+		if p.Cur().Type == TokComma {
+			p.Next()
+		}
+	}
+	if p.Cur().Type != TokRParen {
+		return nil, p.errorf(p.Cur().Line, "expected ')'")
+	}
+	p.Next()
+	return params, nil
 }
 
 func (p *Parser) consumeValue() (string, error) {

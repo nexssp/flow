@@ -1,0 +1,4 @@
+@require resilience
+@description "Parameterized :circuit_breaker keeps the legacy key spelling and adds threshold/reset"
+@assert: result == "ok"
+"ok" -> noop :circuit_breaker=selftest-params(threshold=3, reset=10s)

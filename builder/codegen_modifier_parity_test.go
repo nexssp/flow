@@ -58,7 +58,7 @@ func TestGeneratedParseModifierInstructionDescriptorParity(t *testing.T) {
 		if !ok {
 			t.Fatalf("descriptor %q has no valid-value case; add one to TestGeneratedParseModifierInstructionDescriptorParity", descriptor.Name)
 		}
-		instruction, err := generatedParseModifierInstruction(descriptor.Name, raw, settings)
+		instruction, err := generatedParseModifierInstruction(descriptor.Name, raw, nil, settings)
 		if err != nil {
 			t.Errorf("%s=%q: %v, want accepted", descriptor.Name, raw, err)
 			continue
@@ -68,14 +68,14 @@ func TestGeneratedParseModifierInstructionDescriptorParity(t *testing.T) {
 		}
 	}
 	// Retry defaults and circuit policy are filled from settings.
-	retry, err := generatedParseModifierInstruction("retry", "", settings)
+	retry, err := generatedParseModifierInstruction("retry", "", nil, settings)
 	if err != nil {
 		t.Fatalf("retry empty: %v", err)
 	}
 	if retry.IntValue != compiler.DefaultRetryMax {
 		t.Errorf("retry empty IntValue = %d, want default %d", retry.IntValue, compiler.DefaultRetryMax)
 	}
-	breaker, err := generatedParseModifierInstruction("circuit_breaker", "payments", settings)
+	breaker, err := generatedParseModifierInstruction("circuit_breaker", "payments", nil, settings)
 	if err != nil {
 		t.Fatalf("circuit_breaker: %v", err)
 	}
@@ -114,12 +114,104 @@ func TestGeneratedParseModifierInstructionInvalidValues(t *testing.T) {
 		{"example", "notjson", "JSON"},
 	}
 	for _, tc := range cases {
-		if _, err := generatedParseModifierInstruction(tc.name, tc.raw, settings); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := generatedParseModifierInstruction(tc.name, tc.raw, nil, settings); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s=%q err = %v, want substring %q", tc.name, tc.raw, err, tc.want)
 		}
 	}
 	// Unknown names keep the embedded-mode hint.
-	if _, err := generatedParseModifierInstruction("bogus_modifier", "x", settings); err == nil || !strings.Contains(err.Error(), "--embedded") {
+	if _, err := generatedParseModifierInstruction("bogus_modifier", "x", nil, settings); err == nil || !strings.Contains(err.Error(), "--embedded") {
 		t.Errorf("unknown modifier err = %v, want --embedded hint", err)
+	}
+}
+
+// TestGeneratedParseModifierInstructionParams pins the parenthesized
+// parameter forms (Step 6): :idempotent knobs land on the instruction,
+// explicit :circuit_breaker parameters override the @require
+// settings field by field, and parameters on modifiers that do not
+// accept them are rejected instead of silently dropped.
+func TestGeneratedParseModifierInstructionParams(t *testing.T) {
+	t.Parallel()
+	settings := generatedResilienceSettings{
+		retryDefaultMax:         compiler.DefaultRetryMax,
+		retryBackoff:            "exponential_jitter",
+		retryMinBackoff:         compiler.DefaultRetryMinBackoff,
+		retryMaxBackoff:         compiler.DefaultRetryMaxBackoff,
+		breakerFailureThreshold: 5,
+		breakerResetTimeout:     30 * time.Second,
+	}
+
+	knobs, err := generatedParseModifierInstruction("idempotent", "", map[string]string{
+		"ttl": "24h", "lease": "30s", "flight": "45s", "flights": "128",
+	}, settings)
+	if err != nil {
+		t.Fatalf("idempotent knobs: %v", err)
+	}
+	if knobs.IdempotencyTTLNanos != int64(24*time.Hour) ||
+		knobs.IdempotencyLeaseTTLNanos != int64(30*time.Second) ||
+		knobs.IdempotencyFlightTimeoutNanos != int64(45*time.Second) ||
+		knobs.IdempotencyMaxConcurrentFlights != 128 {
+		t.Errorf("idempotent knobs = (%d, %d, %d, %d), want (24h, 30s, 45s, 128) in nanos/count",
+			knobs.IdempotencyTTLNanos, knobs.IdempotencyLeaseTTLNanos,
+			knobs.IdempotencyFlightTimeoutNanos, knobs.IdempotencyMaxConcurrentFlights)
+	}
+	// The emitted Go literal must use the runner.GeneratedModifier
+	// field names verbatim, so a rename on either side fails here
+	// instead of breaking generated code at compile time.
+	expr := generatedModifierInstructionsExpression([]generatedModifierInstruction{knobs})
+	for _, field := range []string{
+		"IdempotencyTTLNanos:", "IdempotencyLeaseTTLNanos:",
+		"IdempotencyFlightTimeoutNanos:", "IdempotencyMaxConcurrentFlights:",
+	} {
+		if !strings.Contains(expr, field) {
+			t.Errorf("emitted expression %q missing field %q", expr, field)
+		}
+	}
+
+	// Bare :idempotent keeps zero knobs (kernel defaults downstream).
+	bare, err := generatedParseModifierInstruction("idempotent", "", nil, settings)
+	if err != nil {
+		t.Fatalf("idempotent bare: %v", err)
+	}
+	if bare.IdempotencyTTLNanos != 0 || bare.IdempotencyLeaseTTLNanos != 0 ||
+		bare.IdempotencyFlightTimeoutNanos != 0 || bare.IdempotencyMaxConcurrentFlights != 0 {
+		t.Errorf("bare idempotent knobs = %+v, want all zero", bare)
+	}
+
+	// Explicit circuit parameters override settings field by field.
+	breaker, err := generatedParseModifierInstruction("circuit_breaker", "payments", map[string]string{
+		"threshold": "3",
+	}, settings)
+	if err != nil {
+		t.Fatalf("circuit_breaker params: %v", err)
+	}
+	if breaker.StringValue != "payments" {
+		t.Errorf("circuit_breaker key = %q, want legacy value %q", breaker.StringValue, "payments")
+	}
+	if breaker.CircuitFailureThreshold != 3 {
+		t.Errorf("threshold = %d, want DSL override 3", breaker.CircuitFailureThreshold)
+	}
+	if breaker.CircuitResetTimeoutNanos != int64(30*time.Second) {
+		t.Errorf("reset = %d, want settings value %d", breaker.CircuitResetTimeoutNanos, int64(30*time.Second))
+	}
+
+	invalid := []struct {
+		name   string
+		raw    string
+		params map[string]string
+		want   string
+	}{
+		{"idempotent", "", map[string]string{"bogus": "1"}, "unknown idempotent parameter"},
+		{"idempotent", "", map[string]string{"ttl": "0s"}, "positive duration"},
+		{"idempotent", "", map[string]string{"flights": "0"}, "positive count"},
+		{"circuit_breaker", "", map[string]string{"bogus": "1"}, "unknown circuit_breaker parameter"},
+		{"circuit_breaker", "", map[string]string{"threshold": "-1"}, "positive count"},
+		{"circuit_breaker", "", map[string]string{"reset": "0s"}, "positive duration"},
+		{"retry", "2", map[string]string{"n": "2"}, "does not accept parameters"},
+		{"timeout", "5s", map[string]string{"x": "1"}, "does not accept parameters"},
+	}
+	for _, tc := range invalid {
+		if _, err := generatedParseModifierInstruction(tc.name, tc.raw, tc.params, settings); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s params=%v err = %v, want substring %q", tc.name, tc.params, err, tc.want)
+		}
 	}
 }

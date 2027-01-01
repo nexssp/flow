@@ -52,6 +52,13 @@ type Modifier struct {
 	Inheritable bool
 	Example     string
 	Apply       func(b *action.Builder[any, any], raw string) error
+	// ApplyWithParams is like Apply but also receives the modifier's
+	// parenthesized parameters (":name(k=v)"). When set, ApplyAllValues
+	// prefers it over Apply, passing a nil map for the bare and
+	// ":name=value" forms, so a parameterized modifier handles every
+	// spelling in one place. Params are validated through
+	// ValidateModifierParams before either callback runs.
+	ApplyWithParams func(b *action.Builder[any, any], raw string, params map[string]string) error
 	// ApplyNative consumes a symbol value already parsed according to its
 	// explicit @symbols type; it must not parse or stringify the value.
 	ApplyNative func(b *action.Builder[any, any], value any) error
@@ -63,11 +70,26 @@ type Modifier struct {
 // ModifierValue preserves the source spelling while optionally carrying a
 // native, explicitly typed symbol value. Raw remains available for diagnostics
 // and explain tooling.
+//
+// Params carries parenthesized modifier parameters written as
+// ":name(key=value, ...)". It is nil for the bare ":name" and
+// ":name=value" forms. Params belong to the modifier, never to the
+// atom's argument map: the parser consumes a parenthesized k=v list
+// directly after a modifier name into Params, so an atom's own
+// parenthesized arguments keep their separate spelling. Only
+// modifiers whose descriptor accepts parameters (today :idempotent
+// and :circuit_breaker) may carry them; ValidateModifierParams
+// rejects params on every other modifier instead of letting them be
+// silently dropped.
 type ModifierValue struct {
 	Raw    string
 	Value  any
 	Typed  bool
 	Quoted bool
+	// Params holds the parenthesized ":name(k=v, ...)" parameters,
+	// keyed by parameter name. Nil when the modifier was written
+	// without parentheses.
+	Params map[string]string
 }
 
 // String returns a stable identifier for the kind, suitable for JSON
@@ -272,9 +294,18 @@ func (t *ModifierTable) ApplyAllValues(target action.AnyAction, values []Modifie
 			if err := ValidateModifierDescriptorValue(name, rawValue); err != nil {
 				return nil, xerr.Validation("modifier :" + name + ": " + err.Error())
 			}
+			// Parenthesized parameters are validated through the same
+			// SSOT parsers the advisors and the precompiled builder
+			// use, and rejected outright for modifiers that do not
+			// accept them — never silently dropped.
+			if err := ValidateModifierParams(name, input.Params); err != nil {
+				return nil, xerr.Validation("modifier :" + name + ": " + err.Error())
+			}
 			switch {
 			case modifier.ApplyTarget != nil:
 				applyErr = modifier.ApplyTarget(target, builder, rawValue)
+			case modifier.ApplyWithParams != nil:
+				applyErr = modifier.ApplyWithParams(builder, rawValue, input.Params)
 			case modifier.Apply != nil:
 				applyErr = modifier.Apply(builder, rawValue)
 			default:

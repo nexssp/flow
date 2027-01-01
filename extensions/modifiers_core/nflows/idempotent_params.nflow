@@ -1,0 +1,3 @@
+@description "Parameterized :idempotent knobs (ttl/lease/flight/flights); bare :idempotent keeps kernel defaults"
+@assert: result == "ok"
+"ok" -> noop :idempotent(ttl=24h, lease=30s, flight=30s, flights=128)

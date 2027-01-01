@@ -72,7 +72,42 @@ func Modifiers() []compiler.Modifier {
 			})
 		}),
 		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_core", "idempotent"), func(d compiler.ModifierDescriptor) compiler.Modifier {
-			return compiler.Flag(d.Name, (*action.Builder[any, any]).Idempotent)
+			// :idempotent is a flag with optional parenthesized knobs
+			// (":idempotent(ttl=24h, lease=30s)"). ApplyWithParams
+			// parses them through the SSOT descriptor parser; with no
+			// parameters the zero knobs reproduce the previous
+			// Idempotent() behavior exactly (kernel defaults, own
+			// process-local store). When the runner configured a host
+			// idempotency store, runnerAtomAdvisor consumes the
+			// modifier before this table runs and forwards the same
+			// knobs into its host-store-backed configuration.
+			return compiler.Modifier{
+				Name:      d.Name,
+				ValueKind: compiler.ModifierKindFlag,
+				// Apply serves direct callers that invoke the
+				// registered callback without a modifier table (the
+				// bare flag, kernel defaults); ApplyAllValues prefers
+				// ApplyWithParams whenever it is set, so the table
+				// path always forwards any parenthesized knobs.
+				Apply: func(b *action.Builder[any, any], _ string) error {
+					b.IdempotentWithConfig(action.IdempotencyConfig{Enabled: true})
+					return nil
+				},
+				ApplyWithParams: func(b *action.Builder[any, any], _ string, params map[string]string) error {
+					knobs, err := compiler.ParseModifierIdempotencyKnobs(params)
+					if err != nil {
+						return err
+					}
+					b.IdempotentWithConfig(action.IdempotencyConfig{
+						Enabled:              true,
+						TTL:                  knobs.TTL,
+						LeaseTTL:             knobs.LeaseTTL,
+						FlightTimeout:        knobs.FlightTimeout,
+						MaxConcurrentFlights: knobs.MaxConcurrentFlights,
+					})
+					return nil
+				},
+			}
 		}),
 		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_core", "rate_limit"), func(d compiler.ModifierDescriptor) compiler.Modifier {
 			modifier := rateLimitModifier()

@@ -134,7 +134,11 @@ func policyServicesAdvisor(services PolicyServices) compiler.AtomAdviseFunc {
 		}
 		for i, raw := range atom.Modifiers {
 			name, value := compiler.SplitModifierValue(raw)
-			consumed, err := rewrite.consume(atom, builder, name, value)
+			var params map[string]string
+			if i < len(atom.ModifierValues) {
+				params = atom.ModifierValues[i].Params
+			}
+			consumed, err := rewrite.consume(atom, builder, name, value, params)
 			if err != nil {
 				return err
 			}
@@ -156,14 +160,14 @@ type policyServicesRewrite struct {
 	seen     map[string]struct{}
 }
 
-func (r *policyServicesRewrite) consume(atom *compiler.Atom, builder *action.Builder[any, any], name, value string) (bool, error) {
+func (r *policyServicesRewrite) consume(atom *compiler.Atom, builder *action.Builder[any, any], name, value string, params map[string]string) (bool, error) {
 	switch name {
 	case "rate_limit":
-		return r.consumeRateLimit(atom, builder, value)
+		return r.consumeRateLimit(atom, builder, value, params)
 	case "cache":
-		return r.consumeCache(atom, builder, value)
+		return r.consumeCache(atom, builder, value, params)
 	case "circuit_breaker":
-		return r.consumeCircuitBreaker(atom, builder, value)
+		return r.consumeCircuitBreaker(atom, builder, value, params)
 	default:
 		return false, nil
 	}
@@ -177,12 +181,19 @@ func (r *policyServicesRewrite) markConsumed(atom *compiler.Atom, name string) e
 	return nil
 }
 
-func (r *policyServicesRewrite) consumeRateLimit(atom *compiler.Atom, builder *action.Builder[any, any], value string) (bool, error) {
+func (r *policyServicesRewrite) consumeRateLimit(atom *compiler.Atom, builder *action.Builder[any, any], value string, params map[string]string) (bool, error) {
 	if r.services.RateLimiter == nil {
 		return false, nil
 	}
 	if err := r.markConsumed(atom, "rate_limit"); err != nil {
 		return false, err
+	}
+	// This advisor consumes :rate_limit before the modifier table's
+	// parameter validation runs, so parenthesized parameters must be
+	// rejected here through the same SSOT rule instead of being
+	// silently dropped.
+	if err := compiler.ValidateModifierParams("rate_limit", params); err != nil {
+		return false, compiler.SourceError(atom.Pos, "modifier :rate_limit: %v", err)
 	}
 	if _, err := compiler.ParseModifierRateLimit(value); err != nil {
 		return false, compiler.SourceError(atom.Pos, "modifier :rate_limit: %v", err)
@@ -194,12 +205,19 @@ func (r *policyServicesRewrite) consumeRateLimit(atom *compiler.Atom, builder *a
 	return true, nil
 }
 
-func (r *policyServicesRewrite) consumeCache(atom *compiler.Atom, builder *action.Builder[any, any], value string) (bool, error) {
+func (r *policyServicesRewrite) consumeCache(atom *compiler.Atom, builder *action.Builder[any, any], value string, params map[string]string) (bool, error) {
 	if len(r.layers) == 0 {
 		return false, nil
 	}
 	if err := r.markConsumed(atom, "cache"); err != nil {
 		return false, err
+	}
+	// Same no-silent-drop rule as consumeRateLimit: :cache accepts no
+	// parenthesized parameters today (the B5 key-expression form is
+	// deferred), so any parameter is rejected here instead of being
+	// dropped when the host layers consume the modifier.
+	if err := compiler.ValidateModifierParams("cache", params); err != nil {
+		return false, compiler.SourceError(atom.Pos, "modifier :cache: %v", err)
 	}
 	ttl, err := compiler.ParseModifierDuration("cache", value)
 	if err != nil {
@@ -214,7 +232,7 @@ func (r *policyServicesRewrite) consumeCache(atom *compiler.Atom, builder *actio
 	return true, nil
 }
 
-func (r *policyServicesRewrite) consumeCircuitBreaker(atom *compiler.Atom, builder *action.Builder[any, any], value string) (bool, error) {
+func (r *policyServicesRewrite) consumeCircuitBreaker(atom *compiler.Atom, builder *action.Builder[any, any], value string, params map[string]string) (bool, error) {
 	if r.backend == nil {
 		return false, nil
 	}
@@ -228,7 +246,18 @@ func (r *policyServicesRewrite) consumeCircuitBreaker(atom *compiler.Atom, build
 	if key == "" {
 		return false, compiler.SourceError(atom.Pos, "modifier :circuit_breaker requires an action name when no key is supplied")
 	}
-	cfg := breakerConfigForAtom(atom)
+	// Explicit DSL parameters (":circuit_breaker(threshold=3,
+	// reset=10s)") override the kernel defaults; omitted parameters
+	// keep them via Normalized, matching the resilience bundle and
+	// the precompiled runner for the same source.
+	breakerParams, err := compiler.ParseModifierCircuitBreakerParams(params)
+	if err != nil {
+		return false, compiler.SourceError(atom.Pos, "modifier :circuit_breaker: %v", err)
+	}
+	cfg := action.CircuitBreakerConfig{
+		FailureThreshold: breakerParams.Threshold,
+		ResetTimeout:     breakerParams.ResetTimeout,
+	}.Normalized()
 	if err := builder.ApplyResilience(action.ResilienceConfig{
 		CircuitBreakerBackend: &action.CircuitBreakerBackendConfig{
 			Backend: r.backend,
@@ -241,13 +270,4 @@ func (r *policyServicesRewrite) consumeCircuitBreaker(atom *compiler.Atom, build
 	// Consuming the modifier keeps the resilience bundle advisor (which
 	// runs after this one) from also installing its breaker.
 	return true, nil
-}
-
-// breakerConfigForAtom mirrors the resilience bundle's normalized defaults
-// (threshold 5, reset 30s via CircuitBreakerConfig.Normalized). Per-atom
-// threshold/reset syntax parameters arrive with the B6 consolidation;
-// until then the backend receives the same defaults the source runner
-// uses today.
-func breakerConfigForAtom(_ *compiler.Atom) action.CircuitBreakerConfig {
-	return action.CircuitBreakerConfig{}.Normalized()
 }

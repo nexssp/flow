@@ -39,6 +39,15 @@ type GeneratedModifier struct {
 	RetryAll                 bool
 	CircuitFailureThreshold  int
 	CircuitResetTimeoutNanos int64
+	// Idempotency knobs carry the per-action :idempotent parameters
+	// (":idempotent(ttl=24h, lease=30s, flight=30s, flights=128)")
+	// parsed by the builder. Zero means "kernel default", so a bare
+	// :idempotent (and every hand-built graph written before these
+	// fields existed) behaves exactly as before.
+	IdempotencyTTLNanos             int64
+	IdempotencyLeaseTTLNanos        int64
+	IdempotencyFlightTimeoutNanos   int64
+	IdempotencyMaxConcurrentFlights int
 }
 
 // NewGeneratedModifierAction applies a precompiled action's Kernel modifiers
@@ -113,7 +122,7 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 			builder = builder.Coalesce(action.NewCoalescer(), requestkey.Default)
 		case "dedup":
 			builder = builder.Dedup(requestkey.Default)
-		case "idempotent":
+		case idempotentModifierName:
 			// Parity with the source runner (runnerAtomAdvisor): a
 			// secret-bearing action must never persist through the
 			// idempotency store. Precompiled codegen already refuses to
@@ -136,7 +145,20 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 				builder = builder.UseFirst(generatedStepIdentityMiddleware(callsite))
 			}
 			builder = builder.UseOnExecution(generatedSecretBearingGuard(builder))
-			builder = builder.IdempotentWithStore(newGeneratedIdempotencyStore(strings.TrimSpace(modifier.Callsite)))
+			// Per-action knobs compose with the step-scoped store via
+			// IdempotentWithConfig; with all-zero knobs this is exactly
+			// the previous IdempotentWithStore behavior (kernel
+			// defaults). The knobs change only TTL/lease/flight
+			// tuning — never key derivation or the secret guard
+			// installed above.
+			builder = builder.IdempotentWithConfig(action.IdempotencyConfig{
+				Enabled:              true,
+				Store:                newGeneratedIdempotencyStore(strings.TrimSpace(modifier.Callsite)),
+				TTL:                  time.Duration(modifier.IdempotencyTTLNanos),
+				LeaseTTL:             time.Duration(modifier.IdempotencyLeaseTTLNanos),
+				FlightTimeout:        time.Duration(modifier.IdempotencyFlightTimeoutNanos),
+				MaxConcurrentFlights: modifier.IdempotencyMaxConcurrentFlights,
+			})
 		case "rate_limit":
 			builder = applyGeneratedRateLimit(builder, modifier.IntValue)
 		case "name":
@@ -230,11 +252,23 @@ func validateGeneratedModifierValue(modifier *GeneratedModifier) error {
 		default:
 			return fmt.Errorf("generated modifier :scope: invalid scope %q (want public, internal, or system)", modifier.StringValue)
 		}
+	case idempotentModifierName:
+		if err := validateGeneratedIdempotencyKnobs(modifier); err != nil {
+			return err
+		}
 	}
 	descriptor, ok := compiler.ModifierDescriptorByName(modifier.Name)
 	if !ok {
 		return nil
 	}
+	return validateGeneratedModifierKind(modifier, descriptor)
+}
+
+// validateGeneratedModifierKind enforces the kind-level rules derived
+// from the descriptor: a flag takes no value, a list needs at least one
+// value, and an example must be valid JSON. Other kinds carry
+// name-specific rules handled by validateGeneratedModifierValue.
+func validateGeneratedModifierKind(modifier *GeneratedModifier, descriptor compiler.ModifierDescriptor) error {
 	switch descriptor.Kind {
 	case compiler.ModifierKindFlag:
 		if modifier.StringValue != "" {
@@ -254,6 +288,28 @@ func validateGeneratedModifierValue(modifier *GeneratedModifier) error {
 		compiler.ModifierKindDuration:
 		// Kinds whose value rules are name-specific (handled above)
 		// or carry no kind-level constraint.
+	}
+	return nil
+}
+
+// validateGeneratedIdempotencyKnobs rejects negative hand-set knobs.
+// Knobs are already parsed (builder) or hand-set (direct Go API); zero
+// means kernel default and is always valid. A negative value can only
+// come from a hand-built graph, so reject it here with the same message
+// shape as the other generated validations instead of letting the
+// kernel store setup misbehave at runtime.
+func validateGeneratedIdempotencyKnobs(modifier *GeneratedModifier) error {
+	if modifier.IdempotencyTTLNanos < 0 {
+		return fmt.Errorf("generated modifier :idempotent ttl expects a positive duration, got %s", time.Duration(modifier.IdempotencyTTLNanos))
+	}
+	if modifier.IdempotencyLeaseTTLNanos < 0 {
+		return fmt.Errorf("generated modifier :idempotent lease expects a positive duration, got %s", time.Duration(modifier.IdempotencyLeaseTTLNanos))
+	}
+	if modifier.IdempotencyFlightTimeoutNanos < 0 {
+		return fmt.Errorf("generated modifier :idempotent flight expects a positive duration, got %s", time.Duration(modifier.IdempotencyFlightTimeoutNanos))
+	}
+	if modifier.IdempotencyMaxConcurrentFlights < 0 {
+		return fmt.Errorf("generated modifier :idempotent flights expects a positive count, got %d", modifier.IdempotencyMaxConcurrentFlights)
 	}
 	return nil
 }

@@ -137,10 +137,12 @@ type PolicyServices struct {
 
 	// CircuitBreakerBackend, when non-nil, stores breaker state for
 	// :circuit_breaker actions instead of the process-local registry,
-	// so the breaker holds across replicas. Until the B6 syntax
-	// consolidation, threshold/reset use the normalized defaults
-	// (failure threshold 5, reset 30s) on the source path; generated
-	// programs pass the threshold/reset compiled into the graph.
+	// so the breaker holds across replicas. Threshold/reset come from
+	// explicit DSL parameters (":circuit_breaker(threshold=3,
+	// reset=10s)") when present, falling back to the normalized
+	// defaults (failure threshold 5, reset 30s); generated programs
+	// pass the threshold/reset compiled into the graph, where
+	// @require-configured settings sit underneath the DSL parameters.
 	CircuitBreakerBackend action.CircuitBreakerBackend
 
 	// CircuitBreakerRegistry, when non-nil, is the process-local breaker

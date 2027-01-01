@@ -49,6 +49,13 @@ func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) 
 			continue
 		}
 
+		// Validate every :retry occurrence, including superseded
+		// ones skipped below: an invalid parameter on an earlier
+		// :retry must not be silently dropped just because a later
+		// :retry wins.
+		if err := validateRetryParams(atom, i); err != nil {
+			return err
+		}
 		if i != lastRetry {
 			continue
 		}
@@ -77,5 +84,16 @@ func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) 
 	atom.Modifiers = remaining
 	atom.ModifierValues = remainingValues
 	atom.ModifierSources = remainingSources
+	return nil
+}
+
+// validateRetryParams rejects parenthesized parameters (":retry(n=2)")
+// through the same SSOT rule the modifier table applies. This advisor
+// consumes :retry before the table runs, so the check must happen here
+// instead of letting the parameters be silently dropped.
+func validateRetryParams(atom *compiler.Atom, index int) error {
+	if index < len(atom.ModifierValues) {
+		return compiler.ValidateModifierParams("retry", atom.ModifierValues[index].Params)
+	}
 	return nil
 }
