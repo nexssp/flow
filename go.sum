@@ -24,6 +24,8 @@ github.com/mattn/go-isatty v0.0.24 h1:tGZZoVgT/KiqK1c8ocVLeDS8BSWMRd47J3Lbz7vsRe
 github.com/mattn/go-isatty v0.0.24/go.mod h1:nMCL3Zebbrt45jsMDgnfIwz6ydEQApk5oEI3HqDio6A=
 github.com/nexssp/kernel v1.2.1 h1:xshtUDHWLjdwMPMbuFbom47hCeXx2S6p7zK9zmL/AXw=
 github.com/nexssp/kernel v1.2.1/go.mod h1:mnbXcRAUfmgZls3cZmKpK54uHGfK0DtqmyZmLHf7ie0=
+github.com/nexssp/kernel v1.3.0 h1:mLyzN6kgmlxKS6ugAwlm4W247lyng+5SF9283J4Ry1E=
+github.com/nexssp/kernel v1.3.0/go.mod h1:mnbXcRAUfmgZls3cZmKpK54uHGfK0DtqmyZmLHf7ie0=
 github.com/nexssp/validation v0.7.0 h1:zuG+wydbKSGbl25mc9ihgM7TejFgJN0kOM9gcLB3ctQ=
 github.com/nexssp/validation v0.7.0/go.mod h1:b6ZxhBd/ZdW79rpft/qSwg5ErgskvDUVOI9iFOtsq0U=
 github.com/pkg/diff v0.0.0-20210226163009-20ebb0f2a09e/go.mod h1:pJLUxLENpZxwdsKMEsNbx1VGcRFpLqf3715MtcvvzbA=
