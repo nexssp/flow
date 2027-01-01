@@ -747,7 +747,26 @@ func ExecuteGeneratedProgram(ctx context.Context, cfg GeneratedConfig, program G
 	// store preserves an outer execution's store and scoping. A typed-nil
 	// cfg.IdempotencyStore is not detected here (interface-nil check only),
 	// matching the journal key above.
-	ctx = withGeneratedIdempotencyScope(ctx, cfg.IdempotencyStore)
+	//
+	// A3 trace merge (Step 5): withGeneratedIdempotencyScope deep-copies
+	// the scope (including TraceEvents) via xctx.WithIdempotencyKeyCloned,
+	// so in-execution events land on the clone; the deferred merge below
+	// replays the new suffix onto the caller's scope on every exit path,
+	// including setup failures after this point. The merge runs only
+	// when a clone actually happened (didClone) — without one both
+	// contexts share one scope and replaying would duplicate every
+	// in-execution event. Offsets use the kernel append counter rather
+	// than trace length so a saturated trace ring still merges its
+	// surviving tail instead of dropping everything.
+	callerCtx := ctx
+	preCallAppended := xctx.TraceAppendCountFrom(ctx)
+	var didClone bool
+	defer func() {
+		if didClone {
+			mergeTraceEventsFromClonedScope(callerCtx, ctx, preCallAppended, xctx.TraceAppendCountFrom(ctx))
+		}
+	}()
+	ctx, didClone = withGeneratedIdempotencyScope(ctx, cfg.IdempotencyStore)
 	// Bind host policy backends (rate limiter, cache layers, breaker
 	// backend/registry) for context-resolved generated modifiers.
 	ctx = withGeneratedPolicyServices(ctx, cfg)

@@ -116,20 +116,24 @@ func generatedStoreScopedToken(storeID, bareKey string) string {
 // and context values preserved, unlike xctx.CloneForAsync), so the scoped
 // token never leaks back into the caller's context, and a nested execution
 // re-scopes from the bare token instead of stacking prefixes. When store
-// is nil the outer store and its scoping are preserved untouched.
-func withGeneratedIdempotencyScope(ctx context.Context, store action.IdempotencyStore) context.Context {
+// is nil the outer store and its scoping are preserved untouched. The
+// returned didClone reports whether the scope was actually deep-copied:
+// callers that merge a cloned execution's trace back onto the caller
+// must only do so then, because without a clone both contexts share one
+// scope and replaying its new events would duplicate them.
+func withGeneratedIdempotencyScope(ctx context.Context, store action.IdempotencyStore) (context.Context, bool) {
 	if store == nil {
-		return ctx
+		return ctx, false
 	}
 	ctx = generatedIdempotencyStoreKey.With(ctx, store)
 	bareKey, scoped := bareIdempotencyToken(ctx)
 	if bareKey == "" {
-		return ctx
+		return ctx, false
 	}
 	storeID := generatedStoreIdentity(store)
 	if scoped {
 		if current, ok := generatedIdempotencyScopeKey.From(ctx); ok && current.storeID == storeID {
-			return ctx
+			return ctx, false
 		}
 	}
 	scopedToken := generatedStoreScopedToken(storeID, bareKey)
@@ -139,19 +143,19 @@ func withGeneratedIdempotencyScope(ctx context.Context, store action.Idempotency
 		bareKey:     bareKey,
 		scopedToken: scopedToken,
 		hasScope:    true,
-	})
+	}), true
 }
 
 // withIdempotencyKeyCloned sets the idempotency key on a copy of ctx's
-// RequestScope, leaving the caller's scope untouched. Context values and
-// cancellation are preserved: the clone is bound over the same parent
-// chain, only the mutable scope is replaced. The copy goes through
-// xctx.SnapshotFrom, which carries every identity and authorization
-// field of kernel v1.4.0's RequestScope; the one deliberate omission is
-// TraceEvents — events recorded inside the execution stay on the clone
-// (the caller keeps its own pre-call events), so host middleware that
-// reads trace events after ExecuteGeneratedProgram returns will not see
-// in-execution events.
+// RequestScope, leaving the caller's scope untouched. This is a thin
+// wrapper over kernel's xctx.WithIdempotencyKeyCloned (A3, Step 5): the
+// clone preserves every field including TraceEvents, cancellation, and
+// context values, with only the idempotency key changed. Events recorded
+// inside the execution land on the clone's deep-copied trace;
+// ExecuteGeneratedProgram merges the new suffix back onto the caller's
+// scope after the run (mergeTraceEventsFromClonedScope) so host
+// middleware reading trace events after return sees the full ordered
+// trace.
 //
 // Note on cross-runner parity: storage keys converge since Step 4 — the
 // canonical key is derived from the bare token on both paths — so source
@@ -159,27 +163,40 @@ func withGeneratedIdempotencyScope(ctx context.Context, store action.Idempotency
 // Token scoping here remains only to isolate kernel's shared flights per
 // configured store.
 func withIdempotencyKeyCloned(ctx context.Context, key string) context.Context {
-	snapshot := xctx.SnapshotFrom(ctx)
-	if !snapshot.Present {
-		return xctx.WithIdempotencyKey(ctx, key)
+	return xctx.WithIdempotencyKeyCloned(ctx, key)
+}
+
+// mergeTraceEventsFromClonedScope replays trace events recorded during a
+// generated execution onto the caller's scope. clonedCtx is the context
+// ExecuteGeneratedProgram ran with (its scope was deep-copied at clone
+// time, so its trace is [pre-call events..., in-execution events...]);
+// callerCtx is the caller's original context. The execution appended
+// (cloneAppended - preCallAppended) events; when the trace ring did not
+// saturate they are exactly events[preCallAppended:], and when it did
+// saturate only the newest min(delta, len(events)) survive at the tail
+// (older in-execution events were evicted from the clone's ring and
+// are unrecoverable — the same loss the ring applies to any trace).
+// The surviving suffix is replayed in order via xctx.AddTrace, which
+// is generation-checked and ring-bounded by kernel, so a stale or
+// pooled caller scope fails closed instead of corrupting a new
+// request. Nested executions merge level by level: each
+// ExecuteGeneratedProgram replays its own suffix onto its immediate
+// caller, which is itself the outer execution's cloned scope, so
+// events propagate outward without duplicates. This must only run
+// when withGeneratedIdempotencyScope actually cloned (didClone);
+// without a clone both contexts share one scope and every
+// in-execution event is already visible on the caller.
+func mergeTraceEventsFromClonedScope(callerCtx, clonedCtx context.Context, preCallAppended, clonedAppended uint64) {
+	if clonedCtx == nil || callerCtx == nil || clonedAppended <= preCallAppended {
+		return
 	}
-	clone := &xctx.RequestScope{
-		RequestID:      snapshot.RequestID,
-		IdempotencyKey: key,
-		TraceID:        snapshot.TraceID,
-		SpanID:         snapshot.SpanID,
-		Endpoint:       snapshot.Endpoint,
-		UserID:         snapshot.UserID,
-		TenantID:       snapshot.TenantID,
-		Role:           snapshot.Role,
-		ClientIP:       snapshot.ClientIP,
-		Roles:          snapshot.Roles,
-		Permissions:    snapshot.Permissions,
-		Features:       snapshot.Features,
+	events := xctx.TraceEventsFrom(clonedCtx)
+	delta := clonedAppended - preCallAppended
+	take := min(delta, uint64(len(events)))
+	if take == 0 {
+		return
 	}
-	ctx = xctx.WithScope(ctx, clone)
-	// WithScope bound the clone; WithIdempotencyKey is now a no-op rewrite
-	// of the same value through the sanctioned accessor. It also covers
-	// the (currently impossible) generation-mismatch path.
-	return xctx.WithIdempotencyKey(ctx, key)
+	for _, event := range events[uint64(len(events))-take:] {
+		xctx.AddTrace(callerCtx, event)
+	}
 }
