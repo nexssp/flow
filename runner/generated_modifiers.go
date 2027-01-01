@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nexssp/kernel/action"
+	"golang.org/x/time/rate"
 
 	"github.com/nexssp/flow/internal/requestkey"
 )
@@ -38,6 +40,16 @@ func NewGeneratedModifierAction(target action.AnyAction, modifiers []GeneratedMo
 
 // NewGeneratedModifierActionWithRegistry applies modifiers while sharing breaker state
 // only with actions in the same generated program graph.
+//
+// Host policy backends (PolicyServices) are resolved from the execution
+// context at Do time, not at build time: the graph is built once at
+// init, so :rate_limit, :cache and :circuit_breaker consult the
+// services bound by ExecuteGeneratedProgram on every call and fall back
+// to today's process-local behavior when none are bound. Modifier
+// application order is preserved; the context-resolved middleware is
+// installed outermost-first in modifier order by wrapping the built
+// action per modifier (see applyGeneratedRateLimit, applyGeneratedCache
+// and applyGeneratedBreaker below).
 //
 //nolint:gocyclo // Flat dispatch over the supported Kernel modifier vocabulary.
 func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers []GeneratedModifier, breakers *action.CircuitBreakerRegistry) action.AnyAction {
@@ -78,15 +90,13 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 				FailureThreshold: modifier.CircuitFailureThreshold,
 				ResetTimeout:     time.Duration(modifier.CircuitResetTimeoutNanos),
 			}.Normalized()
-			state, err := breakers.GetOrCreate(key, config)
-			if err != nil {
-				return generatedModifierErrorAction(fmt.Sprintf("generated :circuit_breaker %q: %v", key, err))
-			}
-			if err := builder.ApplyResilience(action.ResilienceConfig{CircuitBreaker: state}); err != nil {
-				return generatedModifierErrorAction(fmt.Sprintf("generated :circuit_breaker: %v", err))
+			var applyErr error
+			builder, applyErr = applyGeneratedBreaker(builder, breakers, key, config)
+			if applyErr != nil {
+				return generatedModifierErrorAction(fmt.Sprintf("generated :circuit_breaker %q: %v", key, applyErr))
 			}
 		case "cache":
-			builder = builder.Cache(time.Duration(modifier.DurationNanos), requestkey.Default)
+			builder = applyGeneratedCache(builder, time.Duration(modifier.DurationNanos))
 		case "coalesce":
 			builder = builder.Coalesce(action.NewCoalescer(), requestkey.Default)
 		case "dedup":
@@ -94,7 +104,7 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 		case "idempotent":
 			builder = builder.IdempotentWithStore(newGeneratedIdempotencyStore())
 		case "rate_limit":
-			builder = builder.RateLimit(float64(modifier.IntValue), modifier.IntValue)
+			builder = applyGeneratedRateLimit(builder, modifier.IntValue)
 		case "name":
 			builder = builder.Name(modifier.StringValue)
 		case "desc", "description":
@@ -172,4 +182,218 @@ func generatedModifierErrorAction(message string) action.AnyAction {
 	return action.New("generated.modifier", func(context.Context, any) (any, error) {
 		return nil, fmt.Errorf("%s", message)
 	}).Build()
+}
+
+// --- Context-resolved host policy backends (Step 1: PolicyServices) ---
+//
+// Generated graphs are built once at init, before any execution context
+// exists, so host backends cannot be bound at build time. Like the
+// delegating idempotency store, each policy below resolves its backend
+// from the context on every call and falls back to today's process-local
+// behavior when the host configured none. Modifier application order is
+// preserved because each helper wraps the builder at its switch position.
+
+// applyGeneratedRateLimit installs :rate_limit. With a host limiter the
+// declared n is ignored (the limiter owns admission) and the key is the
+// action name, mirroring the source advisor. Without one, the local
+// token bucket with burst = n applies exactly as before.
+func applyGeneratedRateLimit(builder *action.Builder[any, any], n int) *action.Builder[any, any] {
+	actionName := ""
+	if meta := builder.Describe(); meta != nil {
+		actionName = meta.Name
+	}
+	return builder.RateLimitDistributed(&generatedRateLimiter{localRPS: float64(n), localBurst: n, actionName: actionName}, nil)
+}
+
+type generatedRateLimiter struct {
+	localRPS   float64
+	localBurst int
+	actionName string
+	bucket     *generatedTokenBucket
+	once       sync.Once
+}
+
+func (l *generatedRateLimiter) Allow(ctx context.Context, _ string) (bool, error) {
+	if services := generatedPolicyServicesFromContext(ctx); services.RateLimiter != nil {
+		return services.RateLimiter.Allow(ctx, l.actionName)
+	}
+	l.once.Do(func() { l.bucket = newGeneratedTokenBucket(l.localRPS, l.localBurst) })
+	if !l.bucket.Allow() {
+		return false, nil
+	}
+	return true, nil
+}
+
+// generatedTokenBucket adapts golang.org/x/time/rate — the same limiter
+// kernel's local RateLimit uses — to the small Allow() shape the
+// delegating limiter needs.
+type generatedTokenBucket struct {
+	limiter *rate.Limiter
+}
+
+func newGeneratedTokenBucket(rps float64, burst int) *generatedTokenBucket {
+	if burst < 1 {
+		burst = 1
+	}
+	return &generatedTokenBucket{limiter: rate.NewLimiter(rate.Limit(rps), burst)}
+}
+
+func (b *generatedTokenBucket) Allow() bool { return b.limiter.Allow() }
+
+// applyGeneratedCache installs :cache via one delegating layer. When the
+// execution context carries host layers, only those layers are used:
+// the graph-shared local layer must never serve one host's values to
+// another host, nor resurrect keys another replica invalidated. With no
+// host layers the local memory layer applies unchanged, exactly as
+// before PolicyServices existed. Hosts that want L1+L2 put their own
+// per-host memory layer first in CacheLayers.
+func applyGeneratedCache(builder *action.Builder[any, any], ttl time.Duration) *action.Builder[any, any] {
+	return builder.Cache(ttl, requestkey.Default, &generatedCacheLayer{})
+}
+
+type generatedCacheLayer struct {
+	inner *generatedMemoryCacheLayer
+	once  sync.Once
+}
+
+// generatedMemoryCacheLayer is a bounded TTL map layer used when no host
+// layers are configured. It mirrors kernel's default memory KV
+// (capacity 65536, expired entries evicted on overflow, expiry
+// re-checked under the write lock before deletion) because kernel's
+// default KV type is unexported.
+const generatedCacheCapacity = 65536
+
+type generatedMemoryCacheLayer struct {
+	mu sync.RWMutex
+	m  map[string]generatedCacheEntry
+}
+
+type generatedCacheEntry struct {
+	val     any
+	expires time.Time
+}
+
+func newGeneratedMemoryCacheLayer() *generatedMemoryCacheLayer {
+	return &generatedMemoryCacheLayer{m: make(map[string]generatedCacheEntry)}
+}
+
+func (l *generatedMemoryCacheLayer) Get(_ context.Context, key string) (val any, hit bool, err error) {
+	l.mu.RLock()
+	entry, ok := l.m[key]
+	l.mu.RUnlock()
+	if !ok {
+		return nil, false, nil
+	}
+	if !entry.expires.IsZero() && time.Now().After(entry.expires) {
+		l.mu.Lock()
+		// Re-check under the write lock: a concurrent Set may have
+		// replaced the expired entry. Delete only if the current entry
+		// is itself expired, so a fresh value written in the meantime
+		// (even on the same clock tick) is never removed.
+		if current, exists := l.m[key]; exists && !current.expires.IsZero() && time.Now().After(current.expires) {
+			delete(l.m, key)
+		}
+		l.mu.Unlock()
+		return nil, false, nil
+	}
+	return entry.val, true, nil
+}
+
+func (l *generatedMemoryCacheLayer) Set(_ context.Context, key string, val any, ttl time.Duration) error {
+	var expires time.Time
+	if ttl > 0 {
+		expires = time.Now().Add(ttl)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, exists := l.m[key]; !exists && len(l.m) >= generatedCacheCapacity {
+		now := time.Now()
+		for k, entry := range l.m {
+			if !entry.expires.IsZero() && now.After(entry.expires) {
+				delete(l.m, k)
+			}
+		}
+		for k := range l.m {
+			if len(l.m) < generatedCacheCapacity {
+				break
+			}
+			delete(l.m, k)
+		}
+	}
+	l.m[key] = generatedCacheEntry{val: val, expires: expires}
+	return nil
+}
+
+// Get implements action.CacheLayer[any]. With host layers configured it
+// reads only from them; without, it reads the local memory layer.
+func (l *generatedCacheLayer) Get(ctx context.Context, key string) (val any, hit bool, err error) {
+	if host := generatedPolicyServicesFromContext(ctx).hostCacheLayers(); len(host) > 0 {
+		for _, layer := range host {
+			val, hit, err := layer.Get(ctx, key)
+			if err != nil || hit {
+				return val, hit, err
+			}
+		}
+		return nil, false, nil
+	}
+	l.once.Do(func() { l.inner = newGeneratedMemoryCacheLayer() })
+	return l.inner.Get(ctx, key)
+}
+
+// Set implements action.CacheLayer[any]. With host layers configured it
+// writes only to them; without, it writes the local memory layer.
+func (l *generatedCacheLayer) Set(ctx context.Context, key string, val any, ttl time.Duration) error {
+	if host := generatedPolicyServicesFromContext(ctx).hostCacheLayers(); len(host) > 0 {
+		for _, layer := range host {
+			if err := layer.Set(ctx, key, val, ttl); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	l.once.Do(func() { l.inner = newGeneratedMemoryCacheLayer() })
+	return l.inner.Set(ctx, key, val, ttl)
+}
+
+// applyGeneratedBreaker installs :circuit_breaker. Resolution per call:
+// host backend wins, then a host-configured registry from context, then
+// the graph's init-time registry (today's behavior).
+func applyGeneratedBreaker(builder *action.Builder[any, any], breakers *action.CircuitBreakerRegistry, key string, config action.CircuitBreakerConfig) (*action.Builder[any, any], error) {
+	delegate := &generatedBreakerBackend{fallback: breakers, key: key, config: config}
+	if err := builder.ApplyResilience(action.ResilienceConfig{
+		CircuitBreakerBackend: &action.CircuitBreakerBackendConfig{Backend: delegate, Key: key, Config: config},
+	}); err != nil {
+		return builder, err
+	}
+	return builder, nil
+}
+
+type generatedBreakerBackend struct {
+	fallback *action.CircuitBreakerRegistry
+	key      string
+	config   action.CircuitBreakerConfig
+}
+
+func (b *generatedBreakerBackend) Acquire(ctx context.Context, key string, config action.CircuitBreakerConfig) (action.CircuitBreakerPermit, bool, error) {
+	services := generatedPolicyServicesFromContext(ctx)
+	if services.CircuitBreakerBackend != nil {
+		return services.CircuitBreakerBackend.Acquire(ctx, b.key, b.config)
+	}
+	registry := b.fallback
+	if configured, ok := generatedBreakerRegistryKey.From(ctx); ok && configured != nil {
+		registry = configured
+	}
+	return registry.Acquire(ctx, key, config)
+}
+
+func (b *generatedBreakerBackend) Complete(ctx context.Context, key string, permit action.CircuitBreakerPermit, outcome action.CircuitBreakerOutcome) error {
+	services := generatedPolicyServicesFromContext(ctx)
+	if services.CircuitBreakerBackend != nil {
+		return services.CircuitBreakerBackend.Complete(ctx, b.key, permit, outcome)
+	}
+	registry := b.fallback
+	if configured, ok := generatedBreakerRegistryKey.From(ctx); ok && configured != nil {
+		registry = configured
+	}
+	return registry.Complete(ctx, key, permit, outcome)
 }

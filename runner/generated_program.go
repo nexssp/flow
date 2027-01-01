@@ -748,6 +748,9 @@ func ExecuteGeneratedProgram(ctx context.Context, cfg GeneratedConfig, program G
 	// cfg.IdempotencyStore is not detected here (interface-nil check only),
 	// matching the journal key above.
 	ctx = withGeneratedIdempotencyScope(ctx, cfg.IdempotencyStore)
+	// Bind host policy backends (rate limiter, cache layers, breaker
+	// backend/registry) for context-resolved generated modifiers.
+	ctx = withGeneratedPolicyServices(ctx, cfg)
 	ctx = generatedSchemaRootInputKey.With(ctx, payload)
 	if defaults, ok := program.meta["generated.config_cli_defaults"].(map[string]string); ok && len(defaults) != 0 {
 		values, hasValues := generatedCLIValuesKey.From(ctx)

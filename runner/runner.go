@@ -22,6 +22,12 @@ import (
 // materializers for a run. It is passed explicitly to prevent mutable
 // package-level state.
 type Config struct {
+	// PolicyServices carries the host-provided backends for generic
+	// execution policies. Nil fields preserve today's process-local
+	// defaults; set fields make the matching modifier distributed or
+	// shared without any .nflow change. See PolicyServices.
+	PolicyServices
+
 	Resolver compiler.CapabilityResolver
 	// FileResolver routes typed file references registered by bundles. BuildConfig
 	// composes provider bindings and Execute exposes the resolver to actions.
@@ -80,6 +86,12 @@ type Config struct {
 // program. It deliberately excludes Flow parser tables, compiler options, and
 // source materializers.
 type GeneratedConfig struct {
+	// PolicyServices carries the same host-provided policy backends as
+	// Config. Generated programs resolve them per execution through
+	// context (see generated_policy.go), so one binary can serve many
+	// hosts with different backends.
+	PolicyServices
+
 	Resolver               compiler.CapabilityResolver
 	FileResolver           xfile.Resolver
 	ExpressionMemoryBudget uint
@@ -93,6 +105,72 @@ type GeneratedConfig struct {
 	EventSpecs             []compiler.MountedEventSpec
 	PipelineWrappers       []compiler.PipelineWrapFunc
 	serviceProviders       []contracts.ServiceProvider
+}
+
+// PolicyServices bundles the host-provided backends for Flow's generic
+// execution policies. Flow owns the syntax and wiring; implementations
+// (Redis, Postgres, in-memory, ...) stay in their owning repositories
+// and are injected here. Every field is optional: a nil field keeps
+// the process-local default behavior exactly as before, so existing
+// hosts and workflows are unaffected. Set a field once and every
+// library using the matching modifier gets the shared backend
+// automatically.
+type PolicyServices struct {
+	// RateLimiter, when non-nil, backs :rate_limit distributedly: the
+	// declared requests-per-second/burst values are ignored and the
+	// limiter's own admission policy applies, keyed by action name so
+	// distinct actions keep distinct buckets. Nil keeps the
+	// process-local token bucket.
+	RateLimiter action.RateLimiter
+
+	// CacheLayers, when non-empty, become the layers for actions
+	// carrying :cache. On both paths the non-nil layers are the only
+	// layers consulted (nil entries are ignored; a nil-only slice is
+	// equivalent to unset): there is no implicit local fallback once
+	// host layers are configured, so one host's values can never leak
+	// into another host sharing the same generated graph. Hosts that
+	// want an L1+L2 stack put their own per-host memory layer first.
+	// Layers must be safe for concurrent use; the value type is any
+	// (Flow actions are any/any), so implementations should tolerate
+	// JSON-shaped values.
+	CacheLayers []action.CacheLayer[any]
+
+	// CircuitBreakerBackend, when non-nil, stores breaker state for
+	// :circuit_breaker actions instead of the process-local registry,
+	// so the breaker holds across replicas. Until the B6 syntax
+	// consolidation, threshold/reset use the normalized defaults
+	// (failure threshold 5, reset 30s) on the source path; generated
+	// programs pass the threshold/reset compiled into the graph.
+	CircuitBreakerBackend action.CircuitBreakerBackend
+
+	// CircuitBreakerRegistry, when non-nil, is the process-local breaker
+	// registry shared by every compiled action in this host. Nil
+	// allocates a fresh registry per compilation (today's behavior).
+	// Ignored when CircuitBreakerBackend is set.
+	CircuitBreakerRegistry *action.CircuitBreakerRegistry
+
+	// Mutex, when non-nil, backs future :exclusive/:leader modifiers.
+	// Reserved in Step 1: no modifier consumes it yet.
+	Mutex action.Mutex
+
+	// FencedMutex, when non-nil, backs future :exclusive/:leader
+	// modifiers with ownership-checked leases. Reserved in Step 1: no
+	// modifier consumes it yet.
+	FencedMutex action.FencedMutex
+
+	// TxRunner, when non-nil, backs a future :transactional modifier.
+	// Reserved in Step 1: no modifier consumes it yet.
+	TxRunner action.TxRunner
+
+	// HistorySink, when non-nil, receives one record per action
+	// execution (history wiring is a later step; the slot reserves the
+	// generic shape now so hosts can be written against it).
+	// HistorySink is generic over any/any because Flow actions are.
+	HistorySink action.HistorySink[any, any]
+
+	// DrainSupervisor, when non-nil, will guard action execution during
+	// host shutdown. Reserved in Step 1: nothing consumes it yet.
+	DrainSupervisor *action.DrainSupervisor
 }
 
 // Opts controls execution options for a single runner invocation.

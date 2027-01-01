@@ -161,6 +161,7 @@ func runtimeConfigFrom(cfg Config) GeneratedConfig {
 		Resolver:               cfg.Resolver,
 		FileResolver:           cfg.FileResolver,
 		ExpressionMemoryBudget: cfg.ExpressionMemoryBudget,
+		PolicyServices:         cfg.PolicyServices,
 		Journal:                cfg.Journal,
 		IdempotencyStore:       cfg.IdempotencyStore,
 		Hooks:                  cfg.Hooks,
