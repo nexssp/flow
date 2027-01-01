@@ -2,12 +2,9 @@ package runner
 
 import (
 	"context"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/nexssp/kernel/action"
-	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/internal/requestkey"
@@ -87,142 +84,130 @@ func (s PolicyServices) breakerBackend() action.CircuitBreakerBackend {
 // :rate_limit becomes distributed, :cache gains the host layers, and
 // :circuit_breaker moves from the resilience bundle's process-local
 // registry to the host backend (or, when only a registry was supplied,
-// to that registry). It runs before bundle advisors
-// (compileOptsWithRunnerPolicies precedes bundle options), so the
-// policies it installs precede modifiers applied later by
-// modifiers_core/resilience regardless of declaration order; making
-// modifier application order single-sourced is Step 2 (D2).
+// to that registry).
+//
+// It makes ONE pass over the atom's modifiers in declaration order
+// (the single-sourced order from Step 2 / D2): each host-backed policy
+// is installed at the position where it was declared, relative to the
+// other host-backed policies. Policies without a host slot stay in
+// the modifier list for the later table/adviser phases. For metadata
+// modifiers that ordering is semantically irrelevant, but for
+// non-host policy modifiers (:timeout, :retry, :concurrency, :dedup,
+// :coalesce, :idempotent, :auth, and :rate_limit/:cache/
+// :circuit_breaker without a configured backend) the relative order
+// against host-backed policies can still differ from the precompiled
+// runner until those run in the same single pass (Step 6). What is
+// guaranteed today: the relative order of the host-backed policies
+// among themselves matches the precompiled runner exactly.
 //
 // Duplicate :rate_limit/:cache/:circuit_breaker modifiers are rejected
 // here with the same "not repeatable" error the core/resilience
 // modifiers produce when no host backend is configured, so installing a
 // backend never silently turns a compile error into stacked middleware.
+// Value validation uses the shared descriptor parsers in compiler, so
+// the messages match the no-backend path.
 func policyServicesAdvisor(services PolicyServices) compiler.AtomAdviseFunc {
 	return func(atom *compiler.Atom, builder *action.Builder[any, any]) error {
-		if services.RateLimiter != nil {
-			if err := consumeRateLimitModifier(atom, builder, services.RateLimiter); err != nil {
-				return err
+		layers := services.hostCacheLayers()
+		backend := services.breakerBackend()
+		seen := make(map[string]struct{})
+		remaining := make([]string, 0, len(atom.Modifiers))
+		var remainingValues []compiler.ModifierValue
+		if atom.ModifierValues != nil {
+			remainingValues = make([]compiler.ModifierValue, 0, len(atom.ModifierValues))
+		}
+		var remainingSources []compiler.ModifierSource
+		if atom.ModifierSources != nil {
+			remainingSources = make([]compiler.ModifierSource, 0, len(atom.ModifierSources))
+		}
+		keep := func(i int, raw string) {
+			remaining = append(remaining, raw)
+			if i < len(atom.ModifierValues) && remainingValues != nil {
+				remainingValues = append(remainingValues, atom.ModifierValues[i])
+			}
+			if i < len(atom.ModifierSources) && remainingSources != nil {
+				remainingSources = append(remainingSources, atom.ModifierSources[i])
 			}
 		}
-		if layers := services.hostCacheLayers(); len(layers) > 0 {
-			if err := consumeCacheModifier(atom, builder, layers); err != nil {
-				return err
+		for i, raw := range atom.Modifiers {
+			name, value := compiler.SplitModifierValue(raw)
+			consumed := true
+			switch name {
+			case "rate_limit":
+				if services.RateLimiter == nil {
+					consumed = false
+					break
+				}
+				if _, dup := seen[name]; dup {
+					return compiler.SourceError(atom.Pos, "modifier :%s is not repeatable", name)
+				}
+				seen[name] = struct{}{}
+				if _, err := compiler.ParseModifierRateLimit(value); err != nil {
+					return compiler.SourceError(atom.Pos, "modifier :rate_limit: %v", err)
+				}
+				actionName := atom.Name
+				builder.RateLimitDistributed(services.RateLimiter, func(context.Context) string {
+					return actionName
+				})
+			case "cache":
+				if len(layers) == 0 {
+					consumed = false
+					break
+				}
+				if _, dup := seen[name]; dup {
+					return compiler.SourceError(atom.Pos, "modifier :%s is not repeatable", name)
+				}
+				seen[name] = struct{}{}
+				ttl, err := compiler.ParseModifierDuration("cache", value)
+				if err != nil {
+					return compiler.SourceError(atom.Pos, "modifier :cache: %v", err)
+				}
+				// Kernel's Cache uses only the given layers when any are supplied
+				// (its default memory layer applies only with none), so passing the
+				// host layers here makes them the cache layers. Consuming :cache
+				// prevents modifiers_core from stacking a second Cache middleware
+				// (double singleflight, double handler execution on miss) on top.
+				builder.Cache(ttl, requestkey.Default, layers...)
+			case "circuit_breaker":
+				if backend == nil {
+					consumed = false
+					break
+				}
+				if _, dup := seen[name]; dup {
+					return compiler.SourceError(atom.Pos, "modifier :%s is not repeatable", name)
+				}
+				seen[name] = struct{}{}
+				key := strings.TrimSpace(value)
+				if key == "" {
+					key = atom.Name
+				}
+				if key == "" {
+					return compiler.SourceError(atom.Pos, "modifier :circuit_breaker requires an action name when no key is supplied")
+				}
+				cfg := breakerConfigForAtom(atom)
+				if err := builder.ApplyResilience(action.ResilienceConfig{
+					CircuitBreakerBackend: &action.CircuitBreakerBackendConfig{
+						Backend: backend,
+						Key:     key,
+						Config:  cfg,
+					},
+				}); err != nil {
+					return compiler.SourceError(atom.Pos, "modifier :circuit_breaker: %v", err)
+				}
+				// Consuming the modifier keeps the resilience bundle advisor
+				// (which runs after this one) from also installing its breaker.
+			default:
+				consumed = false
+			}
+			if !consumed {
+				keep(i, raw)
 			}
 		}
-		if backend := services.breakerBackend(); backend != nil {
-			if err := consumeBreakerModifier(atom, builder, backend); err != nil {
-				return err
-			}
-		}
+		atom.Modifiers = remaining
+		atom.ModifierValues = remainingValues
+		atom.ModifierSources = remainingSources
 		return nil
 	}
-}
-
-// modifierOccurrences returns the indexes of every modifier named name.
-func modifierOccurrences(atom *compiler.Atom, name string) []int {
-	var indexes []int
-	for i, raw := range atom.Modifiers {
-		modifierName, _, _ := strings.Cut(raw, "=")
-		if modifierName == name {
-			indexes = append(indexes, i)
-		}
-	}
-	return indexes
-}
-
-func rejectDuplicateModifier(atom *compiler.Atom, name string) error {
-	return compiler.SourceError(atom.Pos, "modifier :%s is not repeatable", name)
-}
-
-func consumeRateLimitModifier(atom *compiler.Atom, builder *action.Builder[any, any], limiter action.RateLimiter) error {
-	indexes := modifierOccurrences(atom, "rate_limit")
-	if len(indexes) == 0 {
-		return nil
-	}
-	if len(indexes) > 1 {
-		return rejectDuplicateModifier(atom, "rate_limit")
-	}
-	_, value, _ := strings.Cut(atom.Modifiers[indexes[0]], "=")
-	n, err := strconv.Atoi(value)
-	if err != nil || n <= 0 {
-		return compiler.SourceError(atom.Pos, "modifier :rate_limit expects a positive integer, got %q", value)
-	}
-	actionName := atom.Name
-	builder.RateLimitDistributed(limiter, func(context.Context) string {
-		return actionName
-	})
-	removeModifierAt(atom, indexes[0])
-	return nil
-}
-
-func consumeCacheModifier(atom *compiler.Atom, builder *action.Builder[any, any], layers []action.CacheLayer[any]) error {
-	indexes := modifierOccurrences(atom, "cache")
-	if len(indexes) == 0 {
-		return nil
-	}
-	if len(indexes) > 1 {
-		return rejectDuplicateModifier(atom, "cache")
-	}
-	_, value, _ := strings.Cut(atom.Modifiers[indexes[0]], "=")
-	ttl, err := parsePolicyDuration("cache", value)
-	if err != nil {
-		return compiler.SourceError(atom.Pos, "%v", err)
-	}
-	// Kernel's Cache uses only the given layers when any are supplied
-	// (its default memory layer applies only with none), so passing the
-	// host layers here makes them the cache layers. Stripping :cache
-	// prevents modifiers_core from stacking a second Cache middleware
-	// (double singleflight, double handler execution on miss) on top.
-	builder.Cache(ttl, requestkey.Default, layers...)
-	removeModifierAt(atom, indexes[0])
-	return nil
-}
-
-func consumeBreakerModifier(atom *compiler.Atom, builder *action.Builder[any, any], backend action.CircuitBreakerBackend) error {
-	indexes := modifierOccurrences(atom, "circuit_breaker")
-	if len(indexes) == 0 {
-		return nil
-	}
-	if len(indexes) > 1 {
-		return rejectDuplicateModifier(atom, "circuit_breaker")
-	}
-	_, value, _ := strings.Cut(atom.Modifiers[indexes[0]], "=")
-	key := strings.TrimSpace(value)
-	if key == "" {
-		key = atom.Name
-	}
-	if key == "" {
-		return compiler.SourceError(atom.Pos, "modifier :circuit_breaker requires an action name when no key is supplied")
-	}
-	cfg := breakerConfigForAtom(atom)
-	if err := builder.ApplyResilience(action.ResilienceConfig{
-		CircuitBreakerBackend: &action.CircuitBreakerBackendConfig{
-			Backend: backend,
-			Key:     key,
-			Config:  cfg,
-		},
-	}); err != nil {
-		return compiler.SourceError(atom.Pos, "modifier :circuit_breaker: %v", err)
-	}
-	// Consume the modifier so the resilience bundle advisor (which runs
-	// after this one) does not also install its breaker for the same atom.
-	removeModifierAt(atom, indexes[0])
-	return nil
-}
-
-func removeModifierAt(atom *compiler.Atom, index int) {
-	atom.Modifiers = append(atom.Modifiers[:index:index], atom.Modifiers[index+1:]...)
-	if index < len(atom.ModifierValues) {
-		atom.ModifierValues = append(atom.ModifierValues[:index:index], atom.ModifierValues[index+1:]...)
-	}
-}
-
-func parsePolicyDuration(name, value string) (time.Duration, error) {
-	d, err := time.ParseDuration(value)
-	if err != nil || d <= 0 {
-		return 0, xerr.Validation(name + " expects a positive duration, got " + strconv.Quote(value))
-	}
-	return d, nil
 }
 
 // breakerConfigForAtom mirrors the resilience bundle's normalized defaults

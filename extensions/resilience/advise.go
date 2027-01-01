@@ -2,7 +2,6 @@ package resilience
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -13,16 +12,17 @@ import (
 )
 
 type atomPolicy struct {
-	remaining       []string
-	remainingValues []compiler.ModifierValue
-	retries         int
-	hasRetry        bool
-	timeout         time.Duration
-	hasTimeout      bool
-	concurrency     int32
-	hasConcurrent   bool
-	breakerKey      string
-	hasBreaker      bool
+	remaining        []string
+	remainingValues  []compiler.ModifierValue
+	remainingSources []compiler.ModifierSource
+	retries          int
+	hasRetry         bool
+	timeout          time.Duration
+	hasTimeout       bool
+	concurrency      int32
+	hasConcurrent    bool
+	breakerKey       string
+	hasBreaker       bool
 }
 
 func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) error {
@@ -33,7 +33,7 @@ func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) 
 	if err := cfg.validate(); err != nil {
 		return err
 	}
-	policy, err := parseAtomPolicy(atom.Modifiers, atom.ModifierValues, cfg.Retry.DefaultMax)
+	policy, err := parseAtomPolicy(atom.Modifiers, atom.ModifierValues, atom.ModifierSources, cfg.Retry.DefaultMax)
 	if err != nil {
 		return err
 	}
@@ -49,25 +49,29 @@ func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) 
 	}
 	atom.Modifiers = policy.remaining
 	atom.ModifierValues = policy.remainingValues
+	atom.ModifierSources = policy.remainingSources
 	return nil
 }
 
-func parseAtomPolicy(modifiers []string, modifierValues []compiler.ModifierValue, defaultRetries int) (atomPolicy, error) {
+func parseAtomPolicy(modifiers []string, modifierValues []compiler.ModifierValue, modifierSources []compiler.ModifierSource, defaultRetries int) (atomPolicy, error) {
 	policy := atomPolicy{remaining: make([]string, 0, len(modifiers)), retries: defaultRetries}
 	if len(modifierValues) > 0 {
 		policy.remainingValues = make([]compiler.ModifierValue, 0, len(modifierValues))
 	}
+	if len(modifierSources) > 0 {
+		policy.remainingSources = make([]compiler.ModifierSource, 0, len(modifierSources))
+	}
 	for i, raw := range modifiers {
-		name, value := split(raw)
+		name, value := compiler.SplitModifierValue(raw)
 		switch name {
 		case "retry":
 			policy.hasRetry = true
-			if value == "" {
-				continue
-			}
-			retries, err := parseRetryCount(value)
+			retries, explicit, err := compiler.ParseModifierRetryCount(value)
 			if err != nil {
-				return atomPolicy{}, err
+				return atomPolicy{}, xerr.Validation(err.Error(), err)
+			}
+			if !explicit {
+				continue
 			}
 			policy.retries = retries
 		case "timeout":
@@ -81,9 +85,9 @@ func parseAtomPolicy(modifiers []string, modifierValues []compiler.ModifierValue
 				}
 				policy.timeout = typedTimeout
 			} else {
-				timeout, err := parsePositiveDuration(name, value)
+				timeout, err := compiler.ParseModifierDuration(name, value)
 				if err != nil {
-					return atomPolicy{}, err
+					return atomPolicy{}, xerr.Validation(err.Error(), err)
 				}
 				policy.timeout = timeout
 			}
@@ -92,9 +96,9 @@ func parseAtomPolicy(modifiers []string, modifierValues []compiler.ModifierValue
 			if policy.hasConcurrent {
 				return atomPolicy{}, errorsForDuplicate(name)
 			}
-			limit, err := parseConcurrency(value)
+			limit, err := compiler.ParseModifierConcurrency(value)
 			if err != nil {
-				return atomPolicy{}, err
+				return atomPolicy{}, xerr.Validation(err.Error(), err)
 			}
 			policy.hasConcurrent = true
 			policy.concurrency = limit
@@ -113,33 +117,16 @@ func parseAtomPolicy(modifiers []string, modifierValues []compiler.ModifierValue
 					policy.remainingValues = append(policy.remainingValues, compiler.ModifierValue{Raw: raw})
 				}
 			}
+			if len(modifierSources) > 0 {
+				if i < len(modifierSources) {
+					policy.remainingSources = append(policy.remainingSources, modifierSources[i])
+				} else {
+					policy.remainingSources = append(policy.remainingSources, compiler.ModifierSource{Kind: "atom"})
+				}
+			}
 		}
 	}
 	return policy, nil
-}
-
-func parseRetryCount(value string) (int, error) {
-	retries, err := strconv.Atoi(value)
-	if err != nil || retries < 0 {
-		return 0, xerr.Validation(fmt.Sprintf("retry expects a non-negative retry count, got %q", value))
-	}
-	return retries, nil
-}
-
-func parsePositiveDuration(name, value string) (time.Duration, error) {
-	duration, err := time.ParseDuration(value)
-	if err != nil || duration <= 0 {
-		return 0, xerr.Validation(fmt.Sprintf("%s expects a positive duration, got %q", name, value))
-	}
-	return duration, nil
-}
-
-func parseConcurrency(value string) (int32, error) {
-	limit, err := strconv.ParseInt(value, 10, 32)
-	if err != nil || limit <= 0 {
-		return 0, xerr.Validation(fmt.Sprintf("concurrency expects a positive limit, got %q", value))
-	}
-	return int32(limit), nil
 }
 
 func errorsForDuplicate(name string) error {
@@ -209,9 +196,4 @@ func breakerState(cfg Config, key string, builder *action.Builder[any, any]) (*a
 		return nil, fmt.Errorf("circuit breaker %q: %w", key, err)
 	}
 	return state, nil
-}
-
-func split(raw string) (name, value string) {
-	name, value, _ = strings.Cut(raw, "=")
-	return name, value
 }

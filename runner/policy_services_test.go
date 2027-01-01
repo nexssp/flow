@@ -713,8 +713,8 @@ func TestSourceInvalidPolicyModifierValues(t *testing.T) {
 	if _, err := runSource(t, cfg, `"in" -> probe.hit :rate_limit=0`); err == nil {
 		t.Fatal(":rate_limit=0 succeeded, want positive-integer rejection")
 	}
-	if _, err := runSource(t, cfg, `"in" -> probe.hit :cache=bad`); err == nil || !strings.Contains(err.Error(), "positive duration") {
-		t.Fatalf(":cache=bad err = %v, want positive-duration rejection", err)
+	if _, err := runSource(t, cfg, `"in" -> probe.hit :cache=bad`); err == nil || !strings.Contains(err.Error(), "expected duration") {
+		t.Fatalf(":cache=bad err = %v, want duration-parse rejection", err)
 	}
 }
 

@@ -34,16 +34,16 @@ type Config struct {
 // not repair invalid non-zero values; those are reported by validate.
 func (c Config) normalized() Config {
 	if c.DefaultMax == 0 {
-		c.DefaultMax = 3
+		c.DefaultMax = compiler.DefaultRetryMax
 	}
 	if c.Backoff == "" {
 		c.Backoff = BackoffExponentialJitter
 	}
 	if c.MinBackoff == 0 {
-		c.MinBackoff = 10 * time.Millisecond
+		c.MinBackoff = compiler.DefaultRetryMinBackoff
 	}
 	if c.MaxBackoff == 0 {
-		c.MaxBackoff = 2 * time.Second
+		c.MaxBackoff = compiler.DefaultRetryMaxBackoff
 	}
 	return c
 }

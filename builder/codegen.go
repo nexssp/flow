@@ -1355,95 +1355,98 @@ func generatedModifierNativeText(value any) string {
 	return fmt.Sprint(value)
 }
 
-//nolint:gocyclo // Flat dispatch over the supported Kernel modifier vocabulary.
+// generatedParseModifierInstruction parses one modifier value into
+// its generated instruction form. The dispatch is driven by the SSOT
+// descriptor table in compiler: kind selects the parse, the
+// descriptor-specific validation is shared with the source path, and
+// the retry/circuit descriptors additionally carry the
+// host-configured policy filled from @require options. A modifier
+// absent from the descriptor table is rejected with the embedded-mode
+// hint, exactly as before.
 func generatedParseModifierInstruction(name, raw string, settings generatedResilienceSettings) (generatedModifierInstruction, error) {
 	instruction := generatedModifierInstruction{Name: name}
-	switch name {
-	case "timeout", "cache":
-		duration, err := time.ParseDuration(raw)
+	descriptor, ok := compiler.ModifierDescriptorByName(name)
+	if !ok {
+		return instruction, fmt.Errorf("precompiled build does not yet support modifier :%s; use nflow build --embedded", name)
+	}
+	if err := compiler.ValidateModifierDescriptorValue(name, raw); err != nil {
+		return instruction, fmt.Errorf("modifier :%s: %w", name, err)
+	}
+	switch descriptor.Kind {
+	case compiler.ModifierKindDuration:
+		duration, err := compiler.ParseModifierDuration(name, raw)
 		if err != nil {
-			return instruction, fmt.Errorf("modifier :%s: parse duration: %w", name, err)
+			return instruction, fmt.Errorf("modifier :%s: %w", name, err)
 		}
 		instruction.DurationNanos = int64(duration)
-	case retryExtensionName:
-		if raw == "" {
-			instruction.IntValue = settings.retryDefaultMax
-		} else {
-			value, err := strconv.Atoi(raw)
-			if err != nil || value < 0 {
-				return instruction, fmt.Errorf("modifier :%s: retry expects a non-negative retry count (0 or greater), got %q", name, raw)
-			}
-			instruction.IntValue = value
+	case compiler.ModifierKindFlag:
+		if raw != "" {
+			return instruction, fmt.Errorf("modifier :%s: flag does not take a value, got %q", name, raw)
 		}
-		instruction.RetryBackoff = settings.retryBackoff
-		instruction.RetryMinBackoffNanos = int64(settings.retryMinBackoff)
-		instruction.RetryMaxBackoffNanos = int64(settings.retryMaxBackoff)
-		instruction.RetryAll = settings.retryAll
-	case "concurrency":
-		value, err := strconv.ParseInt(raw, 10, 32)
-		if err != nil {
-			return instruction, fmt.Errorf("modifier :%s: parse int32: %w", name, err)
-		}
-		instruction.Int32Value = int32(value)
-	case "circuit_breaker":
-		instruction.StringValue = strings.TrimSpace(raw)
-		instruction.CircuitFailureThreshold = settings.breakerFailureThreshold
-		instruction.CircuitResetTimeoutNanos = int64(settings.breakerResetTimeout)
-	case "rate_limit":
-		value, err := strconv.Atoi(raw)
-		if err != nil {
-			return instruction, fmt.Errorf("modifier :%s: parse int: %w", name, err)
-		}
-		if value <= 0 {
-			return instruction, fmt.Errorf("modifier :%s: must be positive, got %d", name, value)
-		}
-		instruction.IntValue = value
-	case "status":
-		value, err := strconv.Atoi(raw)
-		if err != nil {
-			return instruction, fmt.Errorf("modifier :%s: parse int: %w", name, err)
-		}
-		instruction.IntValue = value
-	case "tag", "role", "perm", "feature":
-		items := generatedSplitListValue(raw)
+	case compiler.ModifierKindStringList:
+		items := compiler.SplitListModifierValue(raw)
 		if len(items) == 0 {
 			return instruction, fmt.Errorf("modifier :%s: expected at least one value", name)
 		}
 		instruction.StringValues = items
-	case "scope":
-		switch strings.ToLower(raw) {
-		case "public", "internal", "system":
-			instruction.StringValue = raw
-		default:
-			return instruction, fmt.Errorf("modifier :scope: invalid scope %q (want public, internal, or system)", raw)
+	case compiler.ModifierKindInt:
+		if descriptor.GeneratedRetry {
+			retries, explicit, err := compiler.ParseModifierRetryCount(raw)
+			if err != nil {
+				return instruction, fmt.Errorf("modifier :%s: %w", name, err)
+			}
+			if !explicit {
+				retries = settings.retryDefaultMax
+			}
+			instruction.IntValue = retries
+			instruction.RetryBackoff = settings.retryBackoff
+			instruction.RetryMinBackoffNanos = int64(settings.retryMinBackoff)
+			instruction.RetryMaxBackoffNanos = int64(settings.retryMaxBackoff)
+			instruction.RetryAll = settings.retryAll
+			break
 		}
-	case "name", "desc", "description":
-		instruction.StringValue = raw
-	case "example":
+		if name == "rate_limit" {
+			value, err := compiler.ParseModifierRateLimit(raw)
+			if err != nil {
+				return instruction, fmt.Errorf("modifier :%s: %w", name, err)
+			}
+			instruction.IntValue = value
+			break
+		}
+		value, err := strconv.Atoi(raw)
+		if err != nil {
+			return instruction, fmt.Errorf("modifier :%s: parse int: %w", name, err)
+		}
+		instruction.IntValue = value
+	case compiler.ModifierKindInt32:
+		limit, err := compiler.ParseModifierConcurrency(raw)
+		if err != nil {
+			return instruction, fmt.Errorf("modifier :%s: %w", name, err)
+		}
+		instruction.Int32Value = limit
+	case compiler.ModifierKindJSON:
 		var parsed any
 		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
 			return instruction, fmt.Errorf("modifier :example: decode JSON: %w", err)
 		}
 		instruction.StringValue = raw
-	case "read_only", "audit", "debug", "deprecated", "strict", "lenient", "coalesce", "dedup", "idempotent", "auth":
-		if raw != "" {
-			return instruction, fmt.Errorf("modifier :%s: flag does not take a value, got %q", name, raw)
+	case compiler.ModifierKindString:
+		if descriptor.GeneratedCircuit {
+			instruction.StringValue = strings.TrimSpace(raw)
+			instruction.CircuitFailureThreshold = settings.breakerFailureThreshold
+			instruction.CircuitResetTimeoutNanos = int64(settings.breakerResetTimeout)
+			break
 		}
+		instruction.StringValue = raw
+	case compiler.ModifierKindAny, compiler.ModifierKindInt64, compiler.ModifierKindFloat64:
+		// No built-in descriptor uses these kinds; keep the switch
+		// exhaustive so a future descriptor kind cannot silently
+		// fall through to an empty instruction.
+		return instruction, fmt.Errorf("precompiled build does not yet support modifier :%s; use nflow build --embedded", name)
 	default:
 		return instruction, fmt.Errorf("precompiled build does not yet support modifier :%s; use nflow build --embedded", name)
 	}
 	return instruction, nil
-}
-
-func generatedSplitListValue(raw string) []string {
-	parts := strings.Split(raw, ",")
-	items := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if item := strings.TrimSpace(part); item != "" {
-			items = append(items, item)
-		}
-	}
-	return items
 }
 
 func generatedModifierInstructionsExpression(instructions []generatedModifierInstruction) string {
@@ -1518,12 +1521,11 @@ func generatedMergeModifierInstructions(inherited, local []generatedModifierInst
 	return append(merged, local...)
 }
 
+// generatedModifierIsInheritable reads scope inheritance from the
+// SSOT descriptor table.
 func generatedModifierIsInheritable(name string) bool {
-	switch name {
-	case "timeout", retryExtensionName, "concurrency", "circuit_breaker", "cache", "coalesce", "dedup", "idempotent", "rate_limit":
-		return true
-	}
-	return false
+	descriptor, ok := compiler.ModifierDescriptorByName(name)
+	return ok && descriptor.Inheritable
 }
 
 //nolint:gocyclo // Flat dispatch over the supported generated Flow expression nodes.

@@ -11,38 +11,63 @@ import (
 
 func Modifiers() []compiler.Modifier {
 	return []compiler.Modifier{
-		compiler.String("name", (*action.Builder[any, any]).Name),
-		compiler.String("desc", (*action.Builder[any, any]).Description),
-		compiler.String("description", (*action.Builder[any, any]).Description),
-		exampleModifier(),
-		compiler.Int("status", (*action.Builder[any, any]).SuccessStatus),
-
-		compiler.StringList("tag", func(b *action.Builder[any, any], tags []string) *action.Builder[any, any] {
-			return b.Tag(tags...)
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_meta", "name"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.String(d.Name, (*action.Builder[any, any]).Name)
 		}),
-
-		scopeModifier(),
-
-		compiler.Flag("read_only", func(b *action.Builder[any, any]) *action.Builder[any, any] {
-			return b.Tag("read_only")
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_meta", "desc"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.String(d.Name, (*action.Builder[any, any]).Description)
 		}),
-		compiler.Flag("audit", func(b *action.Builder[any, any]) *action.Builder[any, any] {
-			return b.Tag("audit")
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_meta", "description"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.String(d.Name, (*action.Builder[any, any]).Description)
 		}),
-		compiler.Flag("debug", func(b *action.Builder[any, any]) *action.Builder[any, any] {
-			return b.Tag("debug")
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_meta", "example"), func(_ compiler.ModifierDescriptor) compiler.Modifier {
+			return exampleModifier()
 		}),
-		compiler.Flag("deprecated", func(b *action.Builder[any, any]) *action.Builder[any, any] {
-			return b.Tag("deprecated")
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_meta", "status"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Int(d.Name, (*action.Builder[any, any]).SuccessStatus)
 		}),
-
-		compiler.Flag("strict", func(b *action.Builder[any, any]) *action.Builder[any, any] { return b }),
-		compiler.Flag("lenient", func(b *action.Builder[any, any]) *action.Builder[any, any] { return b }),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_meta", "tag"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.StringList(d.Name, func(b *action.Builder[any, any], tags []string) *action.Builder[any, any] {
+				return b.Tag(tags...)
+			})
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_meta", "scope"), func(_ compiler.ModifierDescriptor) compiler.Modifier {
+			return scopeModifier()
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_meta", "read_only"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Flag(d.Name, func(b *action.Builder[any, any]) *action.Builder[any, any] {
+				return b.Tag("read_only")
+			})
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_meta", "audit"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Flag(d.Name, func(b *action.Builder[any, any]) *action.Builder[any, any] {
+				return b.Tag("audit")
+			})
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_meta", "debug"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Flag(d.Name, func(b *action.Builder[any, any]) *action.Builder[any, any] {
+				return b.Tag("debug")
+			})
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_meta", "deprecated"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Flag(d.Name, func(b *action.Builder[any, any]) *action.Builder[any, any] {
+				return b.Tag("deprecated")
+			})
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_meta", "strict"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Flag(d.Name, func(b *action.Builder[any, any]) *action.Builder[any, any] { return b })
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_meta", "lenient"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Flag(d.Name, func(b *action.Builder[any, any]) *action.Builder[any, any] { return b })
+		}),
 	}
 }
 
 func scopeModifier() compiler.Modifier {
 	apply := func(b *action.Builder[any, any], value string) error {
+		if err := compiler.ValidateModifierDescriptorValue("scope", value); err != nil {
+			return err
+		}
 		switch strings.ToLower(value) {
 		case "public":
 			b.Public()
@@ -50,8 +75,6 @@ func scopeModifier() compiler.Modifier {
 			b.Internal()
 		case "system":
 			b.System()
-		default:
-			return fmt.Errorf("invalid scope %q (want public, internal, or system)", value)
 		}
 		return nil
 	}

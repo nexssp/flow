@@ -1,10 +1,6 @@
 package retry
 
 import (
-	"fmt"
-	"strconv"
-	"strings"
-
 	"github.com/nexssp/kernel/action"
 
 	compiler "github.com/nexssp/flow/compiler"
@@ -15,6 +11,11 @@ import (
 // disable. It returns the modifier list without consumed entries. Called
 // by the AtomAdvise hook before the modifier table runs, so consumed
 // modifiers are never applied twice.
+//
+// Value parsing is delegated to the SSOT descriptor helpers in
+// compiler (ParseModifierRetryCount), so the source advisor, the
+// modifiers_core table entry, and the precompiled builder all accept
+// and reject exactly the same :retry values.
 func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) error {
 	if atom == nil || builder == nil {
 		return nil
@@ -22,7 +23,7 @@ func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) 
 	remaining := make([]string, 0, len(atom.Modifiers))
 	lastRetry := -1
 	for i, raw := range atom.Modifiers {
-		name, _ := splitModifier(raw)
+		name, _ := compiler.SplitModifierValue(raw)
 		if name == "retry" {
 			lastRetry = i
 		}
@@ -36,7 +37,7 @@ func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) 
 		remainingSources = make([]compiler.ModifierSource, 0, len(atom.ModifierSources))
 	}
 	for i, raw := range atom.Modifiers {
-		name, value := splitModifier(raw)
+		name, value := compiler.SplitModifierValue(raw)
 		if name != "retry" {
 			remaining = append(remaining, raw)
 			if i < len(atom.ModifierValues) && remainingValues != nil {
@@ -52,11 +53,11 @@ func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) 
 			continue
 		}
 		maxRetries := cfg.DefaultMax
-		if value != "" {
-			parsed, err := strconv.Atoi(value)
-			if err != nil || parsed < 0 {
-				return fmt.Errorf("retry expects a non-negative retry count (0 or greater), got %q", value)
-			}
+		parsed, explicit, err := compiler.ParseModifierRetryCount(value)
+		if err != nil {
+			return err
+		}
+		if explicit {
 			if parsed == 0 {
 				continue
 			}
@@ -77,11 +78,4 @@ func advise(cfg Config, atom *compiler.Atom, builder *action.Builder[any, any]) 
 	atom.ModifierValues = remainingValues
 	atom.ModifierSources = remainingSources
 	return nil
-}
-
-func splitModifier(raw string) (name, value string) {
-	if before, after, ok := strings.Cut(raw, "="); ok {
-		return before, after
-	}
-	return raw, ""
 }

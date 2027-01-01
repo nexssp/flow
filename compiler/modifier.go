@@ -258,12 +258,18 @@ func (t *ModifierTable) ApplyAllValues(target action.AnyAction, values []Modifie
 			if err := validateNativeModifierValue(modifier.ValueKind, input.Value); err != nil {
 				return nil, xerr.Validation("modifier :" + name + ": " + err.Error())
 			}
+			if err := validateNativeDescriptorValue(name, input.Value); err != nil {
+				return nil, xerr.Validation("modifier :" + name + ": " + err.Error())
+			}
 			if modifier.ApplyNative == nil {
 				return nil, xerr.Validation("modifier :" + name + ": does not accept typed symbol values")
 			}
 			applyErr = modifier.ApplyNative(builder, input.Value)
 		} else {
 			if err := ValidateModifierValue(modifier.ValueKind, rawValue); err != nil {
+				return nil, xerr.Validation("modifier :" + name + ": " + err.Error())
+			}
+			if err := ValidateModifierDescriptorValue(name, rawValue); err != nil {
 				return nil, xerr.Validation("modifier :" + name + ": " + err.Error())
 			}
 			switch {
@@ -306,6 +312,56 @@ func validateNativeModifierValue(kind ModifierKind, value any) error {
 	}
 	if !ok {
 		return fmt.Errorf("expected %s typed value, got %T", kind, value)
+	}
+	return nil
+}
+
+// validateNativeDescriptorValue applies the descriptor positivity rules
+// to an already-typed symbol value, mirroring
+// ValidateModifierDescriptorValue for the raw-string path. Names without
+// descriptor rules (including non-builtin modifiers) pass.
+func validateNativeDescriptorValue(name string, value any) error {
+	switch name {
+	case "timeout", "cache":
+		duration, ok := value.(time.Duration)
+		if !ok {
+			return fmt.Errorf("expected duration typed value, got %T", value)
+		}
+		if duration <= 0 {
+			return fmt.Errorf("%s expects a positive duration, got %s", name, duration)
+		}
+	case "retry":
+		retries, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("expected int typed value, got %T", value)
+		}
+		if retries < 0 {
+			return fmt.Errorf("retry expects a non-negative retry count (0 or greater), got %d", retries)
+		}
+	case "concurrency":
+		limit, ok := value.(int32)
+		if !ok {
+			return fmt.Errorf("expected int32 typed value, got %T", value)
+		}
+		if limit <= 0 {
+			return fmt.Errorf("concurrency expects a positive limit, got %d", limit)
+		}
+	case "rate_limit":
+		rate, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("expected int typed value, got %T", value)
+		}
+		if rate <= 0 {
+			return fmt.Errorf("must be positive, got %d", rate)
+		}
+	case "scope":
+		scope, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("expected string typed value, got %T", value)
+		}
+		if err := ValidateModifierDescriptorValue("scope", scope); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -86,17 +86,19 @@ const (
 
 // kernelOwnedModifiers are the standard Kernel policy modifiers. They
 // may only be declared with OwnerKernel, by the modifiers_core bundle.
-var kernelOwnedModifiers = map[string]bool{
-	"timeout":     true,
-	"retry":       true,
-	"cache":       true,
-	"dedup":       true,
-	"coalesce":    true,
-	"rate_limit":  true,
-	"breaker":     true,
-	"concurrency": true,
-	"idempotent":  true,
-}
+// Derived from the modifier descriptor table (the SSOT), so the
+// reserved set can never drift from the registered vocabulary. The
+// table also reserves "circuit_breaker", replacing the stale
+// "breaker" entry that matched no registered modifier.
+var kernelOwnedModifiers = func() map[string]bool {
+	owned := make(map[string]bool)
+	for _, descriptor := range modifierDescriptors {
+		if descriptor.Owner == OwnerKernel {
+			owned[descriptor.Name] = true
+		}
+	}
+	return owned
+}()
 
 // grammarOwnedModifiers are modifier names owned by the nflow grammar.
 // Phase 1 declares the set but does not register any of them yet; using

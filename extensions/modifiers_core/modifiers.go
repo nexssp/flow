@@ -2,7 +2,6 @@ package modifiers_core
 
 import (
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/nexssp/kernel/action"
@@ -17,12 +16,8 @@ func rateLimitModifier() compiler.Modifier {
 	})
 	apply := modifier.Apply
 	modifier.Apply = func(b *action.Builder[any, any], raw string) error {
-		n, err := strconv.Atoi(raw)
-		if err != nil {
+		if _, err := compiler.ParseModifierRateLimit(raw); err != nil {
 			return err
-		}
-		if n <= 0 {
-			return fmt.Errorf("must be positive, got %d", n)
 		}
 		return apply(b, raw)
 	}
@@ -45,47 +40,44 @@ func rateLimitModifier() compiler.Modifier {
 // this bundle.
 func Modifiers() []compiler.Modifier {
 	return []compiler.Modifier{
-		kernel(compiler.WithInheritable(compiler.WithUnique(
-			compiler.Duration("timeout", (*action.Builder[any, any]).Timeout),
-		))),
-
-		kernel(compiler.WithInheritable(
-			compiler.Int("retry", func(b *action.Builder[any, any], n int) *action.Builder[any, any] {
-				return b.Retry(n, action.ExponentialJitter(100*time.Millisecond, 30*time.Second))
-			}),
-		)),
-
-		kernel(compiler.WithInheritable(compiler.WithUnique(
-			compiler.Int32("concurrency", (*action.Builder[any, any]).ConcurrencyLimit),
-		))),
-
-		kernel(compiler.WithInheritable(compiler.WithUnique(
-			compiler.Duration("cache", func(b *action.Builder[any, any], ttl time.Duration) *action.Builder[any, any] {
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_core", "timeout"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Duration(d.Name, (*action.Builder[any, any]).Timeout)
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_core", "retry"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Int(d.Name, func(b *action.Builder[any, any], n int) *action.Builder[any, any] {
+				// Intentional alignment (Step 2 / D2): this table fallback
+				// previously hardcoded ExponentialJitter(100ms, 30s), drifting
+				// from the retry bundle and the generated runner, which both
+				// default to (10ms, 2s). One default window now applies on
+				// every path unless the host configures @require options.
+				return b.Retry(n, action.ExponentialJitter(compiler.DefaultRetryMinBackoff, compiler.DefaultRetryMaxBackoff))
+			})
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_core", "concurrency"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Int32(d.Name, (*action.Builder[any, any]).ConcurrencyLimit)
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_core", "cache"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Duration(d.Name, func(b *action.Builder[any, any], ttl time.Duration) *action.Builder[any, any] {
 				return b.Cache(ttl, requestkey.Default)
-			}),
-		))),
-
-		kernel(compiler.WithInheritable(
-			compiler.Flag("coalesce", func(b *action.Builder[any, any]) *action.Builder[any, any] {
+			})
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_core", "coalesce"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Flag(d.Name, func(b *action.Builder[any, any]) *action.Builder[any, any] {
 				return b.Coalesce(action.NewCoalescer(), requestkey.Default)
-			}),
-		)),
-
-		kernel(compiler.WithInheritable(
-			compiler.Flag("dedup", func(b *action.Builder[any, any]) *action.Builder[any, any] {
+			})
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_core", "dedup"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Flag(d.Name, func(b *action.Builder[any, any]) *action.Builder[any, any] {
 				return b.Dedup(requestkey.Default)
-			}),
-		)),
-
-		kernel(compiler.WithInheritable(
-			compiler.Flag("idempotent", (*action.Builder[any, any]).Idempotent),
-		)),
-
-		kernel(compiler.WithInheritable(compiler.WithUnique(rateLimitModifier()))),
+			})
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_core", "idempotent"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Flag(d.Name, (*action.Builder[any, any]).Idempotent)
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_core", "rate_limit"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			modifier := rateLimitModifier()
+			modifier.Name = d.Name
+			return modifier
+		}),
 	}
-}
-
-// kernel marks a modifier as OwnerKernel.
-func kernel(m compiler.Modifier) compiler.Modifier {
-	return compiler.WithOwner(m, compiler.OwnerKernel)
 }

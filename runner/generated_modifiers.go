@@ -11,6 +11,7 @@ import (
 	"github.com/nexssp/kernel/action"
 	"golang.org/x/time/rate"
 
+	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/internal/requestkey"
 )
 
@@ -65,6 +66,9 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 	builder := action.Dynamic(target)
 	for i := range modifiers {
 		modifier := &modifiers[i]
+		if err := validateGeneratedModifierValue(modifier); err != nil {
+			return generatedModifierErrorAction(err.Error())
+		}
 		switch modifier.Name {
 		case "timeout":
 			builder = builder.Timeout(time.Duration(modifier.DurationNanos))
@@ -162,9 +166,71 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 	return builder.Build()
 }
 
+// validateGeneratedModifierValue enforces the descriptor value rules
+// on already-parsed generated values, so a hand-built GeneratedModifier
+// (the direct Go API) is rejected exactly like the source and
+// codegen paths reject the equivalent DSL text. Unknown names fall
+// through to the switch's "not supported" error action.
+//
+// Name-specific positivity rules run first; kind-level rules (flag
+// takes no value, list needs at least one value, example must be
+// valid JSON) are derived from the descriptor's Kind, so a new
+// flag/list/JSON descriptor is validated here automatically.
+func validateGeneratedModifierValue(modifier *GeneratedModifier) error {
+	switch modifier.Name {
+	case "timeout", "cache":
+		if modifier.DurationNanos <= 0 {
+			return fmt.Errorf("generated modifier :%s expects a positive duration, got %s", modifier.Name, time.Duration(modifier.DurationNanos))
+		}
+	case "retry":
+		if modifier.IntValue < 0 {
+			return fmt.Errorf("generated modifier :retry expects a non-negative retry count (0 or greater), got %d", modifier.IntValue)
+		}
+	case "concurrency":
+		if modifier.Int32Value <= 0 {
+			return fmt.Errorf("generated modifier :concurrency expects a positive limit, got %d", modifier.Int32Value)
+		}
+	case "rate_limit":
+		if modifier.IntValue <= 0 {
+			return fmt.Errorf("generated modifier :rate_limit must be positive, got %d", modifier.IntValue)
+		}
+	case "scope":
+		switch strings.ToLower(modifier.StringValue) {
+		case "public", "internal", "system":
+		default:
+			return fmt.Errorf("generated modifier :scope: invalid scope %q (want public, internal, or system)", modifier.StringValue)
+		}
+	}
+	descriptor, ok := compiler.ModifierDescriptorByName(modifier.Name)
+	if !ok {
+		return nil
+	}
+	switch descriptor.Kind {
+	case compiler.ModifierKindFlag:
+		if modifier.StringValue != "" {
+			return fmt.Errorf("generated modifier :%s flag does not take a value, got %q", modifier.Name, modifier.StringValue)
+		}
+	case compiler.ModifierKindStringList:
+		if len(modifier.StringValues) == 0 {
+			return fmt.Errorf("generated modifier :%s expected at least one value", modifier.Name)
+		}
+	case compiler.ModifierKindJSON:
+		var parsed any
+		if err := json.Unmarshal([]byte(modifier.StringValue), &parsed); err != nil {
+			return fmt.Errorf("generated modifier :example: decode JSON: %w", err)
+		}
+	case compiler.ModifierKindAny, compiler.ModifierKindString, compiler.ModifierKindInt,
+		compiler.ModifierKindInt32, compiler.ModifierKindInt64, compiler.ModifierKindFloat64,
+		compiler.ModifierKindDuration:
+		// Kinds whose value rules are name-specific (handled above)
+		// or carry no kind-level constraint.
+	}
+	return nil
+}
+
 func generatedRetryBackoff(modifier *GeneratedModifier) func(attempt int) time.Duration {
 	if modifier.RetryBackoff == "" {
-		return action.ExponentialJitter(10*time.Millisecond, 2*time.Second)
+		return action.ExponentialJitter(compiler.DefaultRetryMinBackoff, compiler.DefaultRetryMaxBackoff)
 	}
 	minimum := time.Duration(modifier.RetryMinBackoffNanos)
 	maximum := time.Duration(modifier.RetryMaxBackoffNanos)
