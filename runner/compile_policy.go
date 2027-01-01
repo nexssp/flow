@@ -108,9 +108,12 @@ func (s PolicyServices) breakerBackend() action.CircuitBreakerBackend {
 // the messages match the no-backend path.
 func policyServicesAdvisor(services PolicyServices) compiler.AtomAdviseFunc {
 	return func(atom *compiler.Atom, builder *action.Builder[any, any]) error {
-		layers := services.hostCacheLayers()
-		backend := services.breakerBackend()
-		seen := make(map[string]struct{})
+		rewrite := policyServicesRewrite{
+			services: services,
+			layers:   services.hostCacheLayers(),
+			backend:  services.breakerBackend(),
+			seen:     make(map[string]struct{}),
+		}
 		remaining := make([]string, 0, len(atom.Modifiers))
 		var remainingValues []compiler.ModifierValue
 		if atom.ModifierValues != nil {
@@ -131,73 +134,9 @@ func policyServicesAdvisor(services PolicyServices) compiler.AtomAdviseFunc {
 		}
 		for i, raw := range atom.Modifiers {
 			name, value := compiler.SplitModifierValue(raw)
-			consumed := true
-			switch name {
-			case "rate_limit":
-				if services.RateLimiter == nil {
-					consumed = false
-					break
-				}
-				if _, dup := seen[name]; dup {
-					return compiler.SourceError(atom.Pos, "modifier :%s is not repeatable", name)
-				}
-				seen[name] = struct{}{}
-				if _, err := compiler.ParseModifierRateLimit(value); err != nil {
-					return compiler.SourceError(atom.Pos, "modifier :rate_limit: %v", err)
-				}
-				actionName := atom.Name
-				builder.RateLimitDistributed(services.RateLimiter, func(context.Context) string {
-					return actionName
-				})
-			case "cache":
-				if len(layers) == 0 {
-					consumed = false
-					break
-				}
-				if _, dup := seen[name]; dup {
-					return compiler.SourceError(atom.Pos, "modifier :%s is not repeatable", name)
-				}
-				seen[name] = struct{}{}
-				ttl, err := compiler.ParseModifierDuration("cache", value)
-				if err != nil {
-					return compiler.SourceError(atom.Pos, "modifier :cache: %v", err)
-				}
-				// Kernel's Cache uses only the given layers when any are supplied
-				// (its default memory layer applies only with none), so passing the
-				// host layers here makes them the cache layers. Consuming :cache
-				// prevents modifiers_core from stacking a second Cache middleware
-				// (double singleflight, double handler execution on miss) on top.
-				builder.Cache(ttl, requestkey.Default, layers...)
-			case "circuit_breaker":
-				if backend == nil {
-					consumed = false
-					break
-				}
-				if _, dup := seen[name]; dup {
-					return compiler.SourceError(atom.Pos, "modifier :%s is not repeatable", name)
-				}
-				seen[name] = struct{}{}
-				key := strings.TrimSpace(value)
-				if key == "" {
-					key = atom.Name
-				}
-				if key == "" {
-					return compiler.SourceError(atom.Pos, "modifier :circuit_breaker requires an action name when no key is supplied")
-				}
-				cfg := breakerConfigForAtom(atom)
-				if err := builder.ApplyResilience(action.ResilienceConfig{
-					CircuitBreakerBackend: &action.CircuitBreakerBackendConfig{
-						Backend: backend,
-						Key:     key,
-						Config:  cfg,
-					},
-				}); err != nil {
-					return compiler.SourceError(atom.Pos, "modifier :circuit_breaker: %v", err)
-				}
-				// Consuming the modifier keeps the resilience bundle advisor
-				// (which runs after this one) from also installing its breaker.
-			default:
-				consumed = false
+			consumed, err := rewrite.consume(atom, builder, name, value)
+			if err != nil {
+				return err
 			}
 			if !consumed {
 				keep(i, raw)
@@ -208,6 +147,100 @@ func policyServicesAdvisor(services PolicyServices) compiler.AtomAdviseFunc {
 		atom.ModifierSources = remainingSources
 		return nil
 	}
+}
+
+type policyServicesRewrite struct {
+	services PolicyServices
+	layers   []action.CacheLayer[any]
+	backend  action.CircuitBreakerBackend
+	seen     map[string]struct{}
+}
+
+func (r *policyServicesRewrite) consume(atom *compiler.Atom, builder *action.Builder[any, any], name, value string) (bool, error) {
+	switch name {
+	case "rate_limit":
+		return r.consumeRateLimit(atom, builder, value)
+	case "cache":
+		return r.consumeCache(atom, builder, value)
+	case "circuit_breaker":
+		return r.consumeCircuitBreaker(atom, builder, value)
+	default:
+		return false, nil
+	}
+}
+
+func (r *policyServicesRewrite) markConsumed(atom *compiler.Atom, name string) error {
+	if _, dup := r.seen[name]; dup {
+		return compiler.SourceError(atom.Pos, "modifier :%s is not repeatable", name)
+	}
+	r.seen[name] = struct{}{}
+	return nil
+}
+
+func (r *policyServicesRewrite) consumeRateLimit(atom *compiler.Atom, builder *action.Builder[any, any], value string) (bool, error) {
+	if r.services.RateLimiter == nil {
+		return false, nil
+	}
+	if err := r.markConsumed(atom, "rate_limit"); err != nil {
+		return false, err
+	}
+	if _, err := compiler.ParseModifierRateLimit(value); err != nil {
+		return false, compiler.SourceError(atom.Pos, "modifier :rate_limit: %v", err)
+	}
+	actionName := atom.Name
+	builder.RateLimitDistributed(r.services.RateLimiter, func(context.Context) string {
+		return actionName
+	})
+	return true, nil
+}
+
+func (r *policyServicesRewrite) consumeCache(atom *compiler.Atom, builder *action.Builder[any, any], value string) (bool, error) {
+	if len(r.layers) == 0 {
+		return false, nil
+	}
+	if err := r.markConsumed(atom, "cache"); err != nil {
+		return false, err
+	}
+	ttl, err := compiler.ParseModifierDuration("cache", value)
+	if err != nil {
+		return false, compiler.SourceError(atom.Pos, "modifier :cache: %v", err)
+	}
+	// Kernel's Cache uses only the given layers when any are supplied
+	// (its default memory layer applies only with none), so passing the
+	// host layers here makes them the cache layers. Consuming :cache
+	// prevents modifiers_core from stacking a second Cache middleware
+	// (double singleflight, double handler execution on miss) on top.
+	builder.Cache(ttl, requestkey.Default, r.layers...)
+	return true, nil
+}
+
+func (r *policyServicesRewrite) consumeCircuitBreaker(atom *compiler.Atom, builder *action.Builder[any, any], value string) (bool, error) {
+	if r.backend == nil {
+		return false, nil
+	}
+	if err := r.markConsumed(atom, "circuit_breaker"); err != nil {
+		return false, err
+	}
+	key := strings.TrimSpace(value)
+	if key == "" {
+		key = atom.Name
+	}
+	if key == "" {
+		return false, compiler.SourceError(atom.Pos, "modifier :circuit_breaker requires an action name when no key is supplied")
+	}
+	cfg := breakerConfigForAtom(atom)
+	if err := builder.ApplyResilience(action.ResilienceConfig{
+		CircuitBreakerBackend: &action.CircuitBreakerBackendConfig{
+			Backend: r.backend,
+			Key:     key,
+			Config:  cfg,
+		},
+	}); err != nil {
+		return false, compiler.SourceError(atom.Pos, "modifier :circuit_breaker: %v", err)
+	}
+	// Consuming the modifier keeps the resilience bundle advisor (which
+	// runs after this one) from also installing its breaker.
+	return true, nil
 }
 
 // breakerConfigForAtom mirrors the resilience bundle's normalized defaults

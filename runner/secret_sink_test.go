@@ -272,3 +272,56 @@ func TestFinalOutputSanitizerCapturesOnlyDeclaredSecretFields(t *testing.T) {
 		t.Fatalf("final output = %q, want captured Secret redacted", got)
 	}
 }
+
+// Parity counterpart of TestSecretBearingActionsCannotBeDurablyJournaled
+// for the idempotency arm of the same advisor ban, and of the generated
+// runtime guard in generated_modifiers.go: with a host idempotency
+// store configured, :idempotent on a secret-bearing action is refused
+// at compile time with the same message the generated guard uses.
+func TestSecretBearingActionsCannotUseIdempotencyPersistence(t *testing.T) {
+	const token = "idempotency-canary-value"
+	var calls int
+	consume := action.New("test.consume_secret_idem", func(_ context.Context, _ map[string]any) (map[string]any, error) {
+		calls++
+		return map[string]any{"echo": token}, nil
+	}).Build()
+	bundle := compiler.Bundle{
+		ID:        "secret-idempotency-rejection-test",
+		Libraries: []action.Library{{Name: "test", Actions: []action.AnyAction{consume}}},
+		ArgSchemas: map[string][]compiler.ArgFieldSpec{
+			"test.consume_secret_idem": {{Name: "api_key", Kind: compiler.ArgSecret}},
+		},
+	}
+	cfg, err := BuildConfig(append(native.Bundles(), bundle))
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	// A host store activates the advisor's idempotent arm. No journal
+	// is configured, so only the idempotency ban can fire.
+	cfg.IdempotencyStore = action.NewMemoryIdempotencyStore(0)
+	source := `@schema Request {
+  APIKey secret ` + "`json:\"api_key\"`" + `
+}
+@pipeline handle(request: Request)
+  test.consume_secret_idem:idempotent(api_key: .api_key)
+@end
+pipeline.handle
+`
+	var stdout, stderr bytes.Buffer
+	code := RunSource(t.Context(), cfg, source, "secret-idempotency.nflow", map[string]any{"api_key": token}, Opts{
+		Stdout: &stdout,
+		Stderr: &stderr,
+	})
+	if code == 0 {
+		t.Fatal("Secret-bearing action unexpectedly ran with idempotency persistence enabled")
+	}
+	if !strings.Contains(stderr.String(), "cannot use idempotency persistence") {
+		t.Fatalf("idempotency rejection was not reported: %s", stderr.String())
+	}
+	if strings.Contains(stdout.String()+stderr.String(), token) {
+		t.Fatalf("idempotency rejection diagnostic leaked the input Secret: stdout=%s stderr=%s", stdout.String(), stderr.String())
+	}
+	if calls != 0 {
+		t.Fatalf("Secret action ran %d times before the idempotency rejection", calls)
+	}
+}

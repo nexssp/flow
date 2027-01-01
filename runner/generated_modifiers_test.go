@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,8 @@ import (
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xctx"
 	"github.com/nexssp/kernel/xerr"
+
+	"github.com/nexssp/flow/compiler/secret"
 )
 
 func TestNewGeneratedModifierActionAppliesKernelMetadataAndPolicies(t *testing.T) {
@@ -344,5 +347,185 @@ func TestGeneratedIdempotencyStoreReleaseTokenMismatch(t *testing.T) {
 	// Releasing a missing claim is a no-op success.
 	if err := store.Release(ctx, "k", claim.Token); err != nil {
 		t.Fatalf("release of missing claim: %v", err)
+	}
+}
+
+// Parity with the source runner (Step 3 / A4d): the source advisor
+// refuses idempotency persistence for secret-bearing actions at compile
+// time. Builder-produced graphs cannot contain secret-bearing atoms
+// (codegen rejects them), but a hand-built generated graph bypasses
+// codegen, so the generated :idempotent modifier carries a runtime
+// guard: a request or response containing a secret.Value is rejected
+// before anything is stored, with the same message shape as the source
+// ban and without echoing secret content.
+func TestGeneratedIdempotentRejectsSecretBearingRequest(t *testing.T) {
+	t.Parallel()
+	const token = "generated-secret-canary"
+	var runs atomic.Int32
+	target := action.New("test.generated_secret_req", func(_ context.Context, _ any) (any, error) {
+		runs.Add(1)
+		return "ok", nil
+	}).Build()
+	modified := NewGeneratedModifierAction(target, []GeneratedModifier{{Name: "idempotent"}})
+
+	store := action.NewMemoryIdempotencyStore(time.Hour)
+	ctx := generatedIdempotencyStoreKey.With(xctx.WithIdempotencyKey(t.Context(), "secret-req-key"), store)
+	_, err := modified.DoAny(ctx, map[string]any{"api_key": secret.New(token)})
+	if err == nil {
+		t.Fatal("secret-bearing request error = nil, want rejection")
+	}
+	if !strings.Contains(err.Error(), "test.generated_secret_req") ||
+		!strings.Contains(err.Error(), "secret-bearing actions cannot use idempotency persistence") {
+		t.Fatalf("rejection = %q, want action name + source-parity message", err.Error())
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("rejection echoed the secret: %q", err.Error())
+	}
+	if got := runs.Load(); got != 0 {
+		t.Fatalf("handler runs=%d, want 0 (rejected before execution)", got)
+	}
+	// Nothing may be persisted: a clean retry with the same key and a
+	// secret-free request must execute (a stored entry would replay).
+	if _, err := modified.DoAny(ctx, map[string]any{"api_key": "public"}); err != nil {
+		t.Fatalf("clean retry after rejection: %v", err)
+	}
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("handler runs=%d, want 1 (rejected call stored nothing)", got)
+	}
+}
+
+func TestGeneratedIdempotentRejectsSecretBearingResponse(t *testing.T) {
+	t.Parallel()
+	const token = "generated-secret-canary"
+	var runs atomic.Int32
+	target := action.New("test.generated_secret_res", func(_ context.Context, _ any) (any, error) {
+		runs.Add(1)
+		return map[string]any{"token": secret.New(token)}, nil
+	}).Build()
+	modified := NewGeneratedModifierAction(target, []GeneratedModifier{{Name: "idempotent"}})
+
+	store := action.NewMemoryIdempotencyStore(time.Hour)
+	ctx := generatedIdempotencyStoreKey.With(xctx.WithIdempotencyKey(t.Context(), "secret-res-key"), store)
+	_, err := modified.DoAny(ctx, map[string]any{"q": "x"})
+	if err == nil {
+		t.Fatal("secret-bearing response error = nil, want rejection")
+	}
+	if !strings.Contains(err.Error(), "test.generated_secret_res") ||
+		!strings.Contains(err.Error(), "secret-bearing actions cannot use idempotency persistence") {
+		t.Fatalf("rejection = %q, want action name + source-parity message", err.Error())
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("rejection echoed the secret: %q", err.Error())
+	}
+	// The handler ran (the secret only appears in its response) but the
+	// response must not be persisted: a retry re-executes instead of
+	// replaying a stored secret-bearing entry.
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("handler runs=%d, want 1", got)
+	}
+	if _, err := modified.DoAny(ctx, map[string]any{"q": "x"}); err == nil {
+		t.Fatal("retry error = nil, want rejection again (nothing replayed)")
+	}
+	if got := runs.Load(); got != 2 {
+		t.Fatalf("handler runs=%d, want 2 (secret response was not persisted)", got)
+	}
+}
+
+func TestGeneratedIdempotentStillPersistsNonSecretValues(t *testing.T) {
+	t.Parallel()
+	// Control: plain string/map values that merely look sensitive are
+	// not secret.Value and keep the pre-existing persistence behavior.
+	var runs atomic.Int32
+	target := action.New("test.generated_plain", func(_ context.Context, _ any) (any, error) {
+		runs.Add(1)
+		return map[string]any{"token": "not-a-secret-value"}, nil
+	}).Build()
+	modified := NewGeneratedModifierAction(target, []GeneratedModifier{{Name: "idempotent"}})
+
+	store := action.NewMemoryIdempotencyStore(time.Hour)
+	ctx := generatedIdempotencyStoreKey.With(xctx.WithIdempotencyKey(t.Context(), "plain-key"), store)
+	for range 2 {
+		if _, err := modified.DoAny(ctx, map[string]any{"api_key": "plain"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("handler runs=%d, want 1 (non-secret values still persist and replay)", got)
+	}
+}
+
+// The guard's rejection is xerr.Validation (permanent class), so
+// kernel's default retry predicate must not retry it even when
+// :retry is present: a secret request is rejected before the handler
+// (0 runs), a secret response runs the handler exactly once.
+func TestGeneratedIdempotentSecretGuardNotRetried(t *testing.T) {
+	t.Parallel()
+	const token = "generated-secret-canary"
+	var reqRuns atomic.Int32
+	reqTarget := action.New("test.generated_secret_retry_req", func(_ context.Context, _ any) (any, error) {
+		reqRuns.Add(1)
+		return "ok", nil
+	}).Build()
+	reqModified := NewGeneratedModifierAction(reqTarget, []GeneratedModifier{
+		{Name: "retry", IntValue: 2},
+		{Name: "idempotent"},
+	})
+	ctx := xctx.WithIdempotencyKey(t.Context(), "secret-retry-req-key")
+	_, err := reqModified.DoAny(ctx, map[string]any{"api_key": secret.New(token)})
+	if err == nil {
+		t.Fatal("secret-bearing request with :retry error = nil, want rejection")
+	}
+	if xerr.KindFrom(err) != xerr.KindValidation {
+		t.Fatalf("rejection error = %v (%T), want xerr.Validation classification", err, err)
+	}
+	if got := reqRuns.Load(); got != 0 {
+		t.Fatalf("handler runs=%d, want 0 (rejected before handler, never retried)", got)
+	}
+
+	var resRuns atomic.Int32
+	resTarget := action.New("test.generated_secret_retry_res", func(_ context.Context, _ any) (any, error) {
+		resRuns.Add(1)
+		return map[string]any{"token": secret.New(token)}, nil
+	}).Build()
+	resModified := NewGeneratedModifierAction(resTarget, []GeneratedModifier{
+		{Name: "retry", IntValue: 2},
+		{Name: "idempotent"},
+	})
+	ctx = xctx.WithIdempotencyKey(t.Context(), "secret-retry-res-key")
+	_, err = resModified.DoAny(ctx, map[string]any{"q": "x"})
+	if err == nil {
+		t.Fatal("secret-bearing response with :retry error = nil, want rejection")
+	}
+	if xerr.KindFrom(err) != xerr.KindValidation {
+		t.Fatalf("rejection error = %v (%T), want xerr.Validation classification", err, err)
+	}
+	if got := resRuns.Load(); got != 1 {
+		t.Fatalf("handler runs=%d, want 1 (secret response rejected once, never retried)", got)
+	}
+}
+
+// Fail-closed pin: with no host store bound, the delegating store
+// still persists to its process-local fallback, so the guard must
+// reject secret-bearing values there too (unlike the source advisor,
+// which only consumes :idempotent under a configured host store).
+func TestGeneratedIdempotentSecretGuardWithoutHostStore(t *testing.T) {
+	t.Parallel()
+	const token = "generated-secret-canary"
+	var runs atomic.Int32
+	target := action.New("test.generated_secret_nostore", func(_ context.Context, _ any) (any, error) {
+		runs.Add(1)
+		return map[string]any{"token": secret.New(token)}, nil
+	}).Build()
+	modified := NewGeneratedModifierAction(target, []GeneratedModifier{{Name: "idempotent"}})
+	ctx := xctx.WithIdempotencyKey(t.Context(), "secret-nostore-key")
+	_, err := modified.DoAny(ctx, map[string]any{"q": "x"})
+	if err == nil {
+		t.Fatal("secret-bearing response without host store error = nil, want rejection")
+	}
+	if !strings.Contains(err.Error(), "cannot use idempotency persistence") {
+		t.Fatalf("rejection = %q, want persistence-ban message", err.Error())
+	}
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("handler runs=%d, want 1", got)
 	}
 }

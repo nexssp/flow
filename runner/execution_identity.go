@@ -12,7 +12,6 @@ import (
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
-	"github.com/nexssp/flow/compiler/secret"
 	flowevents "github.com/nexssp/flow/extensions/events"
 )
 
@@ -95,8 +94,7 @@ func runnerAtomAdvisor(journal action.Journal, idempotencyStore action.Idempoten
 				}
 			}
 		}
-		secretBearing := atom.SecretBoundary || atom.SecretArgBoundary ||
-			secret.TypeContains(atom.SecretRequestType) || secret.TypeContains(atom.SecretResponseType)
+		secretBearing := atom.SecretBearing()
 		if secretBearing && journal != nil {
 			return compiler.SourceError(atom.Pos, "%s: secret-bearing actions cannot be durably journaled", atom.Name)
 		}

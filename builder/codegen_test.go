@@ -1,12 +1,15 @@
 package builder
 
 import (
+	"context"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nexssp/kernel/action"
 
 	"github.com/nexssp/flow/compiler"
 	flowrequire "github.com/nexssp/flow/extensions/require"
@@ -29,6 +32,55 @@ func compileCodegenSource(t *testing.T, source string) runner.Compilation {
 		t.Fatalf("compile test Flow source for precompiled generation: %v", err)
 	}
 	return compiled
+}
+
+// Parity with the source runner's persistence ban (Step 3 / A4d):
+// precompiled codegen refuses to generate a secret-bearing atom at all,
+// so a builder-produced program can never journal or persist it — the
+// identical source program is refused by runnerAtomAdvisor. The atom
+// carries a secret boundary via an ArgSecret argument fed from a
+// @schema secret field, exactly like the source-path tests in
+// runner/secret_sink_test.go.
+func TestGenerateKernelProgramRejectsSecretBearingAtom(t *testing.T) {
+	consume := action.New("test.consume_secret", func(_ context.Context, _ map[string]any) (map[string]any, error) {
+		return map[string]any{"accepted": true}, nil
+	}).Build()
+	bundle := compiler.Bundle{
+		ID:        "codegen-secret-rejection-test",
+		Libraries: []action.Library{{Name: "test", Actions: []action.AnyAction{consume}}},
+		ArgSchemas: map[string][]compiler.ArgFieldSpec{
+			"test.consume_secret": {{Name: "api_key", Kind: compiler.ArgSecret}},
+		},
+	}
+	cfg, err := runner.BuildConfig(append(native.Bundles(), bundle))
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	const source = `@schema Request {
+  APIKey secret ` + "`json:\"api_key\"`" + `
+}
+@pipeline handle(request: Request)
+  test.consume_secret(api_key: .api_key)
+@end
+pipeline.handle`
+	prepared, err := runner.Preflight(t.Context(), cfg, source, "codegen.nflow")
+	if err != nil {
+		t.Fatalf("preflight test Flow source: %v", err)
+	}
+	compiled, err := runner.CompilePreparedForPrecompiledBuild(t.Context(), cfg, prepared)
+	if err != nil {
+		t.Fatalf("compile test Flow source for precompiled generation: %v", err)
+	}
+	_, err = generateKernelProgram(source, compiled, "codegen.nflow")
+	if err == nil {
+		t.Fatal("generateKernelProgram error = nil, want secret-boundary rejection")
+	}
+	if !strings.Contains(err.Error(), "secret-boundary handling") {
+		t.Fatalf("generateKernelProgram error = %q, want secret-boundary handling rejection", err.Error())
+	}
+	if !strings.Contains(err.Error(), "use nflow build --embedded") {
+		t.Fatalf("generateKernelProgram error = %q, want embedded-build guidance", err.Error())
+	}
 }
 
 func TestGenerateKernelProgramEmitsBareActionPipeline(t *testing.T) {

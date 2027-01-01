@@ -1390,34 +1390,9 @@ func generatedParseModifierInstruction(name, raw string, settings generatedResil
 		}
 		instruction.StringValues = items
 	case compiler.ModifierKindInt:
-		if descriptor.GeneratedRetry {
-			retries, explicit, err := compiler.ParseModifierRetryCount(raw)
-			if err != nil {
-				return instruction, fmt.Errorf("modifier :%s: %w", name, err)
-			}
-			if !explicit {
-				retries = settings.retryDefaultMax
-			}
-			instruction.IntValue = retries
-			instruction.RetryBackoff = settings.retryBackoff
-			instruction.RetryMinBackoffNanos = int64(settings.retryMinBackoff)
-			instruction.RetryMaxBackoffNanos = int64(settings.retryMaxBackoff)
-			instruction.RetryAll = settings.retryAll
-			break
+		if err := generatedParseIntModifier(name, raw, descriptor, settings, &instruction); err != nil {
+			return instruction, err
 		}
-		if name == "rate_limit" {
-			value, err := compiler.ParseModifierRateLimit(raw)
-			if err != nil {
-				return instruction, fmt.Errorf("modifier :%s: %w", name, err)
-			}
-			instruction.IntValue = value
-			break
-		}
-		value, err := strconv.Atoi(raw)
-		if err != nil {
-			return instruction, fmt.Errorf("modifier :%s: parse int: %w", name, err)
-		}
-		instruction.IntValue = value
 	case compiler.ModifierKindInt32:
 		limit, err := compiler.ParseModifierConcurrency(raw)
 		if err != nil {
@@ -1431,13 +1406,7 @@ func generatedParseModifierInstruction(name, raw string, settings generatedResil
 		}
 		instruction.StringValue = raw
 	case compiler.ModifierKindString:
-		if descriptor.GeneratedCircuit {
-			instruction.StringValue = strings.TrimSpace(raw)
-			instruction.CircuitFailureThreshold = settings.breakerFailureThreshold
-			instruction.CircuitResetTimeoutNanos = int64(settings.breakerResetTimeout)
-			break
-		}
-		instruction.StringValue = raw
+		generatedParseStringModifier(raw, descriptor, settings, &instruction)
 	case compiler.ModifierKindAny, compiler.ModifierKindInt64, compiler.ModifierKindFloat64:
 		// No built-in descriptor uses these kinds; keep the switch
 		// exhaustive so a future descriptor kind cannot silently
@@ -1447,6 +1416,48 @@ func generatedParseModifierInstruction(name, raw string, settings generatedResil
 		return instruction, fmt.Errorf("precompiled build does not yet support modifier :%s; use nflow build --embedded", name)
 	}
 	return instruction, nil
+}
+
+func generatedParseIntModifier(name, raw string, descriptor compiler.ModifierDescriptor, settings generatedResilienceSettings, instruction *generatedModifierInstruction) error {
+	if descriptor.GeneratedRetry {
+		retries, explicit, err := compiler.ParseModifierRetryCount(raw)
+		if err != nil {
+			return fmt.Errorf("modifier :%s: %w", name, err)
+		}
+		if !explicit {
+			retries = settings.retryDefaultMax
+		}
+		instruction.IntValue = retries
+		instruction.RetryBackoff = settings.retryBackoff
+		instruction.RetryMinBackoffNanos = int64(settings.retryMinBackoff)
+		instruction.RetryMaxBackoffNanos = int64(settings.retryMaxBackoff)
+		instruction.RetryAll = settings.retryAll
+		return nil
+	}
+	if name == "rate_limit" {
+		value, err := compiler.ParseModifierRateLimit(raw)
+		if err != nil {
+			return fmt.Errorf("modifier :%s: %w", name, err)
+		}
+		instruction.IntValue = value
+		return nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return fmt.Errorf("modifier :%s: parse int: %w", name, err)
+	}
+	instruction.IntValue = value
+	return nil
+}
+
+func generatedParseStringModifier(raw string, descriptor compiler.ModifierDescriptor, settings generatedResilienceSettings, instruction *generatedModifierInstruction) {
+	if descriptor.GeneratedCircuit {
+		instruction.StringValue = strings.TrimSpace(raw)
+		instruction.CircuitFailureThreshold = settings.breakerFailureThreshold
+		instruction.CircuitResetTimeoutNanos = int64(settings.breakerResetTimeout)
+		return
+	}
+	instruction.StringValue = raw
 }
 
 func generatedModifierInstructionsExpression(instructions []generatedModifierInstruction) string {
@@ -2799,7 +2810,11 @@ func generatedAtomUnsupportedFeatures(atom *compiler.Atom) []string {
 	if atom.ConfigInject {
 		unsupported = append(unsupported, "configuration injection")
 	}
-	if atom.SecretBoundary || atom.SecretArgBoundary || atom.SecretRequestType != nil || atom.SecretResponseType != nil || atom.SecretInputNormalizer {
+	// SecretBearing is the shared persistence-policy predicate
+	// (compiler.Atom.SecretBearing); codegen additionally refuses
+	// non-nil secret request/response types and input normalizers
+	// because it cannot generate their runtime handling at all.
+	if atom.SecretBearing() || atom.SecretRequestType != nil || atom.SecretResponseType != nil || atom.SecretInputNormalizer {
 		unsupported = append(unsupported, "secret-boundary handling")
 	}
 	if atom.ProjectionValidated {

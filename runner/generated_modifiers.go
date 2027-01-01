@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/nexssp/kernel/action"
+	"github.com/nexssp/kernel/xerr"
 	"golang.org/x/time/rate"
 
 	"github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/compiler/secret"
 	"github.com/nexssp/flow/internal/requestkey"
 )
 
@@ -106,6 +108,19 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 		case "dedup":
 			builder = builder.Dedup(requestkey.Default)
 		case "idempotent":
+			// Parity with the source runner (runnerAtomAdvisor): a
+			// secret-bearing action must never persist through the
+			// idempotency store. Precompiled codegen already refuses to
+			// emit secret-bearing atoms, so builder-produced graphs
+			// cannot reach this; hand-built graphs bypass codegen, and
+			// kernel exposes no request/response types on action meta
+			// to check statically. The guard therefore inspects the
+			// runtime request/response values instead: it runs inside
+			// the idempotency boundary (UseOnExecution), so a replay
+			// never re-checks, and it fails before the handler runs and
+			// before anything is stored when either value carries a
+			// secret.Value.
+			builder = builder.UseOnExecution(generatedSecretBearingGuard(builder))
 			builder = builder.IdempotentWithStore(newGeneratedIdempotencyStore())
 		case "rate_limit":
 			builder = applyGeneratedRateLimit(builder, modifier.IntValue)
@@ -248,6 +263,47 @@ func generatedModifierErrorAction(message string) action.AnyAction {
 	return action.New("generated.modifier", func(context.Context, any) (any, error) {
 		return nil, fmt.Errorf("%s", message)
 	}).Build()
+}
+
+// generatedSecretBearingGuard rejects a generated :idempotent call whose
+// runtime request or response contains a secret.Value. It is the
+// generated-path counterpart of the source runner's compile-time ban
+// (compiler.Atom.SecretBearing): builder-produced graphs cannot contain
+// secret-bearing atoms at all, so this only fires for hand-built graphs
+// via the direct Go API. The guard is installed unconditionally with
+// :idempotent — even when no host store is bound, the delegating store
+// still persists to its process-local fallback, so the ban must apply
+// there too (unlike the source advisor, which only consumes
+// :idempotent when a host store is configured). The rejection is an
+// xerr.Validation (permanent class): it carries structured
+// classification for downstream status mapping and is never retried by
+// kernel's default retry predicate, even alongside :retry. The error
+// names the action as currently described by the builder (so an
+// earlier :name modifier is honored, matching applyGeneratedRateLimit)
+// and never echoes request or response content.
+func generatedSecretBearingGuard(builder *action.Builder[any, any]) action.Middleware[any, any] {
+	name := "generated action"
+	if meta := builder.Describe(); meta != nil && strings.TrimSpace(meta.Name) != "" {
+		name = meta.Name
+	}
+	rejection := func() error {
+		return xerr.Validation(name + ": secret-bearing actions cannot use idempotency persistence")
+	}
+	return func(next action.Fn[any, any]) action.Fn[any, any] {
+		return func(ctx context.Context, req any) (any, error) {
+			if secret.Contains(req) {
+				return nil, rejection()
+			}
+			res, err := next(ctx, req)
+			if err != nil {
+				return res, err
+			}
+			if secret.Contains(res) {
+				return nil, rejection()
+			}
+			return res, nil
+		}
+	}
 }
 
 // --- Context-resolved host policy backends (Step 1: PolicyServices) ---

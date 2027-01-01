@@ -5,6 +5,8 @@ import (
 	"reflect"
 
 	"github.com/nexssp/kernel/action"
+
+	"github.com/nexssp/flow/compiler/secret"
 )
 
 // Expr is the root of the AST. Every node knows how to report its children,
@@ -97,6 +99,23 @@ type ModifierSource struct {
 
 func (*Atom) Node()            {}
 func (*Atom) Children() []Expr { return nil }
+
+// SecretBearing reports whether this call carries secret material under
+// the compiler's secret-flow analysis: a secret boundary, a secret-typed
+// argument, or a request/response type containing a secret.Value. This is
+// the single definition of "secret-bearing" for persistence policy: the
+// source runner (runnerAtomAdvisor) refuses to journal or persist
+// idempotency for such atoms, and precompiled codegen refuses to generate
+// them at all (builder.generatedAtomUnsupportedFeatures). SecretInputNormalizer
+// is deliberately excluded: it marks input normalization, not secret
+// carriage, so a normalizer-only atom is not persistence-banned.
+func (a *Atom) SecretBearing() bool {
+	if a == nil {
+		return false
+	}
+	return a.SecretBoundary || a.SecretArgBoundary ||
+		secret.TypeContains(a.SecretRequestType) || secret.TypeContains(a.SecretResponseType)
+}
 
 // PipeExpr: left -> right.
 type PipeExpr struct {
