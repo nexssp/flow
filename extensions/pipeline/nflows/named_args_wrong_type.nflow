@@ -4,7 +4,7 @@
   name! string
   count! int
 }
-@pipeline invoke_mcp_tool(request: !ToolInvokeInput)
+@pipeline invoke_mcp_tool(request: !ToolInvokeInput) {
   noop
-@end
+}
 pipeline.invoke_mcp_tool(name: "echo", count: "not-an-int")

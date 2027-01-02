@@ -1,13 +1,13 @@
-// Package pipeline provides the `@pipeline NAME ... @end` directive.
+// Package pipeline provides the `@pipeline NAME { ... }` directive.
 // The block is stored in meta["pipelines"] and compiled into a
 // sub-action mounted on the resolver by the Materialize step, so
 // later pipelines can reference it by name.
 //
 // Typical use:
 //
-//	@pipeline safe_fetch
+//	@pipeline safe_fetch {
 //	  fetch -> validate
-//	@end
+//	}
 //
 //	{ url: "https://x" } -> safe_fetch
 package pipeline
@@ -50,9 +50,9 @@ func Bundle(_ map[string]string) compiler.Bundle {
 					DSL: `@schema Response {
 						  Value string ` + "`json:\"value\" default:\"\"`" + `
 						}
-						@pipeline invalid(): Response
+						@pipeline invalid(): Response {
 						  runtime.noop
-						@end
+						}
 						`,
 					ExpectCompileError: "response schemas must not declare defaults",
 				}},

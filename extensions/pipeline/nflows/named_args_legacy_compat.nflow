@@ -1,10 +1,10 @@
 @description "Existing object construction followed by a pipeline call remains supported"
-@pipeline lookup
+@pipeline lookup {
   { query, locale }
-@end
-@pipeline page
+}
+@pipeline page {
   { query: .search_text, locale: "en" } -> pipeline.lookup
-@end
+}
 @assert {
   .query == "from existing call syntax"
   .locale == "en"

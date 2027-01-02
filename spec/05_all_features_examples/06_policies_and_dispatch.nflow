@@ -7,10 +7,10 @@
 @profile example_policy
   :parent=base_policy
   :tag="offline-example"
-@pipeline profiled
+@pipeline profiled {
   :profile=example_policy
   "profiled"
-@end
+}
 @pool demo_workers [noop] { strategy: "failover" }
 @hook:hook.verify
 @assert: result.profiled == "profiled"

@@ -3,7 +3,7 @@
 @schema Request {
   task string
 }
-@pipeline typed(order_req: Request)
+@pipeline typed(order_req: Request) {
   noop as order_req
-@end
+}
 pipeline.typed

@@ -12,10 +12,10 @@
   :retry=1
   :circuit_breaker=benchmark-read
   :concurrency=4
-@pipeline benchmark
+@pipeline benchmark {
   :profile=benchmark_read
   { status: "ok", scenario: "resilient" }
-@end
+}
 @assert: result.status == "ok"
 @assert: result.scenario == "resilient"
 {}

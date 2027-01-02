@@ -1,7 +1,7 @@
 @description "spec: typed []string request and response validate scalar arrays"
-@pipeline words(request: []string): []string
+@pipeline words(request: []string): []string {
   noop
-@end
+}
 {value: ["first", "second"]}
   -> pick(field: "value")
 -> pipeline.words

@@ -97,9 +97,9 @@ func TestExplainActionGraph_TextJSONAndDOT(t *testing.T) {
 
 func TestExplainActionGraph_UsesMaterializedPipelineProgram(t *testing.T) {
 	cfg := explainConfig(t)
-	source := `@pipeline work
+	source := `@pipeline work {
   noop -> noop
-@end
+}
 pipeline.work`
 	var output bytes.Buffer
 	if err := renderExplainActionGraph(context.Background(), &output, cfg, source, "pipeline.nflow", true, false); err != nil {

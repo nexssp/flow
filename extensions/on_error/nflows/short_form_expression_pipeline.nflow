@@ -1,10 +1,10 @@
 @description "The expression short form accepts a parenthesized recovery pipeline"
-@pipeline first_recovery
+@pipeline first_recovery {
   "first"
-@end
-@pipeline second_recovery
+}
+@pipeline second_recovery {
   "second"
-@end
+}
 @assert: result == "second"
 runtime.fail ( kind: "NotFound", message: "missing" )
 ? on_error (pipeline.first_recovery -> pipeline.second_recovery)

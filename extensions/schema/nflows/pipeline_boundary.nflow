@@ -5,9 +5,9 @@
   depth int `default:"1" validate:"gte=1"`
 }
 
-@pipeline handle(request: Request)
+@pipeline handle(request: Request) {
   noop
-@end
+}
 
 {}
   -> pipeline.handle

@@ -54,9 +54,9 @@ func TestPipelineRequestResponseSchemaContract(t *testing.T) {
   Message  string ` + "`json:\"message\" validate:\"required\"`" + `
   Optional string ` + "`json:\"optional\"`" + `
 }
-@pipeline handle(request: Request): Response
+@pipeline handle(request: Request): Response {
   test.contract
-@end
+}
 `
 	prepared, err := Preflight(t.Context(), cfg, source, "pipeline-schema-contract.nflow")
 	if err != nil {
@@ -139,10 +139,10 @@ func TestPipelineResponseSchemaDefaultsRejectedBeforeExecution(t *testing.T) {
 		signature  string
 		defaultTag string
 	}{
-		{name: "empty response tag", signature: "@pipeline handle(): Response", defaultTag: `default:""`},
-		{name: "nonempty response tag", signature: "@pipeline handle(): Response", defaultTag: `default:"response-default"`},
-		{name: "empty shared tag", signature: "@pipeline handle(request: Response): Response", defaultTag: `default:""`},
-		{name: "nonempty shared tag", signature: "@pipeline handle(request: Response): Response", defaultTag: `default:"response-default"`},
+		{name: "empty response tag", signature: "@pipeline handle(): Response {", defaultTag: `default:""`},
+		{name: "nonempty response tag", signature: "@pipeline handle(): Response {", defaultTag: `default:"response-default"`},
+		{name: "empty shared tag", signature: "@pipeline handle(request: Response): Response {", defaultTag: `default:""`},
+		{name: "nonempty shared tag", signature: "@pipeline handle(request: Response): Response {", defaultTag: `default:"response-default"`},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			source := `@schema Response {
@@ -150,7 +150,7 @@ func TestPipelineResponseSchemaDefaultsRejectedBeforeExecution(t *testing.T) {
 }
 ` + testCase.signature + `
   test.response_default_guard
-@end
+}
 `
 			_, err := Execute(t.Context(), cfg, source, "response-default-guard.nflow", map[string]any{})
 			if err == nil {
@@ -198,12 +198,12 @@ func TestPipelineSchemaStrictnessIsPerBoundary(t *testing.T) {
 @schema Response {
   Message string ` + "`json:\"message\" validate:\"required\"`" + `
 }
-@pipeline strict_request(request: !Request)
+@pipeline strict_request(request: !Request) {
   test.strict_contract
-@end
-@pipeline strict_response(): !Response
+}
+@pipeline strict_response(): !Response {
   test.strict_contract
-@end
+}
 `
 	prepared, err := Preflight(t.Context(), cfg, source, "strict-pipeline-schema.nflow")
 	if err != nil {
@@ -270,9 +270,9 @@ func TestPipelineSchemaSharedAliasValidatesBothBoundaries(t *testing.T) {
 	source := `@schema Shared {
 	  Name string ` + "`json:\"name\" validate:\"required\"`" + `
 }
-@pipeline handle(request: Shared): Shared
+@pipeline handle(request: Shared): Shared {
 	  test.shared_schema
-@end
+}
 `
 	prepared, err := Preflight(t.Context(), cfg, source, "shared-pipeline-schema.nflow")
 	if err != nil {
@@ -335,9 +335,9 @@ func TestPipelineResponseOnlySchemaPreservesNilRequest(t *testing.T) {
 	source := `@schema HealthResponse {
 	  Status string ` + "`json:\"status\" validate:\"required\"`" + `
 }
-@pipeline health(): HealthResponse
+@pipeline health(): HealthResponse {
 	  test.bodyless_get
-@end
+}
 `
 	prepared, err := Preflight(t.Context(), cfg, source, "bodyless-get-response-schema.nflow")
 	if err != nil {
@@ -408,12 +408,12 @@ func TestPipelineResponseSchemaPreservesTypedResultAndChecksJSONFields(t *testin
   Message string  ` + "`json:\"message\" validate:\"required\"`" + `
   Meta    Details ` + "`json:\"details\"`" + `
 }
-@pipeline permissive(): Response
+@pipeline permissive(): Response {
   test.typed_response
-@end
-@pipeline strict(): !Response
+}
+@pipeline strict(): !Response {
   test.typed_response
-@end
+}
 `
 	prepared, err := Preflight(t.Context(), cfg, source, "typed-response-schema.nflow")
 	if err != nil {

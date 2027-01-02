@@ -1,5 +1,5 @@
 @description "Projection: preserve spread sources and apply explicit overrides"
-@pipeline advanced_spread_precedence
+@pipeline advanced_spread_precedence {
   {
     ...,
     state: {
@@ -26,7 +26,7 @@
     attempt: .attempt,
     current_stage: .current_stage
   }
-@end
+}
 {
   request_id: "REQ-42",
   state: {

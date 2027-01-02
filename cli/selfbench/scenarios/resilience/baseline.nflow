@@ -1,7 +1,7 @@
 @description "Resilience benchmark baseline: one local literal value without policy middleware"
 @assert: result == "ok"
-@pipeline benchmark
+@pipeline benchmark {
   "ok"
-@end
+}
 {}
 -> pipeline.benchmark

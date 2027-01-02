@@ -1,7 +1,7 @@
 @description "@pipeline compiles a reusable fragment"
-@pipeline named
+@pipeline named {
   "named"
-@end
+}
 @assert: result == "named"
 {}
   -> pipeline.named

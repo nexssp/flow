@@ -3,9 +3,9 @@
 @schema FixtureReady {
   message! string
 }
-@pipeline handle_fixture_ready(fixture_ready: !FixtureReady)
+@pipeline handle_fixture_ready(fixture_ready: !FixtureReady) {
   {message: fixture_ready.message} -> cov.assert_fixture_event
-@end
+}
 @events {
   observe selftestkit.events.fixture_ready -> pipeline.handle_fixture_ready
 }

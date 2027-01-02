@@ -20,7 +20,7 @@
   status! string
 }
 
-@pipeline review_transfer(transfer: !TransferRequest): !TransferDecision
+@pipeline review_transfer(transfer: !TransferRequest): !TransferDecision {
   approval.finance_review
     -> {
       transfer_id: .transfer_id,
@@ -29,7 +29,7 @@
       beneficiary: .beneficiary,
       status: "approved"
     }
-@end
+}
 
 {
   transfer_id: "TR-1042",

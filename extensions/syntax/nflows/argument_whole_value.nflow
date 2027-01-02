@@ -1,6 +1,6 @@
 @description "Whole-value dot and unwrapped names preserve scalar and collection inputs"
 @func whole_value.echo(value string) string = value
-@pipeline argument_scope
+@pipeline argument_scope {
   noop as person
   -> {
     original_name: input.name,
@@ -8,10 +8,10 @@
     binding_name: person.name,
     name,
   }
-@end
-@pipeline scalar_passthrough
+}
+@pipeline scalar_passthrough {
   noop
-@end
+}
 parallel {
   text: "the exact scalar"
   -> {value: .} -> pick(field: "value"),

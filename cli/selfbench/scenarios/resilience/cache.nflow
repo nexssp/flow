@@ -1,8 +1,8 @@
 @description "Response-cache benchmark: repeated identical calls use the local warm cache"
 @assert: result == "ok"
-@pipeline benchmark
+@pipeline benchmark {
   :cache=1m
   "ok"
-@end
+}
 {}
 -> pipeline.benchmark

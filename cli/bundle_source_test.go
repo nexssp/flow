@@ -24,7 +24,7 @@ func init() {
 			ID:        "bundle-source-cli-test",
 			Libraries: []action.Library{{Name: "ai", Actions: []action.AnyAction{prompt}}},
 			SourceModules: fstest.MapFS{
-				"workflows/critic.nflow": &fstest.MapFile{Data: []byte("@require example.invalid/bundle-source-cli-test v1.0.0 as ai\n@pipeline review\n  ai.prompt\n@end\n")},
+				"workflows/critic.nflow": &fstest.MapFile{Data: []byte("@require example.invalid/bundle-source-cli-test v1.0.0 as ai\n@pipeline review {\n  ai.prompt\n}\n")},
 			},
 			ExportedModules: []string{"workflows/critic.nflow"},
 		}

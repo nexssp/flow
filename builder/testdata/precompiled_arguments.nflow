@@ -6,13 +6,13 @@
 @schema RootRequest {
   Current string `json:"current" default:"typed-default"`
 }
-@pipeline lookup(request: !LookupRequest)
+@pipeline lookup(request: !LookupRequest) {
   {
     query: .search_text,
     region: .region
   }
-@end
-@pipeline scoped
+}
+@pipeline scoped {
   runtime.noop as person
   -> {
     binding_name: person.name,
@@ -20,8 +20,8 @@
     payload_name: input.payload.name,
     name,
   }
-@end
-@pipeline typed_projection(request: RootRequest)
+}
+@pipeline typed_projection(request: RootRequest) {
   { request: { task: "current" } }
   -> assert(.request.task == "current" && request.current == "typed-default", "typed and current roots were mixed")
   -> if (.request.task == "current" && request.current == "typed-default") {
@@ -29,7 +29,7 @@
   } else {
     { task: "unexpected", current: "unexpected", version: "unexpected" }
   }
-@end
+}
 parallel {
   dynamic_arguments: runtime.with(
       arithmetic: .score + 1,

@@ -1,5 +1,5 @@
 @description "Projection: spread visible pipeline bindings and the whole original input"
-@pipeline binding_spread
+@pipeline binding_spread {
   { a: 1, b: 2, nested: { x: 10 } } as ctx
   -> { items: ["p", "q"] } as rows_source
   -> { marker: "current", ctx: { a: 999, collision: true } }
@@ -19,7 +19,7 @@
       item: #
     })
   }
-@end
+}
 
 { marker: "original", original_only: true, a: 999 }
 -> pipeline.binding_spread

@@ -8,27 +8,27 @@
   id! string
 }
 
-@pipeline create_task(request: TaskRequest): TaskResponse
+@pipeline create_task(request: TaskRequest): TaskResponse {
   # This local catch wraps only the body. Request and response boundaries
   # surround the pipeline call and must be caught by the outer directive.
   @on_error {
     when error.kind == xerr.KindValidation -> pipeline.inner_body_recovery
   }
   { id: "task-1" }
-@end
+}
 
-@pipeline inner_body_recovery
+@pipeline inner_body_recovery {
   { route: "inner-body-catch" }
-@end
-@pipeline request_schema_recovery
+}
+@pipeline request_schema_recovery {
   { route: "request-schema", kind: "Validation" }
-@end
-@pipeline email_field_recovery
+}
+@pipeline email_field_recovery {
   { route: "email-field", kind: "Validation" }
-@end
-@pipeline response_schema_recovery
+}
+@pipeline response_schema_recovery {
   { route: "response-schema", kind: "Validation" }
-@end
+}
 
 @on_error {
   when error.kind == xerr.KindValidation and error.message startsWith "schema TaskRequest" and error.details[0].Field == "email" -> pipeline.email_field_recovery,

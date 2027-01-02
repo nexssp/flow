@@ -8,14 +8,14 @@ Each `supervisor.run` call accepts up to 100,000 child tasks and runs at most 25
 
 ```nflow
 @require nodes_supervisor
-@pipeline backend_services
+@pipeline backend_services {
   supervisor.serve(
     services: [
       { id: "http", action: "thttp.listen", payload: .http_config },
       { id: "worker", action: "tworker.listen", depends_on: ["http"], enabled: .worker_enabled, payload: .worker_config }
     ]
   )
-@end
+}
 ```
 
 The same shape is exercised end-to-end as a self-test fixture at

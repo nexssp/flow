@@ -10,12 +10,12 @@
   label! string
 }
 
-@pipeline double(request: ValueInput)
+@pipeline double(request: ValueInput) {
   { value: request.value * 2, label: request.label } -> runtime.noop
-@end
+}
 
-@pipeline double_then_increment(request: ValueInput): ValueOutput
+@pipeline double_then_increment(request: ValueInput): ValueOutput {
   pipeline.double -> { value: .value + 1, label: .label }
-@end
+}
 
 pipeline.double_then_increment

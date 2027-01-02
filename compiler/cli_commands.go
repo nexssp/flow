@@ -77,8 +77,14 @@ func pipelineDeclarationModifiers(lines []string, index int) []string {
 	}
 
 	var mods []string
-	if text := strings.TrimSpace(line[pos:]); text != "" && !lexical.IsHeaderComment(text) {
-		parsed, _, err := parseDeclarationModifiersDetailed(text, Position{Line: index + 1})
+	headerText := strings.TrimSpace(line[pos:])
+	if strings.HasPrefix(headerText, "{") {
+		headerText = ""
+	} else if trimmed, found := strings.CutSuffix(headerText, "{"); found {
+		headerText = strings.TrimSpace(trimmed)
+	}
+	if headerText != "" && !lexical.IsHeaderComment(headerText) {
+		parsed, _, err := parseDeclarationModifiersDetailed(headerText, Position{Line: index + 1})
 		if err != nil {
 			return nil
 		}
@@ -88,6 +94,9 @@ func pipelineDeclarationModifiers(lines []string, index int) []string {
 	for next := index + 1; next < len(lines); next++ {
 		text := strings.TrimSpace(lines[next])
 		if text == "" || lexical.IsHeaderComment(text) {
+			continue
+		}
+		if text == "{" {
 			continue
 		}
 		if !strings.HasPrefix(text, ":") || headerIndent(lines[next]) <= indent {

@@ -110,7 +110,7 @@ var flowSnippets = []lspSnippet{
 	{label: "flow-projection", insertText: "{ field: .input }", detail: "Inline projection"},
 	{label: "flow-loop", insertText: "loop( body.node ) until( condition )", detail: "Bounded loop"},
 	{label: "flow-node", insertText: "namespace.node :timeout=10s :retry=2", detail: "Configured action node"},
-	{label: "flow-pipeline", insertText: "@pipeline name\n  :timeout=10s\n  :retry=2\n\n  ${1:source.node}\n@end", detail: "Named pipeline with multiline modifiers"},
+	{label: "flow-pipeline", insertText: "@pipeline name {\n  :timeout=10s\n  :retry=2\n\n  ${1:source.node}\n}", detail: "Named pipeline with multiline modifiers"},
 	{label: "flow-assert", insertText: "@assert {\n  result.ok == true\n}", detail: "Post-run assertion block"},
 	{label: "flow-assert-expression", insertText: "@assert: ${1:result.ok == true}", detail: "Single-expression assertion (Flow v0.42.0)"},
 	{label: "flow-assert-inline", insertText: "@assert: { ${1:result.ok == true}, ${2:result.count > 0} }", detail: "Compact assertion list (Flow v0.42.0)"},

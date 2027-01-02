@@ -109,8 +109,8 @@ func TestProjectionSpreadOnlyAcceptsLexicalBindings(t *testing.T) {
 	cfg, err := runner.BuildConfig(native.Bundles())
 	ktest.RequireNoError(t, err)
 	for _, source := range []string{
-		"@pipeline probe\n  { defaults: { a: 1 } }\n  -> { ...defaults }\n@end\npipeline.probe",
-		"@pipeline probe\n  { a: 1 }\n  -> { ...__root__ }\n@end\npipeline.probe",
+		"@pipeline probe {\n  { defaults: { a: 1 } }\n  -> { ...defaults }\n}\npipeline.probe",
+		"@pipeline probe {\n  { a: 1 }\n  -> { ...__root__ }\n}\npipeline.probe",
 	} {
 		if _, err := runner.Execute(t.Context(), cfg, source, "non_binding_spread.nflow", nil); err == nil || !strings.Contains(err.Error(), "cannot spread unknown identifier") {
 			t.Fatalf("Execute() error = %v, want unknown spread identifier error", err)

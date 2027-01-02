@@ -350,7 +350,7 @@ func TestHarnessWithRequirementsCarriesNestedBundleSourceOptionsToRuntime(t *tes
 	t.Setenv(harnessCacheEnv, filepath.Join(root, "cache"))
 	moduleRoot := filepath.Join(root, "backend")
 	writeLocalSourceBundleFixture(t, moduleRoot, "example.invalid/backend", "backend_bundle",
-		"@require ../child { value: \"nested-option\" }\n@pipeline result\n  {} -> child.get\n@end\n", "private.marker\n")
+		"@require ../child { value: \"nested-option\" }\n@pipeline result {\n  {} -> child.get\n}\n", "private.marker\n")
 	writeSourceGraphFixture(t, filepath.Join(moduleRoot, "nexssflow", "child", "library.go"), `package child
 
 import (

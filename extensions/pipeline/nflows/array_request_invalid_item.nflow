@@ -2,9 +2,9 @@
 @schema Item {
   name! string
 }
-@pipeline items(request: []Item)
+@pipeline items(request: []Item) {
   noop
-@end
+}
 {value: [{}]}
   -> pick(field: "value")
 -> pipeline.items ? on_error {

@@ -42,7 +42,7 @@ func TestDiscoverFixtures_LoadsCompanionFilesFromPerFixtureDirectory(t *testing.
 	fixtures := fstest.MapFS{
 		"nflows/happy/read.nflow":       &fstest.MapFile{Data: []byte("@description \"Happy: read a local fixture\"\nnoop")},
 		"nflows/happy/read/input.txt":   &fstest.MapFile{Data: []byte("example input\n")},
-		"nflows/happy/read/child.nflow": &fstest.MapFile{Data: []byte("@pipeline child\n  noop\n@end\n")},
+		"nflows/happy/read/child.nflow": &fstest.MapFile{Data: []byte("@pipeline child {\n  noop\n}\n")},
 		"nflows/edge/no_data.nflow":     &fstest.MapFile{Data: []byte("@description \"Edge: no sidecar directory\"\nnoop")},
 	}
 
@@ -79,7 +79,7 @@ func TestDiscoverFixtures_LoadsFlatCompanionFiles(t *testing.T) {
 		"nflows/read.nflow":                  &fstest.MapFile{Data: []byte("@description \"Read flat inputs\"\nnoop")},
 		"nflows/read--input.txt":             &fstest.MapFile{Data: []byte("example input\n")},
 		"nflows/read--schemas--settings.yml": &fstest.MapFile{Data: []byte("host: example.test\n")},
-		"nflows/read--child.nflow":           &fstest.MapFile{Data: []byte("@pipeline child\n  noop\n@end\n")},
+		"nflows/read--child.nflow":           &fstest.MapFile{Data: []byte("@pipeline child {\n  noop\n}\n")},
 		"nflows/no_data.nflow":               &fstest.MapFile{Data: []byte("@description \"No sidecars\"\nnoop")},
 	}
 
@@ -119,8 +119,8 @@ func TestDiscoverFixtures_LoadsRecursiveDiamondIncludeTree(t *testing.T) {
 		"@include \"./includes/left.nflow\" AS left\n" +
 		"@include \"./includes/right.nflow\" AS right\n" +
 		"left.run\nright.run\n"
-	left := "@include \"./shared.nflow\" AS common\n@pipeline run\n  noop\n@end\n"
-	right := "@include \"./shared.nflow\" AS common\n@pipeline run\n  noop\n@end\n"
+	left := "@include \"./shared.nflow\" AS common\n@pipeline run {\n  noop\n}\n"
+	right := "@include \"./shared.nflow\" AS common\n@pipeline run {\n  noop\n}\n"
 	shared := "@symbols common {\n  label: \"shared\"\n}\n"
 	fixtures := fstest.MapFS{
 		"nflows/root.nflow":            &fstest.MapFile{Data: []byte(root)},
@@ -164,7 +164,7 @@ func TestDiscoverFixtures_StagesFlatCompanionIncludeAtSourcePath(t *testing.T) {
 	t.Parallel()
 
 	root := "@include \"./child.nflow\" AS child\nchild.run\n"
-	child := "@pipeline run\n  noop\n@end\n"
+	child := "@pipeline run {\n  noop\n}\n"
 	fixtures := fstest.MapFS{
 		"nflows/root.nflow":        &fstest.MapFile{Data: []byte(root)},
 		"nflows/root--child.nflow": &fstest.MapFile{Data: []byte(child)},

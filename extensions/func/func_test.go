@@ -202,9 +202,9 @@ func TestFuncSupportsArraysAndObjects(t *testing.T) {
 }
 @func collections.sameLines(lines []string) []string = lines
 @func collections.sameEvent(event map[string]any) map[string]any = event
-@pipeline collections_roundtrip(req: CollectionsInput): !CollectionsResult
+@pipeline collections_roundtrip(req: CollectionsInput): !CollectionsResult {
   { lines: collections.sameLines(req.lines), event: collections.sameEvent(req.event) }
-@end
+}
 pipeline.collections_roundtrip
 `
 	if _, err := runner.Compile(t.Context(), strictCfg, strictSource, "collection-functions-strict.nflow"); err != nil {
@@ -543,7 +543,7 @@ func TestFuncRejectsDuplicateDeclarationsAndCrossSourceShadowing(t *testing.T) {
 		t.Fatalf("duplicate function error = %v, want duplicate declaration", err)
 	}
 
-	inherited := "@func commerce.value() int = 1\n@pipeline child\n  @func commerce.value() int = 2\n  { value: commerce.value() }\n@end\n{} -> pipeline.child"
+	inherited := "@func commerce.value() int = 1\n@pipeline child {\n  @func commerce.value() int = 2\n  { value: commerce.value() }\n}\n{} -> pipeline.child"
 	if _, err := runner.Compile(t.Context(), cfg, inherited, "shadowed-func.nflow"); err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Fatalf("inherited duplicate function error = %v, want duplicate", err)
 	}

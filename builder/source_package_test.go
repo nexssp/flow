@@ -21,7 +21,7 @@ func TestPackagedSourcesPreserveIncludeInputsAndRewriteChildRequires(t *testing.
 	child := filepath.Join(root, "parts", "child.nflow")
 	local := filepath.Join(root, "local")
 	writeSourceGraphFixture(t, flow, "@include parts/child.nflow\n")
-	writeSourceGraphFixture(t, child, "@require ../local\n@const ACTION = \"runtime.noop\"\n@pipeline named\n{} -> ${ACTION}\n@end\n")
+	writeSourceGraphFixture(t, child, "@require ../local\n@const ACTION = \"runtime.noop\"\n@pipeline named {\n{} -> ${ACTION}\n}\n")
 	writeSourceGraphFixture(t, filepath.Join(local, "go.mod"), "module example.invalid/local\ngo 1.26.9\n")
 	writeSourceGraphFixture(t, filepath.Join(local, "library.go"), "package local\n")
 	reqs := []require.Requirement{{Import: "example.invalid/local", LocalPath: local, ModuleRoot: local}}

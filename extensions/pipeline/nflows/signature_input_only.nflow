@@ -2,9 +2,9 @@
 @schema LookupRequest {
   name! string
 }
-@pipeline lookup(lookup_req: LookupRequest)
+@pipeline lookup(lookup_req: LookupRequest) {
   {name: (lookup_req.name ?? "Lin")}
-@end
+}
 {name: "Lin"}
   -> pipeline.lookup
 @assert: name == "Lin"

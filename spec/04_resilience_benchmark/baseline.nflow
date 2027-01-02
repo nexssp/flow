@@ -1,7 +1,7 @@
 @description "Benchmark baseline: a minimal local workflow without resilience modifiers"
-@pipeline benchmark
+@pipeline benchmark {
   { status: "ok", scenario: "baseline" }
-@end
+}
 @assert: result.status == "ok"
 @assert: result.scenario == "baseline"
 {}

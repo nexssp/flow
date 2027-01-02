@@ -39,6 +39,13 @@ type DeclarationHeader struct {
 	KeywordSpan     SourceSpan
 	NameSpan        SourceSpan
 	HeaderSpan      SourceSpan
+	// HasBrace reports that the header ends with an unquoted '{' opening a
+	// braced block. BraceLine and BraceColumn locate it in the request's
+	// lines (0-based); BraceSpan is its span in original source coordinates.
+	HasBrace    bool
+	BraceLine   int
+	BraceColumn int
+	BraceSpan   SourceSpan
 }
 
 func ParseDeclarationHeaderWithSpans(req DirectiveReq, directive string) (DeclarationHeader, error) {
@@ -62,13 +69,19 @@ func ParseDeclarationHeaderWithSpans(req DirectiveReq, directive string) (Declar
 	}
 	headerEndLine := min(max(header.Next-1, req.I), len(req.Lines)-1)
 	header.HeaderSpan = SourceSpan{Start: header.KeywordSpan.Start, End: req.Offset(headerEndLine, len(req.Lines[headerEndLine]))}
+	if header.HasBrace {
+		header.BraceSpan = SourceSpan{
+			Start: req.Offset(header.BraceLine, header.BraceColumn),
+			End:   req.Offset(header.BraceLine, header.BraceColumn+1),
+		}
+	}
 	return header, nil
 }
 
 func parseDeclarationHeaderDetailed(req DirectiveReq, directive string) (DeclarationHeader, error) {
 	line := req.Lines[req.I]
 	text := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "@"+directive))
-	end := strings.IndexAny(text, ": \t#")
+	end := strings.IndexAny(text, ": \t#{")
 	if end < 0 {
 		end = len(text)
 	}
@@ -77,9 +90,23 @@ func parseDeclarationHeaderDetailed(req DirectiveReq, directive string) (Declara
 	if name == "" || strings.HasPrefix(name, "//") {
 		return DeclarationHeader{Next: req.I + 1}, SourceError(pos, "@%s requires a name", directive)
 	}
-	mods, quoted, err := parseDeclarationModifiersDetailed(text[end:], pos)
+	brace := findHeaderBrace(text[end:])
+	rest := text[end:]
+	if brace >= 0 {
+		rest = text[end : end+brace]
+	}
+	mods, quoted, err := parseDeclarationModifiersDetailed(rest, pos)
 	if err != nil {
 		return DeclarationHeader{Next: req.I + 1}, err
+	}
+	header := DeclarationHeader{Name: name, Modifiers: mods, QuotedModifiers: quoted, Next: req.I + 1, BraceLine: -1}
+	if brace >= 0 {
+		if trailingErr := validateBraceTrailing(text[end+brace+1:], pos); trailingErr != nil {
+			return DeclarationHeader{Next: req.I + 1}, trailingErr
+		}
+		header.HasBrace = true
+		header.BraceLine = req.I
+		header.BraceColumn = headerBraceColumn(line, directive, end+brace)
 	}
 	next := req.I + 1
 	indent := headerIndent(line)
@@ -91,15 +118,91 @@ func parseDeclarationHeaderDetailed(req DirectiveReq, directive string) (Declara
 		if !strings.HasPrefix(text, ":") || headerIndent(req.Lines[i]) <= indent {
 			break
 		}
-		extra, extraQuoted, parseErr := parseDeclarationModifiersDetailed(text, Position{File: req.File, Line: i + 1})
+		// The opening brace may sit on the first header line (continuations
+		// then live inside the block head) or at the end of the last
+		// continuation line. Either way it appears exactly once.
+		contText := text
+		braceAt := findHeaderBrace(text)
+		if braceAt >= 0 {
+			if header.HasBrace {
+				return DeclarationHeader{Next: next}, SourceError(Position{File: req.File, Line: i + 1},
+					"@%s: multiple '{' in declaration header; the block opens once", directive)
+			}
+			if trailingErr := validateBraceTrailing(text[braceAt+1:], Position{File: req.File, Line: i + 1}); trailingErr != nil {
+				return DeclarationHeader{Next: next}, trailingErr
+			}
+			contText = text[:braceAt]
+		}
+		extra, extraQuoted, parseErr := parseDeclarationModifiersDetailed(contText, Position{File: req.File, Line: i + 1})
 		if parseErr != nil {
 			return DeclarationHeader{Next: next}, parseErr
 		}
-		mods = append(mods, extra...)
-		quoted = append(quoted, extraQuoted...)
+		header.Modifiers = append(header.Modifiers, extra...)
+		header.QuotedModifiers = append(header.QuotedModifiers, extraQuoted...)
+		if braceAt >= 0 {
+			header.HasBrace = true
+			header.BraceLine = i
+			header.BraceColumn = headerIndent(req.Lines[i]) + braceAt
+		}
 		next = i + 1
 	}
-	return DeclarationHeader{Name: name, Modifiers: mods, QuotedModifiers: quoted, Next: next}, nil
+	header.Next = next
+	return header, nil
+}
+
+// findHeaderBrace returns the offset of the first unquoted '{' in text, or
+// -1. A '#' or '//' comment before any brace ends the search.
+func findHeaderBrace(text string) int {
+	var quote byte
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if quote != 0 {
+			if lexical.BackslashEscapesNext(quote, c, i+1 < len(text)) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch {
+		case c == '"' || c == '\'' || c == '`':
+			quote = c
+		case c == '{':
+			return i
+		case c == '#' || c == '/' && i+1 < len(text) && text[i+1] == '/':
+			return -1
+		}
+	}
+	return -1
+}
+
+// validateBraceTrailing rejects significant content after the opening brace
+// on the header line. Comments are allowed; body fragments belong on later
+// lines so the block stays readable and uniformly indented.
+func validateBraceTrailing(rest string, pos Position) error {
+	rest = strings.TrimSpace(rest)
+	if rest == "" || lexical.IsHeaderComment(rest) {
+		return nil
+	}
+	return SourceError(pos, "unexpected content after '{': %q; put the block body on the following lines", rest)
+}
+
+// headerBraceColumn maps an offset within the trimmed header text (after
+// "@directive") back to a byte column in the raw line.
+func headerBraceColumn(line, directive string, textOffset int) int {
+	keywordAt := strings.Index(line, "@"+directive)
+	if keywordAt < 0 {
+		return 0
+	}
+	// textOffset counts from the first non-space byte after "@directive" in
+	// the trimmed line; rebuild the same anchor in the raw line.
+	anchor := keywordAt + len("@"+directive)
+	for anchor < len(line) && (line[anchor] == ' ' || line[anchor] == '\t') {
+		anchor++
+	}
+	return anchor + textOffset
 }
 
 func headerIndent(line string) int {

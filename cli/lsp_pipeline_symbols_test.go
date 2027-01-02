@@ -14,15 +14,15 @@ import (
 func TestLanguageServerPipelineActionHoverAndDefinition(t *testing.T) {
 	uri := "file:///tmp/pipeline-actions.nflow"
 	source := "# @pipeline phantom\n" +
-		"@pipeline greet\n" +
+		"@pipeline greet {\n" +
 		"  runtime.noop\n" +
-		"@end\n" +
-		"@pipeline caller\n" +
+		"}\n" +
+		"@pipeline caller {\n" +
 		"  {} -> pipeline.greet\n" +
-		"@end\n" +
-		"@pipeline text\n" +
+		"}\n" +
+		"@pipeline text {\n" +
 		"  { value: \"pipeline.greet\" }\n" +
-		"@end\n"
+		"}\n"
 	server := newFlowLanguageServer(context.Background(), nil)
 	server.initialized = true
 	server.documents[uri] = source
@@ -93,14 +93,14 @@ func TestLanguageServerPipelineActionDefinitionThroughIncludeNamespace(t *testin
 	dir := t.TempDir()
 	mainPath := filepath.Join(dir, "main.nflow")
 	libraryPath := filepath.Join(dir, "library.nflow")
-	librarySource := "@pipeline charge\n  runtime.noop\n@end\n"
+	librarySource := "@pipeline charge {\n  runtime.noop\n}\n"
 	if err := os.WriteFile(libraryPath, []byte(librarySource), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	mainSource := "@include \"library.nflow\" AS billing\n" +
-		"@pipeline caller\n" +
+		"@pipeline caller {\n" +
 		"  {} -> billing.pipeline.charge\n" +
-		"@end\n"
+		"}\n"
 	mainURI := (&url.URL{Scheme: "file", Path: filepath.ToSlash(mainPath)}).String()
 	libraryURI := (&url.URL{Scheme: "file", Path: filepath.ToSlash(libraryPath)}).String()
 	inv, err := newNativeInvocation(nil, nil)
@@ -135,7 +135,7 @@ func TestLanguageServerPipelineActionDefinitionThroughIncludeNamespace(t *testin
 }
 
 func TestLSPPipelineSymbolsUseCanonicalActionNames(t *testing.T) {
-	symbols := lspPipelineSymbols("@pipeline greet\n@end\n@pipeline jobs.process\n@end\n")
+	symbols := lspPipelineSymbols("@pipeline greet {\n}\n@pipeline jobs.process {\n}\n")
 	if len(symbols) != 2 {
 		t.Fatalf("pipeline symbols = %#v, want two declarations", symbols)
 	}
@@ -147,15 +147,15 @@ func TestLSPPipelineSymbolsUseCanonicalActionNames(t *testing.T) {
 func TestLanguageServerPipelineReferencesAndRenameIgnoreCommentsStringsAndProjections(t *testing.T) {
 	uri := "file:///tmp/pipeline-reference-rename.nflow"
 	source := "# pipeline.greet\n" +
-		"@pipeline greet\n  runtime.noop\n@end\n" +
-		"@pipeline caller\n" +
+		"@pipeline greet {\n  runtime.noop\n}\n" +
+		"@pipeline caller {\n" +
 		"  { pipeline: pipeline.greet }\n" +
 		"  pipeline.greet\n" +
 		"  race { pipeline.greet }\n" +
 		"  match (true) { true -> pipeline.greet }\n" +
 		"  { note: \"pipeline.greet\" }\n" +
 		"  // pipeline.greet\n" +
-		"@end\n"
+		"}\n"
 	server := newFlowLanguageServer(context.Background(), nil)
 	server.initialized = true
 	server.documents[uri] = source
@@ -167,7 +167,7 @@ func TestLanguageServerPipelineReferencesAndRenameIgnoreCommentsStringsAndProjec
 	projectionOffset := strings.Index(source, "{ pipeline: pipeline.greet }") + len("{ pipeline: ")
 	raceOffset := strings.Index(source, "race { pipeline.greet }") + len("race { ")
 	matchOffset := strings.Index(source, "match (true) { true -> pipeline.greet }") + len("match (true) { true -> ")
-	declarationOffset := strings.Index(source, "@pipeline greet") + len("@pipeline ")
+	declarationOffset := strings.Index(source, "@pipeline greet {") + len("@pipeline ")
 	projectionDefinition := callSchemaLSPRequest(t, server, &output, "textDocument/definition", uri, source, projectionOffset, nil)
 	if string(projectionDefinition.Result) != "null" {
 		t.Fatalf("projection definition = %s, want null", projectionDefinition.Result)
@@ -229,8 +229,8 @@ func TestLanguageServerPipelineReferencesAndRenameThroughIncludeNamespace(t *tes
 	mainPath := filepath.Join(dir, "main.nflow")
 	libraryPath := filepath.Join(dir, "library.nflow")
 	mainSource := "@include \"library.nflow\" AS billing\n" +
-		"@pipeline caller\n  billing.pipeline.charge\n@end\n"
-	librarySource := "@pipeline charge\n  runtime.noop\n@end\n"
+		"@pipeline caller {\n  billing.pipeline.charge\n}\n"
+	librarySource := "@pipeline charge {\n  runtime.noop\n}\n"
 	if err := os.WriteFile(libraryPath, []byte(librarySource), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -297,17 +297,17 @@ func TestLanguageServerPipelineRenameRejectsCollisionsAndAmbiguousReferences(t *
 	}{
 		{
 			name:   "would bind unresolved reference",
-			source: "@pipeline old\n@end\n@pipeline caller\n  pipeline.old\n  pipeline.fresh\n@end\n",
+			source: "@pipeline old {\n}\n@pipeline caller {\n  pipeline.old\n  pipeline.fresh\n}\n",
 			old:    "old", new: "fresh",
 		},
 		{
 			name:   "collides with another declaration",
-			source: "@pipeline old\n@end\n@pipeline fresh\n@end\n@pipeline caller\n  pipeline.old\n@end\n",
+			source: "@pipeline old {\n}\n@pipeline fresh {\n}\n@pipeline caller {\n  pipeline.old\n}\n",
 			old:    "old", new: "fresh",
 		},
 		{
 			name:   "existing reference is ambiguous",
-			source: "@pipeline old\n@end\n@pipeline old\n@end\n@pipeline caller\n  pipeline.old\n@end\n",
+			source: "@pipeline old {\n}\n@pipeline old {\n}\n@pipeline caller {\n  pipeline.old\n}\n",
 			old:    "old", new: "fresh",
 		},
 	} {

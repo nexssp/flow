@@ -329,14 +329,14 @@ func TestGeneratedCLIMultipleCommandsDispatchTargets(t *testing.T) {
 		{
 			name: "multiple commands",
 			source: `@require runtime
-@pipeline hello
+@pipeline hello {
   :cli="hello|hi:Greet someone"
   runtime.noop
-@end
-@pipeline version
+}
+@pipeline version {
   :cli="version|--version:Show application version"
   runtime.noop
-@end
+}
 pipeline.hello
 `,
 			wantTargets: 2,
@@ -344,10 +344,10 @@ pipeline.hello
 		{
 			name: "command on non-root pipeline",
 			source: `@require runtime
-@pipeline hello
+@pipeline hello {
   :cli="hello|hi:Greet someone"
   runtime.noop
-@end
+}
 runtime.noop
 `,
 			wantTargets: 1,
@@ -374,10 +374,10 @@ func TestRunBuildPrecompiledCLICommandMetadata(t *testing.T) {
 		t.Skip("skipping precompiled command metadata build in short mode")
 	}
 	const source = `@require runtime
-@pipeline version
+@pipeline version {
   :cli="version|--version:Show application version"
   { command: "version" }
-@end
+}
 pipeline.version
 `
 	binaryPath := buildDefaultForCLITest(t, source)
@@ -417,18 +417,18 @@ func TestRunBuildPrecompiledMultiCommandSchemaParity(t *testing.T) {
   durations []duration ` + "`cli:\"durations\" validate:\"dive,required\"`" + `
   mode ChatMode ` + "`cli:\"mode\" default:\"ChatMode.idle\"`" + `
 }
-@pipeline chat(request: ChatInput)
+@pipeline chat(request: ChatInput) {
   :cli="chat|say|say|chat:Run one chat turn"
   runtime.noop
-@end
-@pipeline status()
+}
+@pipeline status() {
   :cli="status:Show status"
   { ok: true }
-@end
-@pipeline fallback
+}
+@pipeline fallback {
   :cli-root="Default fallback"
   { fallback: true }
-@end
+}
 `
 	binaryPath := buildDefaultForCLITest(t, source)
 

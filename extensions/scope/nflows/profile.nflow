@@ -2,10 +2,10 @@
 @profile reliable
   :tag="prof"
 
-@pipeline work
+@pipeline work {
   :profile=reliable
   "ok"
-@end
+}
 
 @assert: result == "ok"
 {}

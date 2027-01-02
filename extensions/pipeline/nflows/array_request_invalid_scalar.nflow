@@ -1,7 +1,7 @@
 @description "spec: request-schema=[]int rejects a scalar item with the wrong type"
-@pipeline numbers(request: []int)
+@pipeline numbers(request: []int) {
   noop
-@end
+}
 {value: ["not an integer"]}
   -> pick(field: "value")
 -> pipeline.numbers ? on_error {

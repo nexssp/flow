@@ -9,7 +9,7 @@ import (
 )
 
 func TestValidateBundle_ExportedSourceModules(t *testing.T) {
-	fsys := fstest.MapFS{"lib/critic.nflow": &fstest.MapFile{Data: []byte("@pipeline critic\n@end\n")}}
+	fsys := fstest.MapFS{"lib/critic.nflow": &fstest.MapFile{Data: []byte("@pipeline critic {\n}\n")}}
 	if err := ValidateBundle(Bundle{
 		ID:              "source-test",
 		SourceModules:   fsys,

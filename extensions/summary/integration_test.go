@@ -16,7 +16,7 @@ func TestFlowSummarizeActionIsReachableFromNFlow(t *testing.T) {
 		t.Fatalf("BuildConfig: %v", err)
 	}
 	const flowSource = `{
-  source: "@pipeline run\n  jobs.run\n@end\n",
+  source: "@pipeline run {\n  jobs.run\n}\n",
   name: "main.nflow",
   profile: "arch"
 } -> flow.summarize`

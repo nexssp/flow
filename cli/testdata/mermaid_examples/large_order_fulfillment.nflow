@@ -1,4 +1,4 @@
-@pipeline normalize_order
+@pipeline normalize_order {
   {
     order_id: .order.id,
     customer: .order.customer,
@@ -23,9 +23,9 @@
     payment: .payment,
     fulfillment: .fulfillment
   }
-@end
+}
 
-@pipeline verify_customer
+@pipeline verify_customer {
   {
     order_id: .order_id,
     customer_id: .customer_id,
@@ -58,9 +58,9 @@
     payment: .payment,
     fulfillment: .fulfillment
   }
-@end
+}
 
-@pipeline enrich_catalog
+@pipeline enrich_catalog {
   {
     order_id: .order_id,
     customer_id: .customer_id,
@@ -98,9 +98,9 @@
     payment: .payment,
     fulfillment: .fulfillment
   }
-@end
+}
 
-@pipeline prepare_notice
+@pipeline prepare_notice {
   {
     order_id: .order_id,
     contact_email: .contact_email,
@@ -131,9 +131,9 @@
     payment: .payment,
     fulfillment: .fulfillment
   }
-@end
+}
 
-@pipeline check_inventory
+@pipeline check_inventory {
   {
     order_id: .order_id,
     sku: .item.sku,
@@ -155,9 +155,9 @@
     warehouse: .warehouse,
     zone: .zone
   }
-@end
+}
 
-@pipeline quote_payment
+@pipeline quote_payment {
   {
     order_id: .order_id,
     payment_profile: .payment.profile,
@@ -182,9 +182,9 @@
     units: .units,
     risk_band: .risk_band
   }
-@end
+}
 
-@pipeline plan_delivery
+@pipeline plan_delivery {
   {
     order_id: .order_id,
     region: .fulfillment.region,
@@ -209,7 +209,7 @@
     item_code: .item_code,
     units: .units
   }
-@end
+}
 
 {
   order: {

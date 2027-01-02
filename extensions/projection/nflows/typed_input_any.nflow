@@ -2,9 +2,9 @@
 @schema ProjectionAnyFieldRequest {
   Value any
 }
-@pipeline projection_typed_any_field(request: ProjectionAnyFieldRequest)
+@pipeline projection_typed_any_field(request: ProjectionAnyFieldRequest) {
   { request.value.current }
-@end
+}
 { value: { current: "from-any" } }
 -> pipeline.projection_typed_any_field
 @assert current == "from-any"

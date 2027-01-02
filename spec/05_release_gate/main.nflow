@@ -26,7 +26,7 @@
   assert(.decision != "approved" || .enabled && .requested_cents > 0 && .requested_cents <= .available_cents, "approval requires an enabled account and a nonzero request within the limit")
 }
 
-@pipeline review_request
+@pipeline review_request {
   ReleaseRequest.validate
   -> {
     let approved = release.is_allowed(.enabled, .requested_cents, .available_cents);
@@ -40,7 +40,7 @@
     headroom_cents: .available_cents - .requested_cents
   }
   -> @assert_approved_requests_are_safe()
-@end
+}
 
 @assert {
   disabled_zero.request_id == "RG-100"

@@ -265,9 +265,9 @@ func TestNestedIncludedEventRoutesComposeWithoutHostPublisher(t *testing.T) {
 	childSource := `@events {
   observe edge.events.child_ready -> edge.child_sink
 }
-@pipeline publish_child
+@pipeline publish_child {
   {} -> edge.publish_child
-@end
+}
 `
 	source := `@events {
   observe edge.events.parent_ready -> edge.parent_sink
@@ -359,9 +359,9 @@ func TestPipelineRouteRunsTypedHandlerAndIsolatesHostPayload(t *testing.T) {
 	source := `@schema ListenerReady {
   bind_address! string
 }
-@pipeline handle_listener_ready(listener_ready: !ListenerReady)
+@pipeline handle_listener_ready(listener_ready: !ListenerReady) {
   pipeline_test.mutate(ready: listener_ready)
-@end
+}
 @events {
   observe edge.events.ready -> pipeline.handle_listener_ready
 }
@@ -405,9 +405,9 @@ func TestPipelineRouteRunsTypedHandlerAndIsolatesHostPayload(t *testing.T) {
 
 func TestPipelineRouteRequiresDeclaredTypedPipeline(t *testing.T) {
 	cfg := testConfig(t)
-	source := `@pipeline untyped_handler
+	source := `@pipeline untyped_handler {
   console.stderr(message: "handled")
-@end
+}
 @events {
   observe edge.events.ready -> pipeline.untyped_handler
 }
@@ -423,9 +423,9 @@ func TestPipelineRouteSuggestsMissingPrefixForLocalPipeline(t *testing.T) {
 	source := `@schema Ready {
   bind_address string
 }
-@pipeline handle_ready(ready: Ready)
+@pipeline handle_ready(ready: Ready) {
   runtime.noop
-@end
+}
 @events {
   observe edge.events.ready -> handle_ready
 }
@@ -441,9 +441,9 @@ func TestPipelineRouteRejectsArrayRequestSchema(t *testing.T) {
 	source := `@schema Ready {
   bind_address string
 }
-@pipeline handle_ready(ready: []Ready)
+@pipeline handle_ready(ready: []Ready) {
   runtime.noop
-@end
+}
 @events {
   observe edge.events.ready -> pipeline.handle_ready
 }
@@ -459,9 +459,9 @@ func TestPipelineRouteRejectsStrictArrayRequestSchema(t *testing.T) {
 	source := `@schema Ready {
   bind_address string
 }
-@pipeline handle_ready(ready: ![]Ready)
+@pipeline handle_ready(ready: ![]Ready) {
   runtime.noop
-@end
+}
 @events {
   observe edge.events.ready -> pipeline.handle_ready
 }
@@ -486,9 +486,9 @@ func TestPipelineRouteRejectsOpaquePayloadLeafWithMutableReferences(t *testing.T
 	source := `@schema EventInput {
   hidden string
 }
-@pipeline handle_opaque_ready(payload: EventInput)
+@pipeline handle_opaque_ready(payload: EventInput) {
   runtime.noop
-@end
+}
 @events {
   observe opaque.events.ready -> pipeline.handle_opaque_ready
 }
@@ -504,9 +504,9 @@ func TestPipelineRouteValidatesProjectedPayloadAgainstRequestSchema(t *testing.T
 	source := `@schema RequiredValue {
   value! string
 }
-@pipeline validate_ready(ready: RequiredValue)
+@pipeline validate_ready(ready: RequiredValue) {
   console.stderr(message: ready.value)
-@end
+}
 @events {
   observe edge.events.ready -> pipeline.validate_ready
 }
@@ -546,9 +546,9 @@ func TestPipelineRouteDispatchesSynchronouslyAndPropagatesClassifiedError(t *tes
 	source := `@schema ListenerReady {
   bind_address! string
 }
-@pipeline block_ready(ready: !ListenerReady)
+@pipeline block_ready(ready: !ListenerReady) {
   pipeline_sync.block(ready: ready)
-@end
+}
 @events {
   observe edge.events.ready -> pipeline.block_ready
 }

@@ -29,10 +29,10 @@ func TestProjectionPassesSchemaSecretToHTTPAuthorization(t *testing.T) {
 	source := `@schema ApiRequest {
   APIKey! secret ` + "`json:\"api_key\"`" + `
 }
-@pipeline call_api(request: ApiRequest)
+@pipeline call_api(request: ApiRequest) {
   { token: .api_key }
   -> http.request(url: "` + server.URL + `", authorization: .token)
-@end
+}
 pipeline.call_api
 `
 	result, err := Execute(t.Context(), cfg, source, "secret-projection-http.nflow", map[string]any{"api_key": token})

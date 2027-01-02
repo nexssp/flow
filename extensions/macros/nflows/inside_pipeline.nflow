@@ -2,9 +2,9 @@
 @macro constant_answer() {
   42
 }
-@pipeline compute
+@pipeline compute {
   @constant_answer()
-@end
+}
 @assert: result == 42
 {}
   -> pipeline.compute

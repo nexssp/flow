@@ -2,8 +2,8 @@
 @schema CreateResponse {
   name! string
 }
-@pipeline fixed_response(): !CreateResponse
+@pipeline fixed_response(): !CreateResponse {
   { name: "created" }
-@end
+}
 pipeline.fixed_response
 @assert: name == "created"

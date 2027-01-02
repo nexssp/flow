@@ -7,6 +7,6 @@
   doubled
 }
 
-@pipeline annotate
+@pipeline annotate {
   { ..., origin: (labels.source) }
-@end
+}

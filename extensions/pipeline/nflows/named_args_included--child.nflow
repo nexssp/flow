@@ -2,6 +2,6 @@
 @schema IncludedRequest {
   name! string
 }
-@pipeline lookup(request: !IncludedRequest)
+@pipeline lookup(request: !IncludedRequest) {
   { name: .name }
-@end
+}

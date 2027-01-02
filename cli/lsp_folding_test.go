@@ -48,12 +48,12 @@ func TestLanguageServerFoldingRanges(t *testing.T) {
 		"}\n" +
 		"@schema Inline struct { Value int }\n" +
 		"# @pipeline Commented\n" +
-		"@pipeline submit:timeout=2s\n" +
+		"@pipeline submit:timeout=2s {\n" +
 		"  @schema Hidden {\n" +
 		"    Fake string\n" +
 		"  }\n" +
 		"  runtime.literal:message=\"}\" // @end\n" +
-		"@end\n" +
+		"}\n" +
 		"\"@pipeline Stringed\"\n"
 	server.documents[uri] = source
 	server.documentVersion[uri] = 1
@@ -103,7 +103,7 @@ func TestLSPFoldingRangesIncompleteSchemaEndsAtEOF(t *testing.T) {
 }
 
 func TestLSPFoldingRangesExcludeInlineBlocks(t *testing.T) {
-	source := "@schema Inline struct { Value int }\n@pipeline one"
+	source := "@schema Inline struct { Value int }\n@pipeline one {"
 	if got := lspFoldingRanges(source); len(got) != 0 {
 		t.Fatalf("inline/incomplete folding ranges = %#v, want none", got)
 	}

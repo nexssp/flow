@@ -33,7 +33,7 @@ func TestBuildSourcesKeepsCallerSourceLoader(t *testing.T) {
 
 func TestNativePlanSeesExpandedActionInCapturedPipeline(t *testing.T) {
 	t.Parallel()
-	plan := planSourceFixture(t, "@const ACTION = \"runtime.noop\"\n@pipeline child\n{} -> ${ACTION}\n@end\n{} -> pipeline.child", false)
+	plan := planSourceFixture(t, "@const ACTION = \"runtime.noop\"\n@pipeline child {\n{} -> ${ACTION}\n}\n{} -> pipeline.child", false)
 	ktest.RequireTrue(t, planHasBundle(plan, "runtime"))
 	ktest.RequireTrue(t, planHasBundle(plan, "pipeline"))
 }

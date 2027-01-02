@@ -5,7 +5,7 @@
   name! string
 }
 @hook:hook.verify
-@pipeline decorated(request: ModifierInput)
+@pipeline decorated(request: ModifierInput) {
   :timeout=2s
   :retry=1
   :concurrency=2
@@ -14,5 +14,5 @@
   :tag="precompiled"
   :status=201
   hook.probe
-@end
+}
 pipeline.decorated

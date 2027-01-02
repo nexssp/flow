@@ -1,8 +1,8 @@
 @description "Dedup benchmark: local in-flight dedup middleware on sequential repeated calls"
 @assert: result == "ok"
-@pipeline benchmark
+@pipeline benchmark {
   :dedup
   "ok"
-@end
+}
 {}
 -> pipeline.benchmark

@@ -44,9 +44,9 @@ Profiles are a separate, reusable Flow feature: `@profile` names a set of modifi
   :timeout=2s
   :retry=2
 
-@pipeline fetch_quote :profile=provider_read
+@pipeline fetch_quote :profile=provider_read {
   pricing.fetch
-@end
+}
 ```
 
 A profile belongs on a pipeline boundary, not directly on an arbitrary action. Put a provider call in its own small pipeline and apply the profile there; then compose that stage with validation, mapping, and other stages. This makes the policy boundary visible and avoids accidentally retrying an entire business workflow, including side effects. `:profile=...` is expanded on pipeline headers; do not assume it works as `@scope :profile=...` or on an ordinary action line. Use explicit modifiers on an action or a dedicated profiled pipeline instead.

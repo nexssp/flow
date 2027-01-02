@@ -7,12 +7,12 @@
   Message    string `json:"message"     validate:"required"`
 }
 
-@pipeline manual_review
+@pipeline manual_review {
   error.passthrough
   -> support.manual_review
-@end
+}
 
-@pipeline triage
+@pipeline triage {
   SupportTicket.validate
   -> support.lookup_tier:retry=2 ? on_error {
     xerr.KindUnavailable -> pipeline.manual_review,
@@ -20,4 +20,4 @@
   }
   -> support.classify
   -> support.draft_reply
-@end
+}

@@ -30,11 +30,11 @@ The AI bundle-specific `:tool-schema=!SchemaName` sets `additionalProperties: fa
   tool_arguments! string
 }
 
-@pipeline count_words(dispatch: !ToolDispatch)
+@pipeline count_words(dispatch: !ToolDispatch) {
   :tool-schema=!CountArguments
   :tool-description="Count words in the supplied query."
   # Compose the registered implementation here.
-@end
+}
 ```
 
 `CountArguments` is what the model sees; `ToolDispatch` is the internal envelope used by the dispatcher. Keep their responsibilities separate.
@@ -42,7 +42,7 @@ The AI bundle-specific `:tool-schema=!SchemaName` sets `additionalProperties: fa
 ## Build specs and choose a tool
 
 ```nflow
-@pipeline choose_tool(request: !TaskRequest)
+@pipeline choose_tool(request: !TaskRequest) {
   ai.tool_specs
   -> {
       user: request.task,
@@ -53,7 +53,7 @@ The AI bundle-specific `:tool-schema=!SchemaName` sets `additionalProperties: fa
     }
   -> llm.assistant
   -> { request.task, tool_calls, model }
-@end
+}
 ```
 
 `{ request.task, tool_calls, model }` is the verified compact form: `request.task` infers the output key `task` from the typed request, while bare `tool_calls` and `model` copy fields from the current model response. Prefer this over aliases and field-by-field copies. Do not use `{ request.task, selection.tool_calls, model }`: projection shorthand from an arbitrary `as` binding such as `selection.tool_calls` is rejected by current Flow. Use the typed request root or current-payload fields. See the [implementation-backed language reference](https://github.com/nexssp/flow/blob/main/docs/language-reference.md#actions-arguments-and-data) and [projection fixture](https://github.com/nexssp/flow/blob/main/extensions/projection/nflows/typed_input_path_roots.nflow).
@@ -73,7 +73,7 @@ After the tool runs, send the model the original request, its tool-call envelope
 @symbols message_roles { system, user, assistant, tool }
 @symbols task_modes { tool }
 
-@pipeline finish_tool
+@pipeline finish_tool {
   noop as tool
   -> {
       messages: [
@@ -93,7 +93,7 @@ After the tool runs, send the model the original request, its tool-call envelope
       answer: answer.content,
       model: answer.model
     }
-@end
+}
 ```
 
 Keep provider settings and host wiring application-specific; verify the current [AI bundle](https://github.com/nexssp/ai/tree/main/nexssflow) before adapting the pattern.

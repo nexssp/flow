@@ -1,7 +1,7 @@
 @description "spec: untyped legacy pipeline declaration remains unchanged"
-@pipeline legacy
+@pipeline legacy {
   noop
-@end
+}
 {name: (input.name ?? "legacy"), extra: (input.extra ?? true)}
   -> pipeline.legacy
 

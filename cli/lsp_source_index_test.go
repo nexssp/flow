@@ -13,7 +13,7 @@ import (
 func TestLSPSourceIndexUsesDirectiveParserSpans(t *testing.T) {
 	source := "@schema Base { ID string }\n" +
 		"@schema Request {\n  Base\n}\n" +
-		"@pipeline submit(request: !Request)\n  runtime.noop\n@end\n"
+		"@pipeline submit(request: !Request) {\n  runtime.noop\n}\n"
 	index := lspSourceIndexFromText(source)
 
 	declarations := make(map[string]compiler.SourceDeclaration)
@@ -77,7 +77,7 @@ func TestLSPSourceIndexUsesDirectiveParserSpans(t *testing.T) {
 }
 
 func TestLSPSourceIndexPreservesBlockRangesAfterCompileVersionExpansion(t *testing.T) {
-	source := `{"version":"${nflow.compile.version}"}` + "\n" + "@schema Shifted {\n  Name string\n}\n" + "@pipeline shifted\n  runtime.noop\n@end\n"
+	source := `{"version":"${nflow.compile.version}"}` + "\n" + "@schema Shifted {\n  Name string\n}\n" + "@pipeline shifted {\n  runtime.noop\n}\n"
 	index := lspSourceIndexFromText(source)
 	var schemaBlock, pipelineBlock *compiler.SourceBlock
 	for i := range index.Blocks {
@@ -102,16 +102,16 @@ func TestLSPSourceIndexPreservesBlockRangesAfterCompileVersionExpansion(t *testi
 	if schemaBlock.BodySpan != wantBody || source[schemaBlock.BodySpan.Start:schemaBlock.BodySpan.End] != "\n  Name string\n" {
 		t.Fatalf("schema body span = %#v, want original schema body", schemaBlock.BodySpan)
 	}
-	pipelineStart := strings.Index(source, "@pipeline shifted")
-	pipelineEnd := strings.Index(source[pipelineStart:], "@end") + pipelineStart + len("@end")
+	pipelineStart := strings.Index(source, "@pipeline shifted {")
+	pipelineEnd := strings.Index(source[pipelineStart:], "}") + pipelineStart + len("}")
 	wantPipelineSpan := compiler.SourceSpan{Start: pipelineStart, End: pipelineEnd}
-	if pipelineBlock.Span != wantPipelineSpan || source[pipelineBlock.Span.Start:pipelineBlock.Span.End] != "@pipeline shifted\n  runtime.noop\n@end" {
+	if pipelineBlock.Span != wantPipelineSpan || source[pipelineBlock.Span.Start:pipelineBlock.Span.End] != "@pipeline shifted {\n  runtime.noop\n}" {
 		t.Fatalf("pipeline block span = %#v, want %#v over original source", pipelineBlock.Span, wantPipelineSpan)
 	}
-	pipelineBodyStart := strings.Index(source[pipelineStart:], "\n") + pipelineStart + 1
-	pipelineBodyEnd := strings.Index(source[pipelineStart:], "@end") + pipelineStart
+	pipelineBodyStart := strings.Index(source[pipelineStart:], "{") + pipelineStart + 1
+	pipelineBodyEnd := strings.Index(source[pipelineStart:], "}") + pipelineStart
 	wantPipelineBody := compiler.SourceSpan{Start: pipelineBodyStart, End: pipelineBodyEnd}
-	if pipelineBlock.BodySpan != wantPipelineBody || source[pipelineBlock.BodySpan.Start:pipelineBlock.BodySpan.End] != "  runtime.noop\n" {
+	if pipelineBlock.BodySpan != wantPipelineBody || source[pipelineBlock.BodySpan.Start:pipelineBlock.BodySpan.End] != "\n  runtime.noop\n" {
 		t.Fatalf("pipeline body span = %#v, want original pipeline body", pipelineBlock.BodySpan)
 	}
 

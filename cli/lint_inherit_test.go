@@ -55,9 +55,9 @@ func TestLint_UnknownModifierInScope(t *testing.T) {
 func TestLint_InvalidValueInProfile(t *testing.T) {
 	issues := lintSource(t, `@profile fast :timeout=abc
 
-@pipeline work :profile=fast
+@pipeline work :profile=fast {
   noop
-@end
+}
 
 {} -> pipeline.work`)
 	ktest.RequireCondition(t, len(issues) >= 1, "expected at least one issue")
@@ -72,9 +72,9 @@ func TestLint_InvalidValueInProfile(t *testing.T) {
 }
 
 func TestLint_InvalidValueOnPipeline(t *testing.T) {
-	issues := lintSource(t, `@pipeline work :timeout=abc
+	issues := lintSource(t, `@pipeline work :timeout=abc {
   noop
-@end
+}
 
 {} -> pipeline.work`)
 	ktest.RequireCondition(t, len(issues) >= 1, "expected at least one issue")
@@ -90,11 +90,11 @@ func TestLint_InvalidValueOnPipeline(t *testing.T) {
 func TestLint_ValidScopeAndProfileNoIssues(t *testing.T) {
 	issues := lintSource(t, `@profile fast :timeout=5s
 
-@pipeline work :profile=fast
+@pipeline work :profile=fast {
   @scope :retry=2 {
     noop
   }
-@end
+}
 
 {} -> pipeline.work`)
 	ktest.RequireEqual(t, len(issues), 0)

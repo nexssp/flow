@@ -142,7 +142,7 @@ func TestRunEmbeddedWithBundles_MaterializedPipelineDoesNotCloseBeforeAction(t *
 		closed.Store(true)
 		return nil
 	})
-	source := "@pipeline nested\n  lifecycle_pipeline.run\n@end\npipeline.nested\n"
+	source := "@pipeline nested {\n  lifecycle_pipeline.run\n}\npipeline.nested\n"
 	code := RunEmbeddedWithBundles(context.Background(), source, []string{"--json"}, []compiler.Bundle{bundle})
 	if code != 0 {
 		t.Fatalf("embedded pipeline exit code = %d, want 0", code)

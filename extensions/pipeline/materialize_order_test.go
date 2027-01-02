@@ -23,15 +23,15 @@ func pipelineTestConfig(t *testing.T, extra ...compiler.Bundle) runner.Config {
 
 func TestMaterializeCompilesReverseAlphabeticalDependencies(t *testing.T) {
 	cfg := pipelineTestConfig(t)
-	source := `@pipeline a
+	source := `@pipeline a {
   pipeline.b
-@end
-@pipeline b
+}
+@pipeline b {
   pipeline.c
-@end
-@pipeline c
+}
+@pipeline c {
   "compiled in dependency order"
-@end
+}
 pipeline.a
 `
 
@@ -47,12 +47,12 @@ pipeline.a
 func TestMaterializeRetriesDistributeMapForwardPipelineCapability(t *testing.T) {
 	cfg := pipelineTestConfig(t, nodes_distribute.Bundle(nil))
 	source := `@require nodes_distribute
-@pipeline a_process_batch
+@pipeline a_process_batch {
   distribute.map ( action: pipeline.normalize_order, items: [1] )
-@end
-@pipeline normalize_order
+}
+@pipeline normalize_order {
   "normalized"
-@end
+}
 pipeline.a_process_batch
 `
 	compiled, err := runner.Compile(t.Context(), cfg, source, "pipeline-capability-forward-reference.nflow")
@@ -68,18 +68,18 @@ pipeline.a_process_batch
 
 func TestMaterializeNoProgressReportsStableJoinedDiagnostics(t *testing.T) {
 	cfg := pipelineTestConfig(t)
-	source := `@pipeline a
+	source := `@pipeline a {
   pipeline.b
-@end
-@pipeline b
+}
+@pipeline b {
   pipeline.a
-@end
-@pipeline y
+}
+@pipeline y {
   (
-@end
-@pipeline z
+}
+@pipeline z {
   missing.action
-@end
+}
 pipeline.a
 `
 

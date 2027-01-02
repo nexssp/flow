@@ -56,7 +56,7 @@
 # ── 7. Reusable Sub-Pipelines (@pipeline) ─────────────────────────────────────
 
 # Pipeline 1: Validates incoming telemetry against @schema and runs projection
-@pipeline validate_and_stage(request: TelemetryBatch)
+@pipeline validate_and_stage(request: TelemetryBatch) {
   :profile=base_resilience
   @assert_valid_batch()
   -> {
@@ -66,20 +66,20 @@
     reading_count: len(.readings),
     peak_reading: max(.readings)
   }
-@end
+}
 
 # Pipeline 2: Full Resilience Suite on an individual action
 # Demonstrates :timeout, :retry, :cache, :concurrency, :rate_limit, :idempotent, :dedup, :coalesce
-@pipeline resilient_ingest
+@pipeline resilient_ingest {
   { ingest_status: "SUCCESS", storage_code: 201 }
     -> noop :timeout=2s :retry=3 :cache=10s :concurrency=4 :rate_limit=50
       :idempotent :dedup :coalesce :tag="resilience,core"
       :desc="Hardened ingest endpoint"
-@end
+}
 
 # Pipeline 3: Typed Error-Kind Discrimination (? on_error)
 # Proves authorization enforcement (:auth, :role) and catch discrimination
-@pipeline auth_and_fallback
+@pipeline auth_and_fallback {
   # Intentionally trigger an authorization failure to exercise the error recovery path
   "unauthorized_data" -> noop :auth :role="admin"
   ? on_error {
@@ -88,22 +88,22 @@
     xerr.KindUnavailable  -> { recovery: "intercepted_unavailable", handled: true },
     else                  -> error.reraise
   }
-@end
+}
 
 # Pipeline 4: Dynamic Iteration via loop(...) until(...)
-@pipeline drain_buffer
+@pipeline drain_buffer {
   { pending: 3, drained: 0 }
   -> loop( { pending: .pending - 1, drained: .drained + 1 } ) until( .pending <= 0 )
-@end
+}
 
 # Pipeline 5: Stateful Realtime Stream Processing
 # Generates 100Hz ticks, bounds them, maps them, and collects into an array
-@pipeline sample_ticks
+@pipeline sample_ticks {
   realtime.ticks ( hz: 100, max_catchup_ms: 20 )
   -> stream.take ( count: 3 )
   -> stream.map ( expression: "item" )
   -> collect
-@end
+}
 
 # ── 8. Master Pipeline Assembly ───────────────────────────────────────────────
 

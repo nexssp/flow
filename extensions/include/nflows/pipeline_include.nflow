@@ -2,11 +2,11 @@
 @profile local_policy
   :retry=1
 
-@pipeline charge
+@pipeline charge {
   :profile=local_policy
   :tag="parent-module"
   "parent-charge"
-@end
+}
 
 @include ./child.nflow AS billing
 @include ./child.nflow AS payments

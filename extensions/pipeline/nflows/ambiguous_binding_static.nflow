@@ -7,8 +7,8 @@
   tool ToolPayload
   name string
 }
-@pipeline ambiguous_binding(request: !Request)
+@pipeline ambiguous_binding(request: !Request) {
   noop as tool
   -> { value: tool.name }
-@end
+}
 pipeline.ambiguous_binding

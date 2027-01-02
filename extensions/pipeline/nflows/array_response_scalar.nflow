@@ -1,8 +1,8 @@
 @description "spec: typed []string response validates primitive items and preserves the array result"
-@pipeline words(): []string
+@pipeline words(): []string {
   {value: ["first", "second"]}
     -> pick(field: "value")
-@end
+}
 pipeline.words
 
 @assert {

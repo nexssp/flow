@@ -62,10 +62,10 @@ func TestSelfBenchResolvesRequiredResilienceBundle(t *testing.T) {
   reset_timeout: "30s"
 }
 @assert: result == "ok"
-@pipeline bench
+@pipeline bench {
   :circuit_breaker=self-bench-required
 	  "ok"
-@end
+}
 {}
 -> pipeline.bench
 `

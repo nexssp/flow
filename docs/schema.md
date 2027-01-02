@@ -9,9 +9,9 @@ validation rules, and optional defaults:
   Format    string `json:"format"     default:"markdown"`
 }
 
-@pipeline pack(request: PackInput)
+@pipeline pack(request: PackInput) {
   srcpack.pack
-@end
+}
 
 {} -> pipeline.pack
 ```
@@ -33,9 +33,9 @@ A response type validates the result after the pipeline body without applying
 defaults:
 
 ```nflow
-@pipeline create_order(order_req: !CreateRequest): !CreateResponse
+@pipeline create_order(order_req: !CreateRequest): !CreateResponse {
   orders.create(name: (order_req.name))
-@end
+}
 ```
 
 The request parameter may use any valid, non-reserved identifier. In the body,
@@ -79,9 +79,9 @@ before the pipeline body runs, so a function sees the effective defaulted input.
 @schema CheckoutRequest {
   subtotal_minor int `json:"subtotal_minor" default:"2500" validate:"gte=0"`
 }
-@pipeline checkout(request: CheckoutRequest)
+@pipeline checkout(request: CheckoutRequest) {
   { subtotal_minor: .subtotal_minor, tax_minor: pricing.taxMinor(.subtotal_minor, 8) }
-@end
+}
 
 {} -> pipeline.checkout
 ```
@@ -136,9 +136,9 @@ name; they do not become unqualified declarations in the importing module. If
 
 ```nflow
 @include "./memory_types.nflow" AS memory
-@pipeline memory_search(request: !memory.ChatTurn)
+@pipeline memory_search(request: !memory.ChatTurn) {
   noop
-@end
+}
 ```
 
 The same qualified name is available in request and response signature types
@@ -171,9 +171,9 @@ so credentials must use one of the typed parameters.
 	APIKey! secret `json:"api_key"`
 }
 
-@pipeline call_api(request: ApiRequest)
+@pipeline call_api(request: ApiRequest) {
   http.request(url: "https://api.example/v1/items", bearer: .api_key)
-@end
+}
 ```
 
 Secret fields must be scalar, cannot have source or programmatic defaults, and

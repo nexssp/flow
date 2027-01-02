@@ -58,7 +58,7 @@ func pipelineSignatureNameEnd(line string) (int, bool) {
 	for nameEnd < len(line) && (line[nameEnd] == ' ' || line[nameEnd] == '\t') {
 		nameEnd++
 	}
-	for nameEnd < len(line) && !strings.ContainsRune("( :\t#", rune(line[nameEnd])) {
+	for nameEnd < len(line) && !strings.ContainsRune("( :\t#{", rune(line[nameEnd])) {
 		nameEnd++
 	}
 	return nameEnd, nameEnd < len(line) && line[nameEnd] == '('
@@ -145,7 +145,7 @@ func parsePipelineOutput(req compiler.DirectiveReq, line string, start int) (*sc
 	}
 
 	typeEnd := typeStart
-	for typeEnd < len(line) && !strings.ContainsRune(" \t:#", rune(line[typeEnd])) {
+	for typeEnd < len(line) && !strings.ContainsRune(" \t:#{", rune(line[typeEnd])) {
 		typeEnd++
 	}
 	if typeStart == typeEnd {

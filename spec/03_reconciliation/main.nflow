@@ -10,7 +10,7 @@
   assert(.variance_cents == 0, "bank and payment totals must reconcile")
 }
 
-@pipeline reconcile
+@pipeline reconcile {
   LedgerBatch.validate
   -> ledger.reconcile
   -> @assert_balanced_totals()
@@ -24,7 +24,7 @@
     exception_count: .exception_count,
     exceptions: .exceptions
   }
-@end
+}
 
 @assert: result.batch_id == "BATCH-2026-10-11"
 @assert: result.currency == "USD"

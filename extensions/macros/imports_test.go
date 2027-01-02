@@ -67,9 +67,9 @@ func TestOrdinaryIncludeExportsMacroAlongsidePipelinesSchemasAndSymbols(t *testi
 @macro through_nested(value: Expr) {
   helpers.@echo($value)
 }
-@pipeline foo
+@pipeline foo {
   runtime.noop
-@end
+}
 `)
 
 	rootFile := filepath.Join(dir, "main.nflow")

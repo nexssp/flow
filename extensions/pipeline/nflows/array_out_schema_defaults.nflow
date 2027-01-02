@@ -4,6 +4,6 @@
   name! string
   role! string `default:"guest"`
 }
-@pipeline items(): []Item
+@pipeline items(): []Item {
   noop
-@end
+}

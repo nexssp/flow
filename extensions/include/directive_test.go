@@ -30,7 +30,7 @@ func ensureSiAITestBundle() {
 				ID:        "si-ai",
 				Libraries: []action.Library{{Name: "ai", Actions: []action.AnyAction{prompt}}},
 				SourceModules: fstest.MapFS{
-					"nflows/lib/critic.nflow": &fstest.MapFile{Data: []byte("@require github.com/nexssp/si-ai v1.2.3 as ai\n@pipeline si_ai_critic\n  ai.prompt\n@end\n")},
+					"nflows/lib/critic.nflow": &fstest.MapFile{Data: []byte("@require github.com/nexssp/si-ai v1.2.3 as ai\n@pipeline si_ai_critic {\n  ai.prompt\n}\n")},
 					"internal/private.nflow":  &fstest.MapFile{Data: []byte("private\n")},
 				},
 				ExportedModules: []string{"nflows/lib/critic.nflow"},
@@ -74,8 +74,8 @@ func TestIncludeImportsRoutePipelinesAndKeepsKernelBindings(t *testing.T) {
 	usersFile := filepath.Join(dir, "users.nflow")
 	ordersFile := filepath.Join(dir, "orders.nflow")
 	rootFile := filepath.Join(dir, "root.nflow")
-	ktest.RequireNoError(t, os.WriteFile(usersFile, []byte("@pipeline users:route=\"GET /users\"\n  runtime.noop\n@end\n"), 0o600))
-	ktest.RequireNoError(t, os.WriteFile(ordersFile, []byte("@pipeline orders:route=\"POST /orders\"\n  runtime.noop\n@end\n"), 0o600))
+	ktest.RequireNoError(t, os.WriteFile(usersFile, []byte("@pipeline users:route=\"GET /users\" {\n  runtime.noop\n}\n"), 0o600))
+	ktest.RequireNoError(t, os.WriteFile(ordersFile, []byte("@pipeline orders:route=\"POST /orders\" {\n  runtime.noop\n}\n"), 0o600))
 
 	cfg, err := runner.BuildConfig([]compiler.Bundle{
 		Bundle(nil),
@@ -203,13 +203,13 @@ func TestIncludeMaterializesForwardLocalPipelineReferences(t *testing.T) {
 	dir := t.TempDir()
 	childFile := filepath.Join(dir, "billing.nflow")
 	rootFile := filepath.Join(dir, "root.nflow")
-	child := `@pipeline local_chain
+	child := `@pipeline local_chain {
   pipeline.local_support
-@end
+}
 
-@pipeline local_support
+@pipeline local_support {
 	  "included"
-@end
+}
 `
 	ktest.RequireNoError(t, os.WriteFile(childFile, []byte(child), 0o600))
 

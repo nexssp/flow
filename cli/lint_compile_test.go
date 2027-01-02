@@ -34,9 +34,9 @@ dispatch.run(members: [not.registered], payload: { value: "x" })`, nodes_dispatc
 }
 
 func TestLintCompilesPipelineMaterializer(t *testing.T) {
-	issues := lintOne(t, `@pipeline local
+	issues := lintOne(t, `@pipeline local {
   runtime.noop
-@end`)
+}`)
 	if len(issues) != 0 {
 		t.Fatalf("lint issues = %#v, want pipeline materializer to compile cleanly", issues)
 	}

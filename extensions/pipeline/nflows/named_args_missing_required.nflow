@@ -5,8 +5,8 @@
   name! string
   arguments any
 }
-@pipeline invoke_mcp_tool(request: !ToolInvokeInput)
+@pipeline invoke_mcp_tool(request: !ToolInvokeInput) {
   noop
-@end
+}
 { mode: "stdio", name: "echo" } as req
 -> pipeline.invoke_mcp_tool(req)

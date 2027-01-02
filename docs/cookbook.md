@@ -236,10 +236,10 @@ The compiled loop is bounded to 15 iterations. It is not an unbounded `while` lo
 ### Declare and call a pipeline
 
 ```nflow
-@pipeline greet
+@pipeline greet {
   :tag="example"
   "hello"
-@end
+}
 
 greet
 ```
@@ -247,9 +247,9 @@ greet
 A pipeline can receive a complete named request:
 
 ```nflow
-@pipeline greet(request: Greeting)
+@pipeline greet(request: Greeting) {
   { message: .name }
-@end
+}
 
 greet(name: "Julia")
 ```
@@ -267,9 +267,9 @@ billing.pipeline.lookup(account_id: "A-42")
 `billing.nflow`:
 
 ```nflow
-@pipeline lookup
+@pipeline lookup {
   debug
-@end
+}
 ```
 
 `@include` is a source module import, not textual expansion. Imported pipelines are qualified under the include namespace.
@@ -374,17 +374,17 @@ Only the registered `@nflow_version` spelling is valid in the current source.
   Depth int `json:"depth" default:"1" validate:"gte=1"`
 }
 
-@pipeline handle(request: Request)
+@pipeline handle(request: Request) {
   debug
-@end
+}
 ```
 
 Declare both request and response contracts in the same signature:
 
 ```nflow
-@pipeline handle(request: Request): Response
+@pipeline handle(request: Request): Response {
   debug
-@end
+}
 ```
 
 Prefix a type with `!` to reject unknown fields at that boundary, and use
@@ -460,10 +460,10 @@ The exact action compatibility and value validation come from the active modifie
   :timeout=2s
   :retry=4
 
-@pipeline fetch
+@pipeline fetch {
   :profile=reliable
   http.request
-@end
+}
 ```
 
 Nested scopes apply inheritable policies:

@@ -10,9 +10,9 @@
 //	@schema TestUser {
 //	  Name! string `json:"name" default:"guest"`
 //	}
-//	@pipeline greet(request: TestUser)
+//	@pipeline greet(request: TestUser) {
 //	  runtime.noop
-//	@end
+//	}
 //
 // ApplyDefaults returns a new effective payload map, and schema validation
 // passes that map to the pipeline's first action.

@@ -1,5 +1,5 @@
 @description "Static projection schemas preserve explicit nested and array keys"
-@pipeline projection_static_output_schema
+@pipeline projection_static_output_schema {
   { value: 1, nested: { request_id: "request-42" }, items: [{ id: 7 }] } as projected
   -> assert(projected.value == 1, "projection value must be available")
   -> {
@@ -7,7 +7,7 @@
     request_id: (projected.nested.request_id),
     item_id: (projected.items[0].id)
   }
-@end
+}
 pipeline.projection_static_output_schema
 
 @assert {

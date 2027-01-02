@@ -143,7 +143,7 @@ func TestRunBuildPrecompiledNestedPipelineFixture(t *testing.T) {
 }
 
 func TestGenerateKernelProgramDeclarationOnlyUsesEmptyProgram(t *testing.T) {
-	const source = "@pipeline secret\n  \"private\"\n@end"
+	const source = "@pipeline secret {\n  \"private\"\n}"
 	compiled := compileCodegenSource(t, source)
 	program, err := generateKernelProgram(source, compiled, "declaration-only.nflow")
 	if err != nil {

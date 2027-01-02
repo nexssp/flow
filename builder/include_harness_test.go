@@ -43,7 +43,7 @@ func Bundle(_ map[string]string) compiler.Bundle {
 	var previous string
 	for _, source := range []string{
 		"@require ../included\n@description \"included action\"\n{} -> included.echo\n",
-		"@require ../included\n@pipeline named\n  {} -> included.echo\n@end\n@assert: result.value == \"ok\"\n{} -> pipeline.named\n",
+		"@require ../included\n@pipeline named {\n  {} -> included.echo\n}\n@assert: result.value == \"ok\"\n{} -> pipeline.named\n",
 	} {
 		ktest.RequireNoError(t, os.WriteFile(child, []byte(source), 0o600))
 		reqs, err := SourceRequires(t.Context(), flow)

@@ -1,12 +1,12 @@
 @description "Saga steps run in order on success; compensations never run"
 { charge_id: "ch-1" }
 -> pipeline.saga_success
-@pipeline saga_success
+@pipeline saga_success {
   saga {
     runtime.noop(value: "charged") :compensate runtime.noop(value: "refund"),
     runtime.noop(value: "booked") :compensate runtime.noop(value: "cancel")
   }
-@end
+}
 @assert {
   .value == "booked"
 }

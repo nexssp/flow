@@ -2,9 +2,9 @@
 @schema Item {
   name! string
 }
-@pipeline echo(request: []Item): []Item
+@pipeline echo(request: []Item): []Item {
   noop
-@end
+}
 {value: [{ name: "Ada" }, { name: "Lin" }]}
   -> pick(field: "value")
 -> pipeline.echo

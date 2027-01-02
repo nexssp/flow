@@ -31,9 +31,9 @@ func TestJSONSchemaBindingSurvivesIncludeWrappersAndHookClones(t *testing.T) {
 		"@schema Input {\n" +
 		"  Token string `json:\"token\" validate:\"required\"`\n" +
 		"}\n" +
-		"@pipeline expose(request: !Input)\n" +
+		"@pipeline expose(request: !Input) {\n" +
 		"  runtime.noop\n" +
-		"@end\n"
+		"}\n"
 	if err := os.WriteFile(childPath, []byte(childSource), 0o600); err != nil {
 		t.Fatalf("write included module: %v", err)
 	}

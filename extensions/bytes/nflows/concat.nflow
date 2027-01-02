@@ -5,7 +5,7 @@
   content! string
 }
 
-@pipeline concat_sources(): !ByteConcatResult
+@pipeline concat_sources(): !ByteConcatResult {
   fs.walk (dir: ".", ext: "nflow")
     -> fs.sort
     -> fs.read
@@ -13,7 +13,7 @@
     -> collect
     -> bytes.concat
     -> { content: . }
-@end
+}
 
 pipeline.concat_sources
 

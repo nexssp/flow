@@ -6,9 +6,9 @@
 @schema CreateResponse {
   name! string
 }
-@pipeline create_order(order_req: !CreateRequest): !CreateResponse
+@pipeline create_order(order_req: !CreateRequest): !CreateResponse {
   {name: (order_req.region)}
-@end
+}
 { name: "Ada" }
   -> pipeline.create_order
 @assert: name == "US"

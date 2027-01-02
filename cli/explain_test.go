@@ -92,9 +92,9 @@ func TestExplain_AtomWithLocalModifier(t *testing.T) {
 
 func TestExplain_ExamplePayloadVisibleOnActionAndPipeline(t *testing.T) {
 	out := explainSource(t, `
-@pipeline lookup :example='{"account_id":"acct-demo"}'
+@pipeline lookup :example='{"account_id":"acct-demo"}' {
   noop:example='{"value":"body-sample"}'
-@end
+}
 
 noop:example='{"value":"top-level-sample"}'
 `)
@@ -117,9 +117,9 @@ func TestExplain_ScopeAttribution(t *testing.T) {
 
 func TestExplain_PipelineWrapperAndBody(t *testing.T) {
 	out := explainSource(t, `
-@pipeline work :tag="wrapper-only" :timeout=5s
+@pipeline work :tag="wrapper-only" :timeout=5s {
   noop
-@end
+}
 
 {} -> pipeline.work
 `)
@@ -133,9 +133,9 @@ func TestExplain_ProfileAttribution(t *testing.T) {
 	out := explainSource(t, `
 @profile fast :timeout=5s
 
-@pipeline work :profile=fast
+@pipeline work :profile=fast {
   noop
-@end
+}
 
 {} -> pipeline.work
 `)

@@ -27,16 +27,16 @@ func TestMaterializedPipelinesResolveConfigTimeoutsOnPrimaryActions(t *testing.T
   memory_put_pipeline_timeout: "125s"
   memory_put_action_timeout: "120s"
 }
-@pipeline chat_with_memory :timeout=@config.chat_pipeline_timeout
+@pipeline chat_with_memory :timeout=@config.chat_pipeline_timeout {
   timeout.file
   -> pipeline.memory_search
-@end
-@pipeline memory_put :timeout=@config.memory_put_pipeline_timeout
+}
+@pipeline memory_put :timeout=@config.memory_put_pipeline_timeout {
   timeout.file :timeout=@config.memory_put_action_timeout
-@end
-@pipeline memory_search :timeout=@config.memory_search_pipeline_timeout
+}
+@pipeline memory_search :timeout=@config.memory_search_pipeline_timeout {
   timeout.file
-@end
+}
 {} -> pipeline.chat_with_memory`
 
 	_, err = runner.Compile(t.Context(), cfg, source, "memory-timeouts.nflow")

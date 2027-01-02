@@ -130,7 +130,7 @@ func TestLanguageServerCompletesActionNamesAtPipelineBodyStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := "@pipeline work\n  \n@end\n"
+	source := "@pipeline work {\n  \n}\n"
 	cursor := strings.Index(source, "  \n") + 2
 	items := lspActionCompletionItems(t, inv, "file:///tmp/action-completion-body.nflow", source, cursor)
 	if _, found := findLSPActionCompletion(items, "noop"); !found {
@@ -146,13 +146,13 @@ func TestLanguageServerCompletesActionsInsideGroupedAndLoopExpressions(t *testin
 	}{
 		{
 			name:   "grouped expression",
-			source: "@pipeline work\n  (  )\n@end\n",
-			cursor: strings.Index("@pipeline work\n  (  )\n@end\n", "(  )") + 2,
+			source: "@pipeline work {\n  (  )\n}\n",
+			cursor: strings.Index("@pipeline work {\n  (  )\n}\n", "(  )") + 2,
 		},
 		{
 			name:   "loop body",
-			source: "@pipeline work\n  loop(  ) until(.done)\n@end\n",
-			cursor: strings.Index("@pipeline work\n  loop(  ) until(.done)\n@end\n", "(  )") + 2,
+			source: "@pipeline work {\n  loop(  ) until(.done)\n}\n",
+			cursor: strings.Index("@pipeline work {\n  loop(  ) until(.done)\n}\n", "(  )") + 2,
 		},
 	}
 	for _, testCase := range cases {
@@ -174,7 +174,7 @@ func TestLanguageServerDoesNotCompleteActionsInsideIfCondition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := "@pipeline work\n  if ( ) { noop }\n@end\n"
+	source := "@pipeline work {\n  if ( ) { noop }\n}\n"
 	cursor := strings.Index(source, "if (") + len("if (")
 	items := lspActionCompletionItems(t, inv, "file:///tmp/action-completion-if-condition.nflow", source, cursor)
 	if _, found := findLSPActionCompletion(items, "noop"); found {
@@ -188,7 +188,7 @@ func TestLanguageServerDoesNotPrefixMatchLoopContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := "@require " + lspActionCompletionBundleID + "\n@pipeline work\n  loop(  ) until(.done)\n@end\n"
+	source := "@require " + lspActionCompletionBundleID + "\n@pipeline work {\n  loop(  ) until(.done)\n}\n"
 	cursor := strings.Index(source, "(  )") + 2
 	items := lspActionCompletionItems(t, inv, "file:///tmp/action-completion-loop-prefix.nflow", source, cursor)
 	if _, found := findLSPActionCompletion(items, "noop"); !found {
@@ -201,7 +201,7 @@ func TestLanguageServerCompletesActionAfterParallelBranchLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := "@pipeline work\n  parallel {\n    first: \n  }\n@end\n"
+	source := "@pipeline work {\n  parallel {\n    first: \n  }\n}\n"
 	cursor := strings.Index(source, "first: ") + len("first: ")
 	items := lspActionCompletionItems(t, inv, "file:///tmp/action-completion-parallel.nflow", source, cursor)
 	if _, found := findLSPActionCompletion(items, "noop"); !found {
@@ -214,7 +214,7 @@ func TestLanguageServerCompletesActionImmediatelyAfterParallelBranchColon(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := "@pipeline work\n  parallel {\n    first:\n  }\n@end\n"
+	source := "@pipeline work {\n  parallel {\n    first:\n  }\n}\n"
 	cursor := strings.Index(source, "first:") + len("first:")
 	items := lspActionCompletionItems(t, inv, "file:///tmp/action-completion-parallel-no-space.nflow", source, cursor)
 	if _, found := findLSPActionCompletion(items, "noop"); !found {
@@ -252,8 +252,8 @@ func TestLanguageServerCompletesActionAfterSpacedTernaryColon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := "@pipeline work\n  .ok ? 1 : no\n@end\n"
-	cursor := len(source) - len("\n@end\n")
+	source := "@pipeline work {\n  .ok ? 1 : no\n}\n"
+	cursor := len(source) - len("\n}\n")
 	items := lspActionCompletionItems(t, inv, "file:///tmp/action-completion-ternary.nflow", source, cursor)
 	if _, found := findLSPActionCompletion(items, "noop"); !found {
 		t.Fatal("action completion after a whitespace-separated ternary colon was suppressed as a modifier")
@@ -266,7 +266,7 @@ func TestLanguageServerCompletesRequiredActionsWhilePipelineIsIncomplete(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := "@require " + lspActionCompletionBundleID + " as tools\n@pipeline work\n  tools.pr"
+	source := "@require " + lspActionCompletionBundleID + " as tools\n@pipeline work {\n  tools.pr"
 	items := lspActionCompletionItems(t, inv, "file:///tmp/incomplete-required-action.nflow", source, len(source))
 	if _, found := findLSPActionCompletion(items, "tools.process"); !found {
 		t.Fatal("incomplete pipeline source discarded the active required-action resolver")
@@ -278,7 +278,7 @@ func TestLanguageServerKeepsBuiltinActionsWhenRequiredBundleCannotLoad(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := "@require nflow_lsp_missing_action_completion_bundle\n@pipeline work\n  no\n@end\n"
+	source := "@require nflow_lsp_missing_action_completion_bundle\n@pipeline work {\n  no\n}\n"
 	items := lspActionCompletionItems(t, inv, "file:///tmp/action-completion-missing-require.nflow", source, strings.Index(source, "  no")+len("  no"))
 	if _, found := findLSPActionCompletion(items, "noop"); !found {
 		t.Fatal("unavailable required bundle prevented fallback to active built-in actions")
@@ -306,7 +306,7 @@ func TestLanguageServerDoesNotCompleteActionsInsideModifierPrefixes(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			source := "@require " + lspActionCompletionBundleID + "\n@pipeline work\n  " + testCase.ending
+			source := "@require " + lspActionCompletionBundleID + "\n@pipeline work {\n  " + testCase.ending
 			items := lspActionCompletionItems(t, inv, "file:///tmp/action-completion-modifier.nflow", source, len(source))
 			if _, found := findLSPActionCompletion(items, "time.inspect"); found {
 				t.Fatal("modifier prefix was treated as an action prefix")
@@ -317,11 +317,11 @@ func TestLanguageServerDoesNotCompleteActionsInsideModifierPrefixes(t *testing.T
 
 func TestLanguageServerSuppressesActionsOutsideActionPositions(t *testing.T) {
 	registerLSPActionCompletionBundle()
-	argumentSource := "@pipeline work\n  noop ( value: 1,  other: 2 )\n@end\n"
-	arraySource := "@pipeline work\n  noop ( items: [1, 2,  3] )\n@end\n"
-	parallelSource := "@pipeline work\n  parallel {\n    first: noop,\n    \n    second: noop,\n  }\n@end\n"
-	projectionSource := "@pipeline work\n  -> {\n    \n  }\n@end\n"
-	modifierSource := "@require " + lspActionCompletionBundleID + "\n@pipeline work\n  noop:ti\n@end\n"
+	argumentSource := "@pipeline work {\n  noop ( value: 1,  other: 2 )\n}\n"
+	arraySource := "@pipeline work {\n  noop ( items: [1, 2,  3] )\n}\n"
+	parallelSource := "@pipeline work {\n  parallel {\n    first: noop,\n    \n    second: noop,\n  }\n}\n"
+	projectionSource := "@pipeline work {\n  -> {\n    \n  }\n}\n"
+	modifierSource := "@require " + lspActionCompletionBundleID + "\n@pipeline work {\n  noop:ti\n}\n"
 	cases := []struct {
 		name   string
 		source string
@@ -329,13 +329,13 @@ func TestLanguageServerSuppressesActionsOutsideActionPositions(t *testing.T) {
 	}{
 		{
 			name:   "line comment after arrow",
-			source: "@pipeline work\n  noop -> # comment\n@end\n",
-			cursor: len("@pipeline work\n  noop -> # comment"),
+			source: "@pipeline work {\n  noop -> # comment\n}\n",
+			cursor: len("@pipeline work {\n  noop -> # comment"),
 		},
 		{
 			name:   "empty action argument list",
-			source: "@pipeline work\n  noop (  )\n@end\n",
-			cursor: strings.Index("@pipeline work\n  noop (  )\n@end\n", "(  )") + 2,
+			source: "@pipeline work {\n  noop (  )\n}\n",
+			cursor: strings.Index("@pipeline work {\n  noop (  )\n}\n", "(  )") + 2,
 		},
 		{
 			name:   "named action argument comma",
@@ -360,7 +360,7 @@ func TestLanguageServerSuppressesActionsOutsideActionPositions(t *testing.T) {
 		{
 			name:   "modifier prefix",
 			source: modifierSource,
-			cursor: len(modifierSource) - len("\n@end\n"),
+			cursor: len(modifierSource) - len("\n}\n"),
 		},
 	}
 	for _, testCase := range cases {

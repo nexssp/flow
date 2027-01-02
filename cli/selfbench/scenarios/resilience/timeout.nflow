@@ -1,8 +1,8 @@
 @description "Timeout benchmark: direct string value under a per-attempt timeout"
 @assert: result == "ok"
-@pipeline benchmark
+@pipeline benchmark {
   :timeout=1s
   "ok"
-@end
+}
 {}
 -> pipeline.benchmark

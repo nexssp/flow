@@ -7,9 +7,9 @@
   message! string
 }
 
-@pipeline greet_strict(request: !StrictRequest): !StrictResponse
+@pipeline greet_strict(request: !StrictRequest): !StrictResponse {
   { message: .name }
-@end
+}
 
 { name: "Ada" }
   -> pipeline.greet_strict

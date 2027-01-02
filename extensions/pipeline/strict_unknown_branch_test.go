@@ -35,9 +35,9 @@ func TestStrictTypesPropagateUnknownBranchToTypedBoundary(t *testing.T) {
 			source := `@schema Response {
   ok! bool
 }
-@pipeline bad(): !Response
+@pipeline bad(): !Response {
   ` + test.expression + `
-@end
+}
 pipeline.bad
 `
 			_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-unknown-branch.nflow")

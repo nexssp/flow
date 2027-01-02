@@ -23,12 +23,12 @@ type lspTestWorkspaceSymbol struct {
 func TestLanguageServerWorkspaceSymbols(t *testing.T) {
 	workspace := t.TempDir()
 	mainPath := filepath.Join(workspace, "main.nflow")
-	diskSource := "@schema DiskVersion { ID string }\n@pipeline disk_pipeline\n  runtime.noop\n@end\n"
+	diskSource := "@schema DiskVersion { ID string }\n@pipeline disk_pipeline {\n  runtime.noop\n}\n"
 	if err := os.WriteFile(mainPath, []byte(diskSource), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	nestedPath := filepath.Join(workspace, "nested", "other.nflow")
-	nestedSource := "@schema NestedSchema { Value int }\n@pipeline nested_pipeline\n  runtime.noop\n@end\n"
+	nestedSource := "@schema NestedSchema { Value int }\n@pipeline nested_pipeline {\n  runtime.noop\n}\n"
 	if err := os.MkdirAll(filepath.Dir(nestedPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestLanguageServerWorkspaceSymbols(t *testing.T) {
 
 	mainURI := (&url.URL{Scheme: "file", Path: filepath.ToSlash(mainPath)}).String()
 	nestedURI := (&url.URL{Scheme: "file", Path: filepath.ToSlash(nestedPath)}).String()
-	openSource := "@schema OpenSchema { Name string }\n@pipeline open_pipeline\n  runtime.noop\n@end\n"
+	openSource := "@schema OpenSchema { Name string }\n@pipeline open_pipeline {\n  runtime.noop\n}\n"
 	untitledURI := "untitled:Scratch"
 	untitledSource := "@schema ScratchSchema {}\n"
 

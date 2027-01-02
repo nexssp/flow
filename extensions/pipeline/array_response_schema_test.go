@@ -63,7 +63,7 @@ func TestResponseArraySchemaPreservesTypedOutput(t *testing.T) {
 		t.Fatalf("build config: %v", err)
 	}
 	source := "@schema Item {\n  Name string `json:\"name\" validate:\"required\"`\n}\n" +
-		"@pipeline items(): []Item\n  test.items\n@end\npipeline.items\n"
+		"@pipeline items(): []Item {\n  test.items\n}\npipeline.items\n"
 	result, err := runner.Execute(t.Context(), cfg, source, "typed-array-response.nflow", nil)
 	if err != nil {
 		t.Fatalf("execute typed array response: %v", err)
@@ -96,7 +96,7 @@ func TestRequestArraySchemaReturnsDefaultedMaps(t *testing.T) {
 		t.Fatalf("build config: %v", err)
 	}
 	source := "@schema Item {\n  Name string `json:\"name\" validate:\"required\"`\n  Role string `json:\"role\" default:\"guest\" validate:\"required\"`\n}\n" +
-		"@pipeline items(request: []Item)\n  runtime.noop\n@end\ntest.request_items -> pipeline.items\n"
+		"@pipeline items(request: []Item) {\n  runtime.noop\n}\ntest.request_items -> pipeline.items\n"
 	result, err := runner.Execute(t.Context(), cfg, source, "typed-array-request.nflow", nil)
 	if err != nil {
 		t.Fatalf("execute typed array request: %v", err)

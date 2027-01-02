@@ -6,9 +6,9 @@
   tiny float32
   offset uint
 }
-@pipeline accept(request: !NumericRequest)
+@pipeline accept(request: !NumericRequest) {
   { count: .count, score: .score, tiny: .tiny, offset: .offset }
-@end
+}
 pipeline.accept(name: "echo", count: 3, score: 1.5, tiny: 0.25, offset: 2)
 @assert {
   .count == 3

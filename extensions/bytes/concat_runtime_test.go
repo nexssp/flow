@@ -60,13 +60,13 @@ func TestNFlowStreamMapCollectConcatPreservesBinary(t *testing.T) {
 	const source = "@schema ByteOutput {\n" +
 		"  Content string `json:\"content\"`\n" +
 		"}\n" +
-		"@pipeline concat(): ByteOutput\n" +
+		"@pipeline concat(): ByteOutput {\n" +
 		"  probe.files\n" +
 		"    -> stream.map ( expression: \"item.Content\" )\n" +
 		"    -> collect\n" +
 		"    -> bytes.concat\n" +
 		"    -> { content: . }\n" +
-		"@end\n" +
+		"}\n" +
 		"pipeline.concat\n"
 
 	result, err := runner.Execute(t.Context(), cfg, source, "bytes-stream-runtime.nflow", nil)

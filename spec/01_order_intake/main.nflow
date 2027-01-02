@@ -11,7 +11,7 @@
   assert(.subtotal > 0, "an order must have a positive subtotal")
 }
 
-@pipeline accept_order
+@pipeline accept_order {
   Order.validate
   -> order.normalize:retry=@config.retry_limit
   -> @require_positive_subtotal()
@@ -24,7 +24,7 @@
     source: "storefront",
     status: "accepted"
   }
-@end
+}
 
 @assert: result.order_id == "SO-2048"
 @assert: result.customer_email == "ada@example.test"

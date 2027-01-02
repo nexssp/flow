@@ -18,9 +18,9 @@ The Transport README documents this TCLI binding and listener pattern; the pipel
 
 ```nflow
 @require nexssp/transport/tcli
-@pipeline hello:cli="hello:Greet someone"
+@pipeline hello:cli="hello:Greet someone" {
   "Hello, Julia"
-@end
+}
 tcli.listen
 ```
 

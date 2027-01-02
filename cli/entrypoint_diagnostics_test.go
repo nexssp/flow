@@ -8,9 +8,9 @@ import (
 
 func TestRunSource_PipedJSONWithPipelineEntrypoint(t *testing.T) {
 	withStdin(t, `{"principal_id":"demo-user","turn_id":"turn-001","prompt":"Remember tea."}`)
-	source := `@pipeline chat_with_memory
+	source := `@pipeline chat_with_memory {
   runtime.noop
-@end
+}
 
 {
   principal_id: .principal_id,
@@ -48,9 +48,9 @@ func TestRunSource_PipedJSONWithPipelineEntrypoint(t *testing.T) {
 
 func TestRunSource_DeclarationOnlyVerboseErrorExplainsMissingEntrypoint(t *testing.T) {
 	withStdin(t, "")
-	source := `@pipeline chat_with_memory
+	source := `@pipeline chat_with_memory {
   runtime.noop
-@end
+}
 `
 
 	code := 0

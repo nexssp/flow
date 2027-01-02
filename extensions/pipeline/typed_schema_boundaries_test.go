@@ -58,39 +58,39 @@ func TestPipelineInSchemaSeedsTypedBodyAnalysis(t *testing.T) {
 	}{
 		{
 			name: "valid field through an identity binding",
-			pipeline: "@pipeline typed(req: !Request)\n" +
+			pipeline: "@pipeline typed(req: !Request) {\n" +
 				"  noop as request\n" +
 				"  -> { value: request.task }\n" +
-				"@end\n",
+				"}\n",
 		},
 		{
 			name: "used bare name collides even when both paths are valid",
-			pipeline: "@pipeline typed(req: !Request)\n" +
+			pipeline: "@pipeline typed(req: !Request) {\n" +
 				"  noop as tool\n" +
 				"  -> { value: tool.name }\n" +
-				"@end\n",
+				"}\n",
 			wantError: true,
 		},
 		{
 			name: "explicit current-input field access",
-			pipeline: "@pipeline typed(req: !Request)\n" +
+			pipeline: "@pipeline typed(req: !Request) {\n" +
 				"  noop as tool\n" +
 				"  -> { value: .tool.name }\n" +
-				"@end\n",
+				"}\n",
 		},
 		{
 			name: "unused name overlap is allowed",
-			pipeline: "@pipeline typed(req: !Request)\n" +
+			pipeline: "@pipeline typed(req: !Request) {\n" +
 				"  noop as tool\n" +
 				"  -> { value: \"unchanged\" }\n" +
-				"@end\n",
+				"}\n",
 		},
 		{
 			name: "unknown input stays dynamic without a schema",
-			pipeline: "@pipeline typed\n" +
+			pipeline: "@pipeline typed {\n" +
 				"  noop as task\n" +
 				"  -> { value: task.name }\n" +
-				"@end\n",
+				"}\n",
 		},
 	}
 	for _, tc := range tests {

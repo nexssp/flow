@@ -184,9 +184,9 @@ Post-run assertions:
 ## Reusable declarations
 
 ```nflow
-@pipeline greet
+@pipeline greet {
   "hello"
-@end
+}
 
 greet
 

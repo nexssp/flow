@@ -38,7 +38,7 @@
 #   evaluated values, while "input.id" is literal text.
 # - Projection values can use visible bindings, helper calls, symbols, and enums
 #   directly; they do not need outer parentheses.
-@pipeline language_basics
+@pipeline language_basics {
   noop as original
   -> with(
     id: .id + 1,
@@ -76,7 +76,7 @@
       "visibility", "release", "label"
   ])
   -> wrap(key: "payload")
-@end
+}
 
 {
   id: 7,

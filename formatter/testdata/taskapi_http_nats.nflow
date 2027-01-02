@@ -22,15 +22,15 @@
   ID string `json:"id" validate:"required"`
 }
 
-@pipeline health
+@pipeline health {
   :route="GET /health"
   :nats_request="tasks.health"
 
   { ok: true }
-@end
+}
 
 # This is a KV upsert: repeating an ID replaces the previous task.
-@pipeline create_task(request: CreateTask)
+@pipeline create_task(request: CreateTask) {
   :route="POST /tasks"
   :nats_request="tasks.create"
 
@@ -39,16 +39,16 @@
     value: { id: .id, title: .title, done: false }
   }
   -> taskstore.kv.set ( key: .key, value: .value )
-@end
+}
 
-@pipeline get_task(request: GetTask)
+@pipeline get_task(request: GetTask) {
   :route="POST /tasks/get"
   :nats_request="tasks.get"
 
   { key: "tasks/" + .id }
   -> taskstore.kv.get ( key: .key )
   -> { found: (.).Hit, task: (.).Value }
-@end
+}
 
 # http.request is an outbound client, not a server. These are public listeners.
 parallel {

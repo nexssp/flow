@@ -54,9 +54,9 @@ func TestLanguageServerSemanticTokens(t *testing.T) {
 		"  ID string\n" +
 		"}\n" +
 		"@schema Shared { Value string }\n" +
-		"@pipeline submit(request: !Request)\n" +
+		"@pipeline submit(request: !Request) {\n" +
 		"  runtime.noop\n" +
-		"@end\n" +
+		"}\n" +
 		"@const.load \"😀 settings\" as settings :schema=Request\n"
 	server.documents[uri] = source
 	server.documentVersion[uri] = 1
@@ -91,7 +91,7 @@ func TestLanguageServerSemanticTokens(t *testing.T) {
 		semanticTokenAt(source, strings.Index(source, "Shared\n"), "Shared", lspSemanticTokenClass, 0),
 		semanticTokenAt(source, strings.Index(source, "@schema Shared"), "@schema", lspSemanticTokenKeyword, 0),
 		semanticTokenAt(source, strings.Index(source, "Shared {"), "Shared", lspSemanticTokenClass, lspSemanticTokenDeclaration),
-		semanticTokenAt(source, strings.Index(source, "@pipeline submit"), "@pipeline", lspSemanticTokenKeyword, 0),
+		semanticTokenAt(source, strings.Index(source, "@pipeline submit {"), "@pipeline", lspSemanticTokenKeyword, 0),
 		semanticTokenAt(source, strings.Index(source, "submit"), "submit", lspSemanticTokenFunction, lspSemanticTokenDeclaration),
 		semanticTokenAt(source, strings.Index(source, "!Request")+1, "Request", lspSemanticTokenClass, 0),
 		semanticTokenAt(source, strings.LastIndex(source, "Request"), "Request", lspSemanticTokenClass, 0),

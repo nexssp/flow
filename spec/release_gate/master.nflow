@@ -60,19 +60,19 @@
   { ..., $key: $label }
 }
 
-@pipeline profiled
+@pipeline profiled {
   :profile=master_policy
   "profiled"
-@end
+}
 
-@pipeline greet(request: !MasterRequest): !MasterResponse
+@pipeline greet(request: !MasterRequest): !MasterResponse {
   {
     name: request.name,
     count: request.count,
   }
-@end
+}
 
-@pipeline master
+@pipeline master {
   . as state
   -> { content: state.raw }
   -> json.clean
@@ -148,7 +148,7 @@
     checks: checks,
   }
   -> @with_label(macro_label, "master")
-@end
+}
 
 @scope :tag="master-scope" {
   { id: 2, raw: "```json\n{\"ok\":true,\"count\":2}\n```", plan: { query: "rag", year: 2024 } }

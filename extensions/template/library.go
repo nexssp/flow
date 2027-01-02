@@ -14,9 +14,10 @@
 // source. Since fs.read is a stream, collect it and call a small pipeline per
 // file:
 //
-//	@pipeline render_template_file
+//	@pipeline render_template_file {
 //	  template.render(template_bytes: .Content, variables: { name: "Flow" })
-//	@end
+//	}
+//
 //	fs.walk(dir: "templates", ext: "tmpl") -> fs.read -> collect ->
 //	  { files: . } -> distribute.map(action: pipeline.render_template_file, items: .files)
 package template

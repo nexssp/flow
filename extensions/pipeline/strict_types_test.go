@@ -29,7 +29,7 @@ func requireStrictCompileError(t *testing.T, err error, parts ...string) {
 
 func TestStrictTypesRequireTypedPipelineBoundaries(t *testing.T) {
 	cfg := pipelineTestConfig(t)
-	source := "@pipeline untyped\n  noop\n@end\npipeline.untyped"
+	source := "@pipeline untyped {\n  noop\n}\npipeline.untyped"
 	_, err := runner.Compile(t.Context(), cfg, source, "strict-untyped-pipeline.nflow")
 	ktest.RequireNoError(t, err)
 	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-untyped-pipeline.nflow")
@@ -40,7 +40,7 @@ func TestStrictTypesAllowTypedPipelineEntrypoint(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema Request {\n  id! string\n}\n" +
 		"@schema Response {\n  ok bool\n}\n" +
-		"@pipeline accept(request: !Request): Response\n  { ok: true }\n@end\n" +
+		"@pipeline accept(request: !Request): Response {\n  { ok: true }\n}\n" +
 		"pipeline.accept"
 	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-valid-entrypoint.nflow")
 	ktest.RequireNoError(t, err)
@@ -50,7 +50,7 @@ func TestStrictTypesAllowExplicitDynamicSchemaField(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema Request {\n  payload any\n}\n" +
 		"@schema Response {\n  ok bool\n}\n" +
-		"@pipeline accept(request: Request): Response\n  { ok: true }\n@end\n" +
+		"@pipeline accept(request: Request): Response {\n  { ok: true }\n}\n" +
 		"pipeline.accept(payload: { anything: 1 })"
 	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-explicit-dynamic.nflow")
 	ktest.RequireNoError(t, err)
@@ -60,7 +60,7 @@ func TestStrictTypesRejectUnknownNamedArgumentOnNonStrictPipeline(t *testing.T) 
 	cfg := pipelineTestConfig(t)
 	source := "@schema OptionalRequest {\n  name string `default:\"guest\"`\n}\n" +
 		"@schema GreetingResponse {\n  name string\n}\n" +
-		"@pipeline greet(request: OptionalRequest): GreetingResponse\n  noop\n@end\n" +
+		"@pipeline greet(request: OptionalRequest): GreetingResponse {\n  noop\n}\n" +
 		"pipeline.greet(typo: 1)"
 	_, err := runner.Compile(t.Context(), cfg, source, "strict-unknown-arg.nflow")
 	ktest.RequireNoError(t, err)
@@ -73,7 +73,7 @@ func TestStrictTypesRejectMissingNestedRequiredFields(t *testing.T) {
 	source := "@schema Nested {\n  id! string\n}\n" +
 		"@schema Request {\n  nested! Nested\n}\n" +
 		"@schema Response {\n  ok bool\n}\n" +
-		"@pipeline submit(request: !Request): Response\n  { ok: true }\n@end\n" +
+		"@pipeline submit(request: !Request): Response {\n  { ok: true }\n}\n" +
 		"pipeline.submit(nested: {})"
 	_, err := runner.Compile(t.Context(), cfg, source, "strict-nested-required.nflow")
 	ktest.RequireNoError(t, err)
@@ -86,7 +86,7 @@ func TestStrictTypesRejectNestedNonLiteralRequiredFields(t *testing.T) {
 	source := "@schema Inner {\n  id! string\n}\n" +
 		"@schema Request {\n  nested! Inner\n}\n" +
 		"@schema Response {\n  ok bool\n}\n" +
-		"@pipeline submit(request: !Request): Response\n  { ok: true }\n@end\n" +
+		"@pipeline submit(request: !Request): Response {\n  { ok: true }\n}\n" +
 		"{ a: 1 } as obj\n" +
 		"-> pipeline.submit(nested: obj)"
 	_, err := runner.Compile(t.Context(), cfg, source, "strict-nested-binding.nflow")
@@ -99,7 +99,7 @@ func TestStrictTypesCheckPipelineBodyAgainstResponseSchema(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema Request {\n  id! string\n}\n" +
 		"@schema Response {\n  ok! bool\n}\n" +
-		"@pipeline bad(request: !Request): !Response\n  { wrong_field: 1 }\n@end\n" +
+		"@pipeline bad(request: !Request): !Response {\n  { wrong_field: 1 }\n}\n" +
 		"pipeline.bad(id: \"x\")"
 	_, err := runner.Compile(t.Context(), cfg, source, "strict-bad-response.nflow")
 	ktest.RequireNoError(t, err)
@@ -120,7 +120,7 @@ func TestStrictTypesRejectUnknownPipelineBodyOutput(t *testing.T) {
 	ktest.RequireNoError(t, err)
 	source := "@schema Request {\n  id! string\n}\n" +
 		"@schema Response {\n  ok! bool\n}\n" +
-		"@pipeline bad(request: !Request): !Response\n  strict.unknown\n@end\n" +
+		"@pipeline bad(request: !Request): !Response {\n  strict.unknown\n}\n" +
 		"pipeline.bad(id: \"x\")"
 	_, err = runner.Compile(t.Context(), cfg, source, "strict-unknown-response.nflow")
 	ktest.RequireNoError(t, err)
@@ -131,7 +131,7 @@ func TestStrictTypesRejectUnknownPipelineBodyOutput(t *testing.T) {
 func TestStrictTypesAllowExplicitZeroInputPipeline(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema CreateResponse {\n  name! string\n}\n" +
-		"@pipeline fixed_response(): !CreateResponse\n  { name: \"created\" }\n@end\n" +
+		"@pipeline fixed_response(): !CreateResponse {\n  { name: \"created\" }\n}\n" +
 		"pipeline.fixed_response"
 	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-zero-input.nflow")
 	ktest.RequireNoError(t, err)
@@ -141,7 +141,7 @@ func TestStrictTypesCheckObjectFormPipelineInput(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema Req {\n  id! string\n}\n" +
 		"@schema Res {\n  ok bool\n}\n" +
-		"@pipeline accept(request: !Req): Res\n  { ok: true }\n@end\n" +
+		"@pipeline accept(request: !Req): Res {\n  { ok: true }\n}\n" +
 		"{ id: 7 } -> pipeline.accept"
 	_, err := runner.Compile(t.Context(), cfg, source, "strict-object-form.nflow")
 	ktest.RequireNoError(t, err)
@@ -156,7 +156,7 @@ func TestStrictTypesRejectObjectFormUnknownMissingAndNestedFields(t *testing.T) 
 	prefix := "@schema Inner {\n  id! string\n}\n" +
 		"@schema Req {\n  id! string\n  nested! Inner\n}\n" +
 		"@schema Res {\n  ok bool\n}\n" +
-		"@pipeline accept(request: !Req): Res\n  { ok: true }\n@end\n"
+		"@pipeline accept(request: !Req): Res {\n  { ok: true }\n}\n"
 	tests := []struct {
 		name  string
 		input string
@@ -236,7 +236,7 @@ func TestStrictTypesRejectNoopBodyAgainstResponseSchema(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema Request {\n  id! string\n}\n" +
 		"@schema Response {\n  ok! bool\n}\n" +
-		"@pipeline bad(request: Request): !Response\n  noop\n@end\n" +
+		"@pipeline bad(request: Request): !Response {\n  noop\n}\n" +
 		"pipeline.bad(id: \"x\")"
 	_, err := runner.Compile(t.Context(), cfg, source, "strict-noop-body.nflow")
 	ktest.RequireNoError(t, err)
@@ -248,7 +248,7 @@ func TestStrictTypesRejectNoopBodyAgainstResponseSchema(t *testing.T) {
 func TestStrictTypesRejectParallelBodyAgainstResponseSchema(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema Response {\n  ok! bool\n}\n" +
-		"@pipeline bad(): !Response\n  parallel { wrong: true }\n@end\n" +
+		"@pipeline bad(): !Response {\n  parallel { wrong: true }\n}\n" +
 		"pipeline.bad"
 	_, err := runner.Compile(t.Context(), cfg, source, "strict-parallel-body.nflow")
 	ktest.RequireNoError(t, err)
@@ -261,7 +261,7 @@ func TestStrictTypesAllowProjectionSpreadOfSchemaInput(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema Request {\n  id! string\n}\n" +
 		"@schema Response {\n  id! string\n  ok! bool\n}\n" +
-		"@pipeline copy(request: !Request): !Response\n  { ..., ok: true }\n@end\n" +
+		"@pipeline copy(request: !Request): !Response {\n  { ..., ok: true }\n}\n" +
 		"pipeline.copy(id: \"x\")"
 	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-spread-input.nflow")
 	ktest.RequireNoError(t, err)
@@ -272,7 +272,7 @@ func TestStrictTypesAllowEmptySliceLiteral(t *testing.T) {
 	source := "@schema Item {\n  id! string\n}\n" +
 		"@schema Request {\n  items! []Item\n}\n" +
 		"@schema Response {\n  ok bool\n}\n" +
-		"@pipeline accept(request: !Request): Response\n  { ok: true }\n@end\n" +
+		"@pipeline accept(request: !Request): Response {\n  { ok: true }\n}\n" +
 		"pipeline.accept(items: [])"
 	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-empty-slice.nflow")
 	ktest.RequireNoError(t, err)
@@ -281,7 +281,7 @@ func TestStrictTypesAllowEmptySliceLiteral(t *testing.T) {
 func TestStrictTypesAllowEmptySlicePipelineBody(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema Item {\n  id! string\n}\n" +
-		"@pipeline empty(): []Item\n  []\n@end\n" +
+		"@pipeline empty(): []Item {\n  []\n}\n" +
 		"pipeline.empty"
 	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-empty-slice-body.nflow")
 	ktest.RequireNoError(t, err)
@@ -290,7 +290,7 @@ func TestStrictTypesAllowEmptySlicePipelineBody(t *testing.T) {
 func TestStrictTypesCheckArrayBoundaryElements(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema Item {\n  id! string\n}\n" +
-		"@pipeline bad(): []Item\n  [{ wrong: 1 }]\n@end\n" +
+		"@pipeline bad(): []Item {\n  [{ wrong: 1 }]\n}\n" +
 		"pipeline.bad"
 	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-array-boundary.nflow")
 	ktest.RequireErrorContains(t, err, "missing required fields: id")
@@ -302,7 +302,7 @@ func TestStrictTypesPropagateIncludedPipelineContracts(t *testing.T) {
 	dir := t.TempDir()
 	validChild := "@schema IncludedRequest {\n  id! string\n}\n" +
 		"@schema IncludedResponse {\n  ok! bool\n}\n" +
-		"@pipeline included(request: !IncludedRequest): !IncludedResponse\n  { ok: true }\n@end\n"
+		"@pipeline included(request: !IncludedRequest): !IncludedResponse {\n  { ok: true }\n}\n"
 	childPath := filepath.Join(dir, "child.nflow")
 	ktest.RequireNoError(t, os.WriteFile(childPath, []byte(validChild), 0o600))
 	parentPath := filepath.Join(dir, "main.nflow")
@@ -311,7 +311,7 @@ func TestStrictTypesPropagateIncludedPipelineContracts(t *testing.T) {
 	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), validParent, parentPath)
 	ktest.RequireNoError(t, err)
 
-	untypedChild := "@pipeline included\n  noop\n@end\n"
+	untypedChild := "@pipeline included {\n  noop\n}\n"
 	ktest.RequireNoError(t, os.WriteFile(childPath, []byte(untypedChild), 0o600))
 	_, err = runner.Compile(t.Context(), withStrictTypeMode(cfg), validParent, parentPath)
 	ktest.RequireErrorContains(t, err, "strict type mode")
@@ -322,14 +322,14 @@ func TestStrictTypesInferOperatorsAndCollectionResults(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	source := "@schema Input {\n  items! []int\n  names! []string\n}\n" +
 		"@schema Result {\n  doubled! []int\n  picked! []string\n  filtered! []string\n  combined! []string\n  ready! bool\n  label! string\n}\n" +
-		"@pipeline transform(req: Input): !Result\n" +
+		"@pipeline transform(req: Input): !Result {\n" +
 		"  {\n" +
 		"    doubled: .items | map(# * 2),\n" +
 		"    picked: .names | map(upper(#)),\n" +
 		"    filtered: .names | filter(# != \"x\"),\n" +
 		"    combined: concat(req.names, [\"tail\"]),\n" +
 		"    ready: len(req.names) > 0,\n    label: len(req.names) > 0 ? \"ready\" : \"empty\"\n  }\n" +
-		"@end\npipeline.transform"
+		"}\npipeline.transform"
 	_, err := runner.Compile(t.Context(), withStrictTypeMode(cfg), source, "strict-collection-inference.nflow")
 	ktest.RequireNoError(t, err)
 }

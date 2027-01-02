@@ -1,5 +1,5 @@
 @description "Lowercase projections work on typed Go fields without JSON tags"
-@pipeline typed_go_fields
+@pipeline typed_go_fields {
   cov.typed_projection as execution
   -> {
     stdout: (execution.stdout),
@@ -12,7 +12,7 @@
     indexed_request_id: (execution.items[0].request_id),
     root_indexed_request_id: .items[0].request_id
   }
-@end
+}
 pipeline.typed_go_fields
 
 @assert {

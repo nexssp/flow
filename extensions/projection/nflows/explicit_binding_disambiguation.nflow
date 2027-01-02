@@ -1,5 +1,5 @@
 @description "spec: bare object entries prefer overlapping bindings; explicit paths select payload roots"
-@pipeline explicit_binding_disambiguation
+@pipeline explicit_binding_disambiguation {
   { name: "bound" } as tool
   -> { tool: { name: "current" } }
   -> {
@@ -7,7 +7,7 @@
     original: (input.tool.name),
     tool
   }
-@end
+}
 { tool: { name: "original" } }
   -> pipeline.explicit_binding_disambiguation
 

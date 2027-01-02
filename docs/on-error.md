@@ -90,10 +90,10 @@ fails. The correct pattern is a small pipeline that logs and then
 re-raises:
 
 ```
-@pipeline observe_and_fail
+@pipeline observe_and_fail {
   log.warn(message: "pipeline failed")
   -> error.reraise
-@end
+}
 ```
 
 ## Kind-discriminated recovery

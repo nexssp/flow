@@ -29,18 +29,18 @@ func TestIncludedPolicyKeepsLocalSymbolScopeAcrossCompilationPaths(t *testing.T)
 	childSource := `@symbols route { active, inactive }
 @symbols output_mode { clipboard, stdout, check, file }
 
-@pipeline static_match
+@pipeline static_match {
   {
     mode: match(.policy.mode) {
       route.active -> output_mode.clipboard,
       _ -> output_mode.stdout
     }
   }
-@end
+}
 
-@pipeline dynamic_match
+@pipeline dynamic_match {
   test.compile_policy
-@end
+}
 `
 	ktest.RequireNoError(t, os.WriteFile(childFile, []byte(childSource), 0o600))
 

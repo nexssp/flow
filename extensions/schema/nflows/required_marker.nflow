@@ -10,9 +10,9 @@
   note string `validate:"min=1"`
 }
 
-@pipeline validate_request(request: Request)
+@pipeline validate_request(request: Request) {
   schema.validate ( name: "Request" )
-@end
+}
 
 { customer: { name: "" }, labels: ["present"] }
   -> pipeline.validate_request

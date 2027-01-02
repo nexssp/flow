@@ -15,7 +15,7 @@ func TestLintWarnsWhenBindingShadowsExpressionBuiltin(t *testing.T) {
 }
 
 func TestLintWarnsWhenPipelineParameterShadowsExpressionBuiltin(t *testing.T) {
-	source := "@schema GreetingRequest {\n  value string\n}\n@pipeline greet(all: !GreetingRequest)\n  noop\n@end\npipeline.greet(value: \"hello\")"
+	source := "@schema GreetingRequest {\n  value string\n}\n@pipeline greet(all: !GreetingRequest) {\n  noop\n}\npipeline.greet(value: \"hello\")"
 	issues := lintOne(t, source)
 	ktest.RequireLen(t, issues, 1)
 	ktest.RequireEqual(t, issues[0].Kind, lintIssueWarning)
@@ -24,7 +24,7 @@ func TestLintWarnsWhenPipelineParameterShadowsExpressionBuiltin(t *testing.T) {
 }
 
 func TestLintWarnsForUnknownArgumentOnNonStrictPipeline(t *testing.T) {
-	source := "@schema OptionalRequest {\n  name string `default:\"guest\"`\n}\n@pipeline greet(request: OptionalRequest)\n  noop\n@end\npipeline.greet(typo: 1)"
+	source := "@schema OptionalRequest {\n  name string `default:\"guest\"`\n}\n@pipeline greet(request: OptionalRequest) {\n  noop\n}\npipeline.greet(typo: 1)"
 	issues := lintOne(t, source)
 	ktest.RequireLen(t, issues, 1)
 	ktest.RequireEqual(t, issues[0].Kind, lintIssueWarning)
@@ -33,11 +33,11 @@ func TestLintWarnsForUnknownArgumentOnNonStrictPipeline(t *testing.T) {
 }
 
 func TestLintWarnsWhenPayloadReplacingStepDropsStateField(t *testing.T) {
-	source := `@pipeline probe
+	source := `@pipeline probe {
   { history: [], attempts: 0 }
   -> json.parse(text: "{}")
   -> { attempts: .attempts + 1 }
-@end
+}
 pipeline.probe`
 	issues := lintOne(t, source)
 	ktest.RequireLen(t, issues, 1)
@@ -47,11 +47,11 @@ pipeline.probe`
 }
 
 func TestLintAggregatesReplacedStateFieldsPerReplacingAction(t *testing.T) {
-	source := `@pipeline probe
+	source := `@pipeline probe {
   { history: [], attempts: 0 }
   -> json.parse(text: "{}")
   -> { first: .attempts + 1, second: .attempts + 2, length: len(.history) }
-@end
+}
 pipeline.probe`
 	issues := lintOne(t, source)
 	ktest.RequireLen(t, issues, 1)

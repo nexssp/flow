@@ -3,9 +3,9 @@
   name! string
   role! string `default:"guest"`
 }
-@pipeline items(request: []Item)
+@pipeline items(request: []Item) {
   noop
-@end
+}
 {value: [{ name: "Ada" }, { name: "Lin", role: "member" }]}
   -> pick(field: "value")
 -> pipeline.items

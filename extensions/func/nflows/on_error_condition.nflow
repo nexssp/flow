@@ -1,8 +1,8 @@
 @description "An included pure function can select an @on_error recovery route"
 @include "helpers.nflow" AS calc
-@pipeline timeout_recovery
+@pipeline timeout_recovery {
   "function-condition-recovered"
-@end
+}
 @on_error {
   when calc.checks.isTimeout(error.kind) -> pipeline.timeout_recovery
   else -> error.reraise

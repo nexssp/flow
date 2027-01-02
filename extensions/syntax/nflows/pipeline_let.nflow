@@ -1,11 +1,11 @@
 @description "Pipeline let binds expressions without replacing the current payload"
-@pipeline calculate
+@pipeline calculate {
   { items: [1, 2, 3], name: "srcpack" }
   -> let item_count = len(.items)
   -> let item_total = sum(.items)
   -> let greeting = f"${.name}: ${item_count}/${item_total}"
   -> with(item_count: item_count, item_total: item_total, greeting: greeting)
-@end
+}
 pipeline.calculate
 @assert {
   name == "srcpack"

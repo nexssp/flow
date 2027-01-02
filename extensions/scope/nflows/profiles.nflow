@@ -5,17 +5,17 @@
 @profile slow
   :timeout=10s
 
-@pipeline quick
+@pipeline quick {
   :profile=fast
   sleep ( duration_ms: 500 )
   -> "quick-succeeded"
-@end
+}
 
-@pipeline leisurely
+@pipeline leisurely {
   :profile=slow
   sleep ( duration_ms: 500 )
   -> "leisurely-succeeded"
-@end
+}
 
 # quick hits the 1ms profile timeout during its 500ms sleep and fails.
 # || runs leisurely, which has a 10s budget and succeeds. If :profile

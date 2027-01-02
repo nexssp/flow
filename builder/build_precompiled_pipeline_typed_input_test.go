@@ -64,9 +64,9 @@ func TestPrecompiledPipelineImportedSchemaStillLowers(t *testing.T) {
 `,
 			"mid.nflow": `@include ./types.nflow AS types
 
-@pipeline consume(request: !types.Input)
+@pipeline consume(request: !types.Input) {
   runtime.noop
-@end
+}
 `,
 			"types.nflow": `@schema Input {
   value string

@@ -990,6 +990,13 @@ func maybeLaunchToolchainWithIO(ctx context.Context, inv *invocation, args []str
 	if len(cleanArgs) == 0 || wantsHelp(cleanArgs) || cleanArgs[0] == "help" || cleanArgs[0] == versionCommand || os.Getenv(toolchainResolvedEnv) != "" {
 		return 0, false
 	}
+	// `fmt --migrate` rewrites sources that no longer compile; the
+	// version-constraint preflight below would reject them first.
+	if len(cleanArgs) > 1 && cleanArgs[0] == "fmt" {
+		if options, parseErr := parseFmtOptions(cleanArgs[1:]); parseErr == nil && options.migrate {
+			return 0, false
+		}
+	}
 	ctx, code, handled := toolchainFmtContext(ctx, cleanArgs)
 	if handled {
 		return code, true

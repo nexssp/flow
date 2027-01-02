@@ -5,7 +5,7 @@
   currency:   "USD"
 }
 
-@pipeline classify
+@pipeline classify {
   { amount: "1000" }
     -> match {
     .amount == thresholds.high_value
@@ -13,7 +13,7 @@
     _
       -> "under_high_value"
   }
-@end
+}
 
 {}
   -> pipeline.classify

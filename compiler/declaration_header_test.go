@@ -61,7 +61,7 @@ func TestParseDeclarationHeaderWithSpansRetainsQuoteState(t *testing.T) {
 	header, err := ParseDeclarationHeaderWithSpans(DirectiveReq{
 		Lines: []string{
 			`@pipeline create :status=api.created :route="POST /api/agents"`,
-			`  :tag='api.created'`,
+			`  :tag='api.created' {`,
 		},
 		File: "header.nflow",
 	}, "pipeline")
@@ -69,6 +69,7 @@ func TestParseDeclarationHeaderWithSpansRetainsQuoteState(t *testing.T) {
 	ktest.RequireEqual(t, header.Modifiers, []string{"status=api.created", "route=POST /api/agents", "tag=api.created"})
 	ktest.RequireEqual(t, header.QuotedModifiers, []bool{false, true, true})
 	ktest.RequireEqual(t, header.Next, 2)
+	ktest.RequireEqual(t, header.HasBrace, true)
 }
 
 func TestParseDeclarationHeaderNestedIndent(t *testing.T) {
@@ -79,4 +80,89 @@ func TestParseDeclarationHeaderNestedIndent(t *testing.T) {
 	ktest.RequireNoError(t, err)
 	ktest.RequireEqual(t, mods, []string{"retry=2"})
 	ktest.RequireEqual(t, next, 2)
+}
+
+func TestParseDeclarationHeaderBrace(t *testing.T) {
+	t.Parallel()
+	header, err := ParseDeclarationHeaderWithSpans(DirectiveReq{
+		Lines: []string{
+			`@pipeline work:retry=2 {`,
+			`  runtime.noop`,
+			`}`,
+		},
+		File: "brace.nflow",
+	}, "pipeline")
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, header.HasBrace, true)
+	ktest.RequireEqual(t, header.BraceLine, 0)
+	ktest.RequireEqual(t, header.Next, 1)
+	ktest.RequireEqual(t, header.Modifiers, []string{"retry=2"})
+}
+
+func TestParseDeclarationHeaderBraceRejectsTrailingContent(t *testing.T) {
+	t.Parallel()
+	_, err := ParseDeclarationHeaderWithSpans(DirectiveReq{
+		Lines: []string{`@pipeline work { runtime.noop`},
+		File:  "brace.nflow",
+	}, "pipeline")
+	ktest.RequireErrorContains(t, err, "brace.nflow:1")
+	ktest.RequireErrorContains(t, err, "unexpected content after '{'")
+}
+
+func TestParseDeclarationHeaderBraceAllowsContinuationAfterBrace(t *testing.T) {
+	t.Parallel()
+	// The brace may sit on the first header line with indented colon
+	// continuations after it; they still belong to the header.
+	header, err := ParseDeclarationHeaderWithSpans(DirectiveReq{
+		Lines: []string{
+			`@pipeline work {`,
+			`  :retry=2`,
+		},
+		File: "brace.nflow",
+	}, "pipeline")
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, header.HasBrace, true)
+	ktest.RequireEqual(t, header.BraceLine, 0)
+	ktest.RequireEqual(t, header.Next, 2)
+	ktest.RequireEqual(t, header.Modifiers, []string{"retry=2"})
+}
+
+func TestParseDeclarationHeaderBraceOnLastContinuationLine(t *testing.T) {
+	t.Parallel()
+	header, err := ParseDeclarationHeaderWithSpans(DirectiveReq{
+		Lines: []string{
+			`@pipeline work`,
+			`  :retry=2 {`,
+			`  runtime.noop`,
+			`}`,
+		},
+		File: "brace.nflow",
+	}, "pipeline")
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, header.HasBrace, true)
+	ktest.RequireEqual(t, header.BraceLine, 1)
+	ktest.RequireEqual(t, header.Next, 2)
+}
+
+func TestParseDeclarationHeaderRejectsSecondBrace(t *testing.T) {
+	t.Parallel()
+	_, err := ParseDeclarationHeaderWithSpans(DirectiveReq{
+		Lines: []string{
+			`@pipeline work {`,
+			`  :retry=2 {`,
+		},
+		File: "brace.nflow",
+	}, "pipeline")
+	ktest.RequireErrorContains(t, err, "brace.nflow:2")
+	ktest.RequireErrorContains(t, err, "multiple '{' in declaration header")
+}
+
+func TestParseDeclarationHeaderQuotedBraceIsNotBlockBrace(t *testing.T) {
+	t.Parallel()
+	header, err := ParseDeclarationHeaderWithSpans(DirectiveReq{
+		Lines: []string{`@pipeline work:desc="{"`},
+		File:  "brace.nflow",
+	}, "pipeline")
+	ktest.RequireNoError(t, err)
+	ktest.RequireEqual(t, header.HasBrace, false)
 }

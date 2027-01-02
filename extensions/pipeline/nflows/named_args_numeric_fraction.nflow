@@ -3,7 +3,7 @@
 @schema NumericRequest {
   count! int
 }
-@pipeline accept(request: !NumericRequest)
+@pipeline accept(request: !NumericRequest) {
   noop
-@end
+}
 pipeline.accept(count: 3.5)

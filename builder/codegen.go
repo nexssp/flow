@@ -2935,7 +2935,7 @@ func validateGeneratedAtom(atom *compiler.Atom) error {
 		return errors.New("precompiled build encountered an action with an empty name")
 	}
 	if pipelineName, ok := strings.CutPrefix(atom.Name, "pipeline."); ok {
-		return fmt.Errorf("unknown pipeline %q; declare it with @pipeline %s ... @end or check its spelling and @include namespace", atom.Name, pipelineName)
+		return fmt.Errorf("unknown pipeline %q; declare it with @pipeline %s { ... } or check its spelling and @include namespace", atom.Name, pipelineName)
 	}
 	if strings.HasPrefix(atom.Name, "projection.") {
 		return fmt.Errorf("precompiled build does not yet support projection runtime actions such as %q; use nflow build --embedded", atom.Name)

@@ -15,6 +15,6 @@ func Score(ctx context.Context, input ScoreInput) (ScoreOutput, error) {
 }
 @end
 
-@pipeline score_text(request: !ScoreInput): !ScoreOutput
+@pipeline score_text(request: !ScoreInput): !ScoreOutput {
   go.score
-@end
+}

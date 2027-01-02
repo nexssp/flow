@@ -71,9 +71,9 @@ func TestRunSourceInProcess_InfoWithPipeline(t *testing.T) {
 	// A file whose entire body is a @pipeline directive. Clean output
 	// is whitespace; info must still succeed.
 	src := `
-@pipeline p
+@pipeline p {
   "x"
-@end
+}
 pipeline.p
 `
 	_ = captureStdout(t, func() {

@@ -2,9 +2,9 @@
 @schema Item {
   name! string
 }
-@pipeline items(): []Item
+@pipeline items(): []Item {
   { name: "not-an-array" }
-@end
+}
 pipeline.items ? on_error {
   xerr.KindValidation
   -> { rejected: true },

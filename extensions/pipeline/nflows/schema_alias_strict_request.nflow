@@ -3,12 +3,12 @@
   role!    string
   content! string
 }
-@pipeline strict_input(request: !ChatTurn)
+@pipeline strict_input(request: !ChatTurn) {
   noop
-@end
-@pipeline request_rejected
+}
+@pipeline request_rejected {
   { route: "strict-request-rejected" }
-@end
+}
 @on_error {
   when error.kind == xerr.KindValidation -> pipeline.request_rejected,
   else -> error.info

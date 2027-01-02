@@ -5,7 +5,7 @@
   priority int `default:"5" validate:"gte=1"`
 }
 
-@pipeline process_job(request: JobPayload)
+@pipeline process_job(request: JobPayload) {
   :timeout=3s
   :tag="worker,batch"
   :status=201
@@ -15,7 +15,7 @@
     prio:         .priority,
     ack:          true
   }
-@end
+}
 
 { job_id: "JOB-404" }
 -> pipeline.process_job

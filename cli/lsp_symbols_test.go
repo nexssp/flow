@@ -44,12 +44,12 @@ func TestLanguageServerDocumentSymbols(t *testing.T) {
 		"@schema Request {\n" +
 		"  ID string\n" +
 		"}\n" +
-		"@pipeline submit:timeout=2s\n" +
+		"@pipeline submit:timeout=2s {\n" +
 		"  @schema Hidden {\n" +
 		"    Fake string\n" +
 		"  }\n" +
 		"  runtime.noop\n" +
-		"@end\n" +
+		"}\n" +
 		"@schema Inline struct { Value int }\n" +
 		"# @pipeline Commented\n" +
 		"\"@schema Stringed { No string }\"\n"
@@ -94,8 +94,8 @@ func TestLanguageServerDocumentSymbols(t *testing.T) {
 		},
 		{
 			name: "submit", detail: "Pipeline", kind: lspSymbolKindFunction,
-			rangeStart:     strings.Index(source, "@pipeline submit"),
-			rangeEnd:       strings.Index(source, "@end") + len("@end"),
+			rangeStart:     strings.Index(source, "@pipeline submit {"),
+			rangeEnd:       strings.Index(source, "}") + len("}"),
 			selectionStart: strings.Index(source, "submit"),
 		},
 		{

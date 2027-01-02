@@ -64,7 +64,7 @@ func TestBundle_BuildSourcesPreservesDependenciesAfterDescriptionColon(t *testin
 		{ID: "retry", Build: compiler.BuildExtension{Modifiers: []string{"retry"}}},
 	}
 	selected, err := compiler.AnalyzeBuildUsage(bundles, []compiler.BuildUsage{{
-		Raw:        "@description \"Pipelines: named fragments compose like actions\"\n@pipeline child\n" + body + "\n@end\nchild",
+		Raw:        "@description \"Pipelines: named fragments compose like actions\"\n@pipeline child {\n" + body + "\n}\nchild",
 		Clean:      "child",
 		Directives: []string{"pipeline", "end"},
 		Metadata:   map[string]any{"pipelines": map[string]string{"child": body}},
@@ -76,7 +76,7 @@ func TestBundle_BuildSourcesPreservesDependenciesAfterDescriptionColon(t *testin
 func TestDirective_SingleLineHeader(t *testing.T) {
 	t.Parallel()
 	out := map[string]any{}
-	body := []string{`@pipeline p`, `  runtime.noop`, `@end`}
+	body := []string{`@pipeline p {`, `  runtime.noop`, `}`}
 	_, err := handleDirective(context.Background(), compiler.DirectiveReq{
 		Lines: body, Body: body, I: 0, Out: out, File: "<test>",
 	})
@@ -90,7 +90,7 @@ func TestDirective_SingleLineHeader(t *testing.T) {
 func TestDirective_IgnoresInlineModifiers(t *testing.T) {
 	t.Parallel()
 	out := map[string]any{}
-	body := []string{`@pipeline p:tag="fast"`, `  runtime.noop`, `@end`}
+	body := []string{`@pipeline p:tag="fast" {`, `  runtime.noop`, `}`}
 	_, err := handleDirective(context.Background(), compiler.DirectiveReq{
 		Lines: body, Body: body, I: 0, Out: out, File: "<test>",
 	})
@@ -104,7 +104,7 @@ func TestDirective_IgnoresInlineModifiers(t *testing.T) {
 
 func TestDirective_MissingName(t *testing.T) {
 	t.Parallel()
-	body := []string{`@pipeline`, `  runtime.noop`, `@end`}
+	body := []string{`@pipeline {`, `  runtime.noop`, `}`}
 	out := map[string]any{}
 	_, err := handleDirective(context.Background(), compiler.DirectiveReq{
 		Lines: body, Body: body, I: 0, Out: out, File: "<test>",
@@ -116,12 +116,12 @@ func TestDirective_MultiplePipelines(t *testing.T) {
 	t.Parallel()
 	out := map[string]any{}
 	lines := []string{
-		`@pipeline a`,
+		`@pipeline a {`,
 		`  runtime.noop`,
-		`@end`,
-		`@pipeline b`,
+		`}`,
+		`@pipeline b {`,
 		`  runtime.debug`,
-		`@end`,
+		`}`,
 	}
 	next := 0
 	for next < len(lines) {
@@ -166,7 +166,7 @@ func TestEndDirective_RejectsStrayEnd(t *testing.T) {
 		I:     0,
 		File:  "stray.nflow",
 	})
-	ktest.RequireErrorContains(t, err, "@end without a matching block directive")
+	ktest.RequireErrorContains(t, err, "@end closes opaque foreign blocks")
 	ktest.RequireErrorContains(t, err, "stray.nflow:1")
 }
 
@@ -174,11 +174,11 @@ func TestDirective_MultilineHeaderModifiers(t *testing.T) {
 	t.Parallel()
 	out := map[string]any{}
 	body := []string{
-		`@pipeline p`,
+		`@pipeline p {`,
 		`  :tag="fast"`,
 		`  :status=201`,
 		`  runtime.noop`,
-		`@end`,
+		`}`,
 	}
 	_, err := handleDirective(context.Background(), compiler.DirectiveReq{
 		Lines: body, Body: body, I: 0, Out: out, File: "<test>",

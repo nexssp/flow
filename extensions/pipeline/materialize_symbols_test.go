@@ -59,21 +59,21 @@ func TestPipelineStatusModifierResolvesLocalAndAliasedSymbols(t *testing.T) {
 	childFile := filepath.Join(dir, "http_status.nflow")
 	rootFile := filepath.Join(dir, "agents.nflow")
 	childSource := `@symbols http { created: "202" }
-@pipeline child :status=http.created
+@pipeline child :status=http.created {
   runtime.noop
-@end
+}
 `
 	if err := os.WriteFile(childFile, []byte(childSource), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	source := `@symbols http { created: "201" }
 @include "./http_status.nflow" AS api
-@pipeline agents_create :status=http.created
+@pipeline agents_create :status=http.created {
   runtime.noop
-@end
-@pipeline imported_status :status=api.http.created
+}
+@pipeline imported_status :status=api.http.created {
   runtime.noop
-@end
+}
 pipeline.agents_create
 `
 	cfg := pipelineTestConfig(t)
@@ -113,9 +113,9 @@ func TestPipelineStatusSymbolKeepsTypedValidationAndQuotedLiterals(t *testing.T)
 		{
 			name: "resolved non-integer still fails integer validation",
 			source: `@symbols http { created: "created" }
-@pipeline invalid :status=http.created
+@pipeline invalid :status=http.created {
   runtime.noop
-@end
+}
 pipeline.invalid
 `,
 			want: "expected integer",
@@ -123,9 +123,9 @@ pipeline.invalid
 		{
 			name: "quoted symbol-looking string remains literal",
 			source: `@symbols http { created: "201" }
-@pipeline invalid :status="http.created"
+@pipeline invalid :status="http.created" {
   runtime.noop
-@end
+}
 pipeline.invalid
 `,
 			want: "expected integer",
@@ -153,21 +153,21 @@ func TestPipelineBoundariesUseQualifiedSchemasFromIncludedModule(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := `@include "./memory_types.nflow" AS memory
-@pipeline memory_search(request: !memory.ChatTurn)
+@pipeline memory_search(request: !memory.ChatTurn) {
   runtime.noop
-@end
-@pipeline memory_put(request: memory.ChatTurn)
+}
+@pipeline memory_put(request: memory.ChatTurn) {
   runtime.noop
-@end
-@pipeline memory_response(): memory.ChatTurn
+}
+@pipeline memory_response(): memory.ChatTurn {
   runtime.noop
-@end
-@pipeline memory_response_invalid(): memory.ChatTurn
+}
+@pipeline memory_response_invalid(): memory.ChatTurn {
   { role: "user" }
-@end
-@pipeline memory_validate
+}
+@pipeline memory_validate {
   schema.validate ( name: "memory.ChatTurn" )
-@end
+}
 pipeline.memory_search
 `
 	cfg := pipelineTestConfig(t)
@@ -212,9 +212,9 @@ pipeline.memory_search
 	}
 
 	unqualified := `@include "./memory_types.nflow" AS memory
-@pipeline invalid(request: ChatTurn)
+@pipeline invalid(request: ChatTurn) {
   runtime.noop
-@end
+}
 pipeline.invalid
 `
 	_, err = runner.Compile(t.Context(), cfg, unqualified, rootFile)
@@ -232,10 +232,10 @@ func TestPipelineRejectsRemovedSchemaBoundaryModifiers(t *testing.T) {
 			source := `@schema Request {
   Value string ` + "`json:\"value\"`" + `
 }
-@pipeline invalid
+@pipeline invalid {
   :` + modifier + `
   runtime.noop
-@end
+}
 pipeline.invalid
 `
 			_, err := runner.Compile(t.Context(), cfg, source, "removed-boundary-modifier.nflow")
@@ -303,9 +303,9 @@ func TestTypedSymbolModifiersResolveLocallyAndFromImports(t *testing.T) {
 func TestPipelineRejectsTypedModifierTypeMismatchAtHeader(t *testing.T) {
 	t.Parallel()
 	source := `@symbols values { timeout: duration = 5s }
-@pipeline invalid :status=values.timeout
+@pipeline invalid :status=values.timeout {
   runtime.noop
-@end
+}
 pipeline.invalid
 `
 	_, err := runner.Compile(t.Context(), pipelineTestConfig(t), source, "typed-modifier-mismatch.nflow")

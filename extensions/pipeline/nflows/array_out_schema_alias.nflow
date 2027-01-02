@@ -2,9 +2,9 @@
 @schema Item {
   name! string
 }
-@pipeline items(): []Item
+@pipeline items(): []Item {
   {value: [{ name: "Ada" }]}
     -> pick(field: "value")
-@end
+}
 pipeline.items
 @assert: result[0].name == "Ada"

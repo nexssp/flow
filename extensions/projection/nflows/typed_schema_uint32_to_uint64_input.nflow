@@ -4,8 +4,8 @@
 @schema WidenedSampleCountInput {
   count uint32
 }
-@pipeline projection_typed_schema_uint32_to_uint64(request: !WidenedSampleCountInput)
+@pipeline projection_typed_schema_uint32_to_uint64(request: !WidenedSampleCountInput) {
   { count: .count }
   -> cov.uint64_field
-@end
+}
 pipeline.projection_typed_schema_uint32_to_uint64

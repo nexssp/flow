@@ -5,7 +5,7 @@
   priority! string
 }
 
-@pipeline triage
+@pipeline triage {
   :tag="support"
   :status=200
 
@@ -21,7 +21,7 @@
     ticket_id: .ticket_id,
     queue:     "tier1-" + .priority
   }
-@end
+}
 
 { ticket_id: "TCK-101", priority: "high" }
 -> pipeline.triage

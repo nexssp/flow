@@ -89,14 +89,14 @@ func TestServeAtomAdviceValidatesLiteralGraphsWithFlowCompiler(t *testing.T) {
 // Keep the runtime-reference sample inline so its compile and run cases share
 // the exact source while the documentation keeps its own user-facing example.
 const serveRuntimeRefsExample = `@require nodes_supervisor
-@pipeline backend_services
+@pipeline backend_services {
   supervisor.serve (
     services: [
       { id: "http", action: "thttp.listen", payload: .http_config },
       { id: "worker", action: "tworker.listen", depends_on: ["http"], enabled: .worker_enabled, payload: .worker_config }
     ]
   )
-@end`
+}`
 
 // Fixtures cannot supply the mock action resolver and typed pipeline input
 // needed to exercise runtime field-reference resolution.

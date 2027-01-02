@@ -3,12 +3,12 @@
   role!    string
   content! string
 }
-@pipeline strict_output(): !ChatTurn
+@pipeline strict_output(): !ChatTurn {
   { role: .role, content: .content, unexpected: true }
-@end
-@pipeline response_rejected
+}
+@pipeline response_rejected {
   { route: "strict-response-rejected" }
-@end
+}
 @on_error {
   when error.kind == xerr.KindValidation -> pipeline.response_rejected,
   else -> error.info

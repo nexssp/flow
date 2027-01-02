@@ -61,12 +61,12 @@ func TestChildPipelineInheritsIncludedSchemasAndShadowsParentSchema(t *testing.T
   parent! string
 }
 @include "./included.nflow" AS library
-@pipeline child
+@pipeline child {
   @schema Shared {
     child! int
   }
   schema.validate(name: "Shared", payload: { child: 7 }) -> schema.validate(name: "library.Included", payload: { value: "visible through include alias" })
-@end
+}
 pipeline.child
 `
 	if _, err := runner.Execute(t.Context(), config, source, rootFile, map[string]any{}); err != nil {

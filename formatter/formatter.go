@@ -14,6 +14,8 @@ import (
 )
 
 // Formatter formats source using the parser extensions supplied by the caller.
+const pipelineDirectiveName = "pipeline"
+
 type Formatter struct {
 	operators        *compiler.OperatorTable
 	primaries        *compiler.PrimaryExtensionTable
@@ -230,7 +232,11 @@ func (f *Formatter) formatLine(lines []string, index int, file string, opaqueLin
 	if directive, ok := declarationDirective(trimmed); ok {
 		return formatDeclaration(lines, index, file, directive)
 	}
-	if trimmed == "@end" || trimmed == "}" || lexical.IsHeaderComment(trimmed) {
+	if trimmed == "@end" {
+		return nil, index + 1, compiler.SourceError(compiler.Position{File: file, Line: index + 1},
+			"@end closes opaque foreign blocks such as @go action; Flow-native blocks such as @pipeline use '{ ... }' (run `nflow fmt --migrate` to convert legacy @pipeline blocks)")
+	}
+	if trimmed == "}" || lexical.IsHeaderComment(trimmed) {
 		return []string{indent + trimmed}, index + 1, nil
 	}
 	if isDirectiveLine(trimmed) || containsMacroInvocation(trimmed) {
@@ -241,12 +247,13 @@ func (f *Formatter) formatLine(lines []string, index int, file string, opaqueLin
 
 func formatDeclaration(lines []string, index int, file, directive string) (formatted []string, next int, err error) {
 	headerLines, signature := declarationLinesForParsing(lines, index, directive)
-	name, _, next, err := compiler.ParseDeclarationHeader(compiler.DirectiveReq{
+	header, err := compiler.ParseDeclarationHeaderWithSpans(compiler.DirectiveReq{
 		Lines: headerLines, I: index, File: file,
 	}, directive)
 	if err != nil {
 		return nil, index + 1, err
 	}
+	name, next := header.Name, header.Next
 	if next <= index {
 		next = index + 1
 	}
@@ -267,7 +274,94 @@ func formatDeclaration(lines []string, index int, file, directive string) (forma
 		mods, comment := splitHeaderModifiers(part)
 		appendHeaderParts(&out, indent, mods, comment)
 	}
+	if directive == pipelineDirectiveName {
+		// Strip every unquoted '{' the source carried, then place exactly
+		// one where the source put it: on the first formatted line when
+		// the brace was on the first header line, otherwise at the end
+		// of the formatted header.
+		for i := range out {
+			out[i] = stripHeaderBrace(out[i])
+		}
+		if header.BraceLine <= index {
+			out[0] = insertBraceBeforeComment(out[0])
+		} else {
+			out = appendBraceToHeader(out)
+		}
+	}
 	return out, next, nil
+}
+
+// appendBraceToHeader puts the opening brace at the end of the last header
+// line, before a trailing comment when one is present.
+func appendBraceToHeader(out []string) []string {
+	if len(out) == 0 {
+		return out
+	}
+	out[len(out)-1] = insertBraceBeforeComment(out[len(out)-1])
+	return out
+}
+
+// insertBraceBeforeComment puts the opening brace at the end of one header
+// line, before a trailing comment when one is present.
+func insertBraceBeforeComment(line string) string {
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if quote != 0 {
+			if lexical.BackslashEscapesNext(quote, c, i+1 < len(line)) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'', '`':
+			quote = c
+		case '#':
+			return strings.TrimRight(line[:i], " \t") + " { " + strings.TrimSpace(line[i:])
+		case '/':
+			if i+1 < len(line) && line[i+1] == '/' {
+				return strings.TrimRight(line[:i], " \t") + " { " + strings.TrimSpace(line[i:])
+			}
+		}
+	}
+	return strings.TrimRight(line, " \t") + " {"
+}
+
+// stripHeaderBrace removes one unquoted '{' (and anything after it except a
+// trailing comment) from a formatted header fragment.
+func stripHeaderBrace(text string) string {
+	var quote byte
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if quote != 0 {
+			if lexical.BackslashEscapesNext(quote, c, i+1 < len(text)) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'', '`':
+			quote = c
+		case '{':
+			rest := strings.TrimSpace(text[i+1:])
+			if rest == "" || lexical.IsHeaderComment(rest) {
+				if rest != "" {
+					return strings.TrimRight(text[:i], " \t") + " " + rest
+				}
+				return strings.TrimRight(text[:i], " \t")
+			}
+			return strings.TrimRight(text[:i], " \t")
+		}
+	}
+	return text
 }
 
 func (f *Formatter) formatDirectiveLine(lines []string, index int, file, trimmed string, state *formatState) (formatted []string, next int, err error) {
@@ -384,12 +478,11 @@ func (f *Formatter) validate(ctx context.Context, lines []string, file string, e
 		return err
 	}
 	switch {
-	case state.pipeline:
-		return compiler.SourceError(compiler.Position{File: file, Line: len(lines)}, "@pipeline is missing @end")
+	case state.pipelineDepth > 0:
+		return compiler.SourceError(compiler.Position{File: file, Line: state.pipelineOpenLine},
+			"@pipeline: unclosed '{' block opened at line %d; add a closing '}'", state.pipelineOpenLine)
 	case state.rawDepth > 0:
 		return compiler.SourceError(compiler.Position{File: file, Line: len(lines)}, "@%s block is not closed", state.rawDirective)
-	case state.pipelineScopeDepth > 0:
-		return compiler.SourceError(compiler.Position{File: file, Line: len(lines)}, "@scope block is not closed")
 	case state.scopeDepth > 0:
 		return compiler.SourceError(compiler.Position{File: file, Line: len(lines)}, "@scope block is not closed")
 	default:
@@ -398,14 +491,15 @@ func (f *Formatter) validate(ctx context.Context, lines []string, file string, e
 }
 
 type validationState struct {
-	segment            []string
-	segmentLine        int
-	pipeline           bool
-	scopeDepth         int
-	pipelineScopeDepth int
-	rawDepth           int
-	rawDirective       string
-	scanState          braceScanState
+	segment          []string
+	segmentLine      int
+	pipelineDepth    int
+	pipelineOpenLine int
+	pipelineScan     braceScanState
+	scopeDepth       int
+	rawDepth         int
+	rawDirective     string
+	scanState        braceScanState
 }
 
 func (state *validationState) flush(ctx context.Context, operators *compiler.OperatorTable, primaries *compiler.PrimaryExtensionTable, file string) error {
@@ -486,8 +580,8 @@ func (f *Formatter) validateLine(ctx context.Context, lines []string, index int,
 	if state.rawDepth > 0 {
 		return f.validateRawBlockLine(index, line, state)
 	}
-	if state.pipelineScopeDepth > 0 {
-		return f.validatePipelineScopeLine(index, line, trimmed, state)
+	if state.pipelineDepth > 0 {
+		return f.validatePipelineBodyLine(ctx, lines, index, file, state)
 	}
 	if trimmed == "" {
 		return f.validateBlankLine(ctx, lines, index, file, line, state)
@@ -497,23 +591,14 @@ func (f *Formatter) validateLine(ctx context.Context, lines []string, index int,
 		return index + 1, nil
 	}
 	if trimmed == "@end" {
-		return f.validateEndLine(ctx, index, file, state)
+		return index + 1, compiler.SourceError(compiler.Position{File: file, Line: index + 1},
+			"@end closes opaque foreign blocks such as @go action; Flow-native blocks such as @pipeline use '{ ... }' (run `nflow fmt --migrate` to convert legacy @pipeline blocks)")
 	}
 	if strings.HasPrefix(trimmed, "@pipeline") {
-		return f.validateDeclaration(ctx, lines, index, file, "pipeline", state)
+		return f.validateDeclaration(ctx, lines, index, file, pipelineDirectiveName, state)
 	}
 	if strings.HasPrefix(trimmed, "@profile") {
 		return f.validateDeclaration(ctx, lines, index, file, "profile", state)
-	}
-	if state.pipeline && strings.HasPrefix(trimmed, "@scope") {
-		state.scanState = braceScanState{}
-		state.pipelineScopeDepth = braceDeltaWithCommentState(line, &state.scanState)
-		if state.pipelineScopeDepth <= 0 {
-			state.pipelineScopeDepth = 0
-			state.scanState = braceScanState{}
-			state.addLine(index, line)
-		}
-		return index + 1, nil
 	}
 	if strings.HasPrefix(trimmed, "@scope") {
 		if err := state.flush(ctx, f.operators, f.primaries, file); err != nil {
@@ -541,14 +626,6 @@ func (f *Formatter) validateLine(ctx context.Context, lines []string, index int,
 	return index + 1, nil
 }
 
-func (f *Formatter) validateEndLine(ctx context.Context, index int, file string, state *validationState) (int, error) {
-	if err := state.flush(ctx, f.operators, f.primaries, file); err != nil {
-		return index + 1, err
-	}
-	state.pipeline = false
-	return index + 1, nil
-}
-
 func (f *Formatter) validateRawBlockLine(index int, line string, state *validationState) (int, error) {
 	state.rawDepth += braceDeltaWithCommentState(line, &state.scanState)
 	if state.rawDepth <= 0 {
@@ -559,23 +636,39 @@ func (f *Formatter) validateRawBlockLine(index int, line string, state *validati
 	return index + 1, nil
 }
 
-func (f *Formatter) validatePipelineScopeLine(index int, line, trimmed string, state *validationState) (int, error) {
-	if trimmed == "" {
-		state.addLine(index, line)
+// validatePipelineBodyLine tracks the pipeline's brace depth (nested
+// @scope blocks and braced expressions included) while still validating
+// body lines as expressions. The closing line itself is not expression
+// content.
+func (f *Formatter) validatePipelineBodyLine(ctx context.Context, lines []string, index int, file string, state *validationState) (int, error) {
+	line := lines[index]
+	trimmed := strings.TrimSpace(line)
+	before := state.pipelineDepth
+	state.pipelineDepth += braceDeltaWithCommentState(line, &state.pipelineScan)
+	if state.pipelineDepth <= 0 {
+		state.pipelineDepth = 0
+		state.pipelineOpenLine = 0
+		state.pipelineScan = braceScanState{}
+		if err := state.flush(ctx, f.operators, f.primaries, file); err != nil {
+			return index + 1, err
+		}
+		if before == 1 && trimmed != "}" && trimmed != "" {
+			state.addLine(index, line)
+			if err := state.flush(ctx, f.operators, f.primaries, file); err != nil {
+				return index + 1, err
+			}
+		}
 		return index + 1, nil
 	}
-	state.pipelineScopeDepth += braceDeltaWithCommentState(line, &state.scanState)
-	if state.pipelineScopeDepth <= 0 {
-		state.pipelineScopeDepth = 0
-		state.scanState = braceScanState{}
-		return index + 1, nil
+	if trimmed == "@end" {
+		return index + 1, compiler.SourceError(compiler.Position{File: file, Line: index + 1},
+			"@end closes opaque foreign blocks such as @go action; Flow-native blocks such as @pipeline use '{ ... }' (run `nflow fmt --migrate` to convert legacy @pipeline blocks)")
 	}
-	state.addLine(index, line)
 	return index + 1, nil
 }
 
 func isTopLevelMacroInvocation(trimmed string, state *validationState) bool {
-	return !state.pipeline && state.scopeDepth == 0 && isMacroInvocation(trimmed)
+	return state.pipelineDepth == 0 && state.scopeDepth == 0 && isMacroInvocation(trimmed)
 }
 
 func (f *Formatter) validateDeclaration(ctx context.Context, lines []string, index int, file, directive string, state *validationState) (int, error) {
@@ -583,12 +676,29 @@ func (f *Formatter) validateDeclaration(ctx context.Context, lines []string, ind
 		return index + 1, err
 	}
 	headerLines, _ := declarationLinesForParsing(lines, index, directive)
-	_, _, next, err := compiler.ParseDeclarationHeader(compiler.DirectiveReq{Lines: headerLines, I: index, File: file}, directive)
+	header, err := compiler.ParseDeclarationHeaderWithSpans(compiler.DirectiveReq{Lines: headerLines, I: index, File: file}, directive)
 	if err != nil {
 		return index + 1, err
 	}
-	if directive == "pipeline" {
-		state.pipeline = true
+	next := header.Next
+	if directive == pipelineDirectiveName {
+		if !header.HasBrace {
+			return next, compiler.SourceError(compiler.Position{File: file, Line: index + 1},
+				"@pipeline: missing '{' — declare the body as @pipeline %s { ... } and close it with '}' (run `nflow fmt --migrate` to convert legacy @end blocks)", header.Name)
+		}
+		state.pipelineOpenLine = header.BraceLine + 1
+		state.pipelineScan = braceScanState{}
+		// Sum brace deltas from the header line through the brace line
+		// (the brace may sit on the first line or on the last indented
+		// continuation); the opening '{' contributes +1. Trailing
+		// content after it was rejected by the header parser.
+		state.pipelineDepth = 0
+		for i := index; i <= header.BraceLine; i++ {
+			state.pipelineDepth += braceDeltaWithCommentState(lines[i], &state.pipelineScan)
+		}
+		if state.pipelineDepth < 1 {
+			state.pipelineDepth = 1
+		}
 	}
 	return next, nil
 }
@@ -852,7 +962,7 @@ func splitDeclarationLine(line, directive, name, signature string) (base string,
 }
 
 func declarationLinesForParsing(lines []string, index int, directive string) (parsedLines []string, signature string) {
-	if directive != "pipeline" {
+	if directive != pipelineDirectiveName {
 		return lines, ""
 	}
 	start, end, ok := pipelineSignatureSpan(lines[index])
@@ -1209,15 +1319,16 @@ func braceDelta(line string) int {
 type braceScanState struct {
 	inBlockComment bool
 	parenDepth     int
+	quote          byte
 }
 
 // braceDeltaWithCommentState counts braces outside quoted strings and comments.
-// Comment and parenthesis state are retained across lines in opaque raw blocks.
+// String, comment, and parenthesis state are retained across lines so braces
+// inside multi-line strings do not affect depth.
 //
 //nolint:gocyclo // The scanner must keep all delimiter and comment states synchronized in one pass.
 func braceDeltaWithCommentState(line string, state *braceScanState) int {
 	delta := 0
-	var quote byte
 	for i := 0; i < len(line); i++ {
 		c := line[i]
 		if state.inBlockComment {
@@ -1227,18 +1338,18 @@ func braceDeltaWithCommentState(line string, state *braceScanState) int {
 			}
 			continue
 		}
-		if quote != 0 {
-			if c == '\\' && quote != '`' && i+1 < len(line) {
+		if state.quote != 0 {
+			if c == '\\' && state.quote != '`' && i+1 < len(line) {
 				i++
 				continue
 			}
-			if c == quote {
-				quote = 0
+			if c == state.quote {
+				state.quote = 0
 			}
 			continue
 		}
 		if c == '\'' || c == '"' || c == '`' {
-			quote = c
+			state.quote = c
 			continue
 		}
 		if c == '/' && i+1 < len(line) && line[i+1] == '*' {

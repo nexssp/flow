@@ -7,13 +7,13 @@
   message!  string
   optional string
 }
-@pipeline greet(request: ContractRequest): ContractResponse
+@pipeline greet(request: ContractRequest): ContractResponse {
   {
     message: .name,
     state: { depth: .depth },
     extra: "kept"
   }
-@end
+}
 {}
   -> pipeline.greet
 @assert {

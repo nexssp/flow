@@ -31,7 +31,7 @@ func TestRunLintSourceRootAllowsRepositoryRelativeInclude(t *testing.T) {
 	}
 	shared := filepath.Join(root, "nflows", "shared.nflow")
 	main := filepath.Join(root, "nflows", "nested", "main.nflow")
-	if err := os.WriteFile(shared, []byte("@pipeline shared\nruntime.noop\n@end\n"), 0o600); err != nil {
+	if err := os.WriteFile(shared, []byte("@pipeline shared {\nruntime.noop\n}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(main, []byte("@include ../shared.nflow AS shared\nshared.pipeline.shared\n"), 0o600); err != nil {

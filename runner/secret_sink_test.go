@@ -75,9 +75,9 @@ func TestPipelineSecretSinkRedactsFinalOutput(t *testing.T) {
 	source := `@schema Request {
   APIKey secret ` + "`json:\"api_key\"`" + `
 }
-@pipeline handle(request: Request)
+@pipeline handle(request: Request) {
   test.consume_secret(api_key: .api_key)
-@end
+}
 pipeline.handle
 `
 	var stdout, stderr bytes.Buffer
@@ -153,9 +153,9 @@ func TestIncludedPipelineSecretContractSurvivesNamespaceMount(t *testing.T) {
 	module := `@schema Request {
   APIKey secret ` + "`json:\"api_key\"`" + `
 }
-@pipeline handle(request: Request)
+@pipeline handle(request: Request) {
   test.consume_secret(api_key: .api_key)
-@end
+}
 `
 	if err := os.WriteFile(moduleFile, []byte(module), 0o600); err != nil {
 		t.Fatalf("write module: %v", err)
@@ -228,9 +228,9 @@ func TestSecretBearingActionsCannotBeDurablyJournaled(t *testing.T) {
 	source := `@schema Request {
   APIKey secret ` + "`json:\"api_key\"`" + `
 }
-@pipeline handle(request: Request)
+@pipeline handle(request: Request) {
   test.consume_secret(api_key: .api_key)
-@end
+}
 pipeline.handle
 `
 	var stdout, stderr bytes.Buffer
@@ -302,9 +302,9 @@ func TestSecretBearingActionsCannotUseIdempotencyPersistence(t *testing.T) {
 	source := `@schema Request {
   APIKey secret ` + "`json:\"api_key\"`" + `
 }
-@pipeline handle(request: Request)
+@pipeline handle(request: Request) {
   test.consume_secret_idem:idempotent(api_key: .api_key)
-@end
+}
 pipeline.handle
 `
 	var stdout, stderr bytes.Buffer

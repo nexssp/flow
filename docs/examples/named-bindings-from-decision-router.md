@@ -5,7 +5,7 @@ This example is adapted from the candidate preflight and decision stages in the 
 ## Candidate cost preflight
 
 ```nflow
-@pipeline try_candidate
+@pipeline try_candidate {
   noop as state
   -> ai.cost.estimate(
     .current.attempt.attempt_id,
@@ -43,7 +43,7 @@ This example is adapted from the candidate preflight and decision stages in the 
     },
     _ -> { ... state, estimate: estimate }
   }
-@end
+}
 ```
 
 `noop`'s output still flows into `ai.cost.estimate`; `state` is only an additional name for the same output. The estimate action's output still flows into `match`, while `estimate.Known` and `estimate.CostMicros` read its bound value. The explicit final `estimate: estimate` is what returns the estimate to the caller; omitting it leaves the alias out of the result.

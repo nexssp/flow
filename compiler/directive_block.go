@@ -131,6 +131,89 @@ func (req DirectiveReq) ReadBlockWithSpans(start int) (BlockRead, error) {
 	return block, err
 }
 
+// RawBlockRead is the verbatim body of a braced block plus its spans.
+type RawBlockRead struct {
+	BodyLines []string
+	Next      int
+	Span      SourceSpan
+	BodySpan  SourceSpan
+}
+
+// ReadRawBlock reads the verbatim body of the braced block whose opening
+// brace is at lines[start][openColumn]. Unlike ReadBlockWithSpans it keeps
+// every body line untouched (comments and blanks included) so line-oriented
+// bodies such as @pipeline pipelines survive materialization unchanged.
+// Full lines before bodyStart (declaration-header continuations that sit
+// between the opening line and the body) are scanned for depth but not
+// collected. Content before the closing brace on its line is included as
+// a final fragment. Braces inside quoted strings, comments, and
+// parenthesized expressions do not change depth. On EOF before the closing
+// brace it returns the partial body with the error "unclosed '{'".
+func ReadRawBlock(lines []string, start, openColumn, bodyStart int) (RawBlockRead, error) {
+	if start < 0 || start >= len(lines) || openColumn < 0 || openColumn >= len(lines[start]) || lines[start][openColumn] != '{' {
+		return RawBlockRead{Next: start}, errors.New("expected '{'")
+	}
+	if bodyStart < start {
+		bodyStart = start
+	}
+	offsets := sourceLineOffsets(lines)
+	read := RawBlockRead{Next: start + 1}
+	read.Span.Start = offsets[start] + openColumn
+	read.BodySpan.Start = offsets[start] + openColumn + 1
+	depth := 1
+	afterOpen := lines[start][openColumn+1:]
+	firstDepth, closeAt, _ := scanBlockLine(afterOpen, depth)
+	if closeAt >= 0 {
+		if fragment := afterOpen[:closeAt]; bodyStart <= start && strings.TrimSpace(fragment) != "" {
+			read.BodyLines = append(read.BodyLines, fragment)
+		}
+		read.Span.End = offsets[start] + openColumn + 1 + closeAt + 1
+		read.BodySpan.End = offsets[start] + openColumn + 1 + closeAt
+		if rest := strings.TrimSpace(afterOpen[closeAt+1:]); rest != "" && !lexical.IsHeaderComment(rest) {
+			return read, fmt.Errorf("unexpected content after '}': %q", rest)
+		}
+		return read, nil
+	}
+	depth = firstDepth
+	if fragment := afterOpen; bodyStart <= start && strings.TrimSpace(fragment) != "" {
+		read.BodyLines = append(read.BodyLines, fragment)
+	}
+	for i := start + 1; i < len(lines); i++ {
+		line := lines[i]
+		newDepth, closeAt, _ := scanBlockLine(line, depth)
+		if closeAt >= 0 {
+			if fragment := line[:closeAt]; strings.TrimSpace(fragment) != "" {
+				read.BodyLines = append(read.BodyLines, fragment)
+			}
+			rest := strings.TrimSpace(line[closeAt+1:])
+			if rest != "" && !lexical.IsHeaderComment(rest) {
+				return read, fmt.Errorf("unexpected content after '}': %q", rest)
+			}
+			read.Next = i + 1
+			read.Span.End = offsets[i] + closeAt + 1
+			read.BodySpan.End = offsets[i] + closeAt
+			return read, nil
+		}
+		depth = newDepth
+		if i >= bodyStart {
+			read.BodyLines = append(read.BodyLines, line)
+		}
+	}
+	read.Next = len(lines)
+	read.Span.End = offsets[len(lines)-1] + len(lines[len(lines)-1])
+	read.BodySpan.End = read.Span.End
+	return read, errors.New("unclosed '{'")
+}
+
+// ReadRawBlock reads an expanded raw braced block and maps its spans back
+// to the request's original source coordinates.
+func (req DirectiveReq) ReadRawBlock(start, openColumn, bodyStart int) (RawBlockRead, error) {
+	read, err := ReadRawBlock(req.Lines, start, openColumn, bodyStart)
+	read.Span = req.OriginalSpan(read.Span)
+	read.BodySpan = req.OriginalSpan(read.BodySpan)
+	return read, err
+}
+
 //nolint:gocyclo // A single pass keeps quote, comment, parenthesis, and brace state aligned to source offsets.
 func scanBlockLine(line string, depth int) (nextDepth, closeAt, comment int) {
 	var quote byte

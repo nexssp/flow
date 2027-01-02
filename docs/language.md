@@ -469,7 +469,7 @@ the pipeline is compiled.
 |---|---|
 | `@description "..."` | Human-readable summary; shown by `nflow info`, used as the fixture name |
 | `@assert: expression` | Assertion evaluated after the pipeline runs |
-| `@pipeline NAME` ... `@end` | Declare a named, reusable sub-pipeline |
+| `@pipeline NAME { ... }` | Declare a named, reusable sub-pipeline |
 | `@scope :mods { ... }` | Inline policy for the enclosed atoms |
 | `@profile NAME :mods` | Named, reusable policy |
 | `@macro NAME(params) { body }` | Compile-time pattern expansion |
@@ -491,10 +491,10 @@ For symbol declaration syntax, include behavior, namespace precedence, and suppo
 ## 7. `@pipeline` — reusable fragments
 
 ```nflow
-@pipeline fetch_user
+@pipeline fetch_user {
   http.request(url: "https://api.example/users/1")
   -> { id: .body.id, name: .body.name }
-@end
+}
 
 {} -> pipeline.fetch_user
 ```
@@ -506,9 +506,9 @@ Named pipeline arguments can be provided at the call site. The argument values a
   Request map[string]any `json:"request" validate:"required"`
   Region  string          `json:"region" validate:"required"`
 }
-@pipeline lookup(request: !LookupRequest)
+@pipeline lookup(request: !LookupRequest) {
   { query: .request.search_text, region: .region }
-@end
+}
 
 { search_text: "Flow", trace: "caller metadata" }
 -> pipeline.lookup(request: ., region: "eu")
@@ -521,19 +521,19 @@ form `{ ... } -> pipeline.NAME` remains supported; executable examples are in
 
 Header modifiers may be written on the declaration line or on continuation lines indented farther than the directive, containing only modifiers. Blank lines and whole-line `#` or `//` comments may separate header modifiers. The first other significant line permanently begins the body (even a macro invocation); trivia after the last modifier belongs to the body. Same-line syntax remains valid, and line breaks are not rewritten. For example:
 ```nflow
-@pipeline fetch_user
+@pipeline fetch_user {
   :tag="api"
   :profile=reliable
   http.request(url: "https://api.example/users/1")
-@end
+}
 ```
 Every `@pipeline NAME` mounts as `pipeline.NAME`. Use that name to call
 it. Modifiers on the pipeline header land on the wrapper:
 
 ```nflow
-@pipeline fetch_user :tag="api":status=201
+@pipeline fetch_user :tag="api":status=201 {
   ...
-@end
+}
 ```
 
 Only policy modifiers (`:timeout`, `:retry`, ...) also propagate to the
@@ -597,13 +597,13 @@ A profile is a named, reusable `@scope`. Declare once, use anywhere. Its modifie
 @profile reliable :timeout=10s :retry=4
 @profile fast     :timeout=500ms :retry=0
 
-@pipeline call_api :profile=reliable
+@pipeline call_api :profile=reliable {
   http.request(url: "https://api.example")
-@end
+}
 
-@pipeline probe :profile=fast
+@pipeline probe :profile=fast {
   http.request(url: "https://health.example")
-@end
+}
 ```
 
 A profile can inherit from one parent:
@@ -744,9 +744,9 @@ The entries expand to `tree_only: @config.stats_tree_only` and
 
 ```nflow
 @macro constant_answer() { 42 }
-@pipeline compute
+@pipeline compute {
   @constant_answer()
-@end
+}
 {} -> pipeline.compute
 ```
 

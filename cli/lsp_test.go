@@ -103,7 +103,7 @@ func TestLanguageServerFormattingUsesCoreFormatter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := "@on_error {\n  when error.kind == \"Unavailable\" -> runtime.noop\n  else -> runtime.noop\n}\n@pipeline work:timeout=2s:retry=3\n  action.node:retry=2\n@end"
+	source := "@on_error {\n  when error.kind == \"Unavailable\" -> runtime.noop\n  else -> runtime.noop\n}\n@pipeline work:timeout=2s:retry=3 {\n  action.node:retry=2\n}"
 	var input bytes.Buffer
 	writeLSPTestMessage(t, &input, map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{},
@@ -224,7 +224,7 @@ func TestLanguageServerDiscoversRequirementsInIncludedSource(t *testing.T) {
 	registerLSPNestedRequirementBundle()
 	dir := t.TempDir()
 	root := filepath.Join(dir, "root.nflow")
-	child := "@require " + lspNestedRequirementBundleID + "\n@pipeline nested_chain\n  runtime.noop\n@end\n"
+	child := "@require " + lspNestedRequirementBundleID + "\n@pipeline nested_chain {\n  runtime.noop\n}\n"
 	if err := os.WriteFile(filepath.Join(dir, "nested.nflow"), []byte(child), 0o600); err != nil {
 		t.Fatal(err)
 	}

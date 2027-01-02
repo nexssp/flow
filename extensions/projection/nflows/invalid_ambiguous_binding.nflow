@@ -3,9 +3,9 @@
 @schema Request {
   tool string
 }
-@pipeline invalid_ambiguous_binding(request: Request)
+@pipeline invalid_ambiguous_binding(request: Request) {
   noop as tool
   -> { selected: tool }
-@end
+}
 { tool: "request-value" }
   -> pipeline.invalid_ambiguous_binding

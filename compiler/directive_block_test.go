@@ -176,3 +176,88 @@ func TestTopLevelScannersTreatBackticksAsRawStrings(t *testing.T) {
 		t.Fatalf("IndexTopLevel(%q, ',') = %d, want %d", source, gotIndex, wantIndex)
 	}
 }
+
+func TestReadRawBlockKeepsVerbatimBodyLines(t *testing.T) {
+	t.Parallel()
+	lines := []string{
+		"@pipeline work {",
+		"  # comment stays",
+		"",
+		"  runtime.noop",
+		"}",
+		"runtime.next",
+	}
+	read, err := ReadRawBlock(lines, 0, strings.IndexByte(lines[0], '{'), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"  # comment stays", "", "  runtime.noop"}
+	if len(read.BodyLines) != len(want) {
+		t.Fatalf("BodyLines = %#v, want %#v", read.BodyLines, want)
+	}
+	for i := range want {
+		if read.BodyLines[i] != want[i] {
+			t.Fatalf("BodyLines[%d] = %q, want %q", i, read.BodyLines[i], want[i])
+		}
+	}
+	if read.Next != 5 {
+		t.Fatalf("Next = %d, want 5", read.Next)
+	}
+}
+
+func TestReadRawBlockSkipsHeaderContinuationsBeforeBodyStart(t *testing.T) {
+	t.Parallel()
+	lines := []string{
+		"@pipeline work {",
+		"  :retry=2",
+		"  runtime.noop",
+		"}",
+	}
+	read, err := ReadRawBlock(lines, 0, strings.IndexByte(lines[0], '{'), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read.BodyLines) != 1 || read.BodyLines[0] != "  runtime.noop" {
+		t.Fatalf("BodyLines = %#v, want only the body line", read.BodyLines)
+	}
+	if read.Next != 4 {
+		t.Fatalf("Next = %d, want 4", read.Next)
+	}
+}
+
+func TestReadRawBlockKeepsSameLineFragmentsAndRejectsTrailingContent(t *testing.T) {
+	t.Parallel()
+	lines := []string{"@pipeline work { runtime.noop }"}
+	read, err := ReadRawBlock(lines, 0, strings.IndexByte(lines[0], '{'), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read.BodyLines) != 1 || strings.TrimSpace(read.BodyLines[0]) != "runtime.noop" {
+		t.Fatalf("BodyLines = %#v, want the same-line fragment", read.BodyLines)
+	}
+	_, err = ReadRawBlock([]string{"@pipeline work {", "} trailing"}, 0, 15, 1)
+	if err == nil || !strings.Contains(err.Error(), "unexpected content after '}'") {
+		t.Fatalf("trailing content error = %v", err)
+	}
+}
+
+func TestReadRawBlockUnclosedAndBracesInStrings(t *testing.T) {
+	t.Parallel()
+	lines := []string{
+		"@pipeline work {",
+		`  step :desc="}"`,
+		"  runtime.noop",
+		"}",
+	}
+	read, err := ReadRawBlock(lines, 0, strings.IndexByte(lines[0], '{'), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Next != 4 {
+		t.Fatalf("Next = %d, want 4 (quoted brace must not close the block)", read.Next)
+	}
+	_, err = ReadRawBlock([]string{"@pipeline work {", "  runtime.noop"}, 0, 15, 1)
+	if err == nil || err.Error() != "unclosed '{'" {
+		t.Fatalf("unclosed error = %v", err)
+	}
+}

@@ -26,7 +26,7 @@ func TestParsePipelineDeclarationHeaderSignatures(t *testing.T) {
 	}{
 		{
 			name:          "typed input and output with a legacy modifier",
-			header:        `@pipeline create_order(order_req: !CreateRequest): !CreateResponse :timeout=5s`,
+			header:        `@pipeline create_order(order_req: !CreateRequest): !CreateResponse :timeout=5s {`,
 			wantSignature: true,
 			wantInputName: "order_req",
 			wantInput:     "!CreateRequest",
@@ -35,32 +35,32 @@ func TestParsePipelineDeclarationHeaderSignatures(t *testing.T) {
 		},
 		{
 			name:          "input only",
-			header:        `@pipeline lookup(req: LookupRequest)`,
+			header:        `@pipeline lookup(req: LookupRequest) {`,
 			wantSignature: true,
 			wantInputName: "req",
 			wantInput:     "LookupRequest",
 		},
 		{
 			name:          "output only",
-			header:        `@pipeline response(): !Response`,
+			header:        `@pipeline response(): !Response {`,
 			wantSignature: true,
 			wantOutput:    "!Response",
 		},
 		{
 			name:          "empty signature",
-			header:        `@pipeline empty()`,
+			header:        `@pipeline empty() {`,
 			wantSignature: true,
 		},
 		{
 			name:          "existing untyped form",
-			header:        `@pipeline legacy :retry=2`,
+			header:        `@pipeline legacy :retry=2 {`,
 			wantModifiers: []string{"retry=2"},
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			lines := []string{tc.header, "  noop", "@end"}
+			lines := []string{tc.header, "  noop", "}"}
 			header, signature, hasSignature, err := parsePipelineDeclarationHeader(compiler.DirectiveReq{
 				Lines: lines, File: "signature.nflow",
 			})
@@ -98,15 +98,15 @@ func TestParsePipelineDeclarationHeaderSignatures(t *testing.T) {
 }
 
 func TestPreparedSourceExposesPipelineSignatures(t *testing.T) {
-	const source = `@pipeline zeta(req: ![]Request): []Response
+	const source = `@pipeline zeta(req: ![]Request): []Response {
   noop
-@end
-@pipeline empty()
+}
+@pipeline empty() {
   noop
-@end
-@pipeline legacy
+}
+@pipeline legacy {
   noop
-@end
+}
 `
 	prepared, err := compiler.PrepareSource(
 		t.Context(), compiler.NewDirectiveTable(Directive, EndDirective), source, "signatures.nflow",
@@ -157,9 +157,9 @@ func TestNilPreparedSourcePipelineSignatures(t *testing.T) {
 }
 
 func TestIncludedPreparedSourceExposesPipelineSignatures(t *testing.T) {
-	const child = `@pipeline child(req: Request): !Response
+	const child = `@pipeline child(req: Request): !Response {
   noop
-@end
+}
 `
 	directives := compiler.NewDirectiveTable(includeext.Directive, Directive, EndDirective)
 	ctx := compiler.WithSourceLoader(t.Context(), pipelineSignatureTestLoader(child))
@@ -188,16 +188,16 @@ func TestParsePipelineDeclarationHeaderRejectsInvalidSignatures(t *testing.T) {
 		header string
 		want   string
 	}{
-		{header: `@pipeline lookup(input: Request)`, want: "reserved"},
-		{header: `@pipeline lookup(bad-name: Request)`, want: "invalid input parameter name"},
-		{header: `@pipeline lookup(req: Request, req: Other)`, want: "one named parameter"},
-		{header: `@pipeline lookup(req: bad-name)`, want: "invalid input type"},
-		{header: `@pipeline response(): !`, want: "invalid output type"},
-		{header: `@pipeline lookup(req: Request`, want: "unterminated pipeline signature"},
+		{header: `@pipeline lookup(input: Request) {`, want: "reserved"},
+		{header: `@pipeline lookup(bad-name: Request) {`, want: "invalid input parameter name"},
+		{header: `@pipeline lookup(req: Request, req: Other) {`, want: "one named parameter"},
+		{header: `@pipeline lookup(req: bad-name) {`, want: "invalid input type"},
+		{header: `@pipeline response(): ! {`, want: "invalid output type"},
+		{header: `@pipeline lookup(req: Request {`, want: "unterminated pipeline signature"},
 	} {
 		t.Run(tc.header, func(t *testing.T) {
 			_, _, _, err := parsePipelineDeclarationHeader(compiler.DirectiveReq{
-				Lines: []string{tc.header, "@end"}, File: "invalid-signature.nflow",
+				Lines: []string{tc.header, "}"}, File: "invalid-signature.nflow",
 			})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("parse error = %v, want substring %q", err, tc.want)

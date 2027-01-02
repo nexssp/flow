@@ -1,8 +1,8 @@
 @description "spec: typed []string response rejects a non-string array item"
-@pipeline words(): []string
+@pipeline words(): []string {
   {value: ["first", 2]}
     -> pick(field: "value")
-@end
+}
 pipeline.words ? on_error {
   xerr.KindValidation
   -> { rejected: true },

@@ -3,13 +3,13 @@
 @schema Request {
   request! string
 }
-@pipeline request_scope_after_typed_stage(request: Request)
+@pipeline request_scope_after_typed_stage(request: Request) {
   cov.typed_projection as typed
   -> {
     original_request: input.request,
     current_stage_stdout: __root__.stdout,
     bound_stage_stdout: typed.stdout
   }
-@end
+}
 { request: "original request" }
 -> pipeline.request_scope_after_typed_stage

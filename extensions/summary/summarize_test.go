@@ -12,9 +12,9 @@ func TestSummarizeDeclarationsSignaturesAndActions(t *testing.T) {
 	const source = `@schema CreateRequest {}
 @schema CreateResponse {}
 # Pipeline documentation.
-@pipeline create_order(order_req: !CreateRequest): !CreateResponse
+@pipeline create_order(order_req: !CreateRequest): !CreateResponse {
   orders.create(payload: "SUMMARY_BODY_MARKER")
-@end
+}
 `
 	got, err := summarize(context.Background(), SummarizeRequest{
 		Source: source, Name: "main.nflow", Profile: "api", Comments: true,
@@ -57,9 +57,9 @@ func TestSummarizeIncludesImportedMacros(t *testing.T) {
 @macro audit() {
   audit.record(payload: "LOCAL_MACRO_BODY_MARKER")
 }
-@pipeline run
+@pipeline run {
   @audit() -> billing.@notify()
-@end
+}
 `)
 	t.Chdir(root)
 	got, err := summarize(context.Background(), SummarizeRequest{
@@ -98,9 +98,9 @@ func mustReadFile(t *testing.T, path string) string {
 
 func TestSummarizeHonorsComments(t *testing.T) {
 	const source = `# Public docs.
-@pipeline run
+@pipeline run {
   jobs.run(payload: "BODY_MARKER")
-@end
+}
 `
 	for _, tc := range []struct {
 		name     string

@@ -34,9 +34,9 @@ func TestCollectExpansions_NoMacros(t *testing.T) {
 func TestCollectExpansions_InsidePipeline(t *testing.T) {
 	src := `
 @macro hi() { "hi" }
-@pipeline p
+@pipeline p {
   @hi()
-@end
+}
 `
 	exps, err := collectExpansionsWithContext(context.Background(), expandCfg(t), src, "test.nflow")
 	ktest.RequireNoError(t, err)

@@ -28,7 +28,7 @@ func TestExtractTypeModeFlags(t *testing.T) {
 }
 
 func TestStrictTypeFlagRejectsUntypedPipelineInRun(t *testing.T) {
-	source := "@pipeline untyped\n  \"ok\"\n@end\npipeline.untyped"
+	source := "@pipeline untyped {\n  \"ok\"\n}\npipeline.untyped"
 	var code int
 	stdout, _ := captureIO(t, func() {
 		code = runSourceInProcess(context.Background(), source, "strict-run.nflow", []string{"--json"})
@@ -46,7 +46,7 @@ func TestStrictTypeFlagRejectsUntypedPipelineInRun(t *testing.T) {
 
 func TestStrictTypeFlagRejectsUntypedPipelineInLint(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "strict-lint.nflow")
-	source := "@pipeline untyped\n  \"ok\"\n@end\npipeline.untyped\n"
+	source := "@pipeline untyped {\n  \"ok\"\n}\npipeline.untyped\n"
 	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}

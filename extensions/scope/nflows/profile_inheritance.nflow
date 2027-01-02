@@ -4,10 +4,10 @@
 @profile inherited
   :parent=tight
   :tag="child-profile"
-@pipeline inherited_timeout
+@pipeline inherited_timeout {
   :profile=inherited
   sleep ( duration_ms: 100 )
   -> "parent-policy-missing"
-@end
+}
 @assert: result == "parent-policy-inherited"
 pipeline.inherited_timeout || "parent-policy-inherited"

@@ -6,13 +6,13 @@
 # ("Timeout") and symbolic (xerr.KindTimeout) forms match. else is
 # optional; without it, unmatched errors propagate unchanged.
 
-@pipeline on_timeout
+@pipeline on_timeout {
   "timeout-recovered"
-@end
+}
 
-@pipeline on_missing
+@pipeline on_missing {
   "missing-recovered"
-@end
+}
 
 @on_error {
   when error.kind == xerr.KindTimeout  -> pipeline.on_timeout,

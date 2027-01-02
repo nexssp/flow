@@ -1,4 +1,4 @@
 @include deep/leaf.nflow
-@pipeline echo
+@pipeline echo {
   {value: "two  spaces"} -> runtime.noop
-@end
+}

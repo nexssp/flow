@@ -126,8 +126,8 @@ func TestFormatContinuationEdgesDoNotAddTrailingWhitespace(t *testing.T) {
 }
 
 func TestFormatDeclarationHeadersKeepsModifierOrderAndComments(t *testing.T) {
-	input := "@profile reliable:timeout=2s:retry=4\n@pipeline fetch:profile=reliable\n  # header note\n  :tag=api:retry=2\n  http.request ( url: \"https://api.example/x:y\" )\n@end\n"
-	want := "@profile reliable\n  :timeout=2s\n  :retry=4\n@pipeline fetch\n  :profile=reliable\n  # header note\n  :tag=api\n  :retry=2\n  http.request ( url: \"https://api.example/x:y\" )\n@end\n"
+	input := "@profile reliable:timeout=2s:retry=4\n@pipeline fetch:profile=reliable {\n  # header note\n  :tag=api:retry=2\n  http.request ( url: \"https://api.example/x:y\" )\n}\n"
+	want := "@profile reliable\n  :timeout=2s\n  :retry=4\n@pipeline fetch {\n  :profile=reliable\n  # header note\n  :tag=api\n  :retry=2\n  http.request ( url: \"https://api.example/x:y\" )\n}\n"
 	got, err := testFormatter().Format(t.Context(), input, "headers.nflow")
 	if err != nil {
 		t.Fatal(err)
@@ -145,18 +145,18 @@ func TestFormatPipelineSignatureHeaders(t *testing.T) {
 	}{
 		{
 			name:  "typed input and output with modifier",
-			input: "@pipeline create_order(req: !CreateRequest): !CreateResponse :timeout=5s\n  noop\n@end\n",
-			want:  "@pipeline create_order(req: !CreateRequest): !CreateResponse\n  :timeout=5s\n  noop\n@end\n",
+			input: "@pipeline create_order(req: !CreateRequest): !CreateResponse :timeout=5s {\n  noop\n}\n",
+			want:  "@pipeline create_order(req: !CreateRequest): !CreateResponse {\n  :timeout=5s\n  noop\n}\n",
 		},
 		{
 			name:  "output only",
-			input: "@pipeline status(): StatusResponse\n  noop\n@end\n",
-			want:  "@pipeline status(): StatusResponse\n  noop\n@end\n",
+			input: "@pipeline status(): StatusResponse {\n  noop\n}\n",
+			want:  "@pipeline status(): StatusResponse {\n  noop\n}\n",
 		},
 		{
 			name:  "input only",
-			input: "@pipeline lookup(req: LookupRequest)\n  noop\n@end\n",
-			want:  "@pipeline lookup(req: LookupRequest)\n  noop\n@end\n",
+			input: "@pipeline lookup(req: LookupRequest) {\n  noop\n}\n",
+			want:  "@pipeline lookup(req: LookupRequest) {\n  noop\n}\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -335,12 +335,12 @@ func TestFormatPreservesTypedPipelineSignature(t *testing.T) {
 	}{
 		{
 			name:       "request",
-			source:     "@pipeline create_task(request: TaskRequest)\n  runtime.noop\n@end\n",
+			source:     "@pipeline create_task(request: TaskRequest) {\n  runtime.noop\n}\n",
 			wantHeader: "@pipeline create_task(request: TaskRequest)",
 		},
 		{
 			name:       "request and response",
-			source:     "@pipeline create_task(request: !TaskRequest): TaskResponse\n  runtime.noop\n@end\n",
+			source:     "@pipeline create_task(request: !TaskRequest): TaskResponse {\n  runtime.noop\n}\n",
 			wantHeader: "@pipeline create_task(request: !TaskRequest): TaskResponse",
 		},
 	}
@@ -521,16 +521,16 @@ func TestFormatPastedTaskAPIExampleIsIdempotent(t *testing.T) {
 }
 
 func TestFormatDoesNotTreatSchemaTextInHeaderValuesOrCommentsAsModifier(t *testing.T) {
-	input := "@pipeline create_task:note=\"text :timeout=legacy\" # :timeout=comment\n  runtime.noop\n@end\n"
+	input := "@pipeline create_task:note=\"text :timeout=legacy\" { # :timeout=comment\n  runtime.noop\n}\n"
 	if _, err := testFormatter().Format(t.Context(), input, "header.nflow"); err != nil {
 		t.Fatalf("Format() rejected schema-like text in value/comment: %v", err)
 	}
 }
 
-func TestFormatRejectsMissingPipelineEnd(t *testing.T) {
+func TestFormatRejectsMissingPipelineBrace(t *testing.T) {
 	_, err := testFormatter().Format(t.Context(), "@pipeline work\n  first\n", "pipeline.nflow")
-	if err == nil || !strings.Contains(err.Error(), "pipeline.nflow:2") {
-		t.Fatalf("expected source-positioned missing @end error, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "pipeline.nflow:1") || !strings.Contains(err.Error(), "missing '{'") {
+		t.Fatalf("expected source-positioned missing '{' error, got %v", err)
 	}
 }
 
@@ -657,12 +657,12 @@ func TestFormatPreservesOnErrorDirectiveBlock(t *testing.T) {
 }
 
 func TestFormatValidatesScopeExpressionInsidePipeline(t *testing.T) {
-	input := "@pipeline scoped_example\n" +
+	input := "@pipeline scoped_example {\n" +
 		"  @scope :retry=3 :timeout=1s {\n" +
 		"    \"scoped\"\n" +
 		"  }\n" +
 		"  -> { scoped: .value }\n" +
-		"@end\n"
+		"}\n"
 	got, err := testFormatter().Format(t.Context(), input, "scope-expression.nflow")
 	if err != nil {
 		t.Fatalf("Format() rejected a valid scoped pipeline expression: %v", err)
@@ -749,5 +749,42 @@ func TestBraceDeltaTreatsBacktickExpressionStringsAsRaw(t *testing.T) {
 	line := "value == `raw\\` + `}`"
 	if got := braceDelta(line); got != 0 {
 		t.Fatalf("braceDelta(%q) = %d, want 0", line, got)
+	}
+}
+
+func TestFormatPipelineHeaderEscapedQuoteBeforeBrace(t *testing.T) {
+	// An escaped quote inside a header value must not end quote state:
+	// the '{' after the value is the block opener, not string content.
+	input := "@pipeline work :desc=\"say \\\"hi\\\" {\" {\n  runtime.noop\n}\n"
+	got, err := testFormatter().Format(t.Context(), input, "escaped.nflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, ":desc=\"say \\\"hi\\\" {\"") {
+		t.Fatalf("Format() = %q, want escaped-quote value preserved", got)
+	}
+	second, err := testFormatter().Format(t.Context(), got, "escaped.nflow")
+	if err != nil || second != got {
+		t.Fatalf("format is not idempotent: second=%q err=%v", second, err)
+	}
+}
+
+func TestFormatPipelineHeaderQuotedSlashesAndHash(t *testing.T) {
+	// '//' and '#' inside quoted header values are not comments: the
+	// opening brace belongs after the closing quote.
+	input := "@pipeline work :route=\"https://api.example/x\" :tag=\"a#b\" {\n  runtime.noop\n}\n"
+	got, err := testFormatter().Format(t.Context(), input, "quoted.nflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, ":route=\"https://api.example/x\"") || !strings.Contains(got, ":tag=\"a#b\"") {
+		t.Fatalf("Format() = %q, want quoted values intact", got)
+	}
+	if strings.Contains(got, "https: {") || strings.Contains(got, ":tag=\"a {") {
+		t.Fatalf("Format() split a quoted value at a comment marker: %q", got)
+	}
+	second, err := testFormatter().Format(t.Context(), got, "quoted.nflow")
+	if err != nil || second != got {
+		t.Fatalf("format is not idempotent: second=%q err=%v", second, err)
 	}
 }

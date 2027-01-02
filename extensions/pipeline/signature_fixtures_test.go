@@ -73,9 +73,9 @@ func TestPipelineSignatureConflictFixturesFailCompilation(t *testing.T) {
 
 func TestUnknownPipelineSignatureSchemaErrorHasDeclarationPosition(t *testing.T) {
 	cfg := pipelineTestConfig(t)
-	const source = `@pipeline invalid(req: MissingRequest)
+	const source = `@pipeline invalid(req: MissingRequest) {
   noop
-@end
+}
 pipeline.invalid
 `
 	const file = "unknown-signature-schema.nflow"
@@ -114,10 +114,10 @@ func TestPipelineSignatureInputSeedsTypedBodyAnalysis(t *testing.T) {
 	const prefix = `@schema Request {
   Task string ` + "`json:\"task\"`" + `
 }
-@pipeline typed(order_req: !Request)
+@pipeline typed(order_req: !Request) {
   noop as request
   -> { value: order_req.task }
-@end
+}
 `
 	if _, err := runner.Compile(t.Context(), cfg, prefix+"pipeline.typed\n", "typed-signature-analysis.nflow"); err != nil {
 		t.Fatalf("Compile() valid typed input reference: %v", err)

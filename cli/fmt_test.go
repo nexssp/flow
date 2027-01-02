@@ -15,7 +15,7 @@ import (
 )
 
 func TestFmtWriteAcceptsTypedPipelineSignature(t *testing.T) {
-	original := []byte("@schema TaskRequest {\n  Name string `json:\"name\"`\n}\n\n@pipeline create_task(request: TaskRequest)\n  runtime.noop\n@end\n")
+	original := []byte("@schema TaskRequest {\n  Name string `json:\"name\"`\n}\n\n@pipeline create_task(request: TaskRequest) {\n  runtime.noop\n}\n")
 	path := filepath.Join(t.TempDir(), "shared-schema.nflow")
 	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ func TestFmtWriteAcceptsTypedPipelineSignature(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile after fmt --write: %v", err)
 	}
-	if !bytes.Contains(after, []byte("@pipeline create_task(request: TaskRequest)")) {
+	if !bytes.Contains(after, []byte("@pipeline create_task(request: TaskRequest) {")) {
 		t.Fatalf("fmt --write removed the typed pipeline signature: %q", after)
 	}
 	if runtime.GOOS != "windows" {
@@ -365,5 +365,34 @@ func TestFmtUsesSharedHelpArgumentConvention(t *testing.T) {
 	})
 	if code != 2 || stdout != "" || !strings.Contains(stderr, "unknown flag") {
 		t.Fatalf("help after a positional argument: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestFmtMigrateRewritesLegacyBlocks(t *testing.T) {
+	legacy := "@pipeline work\n  runtime.noop\n@end\n\n@go action greet\nfunc Greet() {}\n@end\n"
+	want := "@pipeline work {\n  runtime.noop\n}\n\n@go action greet\nfunc Greet() {}\n@end\n"
+	path := filepath.Join(t.TempDir(), "legacy.nflow")
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateFile(path, fmtCheck); err == nil || !strings.Contains(err.Error(), "legacy @end blocks remain") {
+		t.Fatalf("migrate --check error = %v, want legacy-blocks-remain failure", err)
+	}
+	if err := migrateFile(path, fmtWrite); err != nil {
+		t.Fatalf("migrate --write: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != want {
+		t.Fatalf("migrated file =\n%s\nwant\n%s", after, want)
+	}
+	if err := migrateFile(path, fmtCheck); err != nil {
+		t.Fatalf("migrate --check after write: %v", err)
+	}
+	options, err := parseFmtOptions([]string{"--migrate", "--write", path})
+	if err != nil || !options.migrate || !options.writeMode {
+		t.Fatalf("parseFmtOptions(--migrate) = %+v, %v", options, err)
 	}
 }

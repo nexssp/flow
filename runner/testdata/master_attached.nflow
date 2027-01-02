@@ -127,7 +127,7 @@
 #   Pipelines are the unit of composition: a flow is a tree of pipelines.
 #   This is how you break a 500-line flow into readable, testable pieces.
 
-@pipeline validate_order
+@pipeline validate_order {
   Order.validate
   -> @assert_positive_amount()
   -> {
@@ -137,9 +137,9 @@
     currency:  .currency,
     valid:     true
   }
-@end
+}
 
-@pipeline price_order
+@pipeline price_order {
   {
     order_id:  .order_id,
     email:     .email,
@@ -149,9 +149,9 @@
     total:     .amount + round(.amount * 0.08 * 100) / 100,
     currency:  .currency
   }
-@end
+}
 
-@pipeline route_order
+@pipeline route_order {
   # match — pattern-match on a value. Like a switch statement, but
   # declarative and composable with the pipeline. The projection keeps the
   # current order fields while the match computes only the routing value.
@@ -172,7 +172,7 @@
         -> "self_service"
     }
   }
-@end
+}
 
 # ───────────────────────────────────────────────────────────────────────────
 # 10. PARALLEL EXECUTION
@@ -181,7 +181,7 @@
 # This is fan-out without goroutines, channels, or WaitGroup boilerplate.
 # The kernel handles scheduling, cancellation, and result merging.
 
-@pipeline enrich_order
+@pipeline enrich_order {
   # Run two independent lookups in parallel while carrying the order fields.
   {
     order_id: .order_id,
@@ -197,7 +197,7 @@
       inventory: { status: "in_stock" }
     }
   }
-@end
+}
 
 # ───────────────────────────────────────────────────────────────────────────
 # 11. RESILIENCE MODIFIERS
@@ -223,7 +223,7 @@
 # doesn't propagate. This is graceful degradation in one operator — no
 # try/catch, no error-return plumbing.
 
-@pipeline notify_customer
+@pipeline notify_customer {
   # Simulate an unavailable email transport; the direct fallback value,
   # and the fallback object deliberately preserves the order context.
   (
@@ -241,7 +241,7 @@
       notification: { queued: true }
     }
   )
-@end
+}
 
 # ───────────────────────────────────────────────────────────────────────────
 # 13. TERNARY EXPRESSION
@@ -249,12 +249,12 @@
 # cond ? then : else — inline conditional. Evaluates lazily: the branch
 # not taken is never executed. Useful for feature flags and routing.
 
-@pipeline classify_order
+@pipeline classify_order {
   {
     tier:    .amount > 1000 ? "enterprise" : "standard",
     routing: .amount > 500 ? "priority_queue" : "standard_queue"
   }
-@end
+}
 
 # ───────────────────────────────────────────────────────────────────────────
 # 14. LOOP
@@ -263,11 +263,11 @@
 # The body is an expression; the condition is an expr-lang string.
 # Replaces while/for loops with manual accumulator variables.
 
-@pipeline process_count
+@pipeline process_count {
   { idx: 0 }
   -> loop( { idx: .idx + 1 } ) until( .idx >= 3 )
   -> { count: .idx }
-@end
+}
 
 # ───────────────────────────────────────────────────────────────────────────
 # 15. OPTIONAL LANGUAGE ADAPTER
@@ -295,11 +295,11 @@
 #
 # Demonstrated as a pipeline so the scope wraps a real expression:
 
-@pipeline scoped_example
+@pipeline scoped_example {
   @scope :retry=3 :timeout=1s {
     "scoped_action_ran"
   }
-@end
+}
 
 # ───────────────────────────────────────────────────────────────────────────
 # 18. HOOKS (cross-cutting concerns)
@@ -356,7 +356,7 @@
 # routing, and enrichment — each a separate pipeline, each with its own
 # resilience profile.
 
-@pipeline checkout
+@pipeline checkout {
   pipeline.validate_order
   -> pipeline.price_order
   -> pipeline.route_order
@@ -373,7 +373,7 @@
     notification: .notification,
     status:      status.completed
   }
-@end
+}
 
 # ═══════════════════════════════════════════════════════════════════════════
 # INPUT + EXECUTION

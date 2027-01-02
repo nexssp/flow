@@ -2,20 +2,20 @@
 @symbols status { created: "201" }
 @symbols labels { local: "local-pipeline" }
 @include ./catalog.nflow AS api
-@pipeline local_status
+@pipeline local_status {
   :status=status.created
   :description=labels.local
   "local-status"
-@end
-@pipeline imported_status
+}
+@pipeline imported_status {
   :status=api.status.created
   :description=api.labels.imported
   "imported-status"
-@end
-@pipeline quoted_literal
+}
+@pipeline quoted_literal {
   :description="api.labels.quoted"
   "quoted-literal"
-@end
+}
 parallel {
   local: pipeline.local_status,
   imported: pipeline.imported_status,

@@ -8,7 +8,7 @@ import (
 	"github.com/nexssp/flow/extensions/scope"
 )
 
-// Directive parses `@pipeline NAME ... @end` and stores the block body in
+// Directive parses `@pipeline NAME { ... }` and stores the block body in
 // meta["pipelines"][NAME]. Inline or indented header modifiers — `:key` or
 // `:key=value`, with optional quoted values — are collected
 // into meta["pipeline_modifiers"][NAME] and applied to the compiled
@@ -18,11 +18,11 @@ import (
 // (the prefix is added only when the name has no dot), so a pipeline may
 // reference another by its canonical name.
 //
-// `@pipeline name` with no modifiers is valid and behaves exactly as it
+// `@pipeline name {` with no modifiers is valid and behaves exactly as it
 // did before modifiers were supported.
 var Directive = compiler.Directive{
 	Name:    ID,
-	Example: "@pipeline pack:route=\"POST /pack\"\n  src -> dst\n@end",
+	Example: "@pipeline pack:route=\"POST /pack\" {\n  src -> dst\n}",
 	Handler: handleDirective,
 }
 
@@ -49,33 +49,25 @@ func handleDirective(_ context.Context, req compiler.DirectiveReq) (compiler.Dir
 		canonical = "pipeline." + canonical
 	}
 
-	var bodyLines []string
-	bodyStart := next
-	endLine := -1
-	for next < len(req.Lines) {
-		if strings.TrimSpace(req.Lines[next]) == "@end" {
-			endLine = next
-			next++
-			break
+	if !header.HasBrace {
+		return compiler.DirectiveRes{Next: next}, compiler.SourceError(pos,
+			"@pipeline %q: missing '{' — declare the body as @pipeline %s { ... } and close it with '}' (run `nflow fmt --migrate` to convert legacy @end blocks)", name, name)
+	}
+	raw, readErr := req.ReadRawBlock(header.BraceLine, header.BraceColumn, header.Next)
+	if readErr != nil {
+		if readErr.Error() == "unclosed '{'" {
+			return compiler.DirectiveRes{Next: raw.Next}, compiler.SourceError(pos,
+				"@pipeline %q: unclosed '{' block opened at line %d; add a closing '}'", name, header.BraceLine+1)
 		}
-		bodyLines = append(bodyLines, req.Lines[next])
-		next++
+		return compiler.DirectiveRes{Next: raw.Next}, compiler.SourceError(pos, "@pipeline %q: %v", name, readErr)
 	}
-	if endLine < 0 {
-		return compiler.DirectiveRes{Next: next}, compiler.SourceError(pos, "@pipeline %q: missing @end", name)
-	}
-	blockEnd := req.Offset(len(req.Lines), 0)
-	bodyEnd := blockEnd
-	if endLine >= 0 {
-		terminator := req.LineSpan(endLine)
-		blockEnd = terminator.End
-		bodyEnd = terminator.Start
-	}
+	bodyLines := raw.BodyLines
+	next = raw.Next
 	req.RecordBlock(compiler.SourceBlock{
 		Kind:       ID,
-		Span:       compiler.SourceSpan{Start: keywordSpan.Start, End: blockEnd},
+		Span:       compiler.SourceSpan{Start: keywordSpan.Start, End: raw.Span.End},
 		HeaderSpan: headerSpan,
-		BodySpan:   compiler.SourceSpan{Start: req.Offset(bodyStart, 0), End: bodyEnd},
+		BodySpan:   raw.BodySpan,
 	})
 	req.RecordDeclaration(compiler.SourceDeclaration{
 		Kind: ID, Name: canonical, KeywordSpan: keywordSpan, NameSpan: nameSpan, Span: headerSpan,
@@ -263,25 +255,22 @@ func quotedAt(quoted []bool, index int) bool {
 	return index >= 0 && index < len(quoted) && quoted[index]
 }
 
-// EndDirective rejects a stray `@end`. It only fires when `@end` appears
-// outside a `@pipeline` block, because the pipeline handler consumes its
-// own terminator while scanning the body and never forwards it to the
-// directive table. Outside a pipeline the fallback path is the macro
-// primary, which reports `unknown macro @end` — a diagnostic that hides
-// the actual problem. This handler replaces it with a message that
-// names the missing opening directive.
+// EndDirective rejects a stray `@end`. Flow-native blocks such as
+// @pipeline use '{ ... }'; `@end` only closes opaque foreign blocks such
+// as `@go action`, so a stray one gets a migration error naming the rule
+// instead of the misleading "unknown macro @end" the fallback would report.
 //
 // Registered in Bundle().Directives so every top-level `@end` in any
 // fixture is a registered directive; the native fixture contract test
 // enforces that invariant across every embedded .nflow file.
 var EndDirective = compiler.Directive{
 	Name:    "end",
-	Example: "@pipeline p\n  ...\n@end",
+	Example: "@pipeline p {\n  ...\n}",
 	Handler: handleEnd,
 }
 
 func handleEnd(_ context.Context, req compiler.DirectiveReq) (compiler.DirectiveRes, error) {
 	return compiler.DirectiveRes{}, compiler.SourceError(
 		compiler.Position{File: req.File, Line: req.I + 1},
-		"@end without a matching block directive")
+		"@end closes opaque foreign blocks such as @go action; Flow-native blocks such as @pipeline use '{ ... }' (run `nflow fmt --migrate` to convert legacy @pipeline blocks)")
 }

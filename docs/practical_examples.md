@@ -465,9 +465,9 @@ orders.get ( order_id: .order_id )
 ### Declare a pipeline
 
 ```exs
-@pipeline get_customer
+@pipeline get_customer {
   customers.get ( id: .customer_id )
-@end
+}
 
 pipeline.get_customer
 ```
@@ -475,9 +475,9 @@ pipeline.get_customer
 ### Call a named pipeline
 
 ```exs
-@pipeline get_customer
+@pipeline get_customer {
   customers.get ( id: .customer_id )
-@end
+}
 
 pipeline.get_customer ( customer_id: "CUS-42" )
 ```
@@ -485,9 +485,9 @@ pipeline.get_customer ( customer_id: "CUS-42" )
 ### Pass named pipeline input
 
 ```exs
-@pipeline create_order
+@pipeline create_order {
   orders.create ( customer_id: .customer_id, items: .items )
-@end
+}
 
 pipeline.create_order ( customer_id: .customer_id, items: .items )
 ```
@@ -499,9 +499,9 @@ pipeline.create_order ( customer_id: .customer_id, items: .items )
   CustomerID string `json:"customer_id" validate:"required"`
 }
 
-@pipeline get_customer(request: CustomerRequest)
+@pipeline get_customer(request: CustomerRequest) {
   customers.get ( id: .customer_id )
-@end
+}
 ```
 
 ### Use request and response schemas
@@ -516,25 +516,25 @@ pipeline.create_order ( customer_id: .customer_id, items: .items )
   Status string `json:"status" validate:"required"`
 }
 
-@pipeline create_order(request: OrderRequest): OrderResponse
+@pipeline create_order(request: OrderRequest): OrderResponse {
   orders.create
-@end
+}
 ```
 
 ### Use an output-only schema contract
 
 ```exs
-@pipeline health(): HealthResponse
+@pipeline health(): HealthResponse {
   health.check
-@end
+}
 ```
 
 ### Use strict boundaries
 
 ```exs
-@pipeline create_order(request: !OrderRequest): !OrderResponse
+@pipeline create_order(request: !OrderRequest): !OrderResponse {
   orders.create
-@end
+}
 ```
 
 ### Validate in the middle of a pipeline
@@ -750,10 +750,10 @@ orders.update ( status: shared.status.paid )
   :retry=3
   :idempotent
 
-@pipeline charge
+@pipeline charge {
   :profile=reliable
   payments.charge
-@end
+}
 ```
 
 ### Inherit a profile
@@ -969,9 +969,9 @@ template.render (
 @require github.com/nexssp/transport/thttp/nexssflow@v0.14.0 as thttp {
   addr: ":8080"
 }
-@pipeline health:route="GET /health"
+@pipeline health:route="GET /health" {
   "ok"
-@end
+}
 thttp.listen
 ```
 
@@ -1091,12 +1091,12 @@ payments.commit :idempotent :dedup
 ### Use a durable pipeline boundary
 
 ```exs
-@pipeline transfer
+@pipeline transfer {
   :idempotent
   payments.prepare
   -> approval.finance_review
   -> payments.commit :idempotent
-@end
+}
 ```
 
 ## 18. Hooks
@@ -1171,13 +1171,13 @@ http.request :timeout=5s :retry=3 :rate_limit=100 :circuit_breaker="payments" ( 
   :retry=2
   :idempotent
 
-@pipeline create_order(request: !OrderRequest): !OrderResponse
+@pipeline create_order(request: !OrderRequest): !OrderResponse {
   :profile=reliable
   orders.create
   -> inventory.reserve
   -> payments.authorize
   -> fulfillment.start
-@end
+}
 
 pipeline.create_order ( customer_id: .customer_id, item_ids: .item_ids )
 @assert: result.order_id != ""
@@ -1186,7 +1186,7 @@ pipeline.create_order ( customer_id: .customer_id, item_ids: .item_ids )
 ### Customer dashboard
 
 ```exs
-@pipeline dashboard
+@pipeline dashboard {
   parallel {
     customer: customers.get ( id: .customer_id ),
     orders: orders.list ( customer_id: .customer_id ),
@@ -1198,7 +1198,7 @@ pipeline.create_order ( customer_id: .customer_id, item_ids: .item_ids )
     balance: .balance,
     generated_at: .timestamp,
   }
-@end
+}
 
 pipeline.dashboard ( customer_id: "CUS-42" )
 ```
@@ -1213,7 +1213,7 @@ pipeline.dashboard ( customer_id: "CUS-42" )
   :dedup
   :coalesce
 
-@pipeline charge
+@pipeline charge {
   :profile=payment_policy
   payments.primary
   || payments.secondary
@@ -1221,7 +1221,7 @@ pipeline.dashboard ( customer_id: "CUS-42" )
     when .kind == "Forbidden" -> support.escalate,
     else -> error.reraise,
   }
-@end
+}
 
 pipeline.charge ( payment_id: .payment_id, amount: .amount )
 ```
@@ -1235,13 +1235,13 @@ pipeline.charge ( payment_id: .payment_id, amount: .amount )
   expires: 1h
 }
 
-@pipeline release
+@pipeline release {
   :idempotent
   release.prepare
   -> approval.production_release
   -> release.execute
   -> release.verify
-@end
+}
 
 pipeline.release ( version: .version, environment: "production" )
 ```
@@ -1254,14 +1254,14 @@ pipeline.release ( version: .version, environment: "production" )
   :timeout=30s
   :retry=2
 
-@pipeline process_batch
+@pipeline process_batch {
   :profile=batch_policy
   fs.walk ( root: "./incoming" )
   -> fs.read
   -> stream.filter ( expression: ".size > 0" )
   -> distribute.map ( action: records.normalize, items: . )
   -> out.file ( path: "./out/normalized.jsonl" )
-@end
+}
 
 pipeline.process_batch
 ```

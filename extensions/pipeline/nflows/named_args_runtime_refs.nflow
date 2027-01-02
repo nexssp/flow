@@ -3,12 +3,12 @@
   request! map[string]any
   region  string `default:"eu" validate:"oneof=eu us"`
 }
-@pipeline lookup(request: !LookupRequest)
+@pipeline lookup(request: !LookupRequest) {
   {
     query: .request.search_text,
     region: .region
   }
-@end
+}
 @assert {
   .query == "from runtime input"
   .region == "eu"

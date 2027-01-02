@@ -195,11 +195,11 @@ The alias names the immediately preceding step's output; it does not wrap or rew
 Every action output becomes the next pipeline payload. `{ ... }` spreads that current output, not the state from earlier steps, and an `as name` binding does not change that. When a pipeline keeps a state object while calling dynamic actions, bind the incoming state first and merge it explicitly after each action that proves or validates its output:
 
 ```nflow
-@pipeline parse
+@pipeline parse {
   . as state
   -> json.parse(text: state.raw)
   -> { ...state, parsed: . }
-@end
+}
 ```
 
 Use `state.field` when an earlier value is needed after a payload-replacing action, and return the complete state from helper pipelines that will feed a loop. The compiler warns with `state-replaced` when a later projection reads `.field` that an earlier payload-replacing action may have dropped.
@@ -248,7 +248,8 @@ Directives are preprocessed declarations, not ordinary action calls. The stock C
 | `@description` | `@description "text"`; descriptive metadata. |
 | `@assert` | `@assert: ok == true`, `@assert { ... }`, or `@assert: { expr1, expr2 }`; post-run assertions, evaluated after execution in source order. |
 | `@func` | `@func namespace.name(arg Type, ...) Result = expression` or `Result { expression }`; the braced form may span lines but remains one pure expression. |
-| `@pipeline` / `@end` | `@pipeline NAME[(name: Input)][: Output]` followed by header modifiers and a Flow expression, then `@end`; declares callable `pipeline.NAME`. The optional request name becomes an immutable lexical binding in the body. Input and output types are optional; use `()` for output-only signatures. Header modifiers may be same-line or on indented colon-only lines. `@end` alone is an error. |
+| `@pipeline` | `@pipeline NAME[(name: Input)][: Output] { ... }` — header modifiers (same-line or on indented colon-only lines) precede the `{`, the body is a Flow expression, and `}` closes the block; declares callable `pipeline.NAME`. The optional request name becomes an immutable lexical binding in the body. Input and output types are optional; use `()` for output-only signatures. A stray `@end` is an error: run `nflow fmt --migrate` to convert legacy sources. |
+| `@go action` | `@go action NAME ... @end` — opaque foreign-language block; its body is verbatim Go source, so it keeps `@end` instead of braces. |
 | `@scope` | `@scope :timeout=5s :retry=3 {` newline, scoped source, then `}`; applies inheritable modifiers within its source span. An atom's own modifier wins; nested scopes override by name. |
 | `@profile` | `@profile reliable` with same-line or indented colon-only modifier lines; reusable policy set, optionally inheriting `:parent=NAME`. Define it before use; unknown/cyclic profiles fail compilation. |
 | `@macro` | `@macro greet(name: Expr) { ... }`, invoked locally as `@greet("value")` or through an ordinary include alias as `billing.@greet("value")`; compile-time expression substitution, including complete entries at argument-map positions. Calls require exact arity; optional, case-sensitive kinds are `Identifier`, `String`, `Integer`, `Expr`, and `ActionRef`. `ActionRef` validates one bare/qualified capability name syntactically; the normal compiler resolver checks registration after expansion. Bodies cannot emit declarations. Duplicate names, recursive definitions, bodies above 32 KiB, and expansion nesting beyond 16 are rejected. |
@@ -283,11 +284,11 @@ For a required source bundle, the qualifier before `:` is its local `@require` a
   :timeout=2s
   # blank lines and comment-only lines are trivia
   :retry=4
-@pipeline fetch_user
+@pipeline fetch_user {
   :profile=reliable
   :tag="api"
   http.request(url: "https://api.example/users/1")
-@end
+}
 ```
 
 A continuation line must begin with indentation (spaces/tabs) deeper than the directive line and contain only one or more modifiers. Blank lines and whole-line `#`/`//` comments may separate header lines. After the final modifier, the first other significant line permanently begins the body—even a macro invocation; later colon-prefixed lines belong to the body. Trivia after the final modifier also belongs to the body, not the header. Same-line modifiers remain valid. Modifier values may be flags or values, compact or spaced, and support single-, double-, and backtick-quoted strings with escapes; unquoted values stop at colon, whitespace, `#`, or `//` (quote URLs/routes containing these characters). No source rewriting/folding is done. A modifier-only header that is malformed reports an error at its source line.
@@ -328,9 +329,9 @@ keep the existing `oneof` behavior.
   Depth int    `json:"depth" default:"1" validate:"gte=1"`
 }
 
-@pipeline handle(request: Request)
+@pipeline handle(request: Request) {
   noop
-@end
+}
 ```
 
 This declaration/header pattern is exercised by [`extensions/schema/nflows/pipeline_boundary.nflow`](../extensions/schema/nflows/pipeline_boundary.nflow). At invocation, the request type applies defaults and validates the incoming payload before the first action. A response type validates the returned value without applying defaults and returns that exact value unchanged; response schemas containing any `default` tag are rejected before execution. Prefix a type with `!` to independently reject undeclared JSON-visible fields at that boundary. The compiler checks declarations and schema references; it cannot validate a future request or response payload at compile time. Runtime behavior is tested in [`runner/schema_boundary_test.go`](../runner/schema_boundary_test.go) and implemented in [`extensions/pipeline/materialize.go`](../extensions/pipeline/materialize.go).

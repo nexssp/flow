@@ -38,9 +38,9 @@ func TestMaterializePhaseCompilesAfterExternalDeclarations(t *testing.T) {
 			})
 			cfg, err := runner.BuildConfig(bundles)
 			ktest.RequireNoError(t, err)
-			result, err := runner.Execute(t.Context(), cfg, `@pipeline composed
+			result, err := runner.Execute(t.Context(), cfg, `@pipeline composed {
   external.value
-@end
+}
 pipeline.composed
 `, "lifecycle-order.nflow", nil)
 			ktest.RequireNoError(t, err)

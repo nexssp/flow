@@ -2,10 +2,10 @@
 @schema Item {
   name! string `validate:"required"`
 }
-@pipeline items(): []Item
+@pipeline items(): []Item {
   {value: [{ name: "" }]}
     -> pick(field: "value")
-@end
+}
 pipeline.items ? on_error {
   xerr.KindValidation
   -> { rejected: true },

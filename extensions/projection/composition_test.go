@@ -68,7 +68,7 @@ func TestComposedProjectionUsesVisibleReferences(t *testing.T) {
 	source := `@symbols labels { ready: "ready" }
 	@enum Visibility { shown = "visible" }
 	@func numbers.double(value int) int = value * 2
-	@pipeline composed_visible_references
+	@pipeline composed_visible_references {
 	  noop as original
 	  -> with(
 	    id: .id + 1,
@@ -82,7 +82,7 @@ func TestComposedProjectionUsesVisibleReferences(t *testing.T) {
     visibility: Visibility.shown,
     doubled: numbers.double(.id)
   }
-@end
+}
 { id: 7 } -> pipeline.composed_visible_references`
 	execution, err := runner.Execute(t.Context(), cfg, source, "composed-visible-references.nflow", nil)
 	ktest.RequireNoError(t, err)

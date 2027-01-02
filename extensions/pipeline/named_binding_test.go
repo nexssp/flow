@@ -15,10 +15,10 @@ func TestNamedPipelineBindings_AIOutputExamples(t *testing.T) {
 	cfg := pipelineTestConfig(t)
 	registerAIBindingTestActions(t, cfg)
 
-	estimateSource := `@pipeline estimate_result
+	estimateSource := `@pipeline estimate_result {
   ai.cost.estimate as estimate
   -> { known: estimate.Known, original: input.query, flowing: .Known, root_known: __root__.Known, state_known: __state__.Known }
-@end
+}
 { query: "original request" } -> pipeline.estimate_result
 `
 	estimate, err := runner.Execute(context.Background(), cfg, estimateSource, "named-binding-estimate.nflow", nil)
@@ -35,10 +35,10 @@ func TestNamedPipelineBindings_AIOutputExamples(t *testing.T) {
 
 	cfg = pipelineTestConfig(t)
 	registerAIBindingTestActions(t, cfg)
-	decideSource := `@pipeline decision_result
+	decideSource := `@pipeline decision_result {
   ai.decide as decision
   -> { choice: decision.Answers[0].Choice, original: input.prompt, flowing: .status }
-@end
+}
 { prompt: "original prompt", status: "received" } -> pipeline.decision_result
 `
 	decision, err := runner.Execute(context.Background(), cfg, decideSource, "named-binding-decision.nflow", nil)
@@ -56,10 +56,10 @@ func TestNamedPipelineBindings_AIOutputExamples(t *testing.T) {
 
 func TestNamedPipelineBindings_DoNotEscapeDeclaredPipeline(t *testing.T) {
 	cfg := pipelineTestConfig(t)
-	source := `@pipeline private_binding
+	source := `@pipeline private_binding {
   { Known: true } as estimate
   -> { known: estimate.Known }
-@end
+}
 {} -> pipeline.private_binding -> assert(estimate == nil, "estimate binding escaped its declared pipeline")
 `
 	if _, err := runner.Execute(context.Background(), cfg, source, "pipeline-binding-scope.nflow", nil); err != nil {

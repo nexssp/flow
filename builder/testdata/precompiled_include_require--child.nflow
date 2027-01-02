@@ -1,4 +1,4 @@
 @require selftestkit
-@pipeline echo
+@pipeline echo {
   cov.echo
-@end
+}

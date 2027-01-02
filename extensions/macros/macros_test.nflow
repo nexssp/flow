@@ -22,33 +22,33 @@
 
 # ── Usage ───────────────────────────────────────────────────────────
 
-@pipeline t_hi
+@pipeline t_hi {
   @hi()
-@end
+}
 
-@pipeline t_echo_string
+@pipeline t_echo_string {
   @echo("hello")
-@end
+}
 
-@pipeline t_echo_number
+@pipeline t_echo_number {
   @echo(42)
-@end
+}
 
-@pipeline t_pair
+@pipeline t_pair {
   @pair("id", 42)
-@end
+}
 
-@pipeline t_seq
+@pipeline t_seq {
   { x: 1 } -> @seq(noop, noop)
-@end
+}
 
-@pipeline t_nested
+@pipeline t_nested {
   { n: 5 } -> @seq(@echo("inner"), noop)
-@end
+}
 
-@pipeline t_comma_arg
+@pipeline t_comma_arg {
   @echo("a,b")
-@end
+}
 
 # ── Asserts ─────────────────────────────────────────────────────────
 

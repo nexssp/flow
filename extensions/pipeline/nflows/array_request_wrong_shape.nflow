@@ -2,9 +2,9 @@
 @schema Item {
   name! string
 }
-@pipeline items(request: []Item)
+@pipeline items(request: []Item) {
   noop
-@end
+}
 { name: "Ada" }
 -> pipeline.items ? on_error {
   xerr.KindValidation

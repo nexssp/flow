@@ -1,8 +1,8 @@
 @description "Concurrency benchmark: direct string value under an uncontended bulkhead"
 @assert: result == "ok"
-@pipeline benchmark
+@pipeline benchmark {
   :concurrency=4
   "ok"
-@end
+}
 {}
 -> pipeline.benchmark

@@ -9,18 +9,18 @@
   subtotal_minor int `validate:"gte=0"`
   shipping_minor int `validate:"gte=0"`
 }
-@pipeline quote(request: ShippingRequest): ShippingQuote
+@pipeline quote(request: ShippingRequest): ShippingQuote {
   {
     subtotal_minor: .subtotal_minor,
     shipping_minor: commerce.shippingFeeMinor(.subtotal_minor, .destination_zone)
   }
-@end
-@pipeline quote_again(request: ShippingRequest): ShippingQuote
+}
+@pipeline quote_again(request: ShippingRequest): ShippingQuote {
   {
     subtotal_minor: .subtotal_minor,
     shipping_minor: commerce.shippingFeeMinor(.subtotal_minor, .destination_zone)
   }
-@end
+}
 {}
   -> pipeline.quote
   -> pipeline.quote_again

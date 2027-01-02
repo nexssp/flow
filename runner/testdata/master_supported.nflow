@@ -27,7 +27,7 @@
 @macro assert_valid_batch() {
   assert(.batch_id != nil && len(.readings) > 0, "batch needs an ID and readings")
 }
-@pipeline validate_and_stage(request: TelemetryBatch)
+@pipeline validate_and_stage(request: TelemetryBatch) {
   :profile=hardened_resilience
   @assert_valid_batch()
   -> {
@@ -36,16 +36,16 @@
     reading_count: len(.readings),
     peak_reading: max(.readings)
   }
-@end
+}
 # Compiled here; invoked separately by the Go test with an explicit host store.
-@pipeline resilient_ingest
+@pipeline resilient_ingest {
   :profile=base_resilience
   { ingest_status: "SUCCESS", storage_code: 201 }
     -> noop :timeout=2s :retry=3 :cache=10s :concurrency=4 :rate_limit=50
       :idempotent :dedup :coalesce :tag="resilience,core"
       :desc="Maks: ingest, Julia: verify"
-@end
-@pipeline auth_fallback
+}
+@pipeline auth_fallback {
   "unauthorized_data" -> noop :auth :role="admin"
   ? on_error {
     xerr.KindUnauthorized
@@ -57,17 +57,17 @@
     else
       -> error.reraise
   }
-@end
-@pipeline drain_buffer
+}
+@pipeline drain_buffer {
   { pending: 3, drained: 0 }
   -> loop({ pending: .pending - 1, drained: .drained + 1 }) until(.pending <= 0)
-@end
-@pipeline sample_ticks
+}
+@pipeline sample_ticks {
   realtime.ticks ( hz: 100, max_catchup_ms: 20 )
   -> stream.take ( count: 3 )
   -> stream.map ( expression: "item" )
   -> collect
-@end
+}
 # Flow primaries are composed as branches, never nested inside projections.
 parallel {
   batch: (

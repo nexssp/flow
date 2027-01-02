@@ -109,11 +109,11 @@ func TestStageBuildDirDetectsChildNativeBundlesAndKeepsWorkflowSource(t *testing
 @schema GraphChild {
   Name string
 }
-@pipeline child_pipeline
+@pipeline child_pipeline {
   secure.action :auth
   render.markdown
   stream.batch
-@end
+}
 `)
 
 	buildDir, err := stageBuildDir(t.Context(), flow, []byte(source), nil)

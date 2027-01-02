@@ -16,10 +16,10 @@
   tasks! []SupervisorChildTask `validate:"min=1"`
 }
 
-@pipeline supervisor_children(request: !SupervisorInput)
+@pipeline supervisor_children(request: !SupervisorInput) {
   { tasks: .tasks }
   -> supervisor.run
-@end
+}
 pipeline.supervisor_children
 
 @assert {

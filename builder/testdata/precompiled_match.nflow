@@ -2,7 +2,7 @@
 @symbols tiers {
   high: "HIGH"
 }
-@pipeline classify
+@pipeline classify {
   { score: .score, tags: .tags }
   -> match(.score) {
     >= 90 -> { tier: tiers.high, tags: .tags },
@@ -16,6 +16,6 @@
     noneEmpty: none(.tags, # == ""),
     oneBeta: one(.tags, # == "beta")
   }
-@end
+}
 { score: 95, tags: ["alpha", "beta"] } -> pipeline.classify
 @assert: tier == "HIGH" && allTags && anyLong && noneEmpty && oneBeta

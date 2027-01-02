@@ -53,11 +53,11 @@ For a substantial application flow, read the complete entrypoint and follow its 
 - **Preserve state explicitly across payload-replacing actions.** Each action output becomes the next payload; `{ ... }` spreads the current output, not an earlier state object. Bind the incoming state first and merge it after a dynamic action:
 
   ```nflow
-  @pipeline parse
+  @pipeline parse {
     . as state
     -> json.parse(text: state.raw)
     -> { ...state, parsed: . }
-  @end
+  }
   ```
 
   Reference `state.field` for earlier values and return the whole state from helper pipelines used inside a loop. `state-replaced` compiler warnings identify reads that may have lost fields after a payload-replacing step.

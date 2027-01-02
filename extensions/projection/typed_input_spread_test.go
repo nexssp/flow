@@ -21,9 +21,9 @@ func TestProjectionTypedInputBindingSpread(t *testing.T) {
   request Inner
   name string
 }
-@pipeline probe(request: !Request)
+@pipeline probe(request: !Request) {
   { ...request }
-@end
+}
 pipeline.probe(name: "x", request: { task: "t" })
 `
 	execution, err := runner.Execute(t.Context(), cfg, source, "typed_input_spread.nflow", nil)

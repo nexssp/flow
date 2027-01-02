@@ -1,18 +1,18 @@
 @include ./nested.nflow AS nested
 @profile local_policy :retry=2
 
-@pipeline charge
+@pipeline charge {
   "child-charge"
-@end
+}
 
-@pipeline local_support
+@pipeline local_support {
   "child-local-pipeline"
-@end
+}
 
-@pipeline local_chain :profile=local_policy :tag="child-module"
+@pipeline local_chain :profile=local_policy :tag="child-module" {
   {} -> pipeline.local_support
-@end
+}
 
-@pipeline uses_nested
+@pipeline uses_nested {
   {} -> nested.pipeline.nested_result
-@end
+}

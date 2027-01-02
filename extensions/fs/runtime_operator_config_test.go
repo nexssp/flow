@@ -29,11 +29,11 @@ func TestRuntimeOperatorConfigFromTypedRequest(t *testing.T) {
   exclude string ` + "`json:\"exclude\" default:\"\"`" + `
 }
 
-@pipeline names(req: !PickInput)
+@pipeline names(req: !PickInput) {
   fs.walk
   -> fs.filter (exclude: req.exclude)
   -> out.stdout
-@end
+}
 
 pipeline.names
 `

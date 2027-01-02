@@ -1,7 +1,7 @@
 @description "Statically shaped projections can feed typed actions"
 @assert: result == "Hello Julia"
-@pipeline projection_typed_action_input
+@pipeline projection_typed_action_input {
   { template: "Hello {{.name}}", variables: { name: "Julia" } }
   -> template.render
-@end
+}
 pipeline.projection_typed_action_input

@@ -1,7 +1,7 @@
 @description "spec: request-schema=[]string validates each scalar input item"
-@pipeline words(request: []string)
+@pipeline words(request: []string) {
   noop
-@end
+}
 {value: ["first", "second"]}
   -> pick(field: "value")
 -> pipeline.words

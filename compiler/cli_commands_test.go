@@ -15,37 +15,37 @@ func TestSourceDeclaresCLICommand(t *testing.T) {
 }
 
 /*
-@pipeline commented_block
+@pipeline commented_block {
   :cli="blockcomment"
-@end
+}
 */
 
 @description "string with @pipeline fake and :cli=\"stringfake\""
 
-@pipeline version(request: !Request) : Response
+@pipeline version(request: !Request) : Response {
   :cli="version|--version:Show the versioning: details"
   noop
-@end
+}
 
-@pipeline flagged
+@pipeline flagged {
   :cli='flag-alias:Single quoted'
   noop
-@end
+}
 
-@pipeline backtick
+@pipeline backtick {
   :cli=` + "`backtick:Backtick quoted`" + `
   noop
-@end
+}
 
-@pipeline bare
+@pipeline bare {
   :cli=unquoted
   noop
-@end
+}
 
-@pipeline escaped
+@pipeline escaped {
   :cli="escaped:\"quoted\":description"
   noop
-@end
+}
 `,
 		"commented.nflow": `
 # @pipeline hidden

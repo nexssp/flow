@@ -26,6 +26,7 @@ type fmtOptions struct {
 	writeMode  bool
 	checkMode  bool
 	stdinMode  bool
+	migrate    bool
 	sourceRoot string
 	files      []string
 }
@@ -52,6 +53,12 @@ func runFmt(ctx context.Context, inv *invocation, args []string) int {
 	if err := validateSourceRootFiles(options.sourceRoot, options.files); err != nil {
 		fmt.Fprintf(os.Stderr, "nflow fmt: %v\n", err)
 		return 2
+	}
+	// Migration must not route through the external harness: legacy
+	// sources no longer compile, and the harness preflight would reject
+	// them before the rewrite could run.
+	if options.migrate {
+		return migrateFmt(ctx, inv, options)
 	}
 	if code, handled := formatWithExternalHarness(ctx, inv, args, options); handled {
 		return code
@@ -119,6 +126,8 @@ func parseFmtOptions(args []string) (fmtOptions, error) {
 			options.checkMode = true
 		case "--stdin":
 			options.stdinMode = true
+		case "--migrate":
+			options.migrate = true
 		default:
 			value, consumed, matched, sourceRootErr := parseSourceRootFlag(args, i, &sourceRootSeen)
 			if sourceRootErr != nil {
@@ -196,6 +205,67 @@ func formatFiles(ctx context.Context, inv *invocation, files []string, mode fmtM
 		}
 	}
 	return code
+}
+
+// migrateFmt rewrites legacy @end blocks to braced form. It deliberately
+// does not build a formatter first: legacy sources no longer compile, and
+// migration must work on exactly those inputs. The rewrite itself is
+// lexical-aware (see formatter.MigrateLegacyBlocks).
+func migrateFmt(_ context.Context, _ *invocation, options fmtOptions) int {
+	if isFmtStdin(options) {
+		data, exceeded, err := readInputBounded(os.Stdin, maxCLIInputBytes)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "nflow fmt: stdin: %v\n", err)
+			return 1
+		}
+		if exceeded {
+			fmt.Fprintf(os.Stderr, "nflow fmt: %v\n", stdinTooLargeError())
+			return 1
+		}
+		if _, err := os.Stdout.WriteString(flowformatter.MigrateLegacyBlocks(string(data))); err != nil {
+			fmt.Fprintf(os.Stderr, "nflow fmt: stdout: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	code := 0
+	for _, path := range options.files {
+		if err := migrateFile(path, options.mode()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			code = 1
+		}
+	}
+	return code
+}
+
+func migrateFile(path string, mode fmtMode) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("nflow fmt: %s: %w", path, err)
+	}
+	migrated := flowformatter.MigrateLegacyBlocks(string(data))
+	switch mode {
+	case fmtWrite:
+		if string(data) == migrated {
+			return nil
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("nflow fmt: %s: %w", path, err)
+		}
+		if err := xfs.WriteFileAtomicPreserveMode(path, []byte(migrated), info.Mode().Perm()); err != nil {
+			return fmt.Errorf("nflow fmt: %s: %w", path, err)
+		}
+	case fmtCheck:
+		if string(data) != migrated {
+			return fmt.Errorf("%s: legacy @end blocks remain (run `nflow fmt --migrate --write`)", path)
+		}
+	case fmtToStdout:
+		if _, err := os.Stdout.WriteString(migrated); err != nil {
+			return fmt.Errorf("nflow fmt: stdout: %w", err)
+		}
+	}
+	return nil
 }
 
 func formatFile(ctx context.Context, inv *invocation, path string, mode fmtMode) error {

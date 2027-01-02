@@ -3,8 +3,8 @@
 @schema ProjectionRootsShadowRequest {
   Current string `json:"current" default:"typed-default"`
 }
-@pipeline projection_typed_input_local_shadow(request: ProjectionRootsShadowRequest)
+@pipeline projection_typed_input_local_shadow(request: ProjectionRootsShadowRequest) {
   { request: { task: "current" } }
   -> { let request = .request; request.current }
-@end
+}
 pipeline.projection_typed_input_local_shadow

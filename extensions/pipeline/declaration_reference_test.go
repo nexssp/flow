@@ -37,9 +37,9 @@ func TestChildPipelineResolvesInheritedSchemaDeclarationReference(t *testing.T) 
 	source := `@schema Parent {
   Value string
 }
-@pipeline child
+@pipeline child {
   test.schema_reference(schema: Parent)
-@end
+}
 pipeline.child
 `
 	result, err := runner.Execute(t.Context(), config, source, "inherited-schema-reference.nflow", nil)

@@ -16,7 +16,7 @@
   Doubled int `json:"doubled"`
   Origin string `json:"origin"`
 }
-@pipeline summarize(request: !Request): !Summary
+@pipeline summarize(request: !Request): !Summary {
   {
     name: request.name,
     count: request.count,
@@ -25,7 +25,7 @@
     origin: common.labels.source,
   }
   -> common.pipeline.annotate
-@end
+}
 @assert: result.defaulted.name == "Ada" && result.defaulted.count == 3
 @assert: result.defaulted.stage == "ready" && result.defaulted.doubled == 6
 @assert: result.defaulted.origin == "common-module"

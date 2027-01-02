@@ -1,12 +1,12 @@
 @description "Pipelines: named fragments compose like actions"
 
-@pipeline extract_user
+@pipeline extract_user {
   pick ( field: "user" )
-@end
+}
 
-@pipeline stamp
+@pipeline stamp {
   with ( stamped: true )
-@end
+}
 
 { user: { id: 42, name: "alice" } }
 -> pipeline.extract_user

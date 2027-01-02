@@ -3,7 +3,7 @@
   Current string `json:"current" default:"typed-default"`
   Request map[string]any
 }
-@pipeline projection_typed_input_path_handler(request: ProjectionRootsHandlerRequest)
+@pipeline projection_typed_input_path_handler(request: ProjectionRootsHandlerRequest) {
   { request: { task: "current" } }
   -> assert(false, "force recovery")
   ? on_error {
@@ -15,7 +15,7 @@
     else
     -> error.reraise
   }
-@end
+}
 { current: "input-current" }
 -> pipeline.projection_typed_input_path_handler
 @assert: typed == "input-current"

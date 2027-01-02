@@ -24,9 +24,9 @@ const compiledRouteBenchmarkSource = `@events {
 const compiledPipelineRouteBenchmarkSource = `@schema EventReady {
   bind_address! string
 }
-@pipeline consume_ready(payload: !EventReady)
+@pipeline consume_ready(payload: !EventReady) {
   eventperf.discard(bind_address: payload.bind_address)
-@end
+}
 @events {
   observe eventperf.events.ready -> pipeline.consume_ready
 }
