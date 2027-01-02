@@ -62,6 +62,12 @@ func TestGeneratedParseModifierInstructionDescriptorParity(t *testing.T) {
 		"feature-any":     "beta,premium",
 	}
 	for _, descriptor := range compiler.ModifierDescriptors() {
+		// :compensate is saga syntax rejected outright by the builder
+		// parse (covered by the invalid table below); it has no valid
+		// standalone value.
+		if descriptor.Name == "compensate" {
+			continue
+		}
 		raw, ok := valid[descriptor.Name]
 		if !ok {
 			t.Fatalf("descriptor %q has no valid-value case; add one to TestGeneratedParseModifierInstructionDescriptorParity", descriptor.Name)
@@ -223,6 +229,7 @@ func TestGeneratedParseModifierInstructionParams(t *testing.T) {
 		{"exclusive", "", map[string]string{"ttl": "0s"}, "positive duration"},
 		{"leader", "", map[string]string{"bogus": "1"}, "unknown lock parameter"},
 		{"hedge", "0s", nil, "positive duration"},
+		{"compensate", "", nil, "only valid inside a saga"},
 	}
 	for _, tc := range invalid {
 		if _, err := generatedParseModifierInstruction(tc.name, tc.raw, tc.params, settings); err == nil || !strings.Contains(err.Error(), tc.want) {

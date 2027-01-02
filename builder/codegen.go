@@ -1772,6 +1772,12 @@ func generatedExpressionAction(
 		return generatedParallelActionExpression(node, sourceName, schemas, state)
 	case *flowsyntax.NamedParallelExpr:
 		return generatedNamedParallelActionExpression(node, sourceName, schemas, state)
+	case *flowsyntax.SagaExpr:
+		// Step 8 ships saga on the source path only. Precompiled
+		// codegen for the saga block (step/compensation action
+		// expressions plus journal wiring) is a follow-up; fail
+		// loudly here instead of silently diverging.
+		return "", compiler.SourceError(generatedExpressionPosition(expr, sourceName), "precompiled build does not yet support saga blocks; run the source or use nflow build --embedded")
 	default:
 		return "", compiler.SourceError(generatedExpressionPosition(expr, sourceName), "precompiled build does not yet support Flow expression node %T; use nflow build --embedded", expr)
 	}

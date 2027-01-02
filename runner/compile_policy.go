@@ -37,7 +37,7 @@ func compileOptsWithRunnerPolicies(cfg Config) []compiler.CompileOption {
 func (s PolicyServices) hasPolicyBackends() bool {
 	return s.RateLimiter != nil || len(s.hostCacheLayers()) > 0 ||
 		s.CircuitBreakerBackend != nil || s.Mutex != nil || s.FencedMutex != nil ||
-		s.TxRunner != nil
+		s.TxRunner != nil || s.SagaJournal != nil
 }
 
 // hostCacheLayers returns the configured cache layers with nil entries

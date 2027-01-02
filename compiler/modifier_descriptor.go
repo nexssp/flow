@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -97,6 +98,14 @@ var modifierDescriptors = []ModifierDescriptor{
 	{Name: "perm", Kind: ModifierKindStringList, Owner: OwnerBundle},
 	{Name: "feature", Kind: ModifierKindStringList, Owner: OwnerBundle},
 	{Name: "feature-any", Kind: ModifierKindStringList, Owner: OwnerBundle, Example: ":feature-any=beta,premium"},
+
+	// Saga compensation (Step 8): written only inside a saga block
+	// as ":compensate <action>", where the value is a full action
+	// expression parsed by the saga keyword primary in the syntax
+	// extension — never a plain modifier value. The descriptor
+	// reserves the name and documents the vocabulary; the saga
+	// builder consumes the parsed compensation directly.
+	{Name: "compensate", Kind: ModifierKindString, Owner: OwnerKernel, Unique: true, Example: ":compensate refund(id: .)"},
 }
 
 var modifierDescriptorByName = func() map[string]ModifierDescriptor {
@@ -193,6 +202,14 @@ func ParseModifierLockTTL(params map[string]string) (time.Duration, error) {
 // kind separately where the kind alone is not already enforced.
 func ValidateModifierDescriptorValue(name, value string) error {
 	switch name {
+	case "compensate":
+		// :compensate is saga syntax, consumed by the saga keyword
+		// primary together with the following action expression
+		// before modifier application ever runs. A compensate that
+		// reaches validation was written outside a saga block (or in
+		// a :compensate=value form) — reject loudly on every path
+		// instead of silently dropping the compensation.
+		return errors.New(":compensate is only valid inside a saga { ... } block as :compensate <action>")
 	case "timeout", "cache", "hedge":
 		_, err := ParseModifierDuration(name, value)
 		return err

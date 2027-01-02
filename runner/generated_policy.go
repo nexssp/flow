@@ -5,6 +5,8 @@ import (
 
 	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xctx"
+
+	"github.com/nexssp/flow/compiler"
 )
 
 // generatedPolicyServicesKey carries the PolicyServices configured for the
@@ -30,6 +32,16 @@ func generatedPolicyServicesFromContext(ctx context.Context) PolicyServices {
 		return services
 	}
 	return PolicyServices{}
+}
+
+// SagaJournalFromContext returns the saga journal bound for this
+// execution. Both runners bind it through compiler.WithSagaJournal
+// (the generated path in withGeneratedPolicyServices, the source path
+// in withExecutionContextUsingCompiler), so saga blocks on both paths
+// resolve the host journal identically. Nil means sagas run
+// in-memory only.
+func SagaJournalFromContext(ctx context.Context) action.SagaJournal {
+	return compiler.SagaJournalFromContext(ctx)
 }
 
 // withGeneratedPolicyServices binds the configured services and breaker
@@ -66,6 +78,13 @@ func withGeneratedPolicyServices(ctx context.Context, cfg GeneratedConfig) conte
 		}
 		if cfg.TxRunner != nil {
 			merged.TxRunner = cfg.TxRunner
+		}
+		if cfg.SagaJournal != nil {
+			merged.SagaJournal = cfg.SagaJournal
+			// Saga blocks resolve the journal via the compiler key
+			// (extensions/syntax cannot import runner). An inner
+			// execution that leaves it unset keeps the outer binding.
+			ctx = compiler.WithSagaJournal(ctx, cfg.SagaJournal)
 		}
 		ctx = generatedPolicyServicesKey.With(ctx, merged)
 	}

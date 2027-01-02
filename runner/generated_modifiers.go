@@ -236,6 +236,14 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 			builder = applyGeneratedLock(builder, modifier.Name, time.Duration(modifier.LockTTLNanos))
 		case "transactional":
 			builder = builder.Transactional(&generatedTxRunner{})
+		case "compensate":
+			// :compensate is saga syntax, not an action modifier: the
+			// saga keyword primary consumes it (with its following
+			// action expression) before modifier application. Reaching
+			// here means it was written outside a saga block, or in a
+			// hand-built generated graph — reject loudly instead of
+			// silently dropping the compensation.
+			return generatedModifierErrorAction("generated modifier :compensate is only valid inside a saga { ... } block (as :compensate <action>); it cannot be applied to a standalone action")
 		default:
 			return generatedModifierErrorAction(fmt.Sprintf("generated modifier :%s is not supported", modifier.Name))
 		}

@@ -136,6 +136,14 @@ func TestModifierParityAcceptance(t *testing.T) {
 		covered[tc.generated[0].Name] = true
 	}
 	for _, descriptor := range compiler.ModifierDescriptors() {
+		// :compensate is saga syntax, not a standalone modifier: it
+		// must reject on both paths outside a saga block, so it has
+		// no acceptance case. Its parity coverage is the
+		// compensate-outside-saga case in
+		// TestModifierParityInvalidValuesRejectedByBoth.
+		if descriptor.Name == "compensate" {
+			continue
+		}
 		if !covered[descriptor.Name] {
 			t.Fatalf("descriptor %q has no parity case; add one to TestModifierParityAcceptance", descriptor.Name)
 		}
@@ -209,6 +217,11 @@ func TestModifierParityInvalidValuesRejectedByBoth(t *testing.T) {
 		{"exclusive-bad-ttl", `"in" -> probe.hit :exclusive(ttl=0s)`, []runner.GeneratedModifier{{Name: "exclusive", LockTTLNanos: -1}}, "positive duration"},
 		{"leader-unknown-param", `"in" -> probe.hit :leader(bogus=1)`, []runner.GeneratedModifier{{Name: "leader", LockTTLNanos: -1}}, "unknown lock parameter"},
 		{"role-any-empty", `"in" -> probe.hit :role-any=`, []runner.GeneratedModifier{{Name: "role-any"}}, ""},
+		// :compensate outside a saga block is saga syntax misplaced:
+		// the source path rejects it in descriptor validation and the
+		// generated path rejects it in the modifier switch, both
+		// before the handler runs (never silently dropped).
+		{"compensate-outside-saga", `"in" -> probe.hit :compensate`, []runner.GeneratedModifier{{Name: "compensate"}}, "only valid inside a saga"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -280,6 +293,13 @@ func TestModifierParityDuplicateUniqueSourceRejectsGeneratedStacks(t *testing.T)
 		covered[tc.name] = true
 	}
 	for _, descriptor := range compiler.ModifierDescriptors() {
+		// :compensate is saga syntax rejected outright on both paths
+		// (see TestModifierParityAcceptance), so a duplicate case
+		// cannot exist; saga-internal duplicate markers are covered
+		// by the saga tests in extensions/syntax.
+		if descriptor.Name == "compensate" {
+			continue
+		}
 		if descriptor.Unique && !covered[descriptor.Name] {
 			t.Fatalf("unique descriptor %q has no duplicate case; add one to TestModifierParityDuplicateUniqueSourceRejectsGeneratedStacks", descriptor.Name)
 		}

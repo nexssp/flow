@@ -1,0 +1,12 @@
+@description "Two steps calling the same action get distinct labels (runtime.noop#2); compensations never run on success"
+{ charge_id: "ch-2" }
+-> pipeline.saga_duplicate_steps
+@pipeline saga_duplicate_steps
+  saga {
+    runtime.noop(value: "charged") :compensate runtime.noop(value: "refund"),
+    runtime.noop(value: "booked") :compensate runtime.noop(value: "cancel")
+  }
+@end
+@assert {
+  . == "booked"
+}

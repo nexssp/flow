@@ -1,0 +1,3 @@
+@description "An empty saga block is a compile error"
+# @expect-compile-error saga block must contain at least one step
+saga { }

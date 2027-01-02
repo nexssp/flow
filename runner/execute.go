@@ -152,6 +152,11 @@ func withExecutionContextUsingCompiler(
 	if installCompiler != nil {
 		ctx = installCompiler(ctx, cfg, meta)
 	}
+	// Bind the host saga journal so `saga { ... }` blocks resolve it
+	// from the execution context exactly like on the generated path.
+	// Without a configured journal this is a no-op and sagas run
+	// in-memory only.
+	ctx = compiler.WithSagaJournal(ctx, cfg.SagaJournal)
 	ctx = contracts.WithActionResolver(ctx, resolver)
 	return contracts.WithFileResolver(ctx, cfg.FileResolver)
 }

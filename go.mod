@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/expr-lang/expr v1.18.2
 	github.com/mattn/go-isatty v0.0.24
-	github.com/nexssp/kernel v1.5.0
+	github.com/nexssp/kernel v1.6.0
 	github.com/nexssp/validation v0.7.0
 	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/mod v0.44.0

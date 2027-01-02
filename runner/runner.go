@@ -175,6 +175,14 @@ type PolicyServices struct {
 	// HistorySink is generic over any/any because Flow actions are.
 	HistorySink action.HistorySink[any, any]
 
+	// SagaJournal, when non-nil, persists saga progress (Step 8):
+	// a `saga { ... }` block appends step events keyed by the
+	// execution ID in context, and a later call with the same
+	// execution ID resumes after the completed steps instead of
+	// re-running them. Nil keeps sagas in-memory only — they still
+	// execute and compensate, they just do not survive a restart.
+	SagaJournal action.SagaJournal
+
 	// DrainSupervisor, when non-nil, will guard action execution during
 	// host shutdown. Reserved in Step 1: nothing consumes it yet.
 	DrainSupervisor *action.DrainSupervisor

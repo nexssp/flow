@@ -6,10 +6,41 @@ import (
 
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/vm"
+	"github.com/nexssp/kernel/action"
 	"github.com/nexssp/kernel/xctx"
 )
 
 var expressionMemoryBudgetKey = xctx.NewKey[uint]("flow.expression.memory_budget")
+
+// sagaJournalKey carries the host saga journal bound by the runner
+// for one execution. The key lives in the compiler — the shared
+// mechanism layer — so the saga syntax extension can resolve the
+// journal without importing the runner (which would cycle: runner
+// tests import the syntax extension). Nil means sagas run
+// in-memory only.
+var sagaJournalKey = xctx.NewKey[action.SagaJournal]("flow.saga.journal")
+
+// WithSagaJournal binds the host saga journal for one execution.
+// A nil journal is a no-op: sagas keep their in-memory behavior.
+func WithSagaJournal(ctx context.Context, journal action.SagaJournal) context.Context {
+	if journal == nil {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return sagaJournalKey.With(ctx, journal)
+}
+
+// SagaJournalFromContext returns the saga journal bound for this
+// execution, or nil when the host configured none.
+func SagaJournalFromContext(ctx context.Context) action.SagaJournal {
+	if ctx == nil {
+		return nil
+	}
+	journal, _ := sagaJournalKey.From(ctx)
+	return journal
+}
 
 // DefaultExpressionMemoryBudget is Flow's per-VM estimated-allocation limit.
 // It exceeds expr's default to allow representative string reductions; it is
