@@ -196,8 +196,10 @@ func sourceTokens(source string, base int) []SourceToken {
 		switch token.Type {
 		case TokLBrace:
 			// Flow block primaries open after an identifier (race { ... }) or a
-			// closing condition (match (...) { ... }); other braces are projections.
-			projection := projectionDepth > 0 || previousType != TokIdent && previousType != TokRParen
+			// closing condition (match (...) { ... }); directive headers end in
+			// a TokAtPrompt (@pipeline name { ... }), whose brace opens the
+			// directive block. Other braces are projections.
+			projection := projectionDepth > 0 || previousType != TokIdent && previousType != TokRParen && previousType != TokAtPrompt
 			projectionBraces = append(projectionBraces, projection)
 			if projection {
 				projectionDepth++

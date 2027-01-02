@@ -91,7 +91,7 @@ func TestLanguageServerSemanticTokens(t *testing.T) {
 		semanticTokenAt(source, strings.Index(source, "Shared\n"), "Shared", lspSemanticTokenClass, 0),
 		semanticTokenAt(source, strings.Index(source, "@schema Shared"), "@schema", lspSemanticTokenKeyword, 0),
 		semanticTokenAt(source, strings.Index(source, "Shared {"), "Shared", lspSemanticTokenClass, lspSemanticTokenDeclaration),
-		semanticTokenAt(source, strings.Index(source, "@pipeline submit {"), "@pipeline", lspSemanticTokenKeyword, 0),
+		semanticTokenAt(source, strings.Index(source, "@pipeline submit("), "@pipeline", lspSemanticTokenKeyword, 0),
 		semanticTokenAt(source, strings.Index(source, "submit"), "submit", lspSemanticTokenFunction, lspSemanticTokenDeclaration),
 		semanticTokenAt(source, strings.Index(source, "!Request")+1, "Request", lspSemanticTokenClass, 0),
 		semanticTokenAt(source, strings.LastIndex(source, "Request"), "Request", lspSemanticTokenClass, 0),

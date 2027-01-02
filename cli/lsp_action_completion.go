@@ -190,7 +190,18 @@ func lspActionParallelBranchValue(index compiler.SourceIndex, colonIndex int) bo
 		return false
 	}
 	previousType := index.Tokens[labelIndex-1].Type
-	return previousType == compiler.TokLBrace || previousType == compiler.TokComma
+	if previousType == compiler.TokComma {
+		return true
+	}
+	if previousType != compiler.TokLBrace {
+		return false
+	}
+	// The label directly follows a '{': it is a parallel branch label only
+	// when that brace opens a `parallel { ... }` block (ident `parallel`
+	// immediately before it), not a directive block such as `@pipeline`.
+	braceIndex := labelIndex - 1
+	return braceIndex >= 1 && index.Tokens[braceIndex-1].Type == compiler.TokIdent &&
+		index.Tokens[braceIndex-1].Text == lspActionParallelBlock
 }
 
 type lspActionContextFrame struct {
@@ -244,7 +255,9 @@ func lspActionContextFramesAt(index compiler.SourceIndex, cursor int) []lspActio
 		case compiler.TokLBracket:
 			frames = append(frames, lspActionContextFrame{tokenType: token.Type})
 		case compiler.TokLBrace:
-			projection := lspActionHasProjection(frames) || previousType != compiler.TokIdent && previousType != compiler.TokRParen
+			// A directive header (@pipeline name { ... }) ends in TokAtPrompt;
+			// its brace opens the directive block, not a projection.
+			projection := lspActionHasProjection(frames) || previousType != compiler.TokIdent && previousType != compiler.TokRParen && previousType != compiler.TokAtPrompt
 			block := lspActionBlockName(previousType, previousText, projection)
 			frames = append(frames, lspActionContextFrame{tokenType: token.Type, projection: projection, block: block})
 		case compiler.TokRParen:

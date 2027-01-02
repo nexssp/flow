@@ -94,8 +94,8 @@ func TestLanguageServerDocumentSymbols(t *testing.T) {
 		},
 		{
 			name: "submit", detail: "Pipeline", kind: lspSymbolKindFunction,
-			rangeStart:     strings.Index(source, "@pipeline submit {"),
-			rangeEnd:       strings.Index(source, "}") + len("}"),
+			rangeStart:     strings.Index(source, "@pipeline submit:timeout=2s {"),
+			rangeEnd:       strings.Index(source, "  runtime.noop\n}") + len("  runtime.noop\n}"),
 			selectionStart: strings.Index(source, "submit"),
 		},
 		{
