@@ -41,6 +41,38 @@ func cloneMetadataValue(value any) any {
 		return cloneSourceLines(value)
 	case map[string]SymbolNamespace:
 		return cloneSymbolNamespaces(value)
+	// Concrete mutable containers Flow's own directives store in
+	// metadata (constants, hooks, pipelines). Without these cases the
+	// default branch aliases them, so a Metadata() snapshot could be
+	// mutated through the prepared source's live values (Step 12, R8).
+	// Extension-owned types still opt in via MetaClone; unknown mutable
+	// types remain shared by design (see PreparedSource.Metadata).
+	case map[string]string:
+		return maps.Clone(value)
+	case []string:
+		return slices.Clone(value)
+	case map[string][]string:
+		var cloned map[string][]string
+		if value != nil {
+			cloned = make(map[string][]string, len(value))
+			for key, entries := range value {
+				cloned[key] = slices.Clone(entries)
+			}
+		}
+		return cloned
+	case map[string][]bool:
+		var cloned map[string][]bool
+		if value != nil {
+			cloned = make(map[string][]bool, len(value))
+			for key, entries := range value {
+				cloned[key] = slices.Clone(entries)
+			}
+		}
+		return cloned
+	case map[string]Position:
+		return maps.Clone(value)
+	case []ModifierSource:
+		return slices.Clone(value)
 	case TypedSymbolValue:
 		value.Value = cloneMetadataValue(value.Value)
 		return value

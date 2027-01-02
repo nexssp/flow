@@ -12,7 +12,17 @@ import (
 )
 
 func wrapFromMeta(meta map[string]any, inner action.AnyAction) (action.AnyAction, error) {
-	cfg, _ := meta["on_error"].(Config)
+	// A present-but-wrong-typed entry is a host bug (the directive always
+	// writes Config): fail loudly instead of silently disabling error
+	// routing. A missing entry keeps the no-config pass-through.
+	raw, present := meta["on_error"]
+	if !present || raw == nil {
+		return inner, nil
+	}
+	cfg, ok := raw.(Config)
+	if !ok {
+		return nil, fmt.Errorf("on_error: metadata %q has type %T, want on_error.Config", "on_error", raw)
+	}
 	if len(cfg.Rules) == 0 && cfg.ElseTarget == "" {
 		return inner, nil
 	}

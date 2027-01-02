@@ -360,6 +360,33 @@ func RegisterRuntime(id string, factory RuntimeBundleFactory) {
 	runtimeBundleFactory[id] = factory
 }
 
+// RegisterPair registers a source bundle factory and/or its parser-free
+// runtime counterpart under one bundle ID. At least one factory is required;
+// an ID may exist in at most one registration across both registries.
+func RegisterPair(id string, factory BundleFactory, runtimeFactory RuntimeBundleFactory) {
+	if factory == nil && runtimeFactory == nil {
+		panic("core: RegisterPair called with nil factories")
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		panic("core: RegisterPair called with empty ID")
+	}
+	bundleMu.Lock()
+	defer bundleMu.Unlock()
+	if _, exists := bundleFactories[id]; exists {
+		panic(fmt.Sprintf("core: duplicate bundle ID %q", id))
+	}
+	if _, exists := runtimeBundleFactory[id]; exists {
+		panic(fmt.Sprintf("core: duplicate bundle ID %q", id))
+	}
+	if factory != nil {
+		bundleFactories[id] = factory
+	}
+	if runtimeFactory != nil {
+		runtimeBundleFactory[id] = runtimeFactory
+	}
+}
+
 func registerBundle(id string, factory BundleFactory, allowSameFactory bool) {
 	if factory == nil {
 		panic("core: Register called with nil factory")

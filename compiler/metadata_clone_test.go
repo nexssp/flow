@@ -88,3 +88,89 @@ func TestPreparedSourceMetadataClonesSourceScopeContainers(t *testing.T) {
 		t.Fatalf("source-index token after snapshot mutation = %q, want original-token", got)
 	}
 }
+
+func TestPreparedSourceMetadataClonesDirectiveContainers(t *testing.T) {
+	prepared := &PreparedSource{meta: map[string]any{
+		"constants":                      map[string]string{"a": "1"},
+		"hooks":                          []string{"h1"},
+		"pipeline_modifiers":             map[string][]string{"p": {"m1"}},
+		"pipeline_modifier_quoted":       map[string][]bool{"p": {true}},
+		"pipeline_declaration_positions": map[string]Position{"p": {File: "source.nflow", Line: 3}},
+		"pipeline_modifier_sources":      []ModifierSource{{Kind: "m1"}},
+	}}
+	first := prepared.Metadata()
+	constants, ok := first["constants"].(map[string]string)
+	if !ok {
+		t.Fatalf("constants type = %T, want map[string]string", first["constants"])
+	}
+	constants["a"] = "changed"
+	hooks, ok := first["hooks"].([]string)
+	if !ok {
+		t.Fatalf("hooks type = %T, want []string", first["hooks"])
+	}
+	hooks[0] = "changed"
+	pipelineMods, ok := first["pipeline_modifiers"].(map[string][]string)
+	if !ok {
+		t.Fatalf("pipeline_modifiers type = %T, want map[string][]string", first["pipeline_modifiers"])
+	}
+	pipelineMods["p"][0] = "changed"
+	quoted, ok := first["pipeline_modifier_quoted"].(map[string][]bool)
+	if !ok {
+		t.Fatalf("pipeline_modifier_quoted type = %T, want map[string][]bool", first["pipeline_modifier_quoted"])
+	}
+	quoted["p"][0] = false
+	positions, ok := first["pipeline_declaration_positions"].(map[string]Position)
+	if !ok {
+		t.Fatalf("pipeline_declaration_positions type = %T, want map[string]Position", first["pipeline_declaration_positions"])
+	}
+	positions["p"] = Position{File: "changed.nflow"}
+	sources, ok := first["pipeline_modifier_sources"].([]ModifierSource)
+	if !ok {
+		t.Fatalf("pipeline_modifier_sources type = %T, want []ModifierSource", first["pipeline_modifier_sources"])
+	}
+	sources[0].Kind = "changed"
+
+	second := prepared.Metadata()
+	secondConstants, ok := second["constants"].(map[string]string)
+	if !ok {
+		t.Fatalf("second constants type = %T, want map[string]string", second["constants"])
+	}
+	if got := secondConstants["a"]; got != "1" {
+		t.Fatalf("constants after snapshot mutation = %q, want 1", got)
+	}
+	secondHooks, ok := second["hooks"].([]string)
+	if !ok {
+		t.Fatalf("second hooks type = %T, want []string", second["hooks"])
+	}
+	if got := secondHooks[0]; got != "h1" {
+		t.Fatalf("hooks after snapshot mutation = %q, want h1", got)
+	}
+	secondMods, ok := second["pipeline_modifiers"].(map[string][]string)
+	if !ok {
+		t.Fatalf("second pipeline_modifiers type = %T, want map[string][]string", second["pipeline_modifiers"])
+	}
+	if got := secondMods["p"][0]; got != "m1" {
+		t.Fatalf("pipeline_modifiers after snapshot mutation = %q, want m1", got)
+	}
+	secondQuoted, ok := second["pipeline_modifier_quoted"].(map[string][]bool)
+	if !ok {
+		t.Fatalf("second pipeline_modifier_quoted type = %T, want map[string][]bool", second["pipeline_modifier_quoted"])
+	}
+	if got := secondQuoted["p"][0]; !got {
+		t.Fatalf("pipeline_modifier_quoted after snapshot mutation = %v, want true", got)
+	}
+	secondPositions, ok := second["pipeline_declaration_positions"].(map[string]Position)
+	if !ok {
+		t.Fatalf("second pipeline_declaration_positions type = %T, want map[string]Position", second["pipeline_declaration_positions"])
+	}
+	if got := secondPositions["p"]; got.File != "source.nflow" {
+		t.Fatalf("pipeline_declaration_positions after snapshot mutation = %v, want source.nflow", got)
+	}
+	secondSources, ok := second["pipeline_modifier_sources"].([]ModifierSource)
+	if !ok {
+		t.Fatalf("second pipeline_modifier_sources type = %T, want []ModifierSource", second["pipeline_modifier_sources"])
+	}
+	if got := secondSources[0].Kind; got != "m1" {
+		t.Fatalf("pipeline_modifier_sources after snapshot mutation = %q, want m1", got)
+	}
+}
