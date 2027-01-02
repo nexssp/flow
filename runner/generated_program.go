@@ -587,6 +587,17 @@ func NewGeneratedBindingSelection(name string, position GeneratedPosition, plan 
 	return flowruntime.NewBindingSelection(name, plan, inner)
 }
 
+// NewGeneratedAsMerge merges the inner result into the payload under
+// name, mirroring the source :as= modifier exactly.
+func NewGeneratedAsMerge(name string, position GeneratedPosition, inner action.AnyAction) action.AnyAction {
+	if inner == nil {
+		return action.New("as-merge", func(context.Context, any) (any, error) {
+			return nil, newGeneratedActionError(position, fmt.Errorf("generated :as=%s has no inner action", name))
+		}).Build()
+	}
+	return flowruntime.NewAsMerge(name, inner)
+}
+
 // NewGeneratedFallback builds the `||` fallback operator from two generated
 // actions. Each arm gets an isolated child expression scope, matching source
 // compilation.

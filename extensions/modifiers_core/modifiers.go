@@ -8,6 +8,7 @@ import (
 	"github.com/nexssp/kernel/action"
 
 	compiler "github.com/nexssp/flow/compiler"
+	"github.com/nexssp/flow/flowruntime"
 	"github.com/nexssp/flow/internal/requestkey"
 )
 
@@ -123,6 +124,43 @@ func Modifiers() []compiler.Modifier {
 				return b.UseOnExecution(hedgedExecution(b, delay))
 			})
 		}),
+		// :as=name merges the step result into the payload (F1a). The
+		// merge wrapper is installed outermost (UseFirst prepends at
+		// index 0 and Build composes backward, so index 0 runs first and
+		// finishes last) — regardless of where :as= is declared among the
+		// step's modifiers it wraps everything else: :retry retries
+		// inside the merge (merged once, on final success) and :cache
+		// caches the inner result only, never a merged payload that
+		// would leak one caller's keys into another's. The compile-time
+		// checks (map payload, never-both, duplicates) live in typed
+		// analysis. Names are validated through the binding-name SSOT so
+		// direct table callers reject exactly what compiled programs do.
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_core", "as"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			modifier := compiler.String(d.Name, func(b *action.Builder[any, any], name string) *action.Builder[any, any] {
+				return b.UseFirst(asMergeMiddleware(name))
+			})
+			apply := modifier.Apply
+			modifier.Apply = func(b *action.Builder[any, any], raw string) error {
+				if err := flowruntime.ValidateExpressionBindingName(raw); err != nil {
+					return fmt.Errorf("modifier :as=: %w", err)
+				}
+				return apply(b, raw)
+			}
+			return modifier
+		}),
+	}
+}
+
+// asMergeMiddleware adapts flowruntime.NewAsMerge (an action wrapper)
+// to a builder middleware: the merge sees the request before the inner
+// chain and the final output after it.
+func asMergeMiddleware(name string) action.Middleware[any, any] {
+	return func(next action.Fn[any, any]) action.Fn[any, any] {
+		inner := action.New("as-merge:"+name, next).Build()
+		merged := flowruntime.NewAsMerge(name, inner)
+		return func(ctx context.Context, req any) (any, error) {
+			return merged.DoAny(ctx, req)
+		}
 	}
 }
 

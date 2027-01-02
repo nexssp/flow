@@ -106,6 +106,12 @@ var modifierDescriptors = []ModifierDescriptor{
 	// reserves the name and documents the vocabulary; the saga
 	// builder consumes the parsed compensation directly.
 	{Name: "compensate", Kind: ModifierKindString, Owner: OwnerKernel, Unique: true, Example: ":compensate refund(id: .)"},
+
+	// Payload merge (F1a): ":as=name" stores the step result in the
+	// flowing payload under name instead of replacing the payload.
+	// Per-step only (never inheritable): merging is a local decision
+	// at one step, not a pipeline-wide policy.
+	{Name: "as", Kind: ModifierKindString, Owner: OwnerKernel, Unique: true, Example: ":as=decision"},
 }
 
 var modifierDescriptorByName = func() map[string]ModifierDescriptor {

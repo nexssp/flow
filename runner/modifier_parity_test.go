@@ -112,6 +112,7 @@ func TestModifierParityAcceptance(t *testing.T) {
 		{"deprecated", `"in" -> probe.hit :deprecated`, []runner.GeneratedModifier{{Name: "deprecated"}}, false},
 		{"strict", `"in" -> probe.hit :strict`, []runner.GeneratedModifier{{Name: "strict"}}, false},
 		{"lenient", `"in" -> probe.hit :lenient`, []runner.GeneratedModifier{{Name: "lenient"}}, false},
+		{"as", `{ v: 1 } -> probe.hit :as=result`, []runner.GeneratedModifier{{Name: "as", StringValue: "result"}}, false},
 		{"auth", `"in" -> probe.hit :auth`, []runner.GeneratedModifier{{Name: "auth"}}, true},
 		{"role", `"in" -> probe.hit :role=admin`, []runner.GeneratedModifier{{Name: "role", StringValues: []string{"admin"}}}, true},
 		{"perm", `"in" -> probe.hit :perm=write`, []runner.GeneratedModifier{{Name: "perm", StringValues: []string{"write"}}}, true},
@@ -286,6 +287,7 @@ func TestModifierParityDuplicateUniqueSourceRejectsGeneratedStacks(t *testing.T)
 		{"exclusive", `"in" -> probe.hit :exclusive :exclusive`, []runner.GeneratedModifier{{Name: "exclusive"}, {Name: "exclusive"}}},
 		{"leader", `"in" -> probe.hit :leader :leader`, []runner.GeneratedModifier{{Name: "leader"}, {Name: "leader"}}},
 		{"transactional", `"in" -> probe.hit :transactional :transactional`, []runner.GeneratedModifier{{Name: "transactional"}, {Name: "transactional"}}},
+		{"as", `{ v: 1 } -> probe.hit :as=first :as=second`, []runner.GeneratedModifier{{Name: "as", StringValue: "first"}, {Name: "as", StringValue: "second"}}},
 	}
 	// Every Unique descriptor must be covered by this table.
 	covered := make(map[string]bool, len(cases))
@@ -359,6 +361,19 @@ func TestModifierParityDuplicateUniqueSourceRejectsGeneratedStacks(t *testing.T)
 				// runs exactly once.
 				if err != nil {
 					t.Fatalf("generated err = %v, want success with stacked duplicates", err)
+				}
+				if generatedHits.Load() != 1 {
+					t.Fatalf("generated handler hits = %d, want 1", generatedHits.Load())
+				}
+			case "as":
+				// The source path rejects repeated :as= because the
+				// descriptor is unique. The hand-built generated path
+				// keeps its pre-existing last-name-wins behavior: the
+				// final wrapper merges once and the handler runs once.
+				// Real precompiled programs reject duplicates in the
+				// builder path before reaching this API.
+				if err != nil {
+					t.Fatalf("generated err = %v, want success with last :as= applied", err)
 				}
 				if generatedHits.Load() != 1 {
 					t.Fatalf("generated handler hits = %d, want 1", generatedHits.Load())

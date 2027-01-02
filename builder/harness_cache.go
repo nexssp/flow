@@ -324,6 +324,7 @@ func CleanHarnessCache() (HarnessCacheCleanResult, error) {
 func touchHarnessCacheEntry(runnerPath string) {
 	path := filepath.Join(filepath.Dir(runnerPath), harnessLastUsedFileName)
 	content := strconv.FormatInt(time.Now().UTC().UnixNano(), 10) + "\n"
+	// #nosec G703 -- path is a fixed metadata filename beside an internally generated cache runner.
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		slog.Debug("harness: could not update cache entry timestamp", "path", path, "error", err)
 	}

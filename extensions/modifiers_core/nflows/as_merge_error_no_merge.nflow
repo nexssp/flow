@@ -1,0 +1,5 @@
+@description "F1a :as= on a failing step merges nothing: the error propagates untouched to the fallback"
+@assert: result == "recovered" && decision == nil
+{ id: 1 }
+  -> fail(message: "sample failure") :as=decision
+|| "recovered"

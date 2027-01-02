@@ -211,6 +211,49 @@ payments.charge(amount: req.amount, currency: req.currency) as payment {id, stat
 
 Plain `as name` (no braces) is unchanged: the exact typed result by reference, no copy. With a selection block, typed struct results are read through compile-time field indexes and map results by key — exactly one slimmed value is allocated per binding execution, shared by the binding and `.`; there is no JSON round-trip and no copy of the full result.
 
+#### Payload merge `:as=name`
+
+The modifier `:as=name` on an atom step keeps the step's result **inside the flowing payload** under `name`, instead of replacing the payload:
+
+```nflow
+{ id: 1, text: "hi" }
+  -> ai.decide :as=decision
+  -> { id: .id, decision_text: .decision.text }
+```
+
+On success the step result (any type, including `nil`) is stored under `name` in a copy of the input map; all other keys are preserved and the caller's map is never mutated. If `name` already exists as a payload key it is overwritten (a refresh, not an error). On error nothing is merged and the error propagates untouched — the merge wraps outside `:retry`, so it runs exactly once, on the final success.
+
+Postfix `as` and `:as=` are different namespaces with different lifetimes:
+
+| | Postfix `as name` | Modifier `:as=name` |
+|---|---|---|
+| Result lives | Outside the payload, as a lexical binding | Inside the payload, as key `name` |
+| Read as | Bare `name` | `.name` |
+| Payload after the step | Replaced by the step result | Input map plus key `name` |
+| Copy | None (exact value by reference) | One shallow map copy per successful step |
+
+One result, one name: combining `:as=name` with postfix `as` (plain or selection form) on the same step is a compile error. The same `:as=` name twice in one pipeline is also a compile error. `:as=` creates no lexical binding, so it never collides with postfix names.
+
+The payload flowing into a `:as=` step must statically be a `map[string]any` payload (exactly what projections produce). A statically typed struct payload — or any other map type such as `map[string]string` — is a compile error naming the remedy: use postfix `as` for a typed result, because merging must never convert or flatten a typed value. `:as=` is supported on action and projection steps only; on a `parallel { ... }` block it is a compile error (bind the result with postfix `as` or merge it in a following step):
+
+```nflow
+@pipeline p(req: !OrderRequest) {
+  payments.charge :as=receipt   // compile error: :as=receipt needs a map payload; use `as receipt` instead
+}
+```
+
+This replaces the manual state-preservation idiom — bind the state, then re-project it around each replacing action:
+
+```nflow
+// Before
+. as state
+  -> ai.decide
+  -> { ...state, decision: . }
+
+// After
+ai.decide :as=decision
+```
+
 ### Preserve state across payload-replacing actions
 
 Every action output becomes the next pipeline payload. `{ ... }` spreads that current output, not the state from earlier steps, and an `as name` binding does not change that. When a pipeline keeps a state object while calling dynamic actions, bind the incoming state first and merge it explicitly after each action that proves or validates its output:
@@ -392,6 +435,7 @@ The stock CLI includes these principal groups:
 
 - Kernel policy: `timeout`, `retry`, `concurrency`, `cache`, `coalesce`, `dedup`, `idempotent`, `rate_limit`.
 - Userland policy: `circuit_breaker`.
+- Payload merge: `as` (`:as=name`; see [Payload merge `:as=name`](#payload-merge-asname)).
 - Identity guards: `auth`, `role`, `perm`, `feature`.
 - Metadata: `name`, `desc`/`description`, `status`, `tag`, `scope`, `read_only`, `audit`, `debug`, `deprecated`, `strict`, `lenient`.
 - Schema extension: `schema` (see the distinction above).

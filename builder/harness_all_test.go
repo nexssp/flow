@@ -204,6 +204,7 @@ func Bundle(opts map[string]string) compiler.Bundle {
 			writeFlow := func(option string) {
 				t.Helper()
 				flow := fmt.Sprintf("@require ./optlocal { custom_option: %q }\n@assert: result.opt == %q\n{} -> optlocal.get\n", option, option)
+				// #nosec G703 -- nflowPath is a fixed test filename under t.TempDir().
 				if err := os.WriteFile(nflowPath, []byte(flow), 0o600); err != nil {
 					t.Fatal(err)
 				}

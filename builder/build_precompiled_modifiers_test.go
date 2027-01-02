@@ -40,8 +40,12 @@ func TestRunBuildPrecompiledModifierAndHookFixtureMatchesSourceExecution(t *test
 		t.Fatalf("normalize source output: %v", err)
 	}
 	want := map[string]any{
-		"hook_verified": true,
-		"payload":       map[string]any{"name": "Ada"},
+		"verified": true,
+		"payload":  map[string]any{"name": "Ada"},
+		"probe": map[string]any{
+			"verified": true,
+			"payload":  map[string]any{"name": "Ada"},
+		},
 	}
 	if !reflect.DeepEqual(expected, want) {
 		t.Fatalf("source modifier/hook output = %#v, want %#v", expected, want)

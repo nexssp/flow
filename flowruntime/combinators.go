@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -16,6 +17,38 @@ import (
 // action's identity. Both source compilation and generated programs use it.
 func NewBinding(name string, inner action.AnyAction) action.AnyAction {
 	return NewBindingSelection(name, nil, inner)
+}
+
+// NewAsMerge wraps inner so its result is stored under name in a copy of
+// the (map) request payload, which becomes the next payload; other keys
+// are preserved and an existing key under name is overwritten. Errors
+// propagate untouched with no merge. The compile-time map-payload
+// guarantee is primary (typed analysis requires a map[string]any
+// payload); the runtime type check here is a defensive invariant for
+// dynamic sections. The payload is never converted: a non-
+// map[string]any request is rejected, not reshaped. Cost: exactly one
+// shallow map copy per successful call, taken only after the inner
+// action succeeds — the error path allocates nothing here. Callers
+// must treat payloads as immutable across a step; the merge copies
+// rather than mutating the input, and the inner action receives the
+// original request (zero-copy until success).
+func NewAsMerge(name string, inner action.AnyAction) action.AnyAction {
+	return action.Dynamic(inner).UseFirst(func(next action.Fn[any, any]) action.Fn[any, any] {
+		return func(ctx context.Context, request any) (any, error) {
+			payload, ok := request.(map[string]any)
+			if !ok {
+				return nil, xerr.Validation(fmt.Sprintf(":as=%s requires a map[string]any payload, got %T; use postfix `as %s` for a typed result", name, request, name))
+			}
+			output, err := next(ctx, request)
+			if err != nil {
+				return nil, err
+			}
+			merged := make(map[string]any, len(payload)+1)
+			maps.Copy(merged, payload)
+			merged[name] = output
+			return merged, nil
+		}
+	}).Build()
 }
 
 // NewBindingSelection is NewBinding with an optional selection plan: when a

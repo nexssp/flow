@@ -130,6 +130,12 @@ func analyzeTypedExpressionWithBindings(
 			return TypeDescriptor{}, nil, err
 		}
 		warnOnBindingShadowing(ctx, current.Name, current.Pos)
+		if mergeName, mergePos, hasMerge := nodeAsMergeName(current.Inner); hasMerge {
+			if err := validateAsMergeName(mergeName, mergePos); err != nil {
+				return TypeDescriptor{}, nil, err
+			}
+			return TypeDescriptor{}, nil, SourceError(mergePos, "step uses both :as=%s and postfix `as %s`; one result, one name — drop one", mergeName, current.Name)
+		}
 		output, bindings, err := analyzeTypedExpressionWithBindings(ctx, current.Inner)
 		if err != nil {
 			return TypeDescriptor{}, nil, err
@@ -164,6 +170,40 @@ func analyzeTypedNodeUncached(ctx TypeAnalysisContext, node Expr) (TypeDescripto
 	if node == nil {
 		return TypeDescriptor{}, nil
 	}
+	// :as=name payload merge (F1a) on a standalone atom step: a
+	// single-atom pipeline body never enters the pipe loop, so the
+	// name/map-payload checks and the merged output shape are applied
+	// here for every atom. Pipe-loop steps reach this same wrapper via
+	// analyzeTypedNode with the loop's per-step context, so the loop
+	// itself only owns the pipeline-scoped checks (never-both,
+	// duplicate names).
+	mergeName, mergePos, hasMerge := nodeAsMergeName(node)
+	if hasMerge {
+		if err := validateAsMergeName(mergeName, mergePos); err != nil {
+			return TypeDescriptor{}, err
+		}
+		if decorated, ok := node.(*DecoratedExpr); ok && decorated != nil {
+			if _, isParallel := decorated.Inner.(ParallelBranchNode); isParallel {
+				return TypeDescriptor{}, SourceError(mergePos, ":as=%s is not supported on parallel blocks yet; bind the result with postfix `as %s` or merge it in a following step", mergeName, mergeName)
+			}
+		}
+		if !descriptorIsMapPayload(ctx.Input, ctx.projectionInput) {
+			return TypeDescriptor{}, SourceError(mergePos, ":as=%s needs a map payload; use `as %s` instead for a typed result (step %s)", mergeName, mergeName, atomDisplayName(node))
+		}
+	}
+	output, err := analyzeTypedNodeUncachedInner(ctx, node)
+	if err != nil {
+		return output, err
+	}
+	switch {
+	case hasMerge:
+		return mergedAsDescriptor(ctx.Input, mergeName, output), nil
+	default:
+		return output, nil
+	}
+}
+
+func analyzeTypedNodeUncachedInner(ctx TypeAnalysisContext, node Expr) (TypeDescriptor, error) {
 	if output, handled, err := analyzeTypedPipelineNode(ctx, node); handled || err != nil {
 		return output, err
 	}
@@ -311,6 +351,12 @@ func analyzeTypedPipelineNode(ctx TypeAnalysisContext, node Expr) (TypeDescripto
 			return TypeDescriptor{}, true, err
 		}
 		warnOnBindingShadowing(ctx, current.Name, current.Pos)
+		if mergeName, mergePos, hasMerge := nodeAsMergeName(current.Inner); hasMerge {
+			if err := validateAsMergeName(mergeName, mergePos); err != nil {
+				return TypeDescriptor{}, true, err
+			}
+			return TypeDescriptor{}, true, SourceError(mergePos, "step uses both :as=%s and postfix `as %s`; one result, one name — drop one", mergeName, current.Name)
+		}
 		output, err := analyzeTypedNode(ctx, current.Inner)
 		if err != nil {
 			return TypeDescriptor{}, true, err
@@ -348,6 +394,7 @@ func analyzeTypedPipeWithBindings(
 		stateReplacedWarned = make(map[string]struct{})
 	}
 	projectionInput := false
+	asMergeNames := make(map[string]struct{})
 	for _, step := range flattenPipe(pipe) {
 		inner, binding := unwrapBinding(step)
 		if binding != nil {
@@ -355,6 +402,13 @@ func analyzeTypedPipeWithBindings(
 				return TypeDescriptor{}, nil, err
 			}
 			warnOnBindingShadowing(ctx, binding.Name, binding.Pos)
+		}
+		// :as=name payload merge (F1a): this loop owns only the
+		// pipeline-scoped rules (never-both, duplicate names); name
+		// validity, the map-payload rule and the merged output shape
+		// are enforced centrally in analyzeTypedNodeUncached.
+		if err := validatePipeStepAsMerge(inner, binding, asMergeNames); err != nil {
+			return TypeDescriptor{}, nil, err
 		}
 		stepContext := ctx
 		stepContext.Input = state
@@ -416,6 +470,237 @@ func descriptorIsDynamic(descriptor TypeDescriptor) bool {
 	}
 	kind := descriptor.Type.Kind()
 	return kind == reflect.Interface || kind == reflect.Map
+}
+
+// atomAsMergeName reports the :as=name payload-merge modifier on an
+// atom step, if present. Modifiers arrive as "name=value" strings (see
+// Parser.parseModifier); a bare ":as" yields an empty name here and is
+// rejected by validateAsMergeName. Non-atom steps have no modifiers.
+// nodeAsMergeName is the single entry point: decorated steps (projections,
+// parallel blocks) route to decoratedAsMergeName, everything else to
+// atomAsMergeName. Every :as= check — pipeline-scoped and per-node — goes
+// through it so no step shape can bypass duplicate/never-both validation.
+func nodeAsMergeName(node Expr) (name string, pos Position, found bool) {
+	if decorated, ok := node.(*DecoratedExpr); ok && decorated != nil {
+		return decoratedAsMergeName(decorated)
+	}
+	return atomAsMergeName(node)
+}
+
+func atomAsMergeName(node Expr) (name string, pos Position, found bool) {
+	atom, ok := node.(*Atom)
+	if !ok || atom == nil {
+		return "", Position{}, false
+	}
+	for _, raw := range atom.Modifiers {
+		modifierName, value, hasValue := strings.Cut(raw, "=")
+		if modifierName != "as" {
+			continue
+		}
+		if !hasValue {
+			return "", atom.Pos, true
+		}
+		return value, atom.Pos, true
+	}
+	return "", Position{}, false
+}
+
+// mergedAsDescriptor builds the payload descriptor after a :as=name
+// step: a clone of the input's object contract plus the merged name
+// carrying the step output's type. Only called after
+// descriptorIsMapPayload accepted the input, so the input is never a
+// known struct: contract-only inputs clone their contract, struct-Type
+// inputs (literal/projection shapes) contribute their JSON fields.
+// Type stays nil so strict validation compares contracts, not Types
+// (see applyBindingSelection). With no known input fields the result
+// is dynamic apart from the merged name, and downstream field reads
+// defer to runtime — the merge itself is guaranteed at runtime by
+// flowruntime.NewAsMerge's map guard.
+func mergedAsDescriptor(input TypeDescriptor, mergeName string, output TypeDescriptor) TypeDescriptor {
+	fields, ordered, known := mergedAsInputFields(input)
+	if !known {
+		return TypeDescriptor{
+			ContainsSecret:  input.ContainsSecret || output.ContainsSecret,
+			RuntimeInput:    input.RuntimeInput,
+			ExplicitDynamic: input.ExplicitDynamic,
+		}
+	}
+	merged := cloneObjectContractFields(input.Object, fields, ordered)
+	if _, exists := merged.Fields[mergeName]; !exists {
+		merged.OrderedFields = append(merged.OrderedFields, mergeName)
+	}
+	fieldType := output.Type
+	// Contract-only producers (a prior :as= step or a projection) carry
+	// their shape in Object, not Type; preserve it as the merged
+	// field's nested contract so downstream `.name.field` reads stay
+	// statically checked.
+	var nested *ObjectContract
+	if fieldType == nil && output.Object != nil {
+		nested = output.Object
+	}
+	merged.Fields[mergeName] = FieldContract{
+		Name:            mergeName,
+		Type:            fieldType,
+		TypeLabel:       descriptorTypeLabel(output),
+		Required:        true,
+		Nested:          nested,
+		ExplicitDynamic: output.ExplicitDynamic,
+	}
+	// The merged contract describes the input payload plus the merged
+	// field; it no longer matches the input schema exactly, so drop
+	// the schema name instead of misnaming it in downstream diagnostics.
+	merged.SchemaName = ""
+	return TypeDescriptor{
+		ContainsSecret:  input.ContainsSecret || output.ContainsSecret,
+		RuntimeInput:    input.RuntimeInput,
+		ExplicitDynamic: input.ExplicitDynamic,
+		Object:          merged,
+	}
+}
+
+// mergedAsInputFields returns the input payload's known fields: its
+// object contract when present, else the JSON fields of a struct Type
+// (literal/projection shapes synthesized by analyzeTypedValue). Map
+// Types and dynamic inputs report known=false.
+func mergedAsInputFields(input TypeDescriptor) (fields map[string]FieldContract, ordered []string, known bool) {
+	if input.Object != nil && !input.Object.Array {
+		return input.Object.Fields, input.Object.OrderedFields, true
+	}
+	valueType := input.Type
+	for valueType != nil && valueType.Kind() == reflect.Pointer {
+		valueType = valueType.Elem()
+	}
+	if valueType != nil && valueType.Kind() == reflect.Struct {
+		if contract := ObjectContractFromStructType(valueType, false); contract != nil {
+			return contract.Fields, contract.OrderedFields, true
+		}
+	}
+	return nil, nil, false
+}
+
+// cloneObjectContractFields clones a contract (or starts a fresh one
+// from bare fields) so appending the merged name never mutates the
+// input descriptor's contract, which may be shared (e.g. cached
+// pipeline contracts).
+func cloneObjectContractFields(original *ObjectContract, fields map[string]FieldContract, ordered []string) *ObjectContract {
+	clonedFields := make(map[string]FieldContract, len(fields)+1)
+	maps.Copy(clonedFields, fields)
+	clonedOrdered := slices.Clone(ordered)
+	if original == nil {
+		return &ObjectContract{Fields: clonedFields, OrderedFields: clonedOrdered}
+	}
+	clone := *original
+	clone.Fields = clonedFields
+	clone.OrderedFields = clonedOrdered
+	// HasDynamicSpread is preserved: dynamic spread keys in the input
+	// payload survive adding the merged key.
+	return &clone
+}
+
+func descriptorTypeLabel(descriptor TypeDescriptor) string {
+	if descriptor.Type != nil {
+		return descriptor.Type.String()
+	}
+	if descriptor.Object != nil && descriptor.Object.SchemaName != "" {
+		return descriptor.Object.SchemaName
+	}
+	return ""
+}
+
+// validatePipeStepAsMerge enforces the pipeline-scoped :as=name rules
+// for one step: never both :as= and a postfix `as` binding on the same
+// step (one result, one name), and no duplicate :as= name within one
+// pipeline. Names are recorded in seen for later steps.
+func validatePipeStepAsMerge(inner Expr, binding *BindingExpr, seen map[string]struct{}) error {
+	mergeName, mergePos, hasMerge := nodeAsMergeName(inner)
+	if !hasMerge {
+		return nil
+	}
+	if binding != nil {
+		return SourceError(mergePos, "step uses both :as=%s and postfix `as %s`; one result, one name — drop one", mergeName, binding.Name)
+	}
+	if err := validateAsMergeName(mergeName, mergePos); err != nil {
+		return err
+	}
+	if _, exists := seen[mergeName]; exists {
+		return SourceError(mergePos, "duplicate :as= name %q in pipeline", mergeName)
+	}
+	seen[mergeName] = struct{}{}
+	return nil
+}
+
+// validateAsMergeName enforces the same identifier rules as postfix
+// bindings for :as= names, through the single binding-name SSOT
+// (ValidateExpressionBindingName, shared with `as name`, the source
+// modifier and the generated path), so every path rejects identical
+// names — including reserved words — with the same rules. Empty is
+// rejected first so ":as" and ":as=" share one diagnostic.
+func validateAsMergeName(name string, pos Position) error {
+	if name == "" {
+		return SourceError(pos, ":as= requires a name (e.g. :as=decision)")
+	}
+	if err := ValidateExpressionBindingName(name); err != nil {
+		return SourceError(pos, ":as= name %q: %v", name, err)
+	}
+	return nil
+}
+
+// decoratedAsMergeName reports a :as=name modifier attached to a
+// non-atom step (a DecoratedExpr), mirroring atomAsMergeName's
+// "name=value" raw form; a bare ":as" yields an empty name.
+func decoratedAsMergeName(decorated *DecoratedExpr) (name string, pos Position, found bool) {
+	for _, raw := range decorated.Modifiers {
+		modifierName, value, hasValue := strings.Cut(raw, "=")
+		if modifierName != "as" {
+			continue
+		}
+		if !hasValue {
+			return "", decorated.Pos, true
+		}
+		return value, decorated.Pos, true
+	}
+	return "", Position{}, false
+}
+
+// descriptorIsMapPayload reports whether the payload flowing into a
+// step is statically a map[string]any payload, which :as= merging
+// requires exactly (projection-created maps are map[string]any).
+// Dynamic (unknown-shape) payloads pass: the runtime guard in
+// flowruntime.NewAsMerge is the defensive invariant there. Every
+// other known shape — structs and non-map[string]any maps such as
+// map[string]string — is rejected: merging must never convert or
+// flatten a typed value into map[string]any.
+func descriptorIsMapPayload(descriptor TypeDescriptor, fromProjection bool) bool {
+	if fromProjection {
+		return true
+	}
+	valueType := descriptor.Type
+	for valueType != nil && valueType.Kind() == reflect.Pointer {
+		valueType = valueType.Elem()
+	}
+	// A statically known map type must be exactly map[string]any;
+	// this check precedes the dynamic pass below because
+	// descriptorIsDynamic treats every map kind as dynamic.
+	if valueType != nil && valueType.Kind() == reflect.Map {
+		return valueType == reflect.TypeFor[map[string]any]()
+	}
+	if descriptorIsDynamic(descriptor) {
+		return true
+	}
+	if descriptor.Object != nil && !descriptor.Object.Array {
+		// Object contracts describe map/projection shapes; a struct
+		// contract (schemaName set from a Go struct) still carries a
+		// struct Type, handled above. Contract-only shapes are maps.
+		return valueType == nil
+	}
+	return false
+}
+
+func atomDisplayName(node Expr) string {
+	if atom, ok := node.(*Atom); ok && atom != nil && atom.Name != "" {
+		return atom.Name
+	}
+	return "step"
 }
 
 func descriptorFieldNames(descriptor TypeDescriptor) []string {

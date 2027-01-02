@@ -203,6 +203,18 @@ type ParallelExpr struct {
 func (p *ParallelExpr) Children() []Expr { return p.Branches }
 func (*ParallelExpr) Node()              {}
 
+// ParallelBranchNode marks an expression that runs branches
+// concurrently and returns a keyed result map (the core & operator
+// and the named `parallel { ... }` block). Typed analysis uses it to
+// reject :as=name payload merge on parallel steps (atoms-only until
+// F2) without switching on extension node types.
+type ParallelBranchNode interface {
+	Expr
+	ParallelBranches()
+}
+
+func (*ParallelExpr) ParallelBranches() {}
+
 // FallbackExpr: left || right.
 type FallbackExpr struct {
 	L, R Expr

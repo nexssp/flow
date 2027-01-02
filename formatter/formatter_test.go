@@ -31,6 +31,29 @@ func TestFormatIsIdempotentAndNormalizesModifiers(t *testing.T) {
 	}
 }
 
+// TestFormatAsMergeModifierRoundTrip pins F1a: :as=name formats like any
+// other string modifier (space before, no space around =) and the
+// formatted output is a fixed point. The postfix `as` binding form is
+// untouched and never combined with :as= by the formatter.
+func TestFormatAsMergeModifierRoundTrip(t *testing.T) {
+	input := "@pipeline p {\n  { id: 1 }\n  -> noop:as=decision\n}\npipeline.p\n"
+	want := "@pipeline p {\n  { id: 1 }\n  -> noop :as=decision\n}\npipeline.p\n"
+	got, err := testFormatter().Format(t.Context(), input, "fixture.nflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("Format() = %q, want %q", got, want)
+	}
+	second, err := testFormatter().Format(t.Context(), got, "fixture.nflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second != got {
+		t.Fatalf("format is not idempotent: %q != %q", second, got)
+	}
+}
+
 func TestFormatNormalizesLineEndingsToLF(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

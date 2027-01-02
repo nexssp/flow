@@ -1,0 +1,7 @@
+@description "F1a :as= keeps the payload and stores the step result under the name"
+{ id: 1, text: "hi" }
+  -> noop :as=decision
+@assert {
+  id == 1 && text == "hi"
+  decision.id == 1 && decision.text == "hi"
+}

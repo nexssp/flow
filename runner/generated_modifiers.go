@@ -14,6 +14,7 @@ import (
 
 	"github.com/nexssp/flow/compiler"
 	"github.com/nexssp/flow/compiler/secret"
+	"github.com/nexssp/flow/flowruntime"
 	"github.com/nexssp/flow/internal/requestkey"
 )
 
@@ -92,6 +93,12 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 		return generatedModifierErrorAction("generated circuit-breaker registry is nil")
 	}
 	builder := action.Dynamic(target)
+	// :as=name payload merge (F1a) is applied after the loop so the
+	// merge is outermost — once, on the final success — regardless of
+	// where :as= is written among the step's modifiers, mirroring the
+	// source path's UseFirst registration. Unique:true in the
+	// descriptor table guarantees at most one :as= per atom.
+	asMergeName := ""
 	for i := range modifiers {
 		modifier := &modifiers[i]
 		if err := validateGeneratedModifierValue(modifier); err != nil {
@@ -244,9 +251,19 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 			// hand-built generated graph — reject loudly instead of
 			// silently dropping the compensation.
 			return generatedModifierErrorAction("generated modifier :compensate is only valid inside a saga { ... } block (as :compensate <action>); it cannot be applied to a standalone action")
+		case "as":
+			asMergeName = modifier.StringValue
 		default:
 			return generatedModifierErrorAction(fmt.Sprintf("generated modifier :%s is not supported", modifier.Name))
 		}
+	}
+	if asMergeName != "" {
+		// Build the merge wrapper once, at build time, around the fully
+		// built inner chain: per-request construction would rebuild the
+		// action (and lose its identity/metadata) on every call.
+		// NewAsMerge wraps via action.Dynamic(inner), preserving the
+		// inner action's identity.
+		return flowruntime.NewAsMerge(asMergeName, builder.Build())
 	}
 	return builder.Build()
 }
@@ -284,6 +301,10 @@ func validateGeneratedModifierValue(modifier *GeneratedModifier) error {
 		case "public", "internal", "system":
 		default:
 			return fmt.Errorf("generated modifier :scope: invalid scope %q (want public, internal, or system)", modifier.StringValue)
+		}
+	case "as":
+		if err := flowruntime.ValidateExpressionBindingName(modifier.StringValue); err != nil {
+			return fmt.Errorf("generated modifier :as=: %w", err)
 		}
 	case compiler.ModifierExclusive, compiler.ModifierLeader:
 		if modifier.LockTTLNanos < 0 {

@@ -1,0 +1,7 @@
+@description "F1a :as= stores the step result (map here) under the name alongside existing keys"
+{ base: "x" }
+  -> noop :as=echo
+@assert {
+  base == "x"
+  echo.base == "x"
+}

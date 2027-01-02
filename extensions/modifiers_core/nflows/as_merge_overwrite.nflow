@@ -1,0 +1,7 @@
+@description "F1a :as= with an existing payload key overwrites it (refresh)"
+{ user: "stale", keep: true }
+  -> noop :as=user
+@assert {
+  keep == true
+  user.keep == true
+}

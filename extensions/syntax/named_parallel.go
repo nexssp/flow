@@ -90,6 +90,10 @@ type NamedParallelExpr struct {
 
 func (*NamedParallelExpr) Node() {}
 
+// ParallelBranches marks this node as a parallel-branch expression
+// for typed analysis (see compiler.ParallelBranchNode).
+func (*NamedParallelExpr) ParallelBranches() {}
+
 func (e *NamedParallelExpr) Children() []compiler.Expr {
 	children := make([]compiler.Expr, len(e.branches))
 	for i, branch := range e.branches {
