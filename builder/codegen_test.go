@@ -59,9 +59,9 @@ func TestGenerateKernelProgramRejectsSecretBearingAtom(t *testing.T) {
 	const source = `@schema Request {
   APIKey secret ` + "`json:\"api_key\"`" + `
 }
-@pipeline handle(request: Request)
+@pipeline handle(request: Request) {
   test.consume_secret(api_key: .api_key)
-@end
+}
 pipeline.handle`
 	prepared, err := runner.Preflight(t.Context(), cfg, source, "codegen.nflow")
 	if err != nil {
@@ -420,7 +420,7 @@ func TestGenerateKernelProgramRejectsUnsupportedSyntax(t *testing.T) {
 		{
 			name:      "pipeline declaration",
 			source:    "pipeline.example",
-			wantError: `unknown pipeline "pipeline.example"; declare it with @pipeline example ... @end`,
+			wantError: `unknown pipeline "pipeline.example"; declare it with @pipeline example { ... }`,
 			parseAST:  true,
 		},
 		{
@@ -490,7 +490,7 @@ parallel {
 }
 
 func TestGenerateKernelProgramOutlinesRepeatedPipelineHelpers(t *testing.T) {
-	const source = "@pipeline first\n  runtime.noop\n@end\npipeline.first -> pipeline.first"
+	const source = "@pipeline first {\n  runtime.noop\n}\npipeline.first -> pipeline.first"
 	compiled := compileCodegenSource(t, source)
 	program, err := generateKernelProgram(source, compiled, "pipeline-helpers.nflow")
 	if err != nil {
@@ -944,9 +944,9 @@ func TestGenerateKernelProgramPrefixesImportedPipelineLocalFunctions(t *testing.
 	const root = "@include \"child.nflow\" AS child\n{ value: 1 } -> child.pipeline.compute"
 	files := map[string]string{
 		"child.nflow": "@func math.double(value int) int = value * 2\n" +
-			"@pipeline compute\n" +
+			"@pipeline compute {\n" +
 			"  { text: f\"value ${math.double(2)}\", decoded: fromJSON(\"{\\\"value\\\":1}\").value }\n" +
-			"@end\n",
+			"}\n",
 	}
 	compiled, _ := compileCodegenFiles(t, root, files)
 	if _, err := generateKernelProgram(root, compiled, "root.nflow"); err != nil {
