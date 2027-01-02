@@ -1202,13 +1202,7 @@ func formatModifierSpacing(body string) string {
 	depth := 0
 	for i := 0; i+1 < len(tokens); i++ {
 		current, next := tokens[i], tokens[i+1]
-		if current.Type == compiler.TokColon && next.Type != compiler.TokEOF && next.Offset == current.Offset+1 {
-			if depth > 0 {
-				changes = append(changes, current.Offset+1)
-			} else if current.Offset > 0 && !isSpace(body[current.Offset-1]) {
-				changes = append(changes, current.Offset)
-			}
-		}
+		changes = appendSpacingChanges(changes, body, current, next, depth)
 		switch current.Type {
 		case compiler.TokLParen, compiler.TokLBrace, compiler.TokLBracket:
 			depth++
@@ -1228,6 +1222,28 @@ func formatModifierSpacing(body string) string {
 		body = body[:at] + " " + body[at:]
 	}
 	return body
+}
+
+// appendSpacingChanges records one space insertion for a tight colon or
+// comma pair at the given bracket depth. Colon and comma tokens are
+// disjoint, so an offset can never be appended twice.
+func appendSpacingChanges(changes []int, body string, current, next compiler.Token, depth int) []int {
+	if current.Type == compiler.TokColon && next.Type != compiler.TokEOF && next.Offset == current.Offset+1 {
+		if depth > 0 {
+			return append(changes, current.Offset+1)
+		}
+		if current.Offset > 0 && !isSpace(body[current.Offset-1]) {
+			return append(changes, current.Offset)
+		}
+	}
+	// Normalize `a,b` to `a, b` inside brackets (selection blocks and
+	// projections); top-level commas keep their existing spacing.
+	if current.Type == compiler.TokComma && depth > 0 && next.Type != compiler.TokEOF &&
+		next.Type != compiler.TokRBrace && next.Type != compiler.TokRBracket && next.Type != compiler.TokRParen &&
+		next.Offset == current.Offset+1 {
+		return append(changes, current.Offset+1)
+	}
+	return changes
 }
 
 func hasSourceComment(text string) bool {

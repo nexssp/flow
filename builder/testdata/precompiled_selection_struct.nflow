@@ -1,0 +1,14 @@
+@description "Precompiled selection over a schema-typed struct producer exercises Index plan emission"
+@schema ChargePlan {
+  payment_id! string
+  status! string
+  secret_extra! string
+}
+@pipeline charge(): ChargePlan {
+  { payment_id: "p1", status: "ok", secret_extra: "x" }
+}
+@pipeline selection_struct {
+  pipeline.charge() as payment {payment_id, status}
+  -> { payment_id: payment.payment_id, status: payment.status, flowing_status: .status, has_secret: "secret_extra" in . }
+}
+pipeline.selection_struct

@@ -1,0 +1,7 @@
+@description "Precompiled selection binding parity: source and generated slim the step result identically"
+@require runtime
+@pipeline selection_parity {
+  { id: "p1", status: "ok", secret_extra: "x" } as payment {payment_id: id, status}
+  -> { payment_id: payment.payment_id, status: payment.status, flowing_id: .payment_id, has_secret: "secret_extra" in . }
+}
+pipeline.selection_parity

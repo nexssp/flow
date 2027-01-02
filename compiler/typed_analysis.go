@@ -131,10 +131,15 @@ func analyzeTypedExpressionWithBindings(
 		}
 		warnOnBindingShadowing(ctx, current.Name, current.Pos)
 		output, bindings, err := analyzeTypedExpressionWithBindings(ctx, current.Inner)
-		if err == nil {
-			bindings[current.Name] = output
+		if err != nil {
+			return TypeDescriptor{}, nil, err
 		}
-		return output, bindings, err
+		slimmed, err := applyBindingSelection(current, output)
+		if err != nil {
+			return TypeDescriptor{}, nil, err
+		}
+		bindings[current.Name] = slimmed
+		return slimmed, bindings, nil
 	case *DecoratedExpr:
 		return analyzeTypedExpressionWithBindings(ctx, current.Inner)
 	default:
@@ -307,11 +312,16 @@ func analyzeTypedPipelineNode(ctx TypeAnalysisContext, node Expr) (TypeDescripto
 		}
 		warnOnBindingShadowing(ctx, current.Name, current.Pos)
 		output, err := analyzeTypedNode(ctx, current.Inner)
-		if err == nil {
-			// The caller owns a cloned binding map for this analysis scope.
-			ctx.Bindings[current.Name] = output
+		if err != nil {
+			return TypeDescriptor{}, true, err
 		}
-		return output, true, err
+		slimmed, err := applyBindingSelection(current, output)
+		if err != nil {
+			return TypeDescriptor{}, true, err
+		}
+		// The caller owns a cloned binding map for this analysis scope.
+		ctx.Bindings[current.Name] = slimmed
+		return slimmed, true, nil
 	case *DecoratedExpr:
 		output, err := analyzeTypedNode(ctx, current.Inner)
 		return output, true, err
@@ -366,7 +376,12 @@ func analyzeTypedPipeWithBindings(
 			return TypeDescriptor{}, nil, err
 		}
 		if binding != nil {
-			localBindings[binding.Name] = output
+			slimmed, selErr := applyBindingSelection(binding, output)
+			if selErr != nil {
+				return TypeDescriptor{}, nil, selErr
+			}
+			output = slimmed
+			localBindings[binding.Name] = slimmed
 			localBindingNames[binding.Name] = struct{}{}
 		}
 		if bindingName != "" {
@@ -1235,7 +1250,11 @@ func analyzeTypedValueUncached(ctx TypeAnalysisContext, pos Position, value *Val
 			}
 			fields = append(fields, reflect.StructField{
 				Name: fmt.Sprintf("Field%d", index), Type: fieldType,
-				Tag: reflect.StructTag("json:" + strconv.Quote(entry.Key)),
+				// A literal key is always present in the produced value, so
+				// the synthesized field is required; contract derivation
+				// (Required from the validate tag) then matches Flow
+				// semantics for downstream consumers such as selection.
+				Tag: reflect.StructTag("json:" + strconv.Quote(entry.Key) + " validate:\"required\""),
 			})
 			containsSecret = containsSecret || descriptorContainsSecret(child)
 		}
@@ -1353,6 +1372,183 @@ func validateTypedPipelineInputRebinding(ctx TypeAnalysisContext, name string, p
 		return SourceError(pos, "duplicate pipeline binding %q", name)
 	}
 	return nil
+}
+
+// applyBindingSelection validates a binding's selection block against the
+// producer output descriptor and returns the slimmed descriptor. Known
+// object shapes are checked field by field (unknown field = positioned
+// compile error with a close-match suggestion); dynamic results defer to
+// the runtime check and keep their descriptor. The slimmed descriptor is
+// cached on the node for Build/codegen plan construction.
+func applyBindingSelection(binding *BindingExpr, output TypeDescriptor) (TypeDescriptor, error) {
+	if !binding.HasSelection() {
+		return output, nil
+	}
+	fields, known := selectionKnownFields(output)
+	if !known {
+		binding.SetSelectionType(nil)
+		binding.SetSelectionProducerType(nil)
+		return output, nil
+	}
+	slimmedFields := make(map[string]FieldContract, len(binding.Selection))
+	ordered := make([]string, 0, len(binding.Selection))
+	for _, field := range binding.Selection {
+		contract, exists := fields[field.Old]
+		if !exists {
+			return TypeDescriptor{}, SourceError(field.Pos,
+				"selection field %q does not exist on the result of `as %s`%s; select a field the producing step returns",
+				field.Old, binding.Name, closestFieldSuffix(field.Old, fields))
+		}
+		slimmed := contract
+		slimmed.Name = field.New
+		slimmedFields[field.New] = slimmed
+		ordered = append(ordered, field.New)
+	}
+	// The slimmed runtime value is a map, but the descriptor must not claim
+	// map[string]any as its Type: strict pipeline output validation compares
+	// Types after contracts, and a map type would fail against a schema
+	// struct type even when the slimmed contract matches exactly. Instead
+	// synthesize a struct type for the slimmed shape (the same StructOf
+	// approach projections use) so downstream field checks see the renamed
+	// fields; when synthesis is impossible, leave Type nil and let the
+	// Object contract alone decide strict validation.
+	producerType := selectionProducerStructType(output)
+	slimmedType := selectionSlimmedStructType(binding.Selection, fields, producerType)
+	slimmed := TypeDescriptor{
+		Type:            slimmedType,
+		ContainsSecret:  output.ContainsSecret,
+		RuntimeInput:    output.RuntimeInput,
+		ExplicitDynamic: output.ExplicitDynamic,
+		Object: &ObjectContract{
+			SchemaName:    "selection",
+			Strict:        true,
+			Fields:        slimmedFields,
+			OrderedFields: ordered,
+		},
+	}
+	binding.SetSelectionType(&slimmed)
+	binding.SetSelectionProducerType(producerType)
+	return slimmed, nil
+}
+
+// selectionSlimmedStructType synthesizes a struct type for the slimmed
+// selection shape from the producer field contracts, mirroring how
+// projections synthesize output struct types. Field types come from the
+// producer contracts; unknown field types fall back to any. Returns nil
+// when synthesis is not possible (e.g. duplicate JSON names after rename
+// are already rejected by the parser, and StructOf panics on invalid tags).
+func selectionSlimmedStructType(selection []SelectionField, fields map[string]FieldContract, producerType reflect.Type) (result reflect.Type) {
+	defer func() {
+		if recover() != nil {
+			result = nil
+		}
+	}()
+	structFields := make([]reflect.StructField, 0, len(selection))
+	for i, field := range selection {
+		contract := fields[field.Old]
+		fieldType := contract.Type
+		if fieldType == nil && producerType != nil {
+			if index, found := structFieldIndexByJSONName(producerType, field.Old); found {
+				current := producerType
+				for _, step := range index {
+					for current.Kind() == reflect.Pointer {
+						current = current.Elem()
+					}
+					if current.Kind() != reflect.Struct || step < 0 || step >= current.NumField() {
+						current = nil
+						break
+					}
+					current = current.Field(step).Type
+				}
+				fieldType = current
+			}
+		}
+		if fieldType == nil {
+			fieldType = reflect.TypeFor[any]()
+		}
+		tag := "json:\"" + field.New + "\""
+		structFields = append(structFields, reflect.StructField{
+			Name: fmt.Sprintf("Field%d", i),
+			Type: fieldType,
+			Tag:  reflect.StructTag(tag),
+		})
+	}
+	if len(structFields) == 0 {
+		return nil
+	}
+	return reflect.StructOf(structFields)
+}
+
+// selectionProducerStructType returns the producer struct type when the
+// output is a (possibly pointer-wrapped) struct; plan builders resolve
+// field index paths against it. Object-contract-only producers (projections)
+// return nil and use name-based map lookup.
+func selectionProducerStructType(output TypeDescriptor) reflect.Type {
+	valueType := output.Type
+	for valueType != nil && valueType.Kind() == reflect.Pointer {
+		valueType = valueType.Elem()
+	}
+	if valueType != nil && valueType.Kind() == reflect.Struct {
+		return valueType
+	}
+	return nil
+}
+
+// selectionKnownFields returns the producer's top-level fields when the
+// output shape is statically known: an object contract, or a struct type
+// (via its JSON field contract). Dynamic, scalar, slice, and stream outputs
+// report known=false and defer to the runtime check.
+func selectionKnownFields(output TypeDescriptor) (map[string]FieldContract, bool) {
+	if output.Object != nil && !output.Object.Array && len(output.Object.Fields) > 0 {
+		return output.Object.Fields, true
+	}
+	valueType := output.Type
+	for valueType != nil && valueType.Kind() == reflect.Pointer {
+		valueType = valueType.Elem()
+	}
+	if valueType != nil && valueType.Kind() == reflect.Struct {
+		if contract := ObjectContractFromStructType(valueType, false); contract != nil && len(contract.Fields) > 0 {
+			return contract.Fields, true
+		}
+	}
+	return nil, false
+}
+
+func closestFieldSuffix(field string, fields map[string]FieldContract) string {
+	best := ""
+	bestDistance := 3 // suggest only within edit distance 2
+	for name := range fields {
+		if distance := editDistance(field, name); distance < bestDistance {
+			best, bestDistance = name, distance
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	return fmt.Sprintf(" (did you mean %q?)", best)
+}
+
+// editDistance is a small Levenshtein distance over runes; selection blocks
+// are tiny and this runs once at compile time.
+func editDistance(left, right string) int {
+	lr, rr := []rune(left), []rune(right)
+	prev := make([]int, len(rr)+1)
+	curr := make([]int, len(rr)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(lr); i++ {
+		curr[0] = i
+		for j := 1; j <= len(rr); j++ {
+			cost := 1
+			if lr[i-1] == rr[j-1] {
+				cost = 0
+			}
+			curr[j] = min(prev[j]+1, curr[j-1]+1, prev[j-1]+cost)
+		}
+		prev, curr = curr, prev
+	}
+	return prev[len(rr)]
 }
 
 func warnOnBindingShadowing(ctx TypeAnalysisContext, name string, pos Position) {

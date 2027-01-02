@@ -1,0 +1,7 @@
+@description "Selection binding as name {new: old, keep} slims the step result for both the binding and the flowing payload"
+@assert: payment_id == "p1" && status == "ok" && flowing_id == "p1" && flowing_status == "ok" && has_secret == false
+@pipeline selection_example {
+  { id: "p1", status: "ok", secret_extra: "x" } as payment {payment_id: id, status}
+  -> { payment_id: payment.payment_id, status: payment.status, flowing_id: .payment_id, flowing_status: .status, has_secret: "secret_extra" in . }
+}
+pipeline.selection_example

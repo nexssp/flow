@@ -788,3 +788,46 @@ func TestFormatPipelineHeaderQuotedSlashesAndHash(t *testing.T) {
 		t.Fatalf("format is not idempotent: second=%q err=%v", second, err)
 	}
 }
+
+func TestFormatSelectionBindingRoundTrip(t *testing.T) {
+	t.Parallel()
+	input := "@pipeline charge {\n\tpayments.charge(amount: 1) as payment {payment_id:id,status}\n}\n"
+	got, err := testFormatter().Format(t.Context(), input, "selection.nflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "{payment_id: id, status}") {
+		t.Fatalf("Format() = %q, want selection block normalized to {payment_id: id, status}", got)
+	}
+	second, err := testFormatter().Format(t.Context(), got, "selection.nflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second != got {
+		t.Fatalf("format is not idempotent:\nfirst:  %q\nsecond: %q", got, second)
+	}
+}
+
+func TestFormatTrailingCommasStayTight(t *testing.T) {
+	t.Parallel()
+	for _, input := range []string{
+		"@pipeline p {\n\t{a,}\n}\n",
+		"@pipeline p {\n\t[a,]\n}\n",
+		"@pipeline p {\n\tf(a,)\n}\n",
+	} {
+		got, err := testFormatter().Format(t.Context(), input, "trailing.nflow")
+		if err != nil {
+			t.Fatalf("Format(%q): %v", input, err)
+		}
+		if strings.Contains(got, ", }") || strings.Contains(got, ", ]") || strings.Contains(got, ", )") {
+			t.Fatalf("Format(%q) = %q, want no space inserted before closers", input, got)
+		}
+		second, err := testFormatter().Format(t.Context(), got, "trailing.nflow")
+		if err != nil {
+			t.Fatalf("second Format(%q): %v", got, err)
+		}
+		if second != got {
+			t.Fatalf("format is not idempotent: %q != %q", got, second)
+		}
+	}
+}

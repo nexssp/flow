@@ -66,6 +66,7 @@ type generatedKernelProgram struct {
 	functionRegistrySource string
 	needsApproval          bool
 	needsEach              bool
+	needsFlowruntime       bool
 	needsEvents            bool
 	needsData              bool
 	cli                    generatedCLIProgram
@@ -269,6 +270,7 @@ func generateKernelProgram(source string, compiled runner.Compilation, sourceNam
 		functionRegistrySource: functionRegistrySource,
 		needsApproval:          len(compileMeta.approvals) > 0,
 		needsEach:              needs.each,
+		needsFlowruntime:       needs.flowruntime,
 		needsEvents:            len(needs.eventRoutes) > 0,
 		needsData:              len(compileMeta.datasets) > 0,
 		cli:                    cli,
@@ -1045,6 +1047,7 @@ func generatedPipelineSteps(
 		context:         state.needsContext,
 		schemaRegistry:  state.needsSchemaRegistry,
 		each:            state.needsEach,
+		flowruntime:     state.needsFlowruntime,
 		eventRoutes:     eventRoutes,
 		pipelineHelpers: state.pipelineHelperOrder,
 	}, nil
@@ -1115,6 +1118,7 @@ func generatedCommandPipelineTargets(
 		context:         state.needsContext,
 		schemaRegistry:  state.needsSchemaRegistry,
 		each:            state.needsEach,
+		flowruntime:     state.needsFlowruntime,
 		eventRoutes:     eventRoutes,
 		pipelineHelpers: state.pipelineHelperOrder,
 	}, nil
@@ -1127,6 +1131,7 @@ type generatedPipelineNeeds struct {
 	context         bool
 	schemaRegistry  bool
 	each            bool
+	flowruntime     bool
 	eventRoutes     []generatedEventRoute
 	pipelineHelpers []string
 }
@@ -1162,6 +1167,7 @@ type generatedLoweringState struct {
 	needsContext        bool
 	needsSchemaRegistry bool
 	needsEach           bool
+	needsFlowruntime    bool
 	expressionNames     map[string]struct{}
 	functions           map[string]flowprojection.FunctionDefinition
 	resolver            compiler.CapabilityResolver
@@ -2285,7 +2291,43 @@ func generatedBindingActionExpression(node *compiler.BindingExpr, sourceName str
 	if err != nil {
 		return "", err
 	}
+	if node.HasSelection() {
+		state.needsFlowruntime = true
+		return fmt.Sprintf("runner.NewGeneratedBindingSelection(%s, %s, %s, %s)", strconv.Quote(node.Name), generatedPosition(node.Pos, sourceName), generatedSelectionPlanExpression(node), inner), nil
+	}
 	return fmt.Sprintf("runner.NewGeneratedBinding(%s, %s, %s)", strconv.Quote(node.Name), generatedPosition(node.Pos, sourceName), inner), nil
+}
+
+// generatedSelectionPlanExpression emits a flowruntime.SelectionPlan literal
+// from the shared compile-time plan builder. Generated code cannot name the
+// producer struct type, so the literal carries only New/Old names and
+// precomputed field index paths; Apply walks indexes with bounds checks.
+func generatedSelectionPlanExpression(node *compiler.BindingExpr) string {
+	plan := compiler.BuildSelectionPlan(node)
+	if plan == nil {
+		return "nil"
+	}
+	var source strings.Builder
+	source.WriteString("&flowruntime.SelectionPlan{Fields: []flowruntime.SelectionFieldPlan{")
+	for _, field := range plan.Fields {
+		fmt.Fprintf(&source, "{New:%s, Old:%s", strconv.Quote(field.New), strconv.Quote(field.Old))
+		if field.Optional {
+			source.WriteString(", Optional: true")
+		}
+		if len(field.Index) > 0 {
+			source.WriteString(", Index: []int{")
+			for i, step := range field.Index {
+				if i > 0 {
+					source.WriteString(", ")
+				}
+				fmt.Fprintf(&source, "%d", step)
+			}
+			source.WriteString("}")
+		}
+		source.WriteString("}, ")
+	}
+	source.WriteString("}}")
+	return source.String()
 }
 
 func generatedFallbackActionExpression(node *compiler.FallbackExpr, sourceName string, schemas map[string]schemaruntime.Schema, state *generatedLoweringState) (string, error) {
@@ -3807,6 +3849,9 @@ import (
 	}
 	if program.needsEach {
 		source.WriteString("\tgeneratedeach \"github.com/nexssp/flow/runner/generatedeach\"\n")
+	}
+	if program.needsFlowruntime {
+		source.WriteString("\t\"github.com/nexssp/flow/flowruntime\"\n")
 	}
 	if program.needsMath {
 		source.WriteString("\t\"math\"\n")

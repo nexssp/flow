@@ -573,12 +573,18 @@ func NewGeneratedConditional(condition, thenBranch, elseBranch action.AnyAction)
 // NewGeneratedBinding installs a named expression value while preserving the
 // inner action's identity in the generated Kernel graph.
 func NewGeneratedBinding(name string, position GeneratedPosition, inner action.AnyAction) action.AnyAction {
+	return NewGeneratedBindingSelection(name, position, nil, inner)
+}
+
+// NewGeneratedBindingSelection is NewGeneratedBinding with an optional
+// selection plan, mirroring the source path exactly.
+func NewGeneratedBindingSelection(name string, position GeneratedPosition, plan *flowruntime.SelectionPlan, inner action.AnyAction) action.AnyAction {
 	if inner == nil {
 		return action.New("binding", func(context.Context, any) (any, error) {
 			return nil, newGeneratedActionError(position, fmt.Errorf("generated binding %q has no inner action", name))
 		}).Build()
 	}
-	return flowruntime.NewBinding(name, inner)
+	return flowruntime.NewBindingSelection(name, plan, inner)
 }
 
 // NewGeneratedFallback builds the `||` fallback operator from two generated

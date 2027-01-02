@@ -127,13 +127,70 @@ func (*PipeExpr) Node()              {}
 func (p *PipeExpr) Children() []Expr { return []Expr{p.L, p.R} }
 
 // BindingExpr names the output of one pipeline step without changing the
-// value passed to the next step. The syntax extension parses `step as name`.
+// value passed to the next step. The syntax extension parses `step as name`;
+// an optional selection block (`as name {new: old, keep}`) narrows the value
+// at bind time so both the binding and the flowing payload carry only the
+// selected top-level fields.
 type BindingExpr struct {
-	Inner Expr
-	Name  string
-	Pos   Position
+	Inner     Expr
+	Name      string
+	Selection []SelectionField
+	// selectionType is the slimmed descriptor computed by typed analysis
+	// (nil until analyzed, or when the producer type is dynamic). Build and
+	// precompiled codegen consume it; analysis always runs before lowering.
+	selectionType *TypeDescriptor
+	// selectionProducerType is the producer struct type recorded by typed
+	// analysis for known struct producers (nil otherwise); plan builders
+	// resolve field index paths against it.
+	selectionProducerType reflect.Type
+	Pos                   Position
 }
 
+// SelectionField is one entry of an `as name { ... }` selection block:
+// New is the field name in the slimmed value, Old the top-level field read
+// from the step result (Old == New for a bare `keep` entry).
+type SelectionField struct {
+	New string
+	Old string
+	Pos Position
+}
+
+// HasSelection reports whether this binding narrows its step result.
+func (b *BindingExpr) HasSelection() bool {
+	return b != nil && len(b.Selection) > 0
+}
+
+// SelectionType returns the slimmed descriptor computed by typed analysis,
+// or nil when analysis has not run or the producer type is dynamic.
+func (b *BindingExpr) SelectionType() *TypeDescriptor {
+	if b == nil {
+		return nil
+	}
+	return b.selectionType
+}
+
+// SetSelectionType records the slimmed descriptor computed by typed analysis.
+func (b *BindingExpr) SetSelectionType(descriptor *TypeDescriptor) {
+	if b != nil {
+		b.selectionType = descriptor
+	}
+}
+
+// SelectionProducerType returns the producer struct type recorded by typed
+// analysis, or nil when the producer shape is dynamic or not yet analyzed.
+func (b *BindingExpr) SelectionProducerType() reflect.Type {
+	if b == nil {
+		return nil
+	}
+	return b.selectionProducerType
+}
+
+// SetSelectionProducerType records the producer struct type for plan builders.
+func (b *BindingExpr) SetSelectionProducerType(valueType reflect.Type) {
+	if b != nil {
+		b.selectionProducerType = valueType
+	}
+}
 func (*BindingExpr) Node()              {}
 func (b *BindingExpr) Children() []Expr { return []Expr{b.Inner} }
 

@@ -1,0 +1,5 @@
+# @expect-compile-error selection field "customer_id" does not exist on the result of `as payment`
+@pipeline selection_unknown {
+  { id: "p1", status: "ok" } as payment {payment_id: id, customer_id}
+}
+pipeline.selection_unknown

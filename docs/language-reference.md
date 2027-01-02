@@ -190,6 +190,27 @@ request -> ai.decide as decision
 
 The alias names the immediately preceding step's output; it does not wrap or rewrite the value passed by `->`. A binding is immutable, must be one identifier, and is visible only to later expressions in that pipeline invocation. Duplicate names in one pipeline fail during compilation. The initial request remains available as `input`. In projection object entries, a visible lexical name takes precedence over a same-named current-payload field; otherwise bare-name shorthand copies from the current payload. `__root__` and `__state__` remain current-payload roots. For a typed pipeline signature, its declared input name is also a distinct root after request validation and defaults; for example, `request.path` selects that named typed input, while `.path` remains rooted at the current payload and `input.path` at the original request. A binding is not added to the pipeline result: return it explicitly in a projection if callers need it. Declared pipelines receive fresh scopes, so their names do not leak to callers. Loop iterations get fresh body-local scopes; they can read earlier outer bindings, but body bindings do not escape the loop. A later `? on_error` handler can read aliases from successful earlier steps; a step that fails does not create its own binding. See the runnable [typed-input root fixture](../extensions/projection/nflows/typed_input_path_roots.nflow), the built-in-action example [`named_bindings.nflow`](../extensions/syntax/nflows/named_bindings.nflow), and the [decision-router adaptation](examples/named-bindings-from-decision-router.md).
 
+#### Selection binding `as name {new: old, keep}`
+
+Append a selection block to `as name` to slim the step result at bind time — both the binding and the flowing payload `.` carry only the selected fields:
+
+```nflow
+@pipeline charge_payment(req: !CheckoutRequest): !PaymentResult {
+  payments.charge(amount: req.amount, currency: req.currency) as payment {id, status}
+}
+```
+
+Each entry is `new: old` (left side is the new name, right side is a field on the step result) or a bare `keep` name. Only top-level field names are allowed — no expressions inside the braces; assembling values stays in projections. The compiler checks every selected field against the producing step's known output type: an unknown field is a compile error on that line (with a close-match suggestion), and downstream steps see the slimmed shape, so selecting a field the binding exposes but a later step does not use is fine, while using a field you did not select fails compilation. On a dynamic (untyped) result the check defers to runtime: a missing field is a runtime error naming the field and listing the available fields. A last-step selection satisfies a strict `!` output schema exactly when the slimmed fields match — `!` still blocks extras loudly and never drops them silently.
+
+Selection does not merge multiple bindings into one value. Assembling one output from several bindings still needs a final projection:
+
+```nflow
+payments.charge(amount: req.amount, currency: req.currency) as payment {id, status}
+  -> { payment_id: payment.id, status: payment.status }
+```
+
+Plain `as name` (no braces) is unchanged: the exact typed result by reference, no copy. With a selection block, typed struct results are read through compile-time field indexes and map results by key — exactly one slimmed value is allocated per binding execution, shared by the binding and `.`; there is no JSON round-trip and no copy of the full result.
+
 ### Preserve state across payload-replacing actions
 
 Every action output becomes the next pipeline payload. `{ ... }` spreads that current output, not the state from earlier steps, and an `as name` binding does not change that. When a pipeline keeps a state object while calling dynamic actions, bind the incoming state first and merge it explicitly after each action that proves or validates its output:

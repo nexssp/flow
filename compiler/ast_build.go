@@ -334,7 +334,9 @@ func buildBindingAction(bCtx *BuildContext, binding *BindingExpr, inner action.A
 	if err := ValidateExpressionBindingName(binding.Name); err != nil {
 		return nil, SourceError(binding.Pos, "%v", err)
 	}
-	wrapped := flowruntime.NewBinding(binding.Name, inner)
+	// Plain `as` stays zero-copy; a selection block slimming plan is built
+	// once here from the descriptor typed analysis recorded on the node.
+	wrapped := flowruntime.NewBindingSelection(binding.Name, BuildSelectionPlan(binding), inner)
 	return inspectBuiltChild(bCtx, wrapped, "pipeline_binding", action.IntrospectionChild{
 		Node: inner, Relation: "binds", Role: "output", Label: binding.Name,
 	}), nil

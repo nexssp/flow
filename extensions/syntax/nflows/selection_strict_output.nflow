@@ -1,0 +1,13 @@
+@description "A last-step selection binding slims the result so the strict ! output schema passes without an exit projection"
+@require schema
+@schema SelectionPaymentResult {
+  payment_id! string
+  status! string
+}
+@pipeline charge(): !SelectionPaymentResult {
+  { id: "p1", status: "ok", secret_extra: "x" } as payment {payment_id: id, status}
+}
+pipeline.charge
+@assert {
+  payment_id == "p1" && status == "ok"
+}

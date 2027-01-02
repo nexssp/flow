@@ -1,0 +1,5 @@
+# @expect-compile-error selection field "statuss" does not exist on the result of `as payment` (did you mean "status"?)
+@pipeline selection_typo {
+  { id: "p1", status: "ok" } as payment {statuss}
+}
+pipeline.selection_typo
