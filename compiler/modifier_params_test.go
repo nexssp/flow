@@ -220,3 +220,30 @@ func TestValidateModifierParamsRejectsUnsupportedModifiers(t *testing.T) {
 		t.Errorf("circuit_breaker valid params err = %v, want nil", err)
 	}
 }
+
+// TestParseModifierLockTTL pins the :exclusive/:leader ttl parser:
+// bare params yield DefaultLockTTL, an explicit ttl parses, and an
+// unknown sibling key is rejected even alongside a valid ttl
+// (regression: returning on the ttl hit made the outcome depend on
+// Go map iteration order).
+func TestParseModifierLockTTL(t *testing.T) {
+	t.Parallel()
+	if ttl, err := compiler.ParseModifierLockTTL(nil); err != nil || ttl != compiler.DefaultLockTTL {
+		t.Errorf("empty params = %v, %v; want DefaultLockTTL", ttl, err)
+	}
+	if ttl, err := compiler.ParseModifierLockTTL(map[string]string{"ttl": "10s"}); err != nil || ttl != 10*time.Second {
+		t.Errorf("ttl=10s = %v, %v; want 10s", ttl, err)
+	}
+	for range 20 {
+		if _, err := compiler.ParseModifierLockTTL(map[string]string{"ttl": "10s", "bogus": "1"}); err == nil ||
+			!strings.Contains(err.Error(), "unknown lock parameter") {
+			t.Fatalf("ttl+bogus err = %v, want unknown-lock-parameter rejection", err)
+		}
+	}
+	if _, err := compiler.ParseModifierLockTTL(map[string]string{"ttl": "0s"}); err == nil {
+		t.Error("ttl=0s err = nil, want positive-duration rejection")
+	}
+	if err := compiler.ValidateModifierParams("exclusive", map[string]string{"ttl": "5s", "bogus": "1"}); err == nil {
+		t.Error("exclusive ttl+bogus err = nil, want rejection")
+	}
+}

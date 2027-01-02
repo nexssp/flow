@@ -1,0 +1,3 @@
+@description "Allow any one matching role with :role-any= (legacy :role= requires all)"
+@assert: result == "ok"
+"ok" -> noop :role-any=admin,auditor

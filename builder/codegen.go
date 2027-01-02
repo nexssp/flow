@@ -1262,6 +1262,11 @@ type generatedModifierInstruction struct {
 	IdempotencyLeaseTTLNanos        int64
 	IdempotencyFlightTimeoutNanos   int64
 	IdempotencyMaxConcurrentFlights int
+	// LockTTLNanos carries the optional ":exclusive(ttl=...)/
+	// :leader(ttl=...)" lease TTL; zero means
+	// compiler.DefaultLockTTL and is omitted from the emitted
+	// literal (the generated runner resolves the default).
+	LockTTLNanos int64
 }
 
 func generatedModifierInstructionsForAtom(atom *compiler.Atom, meta map[string]any) ([]generatedModifierInstruction, error) {
@@ -1450,13 +1455,33 @@ func generatedParseModifierInstruction(name, raw string, params map[string]strin
 }
 
 // generatedParseFlagModifier validates a bare flag modifier and folds
-// any ":idempotent(...)" knobs into the instruction.
+// any ":idempotent(...)" knobs or ":exclusive(ttl=...)"/
+// ":leader(ttl=...)" lock TTL into the instruction.
 func generatedParseFlagModifier(name, raw string, params map[string]string, instruction *generatedModifierInstruction) error {
 	if raw != "" {
 		return fmt.Errorf("modifier :%s: flag does not take a value, got %q", name, raw)
 	}
 	if name == "idempotent" {
 		return generatedIdempotencyKnobs(name, params, instruction)
+	}
+	if name == compiler.ModifierExclusive || name == compiler.ModifierLeader {
+		return generatedLockTTL(name, params, instruction)
+	}
+	return nil
+}
+
+// generatedLockTTL folds the validated lock parameters into the
+// instruction. An explicit ttl is emitted; the bare flag keeps
+// zero, which the generated runner resolves to
+// compiler.DefaultLockTTL — the same default the source advisor
+// applies.
+func generatedLockTTL(name string, params map[string]string, instruction *generatedModifierInstruction) error {
+	ttl, err := compiler.ParseModifierLockTTL(params)
+	if err != nil {
+		return fmt.Errorf("modifier :%s: %w", name, err)
+	}
+	if len(params) > 0 {
+		instruction.LockTTLNanos = int64(ttl)
 	}
 	return nil
 }
@@ -1551,65 +1576,73 @@ func generatedModifierInstructionsExpression(instructions []generatedModifierIns
 	var source strings.Builder
 	source.WriteString("[]runner.GeneratedModifier{")
 	for i := range instructions {
-		instruction := &instructions[i]
-		source.WriteString("runner.GeneratedModifier{Name:")
-		source.WriteString(strconv.Quote(instruction.Name))
-		if instruction.Callsite != "" {
-			fmt.Fprintf(&source, ",Callsite:%s", strconv.Quote(instruction.Callsite))
-		}
-		if instruction.StringValue != "" {
-			fmt.Fprintf(&source, ",StringValue:%s", strconv.Quote(instruction.StringValue))
-		}
-		if len(instruction.StringValues) != 0 {
-			source.WriteString(",StringValues:[]string{")
-			for _, value := range instruction.StringValues {
-				source.WriteString(strconv.Quote(value))
-				source.WriteByte(',')
-			}
-			source.WriteString("}")
-		}
-		if instruction.IntValue != 0 {
-			fmt.Fprintf(&source, ",IntValue:%d", instruction.IntValue)
-		}
-		if instruction.Int32Value != 0 {
-			fmt.Fprintf(&source, ",Int32Value:%d", instruction.Int32Value)
-		}
-		if instruction.DurationNanos != 0 {
-			fmt.Fprintf(&source, ",DurationNanos:%d", instruction.DurationNanos)
-		}
-		if instruction.RetryBackoff != "" {
-			fmt.Fprintf(&source, ",RetryBackoff:%s", strconv.Quote(instruction.RetryBackoff))
-		}
-		if instruction.RetryMinBackoffNanos != 0 {
-			fmt.Fprintf(&source, ",RetryMinBackoffNanos:%d", instruction.RetryMinBackoffNanos)
-		}
-		if instruction.RetryMaxBackoffNanos != 0 {
-			fmt.Fprintf(&source, ",RetryMaxBackoffNanos:%d", instruction.RetryMaxBackoffNanos)
-		}
-		if instruction.RetryAll {
-			source.WriteString(",RetryAll:true")
-		}
-		if instruction.CircuitFailureThreshold != 0 {
-			fmt.Fprintf(&source, ",CircuitFailureThreshold:%d", instruction.CircuitFailureThreshold)
-		}
-		if instruction.CircuitResetTimeoutNanos != 0 {
-			fmt.Fprintf(&source, ",CircuitResetTimeoutNanos:%d", instruction.CircuitResetTimeoutNanos)
-		}
-		if instruction.IdempotencyTTLNanos != 0 {
-			fmt.Fprintf(&source, ",IdempotencyTTLNanos:%d", instruction.IdempotencyTTLNanos)
-		}
-		if instruction.IdempotencyLeaseTTLNanos != 0 {
-			fmt.Fprintf(&source, ",IdempotencyLeaseTTLNanos:%d", instruction.IdempotencyLeaseTTLNanos)
-		}
-		if instruction.IdempotencyFlightTimeoutNanos != 0 {
-			fmt.Fprintf(&source, ",IdempotencyFlightTimeoutNanos:%d", instruction.IdempotencyFlightTimeoutNanos)
-		}
-		if instruction.IdempotencyMaxConcurrentFlights != 0 {
-			fmt.Fprintf(&source, ",IdempotencyMaxConcurrentFlights:%d", instruction.IdempotencyMaxConcurrentFlights)
-		}
-		source.WriteString("},")
+		source.WriteString(generatedModifierInstructionExpression(&instructions[i]))
 	}
 	source.WriteString("}")
+	return source.String()
+}
+
+func generatedModifierInstructionExpression(instruction *generatedModifierInstruction) string {
+	var source strings.Builder
+	source.WriteString("runner.GeneratedModifier{Name:")
+	source.WriteString(strconv.Quote(instruction.Name))
+	if instruction.Callsite != "" {
+		fmt.Fprintf(&source, ",Callsite:%s", strconv.Quote(instruction.Callsite))
+	}
+	if instruction.StringValue != "" {
+		fmt.Fprintf(&source, ",StringValue:%s", strconv.Quote(instruction.StringValue))
+	}
+	if len(instruction.StringValues) != 0 {
+		source.WriteString(",StringValues:[]string{")
+		for _, value := range instruction.StringValues {
+			source.WriteString(strconv.Quote(value))
+			source.WriteByte(',')
+		}
+		source.WriteString("}")
+	}
+	if instruction.IntValue != 0 {
+		fmt.Fprintf(&source, ",IntValue:%d", instruction.IntValue)
+	}
+	if instruction.Int32Value != 0 {
+		fmt.Fprintf(&source, ",Int32Value:%d", instruction.Int32Value)
+	}
+	if instruction.DurationNanos != 0 {
+		fmt.Fprintf(&source, ",DurationNanos:%d", instruction.DurationNanos)
+	}
+	if instruction.RetryBackoff != "" {
+		fmt.Fprintf(&source, ",RetryBackoff:%s", strconv.Quote(instruction.RetryBackoff))
+	}
+	if instruction.RetryMinBackoffNanos != 0 {
+		fmt.Fprintf(&source, ",RetryMinBackoffNanos:%d", instruction.RetryMinBackoffNanos)
+	}
+	if instruction.RetryMaxBackoffNanos != 0 {
+		fmt.Fprintf(&source, ",RetryMaxBackoffNanos:%d", instruction.RetryMaxBackoffNanos)
+	}
+	if instruction.RetryAll {
+		source.WriteString(",RetryAll:true")
+	}
+	if instruction.CircuitFailureThreshold != 0 {
+		fmt.Fprintf(&source, ",CircuitFailureThreshold:%d", instruction.CircuitFailureThreshold)
+	}
+	if instruction.CircuitResetTimeoutNanos != 0 {
+		fmt.Fprintf(&source, ",CircuitResetTimeoutNanos:%d", instruction.CircuitResetTimeoutNanos)
+	}
+	if instruction.IdempotencyTTLNanos != 0 {
+		fmt.Fprintf(&source, ",IdempotencyTTLNanos:%d", instruction.IdempotencyTTLNanos)
+	}
+	if instruction.IdempotencyLeaseTTLNanos != 0 {
+		fmt.Fprintf(&source, ",IdempotencyLeaseTTLNanos:%d", instruction.IdempotencyLeaseTTLNanos)
+	}
+	if instruction.IdempotencyFlightTimeoutNanos != 0 {
+		fmt.Fprintf(&source, ",IdempotencyFlightTimeoutNanos:%d", instruction.IdempotencyFlightTimeoutNanos)
+	}
+	if instruction.IdempotencyMaxConcurrentFlights != 0 {
+		fmt.Fprintf(&source, ",IdempotencyMaxConcurrentFlights:%d", instruction.IdempotencyMaxConcurrentFlights)
+	}
+	if instruction.LockTTLNanos != 0 {
+		fmt.Fprintf(&source, ",LockTTLNanos:%d", instruction.LockTTLNanos)
+	}
+	source.WriteString("},")
 	return source.String()
 }
 

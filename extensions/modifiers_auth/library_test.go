@@ -15,7 +15,7 @@ func TestBundle_WiresModifiers(t *testing.T) {
 	ktest.RequireCondition(t, b.Fixtures != nil, "Fixtures is nil")
 	ktest.RequireCondition(t, b.SelfTest == nil, "duplicate inline SelfTest remains")
 
-	want := map[string]bool{"auth": false, "role": false, "perm": false, "feature": false}
+	want := map[string]bool{"auth": false, "role": false, "perm": false, "feature": false, "tenant": false, "role-any": false, "feature-any": false}
 	for _, m := range b.Modifiers {
 		if _, ok := want[m.Name]; !ok {
 			t.Errorf("unexpected modifier %q", m.Name)

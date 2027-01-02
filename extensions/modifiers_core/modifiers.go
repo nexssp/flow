@@ -1,6 +1,7 @@
 package modifiers_core
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -114,5 +115,33 @@ func Modifiers() []compiler.Modifier {
 			modifier.Name = d.Name
 			return modifier
 		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_core", "once"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Flag(d.Name, (*action.Builder[any, any]).Once)
+		}),
+		compiler.DescriptorModifier(compiler.MustModifierDescriptor("modifiers_core", "hedge"), func(d compiler.ModifierDescriptor) compiler.Modifier {
+			return compiler.Duration(d.Name, func(b *action.Builder[any, any], delay time.Duration) *action.Builder[any, any] {
+				return b.UseOnExecution(hedgedExecution(b, delay))
+			})
+		}),
+	}
+}
+
+// hedgedExecution adapts the kernel's action.Hedge to a builder-stage
+// modifier: Hedge needs a *BuiltAction, so the middleware wraps the
+// next stage of the chain (everything declared after :hedge plus the
+// handler) in a built action and hedges that, at its declared
+// position in the modifier order — exactly what the generated runner
+// does. The hedge name comes from the builder metadata, the same
+// name kernel Hedge stamps on its wrapper action.
+func hedgedExecution(b *action.Builder[any, any], delay time.Duration) action.Middleware[any, any] {
+	name := ""
+	if meta := b.Describe(); meta != nil {
+		name = meta.Name
+	}
+	return func(next action.Fn[any, any]) action.Fn[any, any] {
+		hedged := action.Hedge(name, action.New(name, next).Build(), delay).Build()
+		return func(ctx context.Context, req any) (any, error) {
+			return hedged.Do(ctx, req)
+		}
 	}
 }

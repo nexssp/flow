@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nexssp/kernel/action"
+	"github.com/nexssp/kernel/xctx"
 	"github.com/nexssp/kernel/xerr"
 
 	"github.com/nexssp/flow/compiler"
@@ -849,5 +850,711 @@ func TestGeneratedCircuitBreakerParamsReachHostBackend(t *testing.T) {
 	}
 	if len(backend.keys) != 1 || backend.keys[0] != "payments" {
 		t.Fatalf("backend keys = %v, want [payments]", backend.keys)
+	}
+}
+
+// --- Step 7: cheap modifiers + host lock/tx slots -------------------------
+
+// fakeFencedMutex records acquisitions and can be told to deny, so
+// lock tests observe the real kernel ExclusiveFenced contract
+// (key "<action>:lock:<key>", lease renewal, release) without a
+// distributed backend.
+type fakeFencedMutex struct {
+	mu        sync.Mutex
+	keys      []string
+	ttls      []time.Duration
+	deny      bool
+	acquires  int
+	releases  int
+	held      map[string]bool
+	nextFence int64
+}
+
+func newFakeFencedMutex() *fakeFencedMutex {
+	return &fakeFencedMutex{held: make(map[string]bool)}
+}
+
+func (f *fakeFencedMutex) Acquire(_ context.Context, key string, ttl time.Duration) (action.LockLease, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.keys = append(f.keys, key)
+	f.ttls = append(f.ttls, ttl)
+	if f.deny || f.held[key] {
+		return action.LockLease{}, false, nil
+	}
+	f.held[key] = true
+	f.acquires++
+	f.nextFence++
+	return action.LockLease{Key: key, Owner: "fake", Fence: f.nextFence}, true, nil
+}
+
+func (f *fakeFencedMutex) Renew(_ context.Context, lease action.LockLease, _ time.Duration) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.held[lease.Key], nil
+}
+
+func (f *fakeFencedMutex) Release(_ context.Context, lease action.LockLease) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.held[lease.Key] {
+		return false, nil
+	}
+	delete(f.held, lease.Key)
+	f.releases++
+	return true, nil
+}
+
+func (f *fakeFencedMutex) Keys() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.keys...)
+}
+
+// fakeMutex is the plain (unfenced) host lock used to prove the
+// Mutex-slot path stays on honest plain-lock semantics.
+type fakeMutex struct {
+	mu     sync.Mutex
+	keys   []string
+	held   map[string]bool
+	unlock int
+}
+
+func newFakeMutex() *fakeMutex { return &fakeMutex{held: make(map[string]bool)} }
+
+func (f *fakeMutex) TryLock(_ context.Context, key string, _ time.Duration) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.keys = append(f.keys, key)
+	if f.held[key] {
+		return false, nil
+	}
+	f.held[key] = true
+	return true, nil
+}
+
+func (f *fakeMutex) Unlock(_ context.Context, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.held, key)
+	f.unlock++
+	return nil
+}
+
+func (f *fakeMutex) Keys() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.keys...)
+}
+
+// fakeTxRunner runs the work function and records commit/rollback
+// the way a real transaction runner would: fn error => rollback.
+type fakeTxRunner struct {
+	mu        sync.Mutex
+	commits   int
+	rollbacks int
+}
+
+func (f *fakeTxRunner) RunInTx(ctx context.Context, fn func(context.Context) error) error {
+	if err := fn(ctx); err != nil {
+		f.mu.Lock()
+		f.rollbacks++
+		f.mu.Unlock()
+		return err
+	}
+	f.mu.Lock()
+	f.commits++
+	f.mu.Unlock()
+	return nil
+}
+
+func TestSourceExclusiveUsesHostFencedMutex(t *testing.T) {
+	var hits atomic.Int32
+	cfg := policyTestConfig(t, &hits)
+	mutex := newFakeFencedMutex()
+	cfg.FencedMutex = mutex
+	if _, err := runSource(t, cfg, `"in" -> probe.hit :exclusive`); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("handler hits = %d, want 1", hits.Load())
+	}
+	keys := mutex.Keys()
+	if len(keys) != 1 || keys[0] != "probe.hit:lock:probe.hit" {
+		t.Fatalf("lock keys = %v, want [probe.hit:lock:probe.hit]", keys)
+	}
+	mutex.mu.Lock()
+	defer mutex.mu.Unlock()
+	if mutex.ttls[0] != compiler.DefaultLockTTL {
+		t.Fatalf("lock ttl = %s, want compiler.DefaultLockTTL %s", mutex.ttls[0], compiler.DefaultLockTTL)
+	}
+	if mutex.releases != 1 {
+		t.Fatalf("releases = %d, want 1 (lease released after execution)", mutex.releases)
+	}
+}
+
+func TestSourceExclusiveTTLParamReachesHostMutex(t *testing.T) {
+	var hits atomic.Int32
+	cfg := policyTestConfig(t, &hits)
+	mutex := newFakeFencedMutex()
+	cfg.FencedMutex = mutex
+	if _, err := runSource(t, cfg, `"in" -> probe.hit :exclusive(ttl=10s)`); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	mutex.mu.Lock()
+	defer mutex.mu.Unlock()
+	if len(mutex.ttls) != 1 || mutex.ttls[0] != 10*time.Second {
+		t.Fatalf("lock ttls = %v, want [10s] from DSL param", mutex.ttls)
+	}
+}
+
+func TestSourceExclusiveUsesHostPlainMutexWhenNoFencedSlot(t *testing.T) {
+	var hits atomic.Int32
+	cfg := policyTestConfig(t, &hits)
+	mutex := newFakeMutex()
+	cfg.Mutex = mutex
+	if _, err := runSource(t, cfg, `"in" -> probe.hit :exclusive`); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("handler hits = %d, want 1", hits.Load())
+	}
+	keys := mutex.Keys()
+	if len(keys) != 1 || keys[0] != "probe.hit:lock:probe.hit" {
+		t.Fatalf("lock keys = %v, want [probe.hit:lock:probe.hit]", keys)
+	}
+	mutex.mu.Lock()
+	defer mutex.mu.Unlock()
+	if mutex.unlock != 1 {
+		t.Fatalf("unlocks = %d, want 1", mutex.unlock)
+	}
+}
+
+func TestSourceLeaderUsesHostFencedMutex(t *testing.T) {
+	var hits atomic.Int32
+	cfg := policyTestConfig(t, &hits)
+	mutex := newFakeFencedMutex()
+	cfg.FencedMutex = mutex
+	if _, err := runSource(t, cfg, `"in" -> probe.hit :leader`); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	keys := mutex.Keys()
+	if len(keys) != 1 || keys[0] != "probe.hit:lock:global_leader" {
+		t.Fatalf("lock keys = %v, want [probe.hit:lock:global_leader]", keys)
+	}
+}
+
+func TestSourceExclusiveDeniedSkipsHandler(t *testing.T) {
+	var hits atomic.Int32
+	cfg := policyTestConfig(t, &hits)
+	cfg.FencedMutex = &fakeFencedMutex{held: make(map[string]bool), deny: true}
+	if _, err := runSource(t, cfg, `"in" -> probe.hit :exclusive`); err == nil {
+		t.Fatal("Execute succeeded, want ErrLocked rejection")
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("handler hits = %d, want 0 (lock denied)", hits.Load())
+	}
+}
+
+func TestSourceExclusiveFallsBackToMemoryMutexWithoutSlots(t *testing.T) {
+	var hits atomic.Int32
+	cfg := policyTestConfig(t, &hits)
+	// No lock slots at all: the kernel MemoryFencedMutex fallback
+	// must run the handler exactly once (never a silent no-op).
+	if _, err := runSource(t, cfg, `"in" -> probe.hit :exclusive`); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("handler hits = %d, want 1", hits.Load())
+	}
+}
+
+func TestSourceTransactionalRunsInsideHostTxRunner(t *testing.T) {
+	var hits atomic.Int32
+	cfg := policyTestConfig(t, &hits)
+	tx := &fakeTxRunner{}
+	cfg.TxRunner = tx
+	if _, err := runSource(t, cfg, `"in" -> probe.hit :transactional`); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("handler hits = %d, want 1", hits.Load())
+	}
+	tx.mu.Lock()
+	defer tx.mu.Unlock()
+	if tx.commits != 1 || tx.rollbacks != 0 {
+		t.Fatalf("commits=%d rollbacks=%d, want 1/0", tx.commits, tx.rollbacks)
+	}
+}
+
+func TestSourceTransactionalWithoutTxRunnerFailsAtCompileTime(t *testing.T) {
+	var hits atomic.Int32
+	cfg := policyTestConfig(t, &hits)
+	_, err := runSource(t, cfg, `"in" -> probe.hit :transactional`)
+	if err == nil || !strings.Contains(err.Error(), "requires a host TxRunner") {
+		t.Fatalf("err = %v, want missing-TxRunner compile error", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("handler hits = %d, want 0", hits.Load())
+	}
+}
+
+func TestGeneratedExclusiveUsesHostFencedMutex(t *testing.T) {
+	var hits atomic.Int32
+	cfg, program := generatedGraph(t, &hits, []runner.GeneratedModifier{{Name: "exclusive"}})
+	mutex := newFakeFencedMutex()
+	cfg.FencedMutex = mutex
+	if _, err := runner.ExecuteGeneratedProgram(t.Context(), cfg, program, map[string]any{"v": 1}); err != nil {
+		t.Fatalf("ExecuteGeneratedProgram: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("handler hits = %d, want 1", hits.Load())
+	}
+	keys := mutex.Keys()
+	if len(keys) != 1 || keys[0] != "probe.hit:lock:probe.hit" {
+		t.Fatalf("lock keys = %v, want [probe.hit:lock:probe.hit]", keys)
+	}
+}
+
+func TestGeneratedLeaderUsesHostPlainMutex(t *testing.T) {
+	var hits atomic.Int32
+	cfg, program := generatedGraph(t, &hits, []runner.GeneratedModifier{{Name: "leader", LockTTLNanos: int64(5 * time.Second)}})
+	mutex := newFakeMutex()
+	cfg.Mutex = mutex
+	if _, err := runner.ExecuteGeneratedProgram(t.Context(), cfg, program, map[string]any{"v": 1}); err != nil {
+		t.Fatalf("ExecuteGeneratedProgram: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("handler hits = %d, want 1", hits.Load())
+	}
+	keys := mutex.Keys()
+	if len(keys) != 1 || keys[0] != "probe.hit:lock:global_leader" {
+		t.Fatalf("lock keys = %v, want [probe.hit:lock:global_leader]", keys)
+	}
+}
+
+func TestGeneratedLockFallsBackToMemoryMutexWithoutSlots(t *testing.T) {
+	var hits atomic.Int32
+	cfg, program := generatedGraph(t, &hits, []runner.GeneratedModifier{{Name: "exclusive"}})
+	if _, err := runner.ExecuteGeneratedProgram(t.Context(), cfg, program, map[string]any{"v": 1}); err != nil {
+		t.Fatalf("ExecuteGeneratedProgram: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("handler hits = %d, want 1", hits.Load())
+	}
+}
+
+func TestGeneratedTransactionalRunsInsideHostTxRunner(t *testing.T) {
+	var hits atomic.Int32
+	cfg, program := generatedGraph(t, &hits, []runner.GeneratedModifier{{Name: "transactional"}})
+	tx := &fakeTxRunner{}
+	cfg.TxRunner = tx
+	if _, err := runner.ExecuteGeneratedProgram(t.Context(), cfg, program, map[string]any{"v": 1}); err != nil {
+		t.Fatalf("ExecuteGeneratedProgram: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("handler hits = %d, want 1", hits.Load())
+	}
+	tx.mu.Lock()
+	defer tx.mu.Unlock()
+	if tx.commits != 1 || tx.rollbacks != 0 {
+		t.Fatalf("commits=%d rollbacks=%d, want 1/0", tx.commits, tx.rollbacks)
+	}
+}
+
+func TestGeneratedTransactionalWithoutTxRunnerFailsCall(t *testing.T) {
+	var hits atomic.Int32
+	cfg, program := generatedGraph(t, &hits, []runner.GeneratedModifier{{Name: "transactional"}})
+	_, err := runner.ExecuteGeneratedProgram(t.Context(), cfg, program, map[string]any{"v": 1})
+	if err == nil || !strings.Contains(err.Error(), "requires a host TxRunner") {
+		t.Fatalf("err = %v, want missing-TxRunner execution error", err)
+	}
+	// Permanent configuration error: a surrounding :retry must not
+	// treat it as transient (xerr.Unavailable would be retried).
+	if kind := xerr.KindFrom(err); kind != xerr.KindValidation {
+		t.Fatalf("err kind = %q, want Validation (permanent, not retried)", kind)
+	}
+	if xerr.IsTransient(err) {
+		t.Fatal("missing-TxRunner error is transient; a :retry would waste backoff retries on it")
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("handler hits = %d, want 0", hits.Load())
+	}
+}
+
+// slowFlakyAction fails its first attempt after blocking until ctx
+// cancellation (or a generous cap) and answers immediately on the
+// second — the kernel Hedge test shape. Attempts count every entry.
+func slowFlakyAction(name string, attempts *atomic.Int32) action.AnyAction {
+	return action.New(name, func(ctx context.Context, _ any) (any, error) {
+		if attempts.Add(1) == 1 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(2 * time.Second):
+				return "slow-primary", nil
+			}
+		}
+		return "hedged-fast", nil
+	}).Build()
+}
+
+func TestSourceHedgeLaunchesDelayedDuplicate(t *testing.T) {
+	var attempts atomic.Int32
+	cfg, err := runner.BuildConfig(append(native.Bundles(), compiler.Bundle{
+		ID:        "hedge-source-test",
+		Libraries: []action.Library{{Name: "probe", Actions: []action.AnyAction{slowFlakyAction("probe.slow", &attempts)}}},
+	}))
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	if _, err := runner.Execute(t.Context(), cfg, `"in" -> probe.slow :hedge=20ms`, "hedge.nflow", map[string]any{"v": 1}); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("attempts = %d, want 2 (delayed duplicate launched)", attempts.Load())
+	}
+}
+
+func TestGeneratedHedgeLaunchesDelayedDuplicate(t *testing.T) {
+	var attempts atomic.Int32
+	target := slowFlakyAction("probe.slow", &attempts)
+	graph := runner.NewGeneratedModifierAction(target, []runner.GeneratedModifier{{Name: "hedge", DurationNanos: int64(20 * time.Millisecond)}})
+	cfg, err := runner.BuildGeneratedConfig([]compiler.RuntimeBundle{{
+		ID:        "hedge-generated-test",
+		Libraries: []action.Library{{Name: "probe", Actions: []action.AnyAction{target}}},
+	}})
+	if err != nil {
+		t.Fatalf("BuildGeneratedConfig: %v", err)
+	}
+	program, err := runner.NewGeneratedProgram("hedge-generated.nflow", strings.Repeat("c", 64), nil, graph)
+	if err != nil {
+		t.Fatalf("NewGeneratedProgram: %v", err)
+	}
+	if _, err := runner.ExecuteGeneratedProgram(t.Context(), cfg, program, map[string]any{"v": 1}); err != nil {
+		t.Fatalf("ExecuteGeneratedProgram: %v", err)
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("attempts = %d, want 2 (delayed duplicate launched)", attempts.Load())
+	}
+}
+
+// TestHedgeFastPrimaryDoesNotDuplicate is the mutation-sensitive
+// companion: with a delay far beyond the primary's runtime the
+// hedge must not launch a second attempt. If :hedge were wired to
+// run the action twice unconditionally, both hedge tests fail.
+func TestHedgeFastPrimaryDoesNotDuplicate(t *testing.T) {
+	var attempts atomic.Int32
+	// Use an immediate handler so the primary wins long before the
+	// (hour-long) hedge delay elapses.
+	fast := action.New("probe.fast", func(_ context.Context, _ any) (any, error) {
+		attempts.Add(1)
+		return "fast", nil
+	}).Build()
+	graph := runner.NewGeneratedModifierAction(fast, []runner.GeneratedModifier{{Name: "hedge", DurationNanos: int64(time.Hour)}})
+	cfg, err := runner.BuildGeneratedConfig([]compiler.RuntimeBundle{{
+		ID:        "hedge-fast-test",
+		Libraries: []action.Library{{Name: "probe", Actions: []action.AnyAction{fast}}},
+	}})
+	if err != nil {
+		t.Fatalf("BuildGeneratedConfig: %v", err)
+	}
+	program, err := runner.NewGeneratedProgram("hedge-fast.nflow", strings.Repeat("d", 64), nil, graph)
+	if err != nil {
+		t.Fatalf("NewGeneratedProgram: %v", err)
+	}
+	if _, err := runner.ExecuteGeneratedProgram(t.Context(), cfg, program, map[string]any{"v": 1}); err != nil {
+		t.Fatalf("ExecuteGeneratedProgram: %v", err)
+	}
+	if attempts.Load() != 1 {
+		t.Fatalf("attempts = %d, want 1 (primary finished before hedge delay)", attempts.Load())
+	}
+}
+
+func TestGeneratedOnceExecutesHandlerOnce(t *testing.T) {
+	var hits atomic.Int32
+	target := action.New("probe.once", func(_ context.Context, input any) (any, error) {
+		hits.Add(1)
+		return input, nil
+	}).Build()
+	graph := runner.NewGeneratedModifierAction(target, []runner.GeneratedModifier{{Name: "once"}})
+	for range 2 {
+		if _, err := graph.DoAny(t.Context(), map[string]any{"v": 1}); err != nil {
+			t.Fatalf("DoAny: %v", err)
+		}
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("handler hits = %d, want 1 (Once caches the first outcome)", hits.Load())
+	}
+}
+
+func TestSourceOnceRunsHandlerOncePerExecution(t *testing.T) {
+	var hits atomic.Int32
+	cfg := policyTestConfig(t, &hits)
+	if _, err := runSource(t, cfg, `"in" -> probe.hit :once`); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("handler hits = %d, want 1", hits.Load())
+	}
+}
+
+// TestStep7AuthGuardsAllowAndDenyBothPaths covers the B8 matrix:
+// :tenant/:role-any/:feature-any allow when the context identity
+// satisfies the guard and deny (handler never runs) otherwise, on
+// both the source and generated paths. Legacy :role/:feature AND
+// semantics are pinned unchanged alongside.
+func TestStep7AuthGuardsAllowAndDenyBothPaths(t *testing.T) {
+	cases := []struct {
+		name    string
+		source  string
+		genName string
+		genVals []string
+		allow   bool
+	}{
+		{"tenant-allow", `"in" -> probe.hit :tenant`, "tenant", nil, true},
+		{"tenant-deny", `"in" -> probe.hit :tenant`, "tenant", nil, false},
+		{"role-any-one-of", `"in" -> probe.hit :role-any=admin,auditor`, "role-any", []string{"admin", "auditor"}, true},
+		{"role-any-deny", `"in" -> probe.hit :role-any=admin,auditor`, "role-any", []string{"admin", "auditor"}, false},
+		{"feature-any-one-of", `"in" -> probe.hit :feature-any=beta,premium`, "feature-any", []string{"beta", "premium"}, true},
+		{"feature-any-deny", `"in" -> probe.hit :feature-any=beta,premium`, "feature-any", []string{"beta", "premium"}, false},
+		{"legacy-role-and", `"in" -> probe.hit :role=admin,auditor`, "role", []string{"admin", "auditor"}, false},
+		{"legacy-feature-and", `"in" -> probe.hit :feature=beta,premium`, "feature", []string{"beta", "premium"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			if tc.allow || strings.HasPrefix(tc.name, "legacy") {
+				// Satisfying identity: tenant set, one listed role,
+				// one listed feature. Legacy AND guards still deny
+				// because only one of their two values is present.
+				ctx = xctx.WithTenantID(ctx, "tenant-a")
+				ctx = xctx.WithRoles(ctx, []string{"auditor"})
+				ctx = xctx.WithFeatures(ctx, []string{"premium"})
+			}
+			var sourceHits atomic.Int32
+			cfg := policyTestConfig(t, &sourceHits)
+			_, sourceErr := runner.Execute(ctx, cfg, tc.source, "auth-step7.nflow", map[string]any{"v": 1})
+			var genHits atomic.Int32
+			genTarget := action.New("probe.hit", func(_ context.Context, input any) (any, error) {
+				genHits.Add(1)
+				return input, nil
+			}).Build()
+			graph := runner.NewGeneratedModifierAction(genTarget, []runner.GeneratedModifier{{Name: tc.genName, StringValues: tc.genVals}})
+			genCfg, err := runner.BuildGeneratedConfig([]compiler.RuntimeBundle{{
+				ID:        "auth-step7-generated-test",
+				Libraries: []action.Library{{Name: "probe", Actions: []action.AnyAction{genTarget}}},
+			}})
+			if err != nil {
+				t.Fatalf("BuildGeneratedConfig: %v", err)
+			}
+			program, err := runner.NewGeneratedProgram("auth-step7-generated.nflow", strings.Repeat("e", 64), nil, graph)
+			if err != nil {
+				t.Fatalf("NewGeneratedProgram: %v", err)
+			}
+			_, genErr := runner.ExecuteGeneratedProgram(ctx, genCfg, program, map[string]any{"v": 1})
+			if tc.allow {
+				if sourceErr != nil || genErr != nil {
+					t.Fatalf("allow: source err=%v generated err=%v, want both nil", sourceErr, genErr)
+				}
+				if sourceHits.Load() != 1 || genHits.Load() != 1 {
+					t.Fatalf("allow hits source=%d generated=%d, want 1/1", sourceHits.Load(), genHits.Load())
+				}
+				return
+			}
+			if sourceErr == nil || genErr == nil {
+				t.Fatalf("deny: source err=%v generated err=%v, want both rejected", sourceErr, genErr)
+			}
+			if sourceHits.Load() != 0 || genHits.Load() != 0 {
+				t.Fatalf("deny hits source=%d generated=%d, want 0/0", sourceHits.Load(), genHits.Load())
+			}
+		})
+	}
+}
+
+// TestGeneratedHedgePreservesBuilderMetadata pins fix #3 of the
+// Step 7 review round: wrapping via action.Hedge returned a fresh
+// Builder carrying only the wrapper name, silently dropping the
+// Description/Tags declared on the target builder before :hedge.
+func TestGeneratedHedgePreservesBuilderMetadata(t *testing.T) {
+	target := action.New("probe.meta", func(_ context.Context, input any) (any, error) {
+		return input, nil
+	}).Description("declared before hedge").Build()
+	graph := runner.NewGeneratedModifierAction(target, []runner.GeneratedModifier{{Name: "hedge", DurationNanos: int64(time.Second)}})
+	meta := graph.Describe()
+	if meta == nil {
+		t.Fatal("graph Describe() = nil")
+	}
+	if meta.Description != "declared before hedge" {
+		t.Fatalf("meta.Description = %q, want %q (hedge wrap dropped builder metadata)", meta.Description, "declared before hedge")
+	}
+	if meta.Name != "probe.meta" {
+		t.Fatalf("meta.Name = %q, want probe.meta", meta.Name)
+	}
+}
+
+// TestGeneratedHedgeDoesNotDoubleApplyRateLimit pins the Step 7
+// round-2 blocker: applyGeneratedHedge built builder.Build() into
+// the hedged action while the same builder kept its earlier
+// middlewares, so :rate_limit declared before :hedge ran twice per
+// attempt — with a one-token bucket the inner copy was rejected
+// and the first call failed. The hedge must wrap only the
+// downstream chain (next), exactly like the source path's
+// hedgedExecution, so earlier middleware runs once, outside the
+// hedge.
+func TestGeneratedHedgeDoesNotDoubleApplyRateLimit(t *testing.T) {
+	var hits atomic.Int32
+	cfg, program := generatedGraph(t, &hits, []runner.GeneratedModifier{
+		{Name: "rate_limit", IntValue: 1},
+		{Name: "hedge", DurationNanos: int64(time.Hour)},
+	})
+
+	result, err := runner.ExecuteGeneratedProgram(t.Context(), cfg, program, map[string]any{"v": 1})
+	if err != nil {
+		t.Fatalf("ExecuteGeneratedProgram: %v (earlier middleware applied twice inside the hedge)", err)
+	}
+	if result.Output == nil {
+		t.Fatal("output is nil")
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("handler hits = %d, want 1", hits.Load())
+	}
+}
+
+// TestGeneratedHedgeDoesNotDoubleApplyExclusive is the same pin
+// for :exclusive: the inner copy used to fail acquiring the very
+// lock the outer copy held (fail-fast ErrLocked), so
+// :exclusive :hedge=... always errored on the generated path.
+func TestGeneratedHedgeDoesNotDoubleApplyExclusive(t *testing.T) {
+	var hits atomic.Int32
+	cfg, program := generatedGraph(t, &hits, []runner.GeneratedModifier{
+		{Name: "exclusive"},
+		{Name: "hedge", DurationNanos: int64(time.Hour)},
+	})
+
+	result, err := runner.ExecuteGeneratedProgram(t.Context(), cfg, program, map[string]any{"v": 1})
+	if err != nil {
+		t.Fatalf("ExecuteGeneratedProgram: %v (earlier middleware applied twice inside the hedge)", err)
+	}
+	if result.Output == nil {
+		t.Fatal("output is nil")
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("handler hits = %d, want 1", hits.Load())
+	}
+}
+
+// blockingHitAction returns a handler that signals entry on entered
+// (first call only) and blocks until release is closed, so tests can
+// hold a lock while a second call arrives.
+func blockingHitAction(name string, hits *atomic.Int32, entered chan<- struct{}, release <-chan struct{}) action.AnyAction {
+	return action.New(name, func(ctx context.Context, input any) (any, error) {
+		if hits.Add(1) == 1 {
+			close(entered)
+		}
+		select {
+		case <-release:
+			return input, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}).Build()
+}
+
+// TestSourceExclusiveFallbackActuallySerializes strengthens the
+// memory-fallback test. Source Execute recompiles per call, so
+// each compilation gets its own rewrite (and fallback mutex):
+// two overlapping Executes therefore do NOT exclude each other —
+// cross-execution exclusivity needs a host Mutex/FencedMutex slot,
+// exactly like :cache's local layer vs host layers. What the
+// fallback guarantees is that the lock is installed (never a
+// silent no-op): within one compilation the same built action
+// excludes overlapping executions fail-fast (ErrLocked/Conflict).
+func TestSourceExclusiveFallbackActuallySerializes(t *testing.T) {
+	var hits atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	hit := blockingHitAction("probe.block", &hits, entered, release)
+	cfg, err := runner.BuildConfig(append(native.Bundles(), compiler.Bundle{
+		ID:        "policy-services-fallback-test",
+		Libraries: []action.Library{{Name: "probe", Actions: []action.AnyAction{hit}}},
+	}))
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	// Compile once, then run the same built action twice
+	// concurrently: the fallback lock must keep the second out.
+	compiled, err := runner.Compile(t.Context(), cfg, `"in" -> probe.block :exclusive`, "policy.nflow")
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := compiled.Program.DoAny(t.Context(), map[string]any{"v": 1})
+		done <- err
+	}()
+	<-entered
+	if _, err := compiled.Program.DoAny(t.Context(), map[string]any{"v": 1}); err == nil {
+		t.Fatal("second overlapping run succeeded, want lock-conflict rejection")
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("handler hits while first call blocked = %d, want 1 (second call kept out)", got)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	// Per-compilation scoping (documented): a fresh Execute
+	// recompiles and gets a fresh fallback mutex, so it runs
+	// independently — host slots provide cross-execution locking.
+	if _, err := runner.Execute(t.Context(), cfg, `"in" -> probe.block :exclusive`, "policy.nflow", map[string]any{"v": 1}); err != nil {
+		t.Fatalf("fresh Execute after release: %v", err)
+	}
+}
+
+// TestGeneratedExclusiveFallbackActuallySerializes is the generated
+// counterpart: while the first call holds the per-graph fallback
+// lock, a second overlapping execution fails fast with the
+// lock-conflict error and never enters the handler.
+func TestGeneratedExclusiveFallbackActuallySerializes(t *testing.T) {
+	var hits atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	target := blockingHitAction("probe.block", &hits, entered, release)
+	graph := runner.NewGeneratedModifierAction(target, []runner.GeneratedModifier{{Name: "exclusive"}})
+	cfg, err := runner.BuildGeneratedConfig([]compiler.RuntimeBundle{{
+		ID:        "policy-services-generated-fallback-test",
+		Libraries: []action.Library{{Name: "probe", Actions: []action.AnyAction{target}}},
+	}})
+	if err != nil {
+		t.Fatalf("BuildGeneratedConfig: %v", err)
+	}
+	program, err := runner.NewGeneratedProgram("policy-generated.nflow", strings.Repeat("b", 64), nil, graph)
+	if err != nil {
+		t.Fatalf("NewGeneratedProgram: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := runner.ExecuteGeneratedProgram(t.Context(), cfg, program, map[string]any{"v": 1})
+		done <- err
+	}()
+	<-entered
+	if _, err := runner.ExecuteGeneratedProgram(t.Context(), cfg, program, map[string]any{"v": 1}); err == nil {
+		t.Fatal("second overlapping execution succeeded, want lock-conflict rejection")
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("handler hits while first call blocked = %d, want 1 (second call kept out)", got)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("first call finished early: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("first ExecuteGeneratedProgram: %v", err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("handler hits = %d, want 1 (only the lock holder ran)", got)
 	}
 }

@@ -151,17 +151,22 @@ type PolicyServices struct {
 	// Ignored when CircuitBreakerBackend is set.
 	CircuitBreakerRegistry *action.CircuitBreakerRegistry
 
-	// Mutex, when non-nil, backs future :exclusive/:leader modifiers.
-	// Reserved in Step 1: no modifier consumes it yet.
+	// Mutex, when non-nil, backs :exclusive/:leader with plain
+	// (unfenced) kernel locks — used only when FencedMutex is unset.
+	// When both lock slots are nil the modifiers fall back to the
+	// kernel's process-local MemoryFencedMutex.
 	Mutex action.Mutex
 
-	// FencedMutex, when non-nil, backs future :exclusive/:leader
-	// modifiers with ownership-checked leases. Reserved in Step 1: no
-	// modifier consumes it yet.
+	// FencedMutex, when non-nil, backs :exclusive/:leader with
+	// ownership-checked leases (kernel ExclusiveFenced /
+	// LeaderOnlyFenced, renewed while the action runs). Preferred
+	// over Mutex when both are set.
 	FencedMutex action.FencedMutex
 
-	// TxRunner, when non-nil, backs a future :transactional modifier.
-	// Reserved in Step 1: no modifier consumes it yet.
+	// TxRunner backs :transactional. There is no local fallback:
+	// the source runner rejects :transactional at compile time and
+	// the generated runner fails the call with a descriptive error
+	// when this slot is unset.
 	TxRunner action.TxRunner
 
 	// HistorySink, when non-nil, receives one record per action

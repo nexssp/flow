@@ -116,6 +116,19 @@ func TestModifierParityAcceptance(t *testing.T) {
 		{"role", `"in" -> probe.hit :role=admin`, []runner.GeneratedModifier{{Name: "role", StringValues: []string{"admin"}}}, true},
 		{"perm", `"in" -> probe.hit :perm=write`, []runner.GeneratedModifier{{Name: "perm", StringValues: []string{"write"}}}, true},
 		{"feature", `"in" -> probe.hit :feature=flag`, []runner.GeneratedModifier{{Name: "feature", StringValues: []string{"flag"}}}, true},
+		{"once", `"in" -> probe.hit :once`, []runner.GeneratedModifier{{Name: "once"}}, false},
+		{"hedge", `"in" -> probe.hit :hedge=200ms`, []runner.GeneratedModifier{{Name: "hedge", DurationNanos: int64(200 * time.Millisecond)}}, false},
+		{"exclusive", `"in" -> probe.hit :exclusive`, []runner.GeneratedModifier{{Name: "exclusive"}}, false},
+		{"leader", `"in" -> probe.hit :leader`, []runner.GeneratedModifier{{Name: "leader"}}, false},
+		// No host TxRunner is bound on either path: the source runner
+		// rejects at compile time and the generated runner fails the
+		// call with a descriptive error, both before the handler runs
+		// (authDeny-style zero-hit parity; the happy path with a fake
+		// TxRunner is covered in policy_services_test.go).
+		{"transactional", `"in" -> probe.hit :transactional`, []runner.GeneratedModifier{{Name: "transactional"}}, true},
+		{"tenant", `"in" -> probe.hit :tenant`, []runner.GeneratedModifier{{Name: "tenant"}}, true},
+		{"role-any", `"in" -> probe.hit :role-any=admin,auditor`, []runner.GeneratedModifier{{Name: "role-any", StringValues: []string{"admin", "auditor"}}}, true},
+		{"feature-any", `"in" -> probe.hit :feature-any=beta,premium`, []runner.GeneratedModifier{{Name: "feature-any", StringValues: []string{"beta", "premium"}}}, true},
 	}
 	// Every descriptor must be covered by this table.
 	covered := make(map[string]bool, len(cases))
@@ -187,6 +200,15 @@ func TestModifierParityInvalidValuesRejectedByBoth(t *testing.T) {
 		{"circuit-unknown-param", `"in" -> probe.hit :circuit_breaker(bogus=1)`, []runner.GeneratedModifier{{Name: "circuit_breaker", CircuitFailureThreshold: -1}}, "unknown circuit_breaker parameter"},
 		{"list-empty", `"in" -> probe.hit :tag=`, []runner.GeneratedModifier{{Name: "tag"}}, ""},
 		{"example-bad-json", `"in" -> probe.hit :example='notjson'`, []runner.GeneratedModifier{{Name: "example", StringValue: "notjson"}}, "JSON"},
+		{"hedge-zero", `"in" -> probe.hit :hedge=0s`, []runner.GeneratedModifier{{Name: "hedge"}}, "positive duration"},
+		{"hedge-negative", `"in" -> probe.hit :hedge=-1s`, []runner.GeneratedModifier{{Name: "hedge", DurationNanos: -int64(time.Second)}}, "positive duration"},
+		{"once-with-value", `"in" -> probe.hit :once=yes`, []runner.GeneratedModifier{{Name: "once", StringValue: "yes"}}, "flag does not take a value"},
+		{"exclusive-with-value", `"in" -> probe.hit :exclusive=yes`, []runner.GeneratedModifier{{Name: "exclusive", StringValue: "yes"}}, "flag does not take a value"},
+		{"leader-with-value", `"in" -> probe.hit :leader=yes`, []runner.GeneratedModifier{{Name: "leader", StringValue: "yes"}}, "flag does not take a value"},
+		{"transactional-with-value", `"in" -> probe.hit :transactional=yes`, []runner.GeneratedModifier{{Name: "transactional", StringValue: "yes"}}, "flag does not take a value"},
+		{"exclusive-bad-ttl", `"in" -> probe.hit :exclusive(ttl=0s)`, []runner.GeneratedModifier{{Name: "exclusive", LockTTLNanos: -1}}, "positive duration"},
+		{"leader-unknown-param", `"in" -> probe.hit :leader(bogus=1)`, []runner.GeneratedModifier{{Name: "leader", LockTTLNanos: -1}}, "unknown lock parameter"},
+		{"role-any-empty", `"in" -> probe.hit :role-any=`, []runner.GeneratedModifier{{Name: "role-any"}}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -246,6 +268,11 @@ func TestModifierParityDuplicateUniqueSourceRejectsGeneratedStacks(t *testing.T)
 		{"rate_limit", `"in" -> probe.hit :rate_limit=5 :rate_limit=6`, []runner.GeneratedModifier{{Name: "rate_limit", IntValue: 5}, {Name: "rate_limit", IntValue: 6}}},
 		{"circuit_breaker", `"in" -> probe.hit :circuit_breaker=a :circuit_breaker=b`, []runner.GeneratedModifier{{Name: "circuit_breaker", StringValue: "a", CircuitFailureThreshold: 5, CircuitResetTimeoutNanos: int64(30 * time.Second)}, {Name: "circuit_breaker", StringValue: "b", CircuitFailureThreshold: 5, CircuitResetTimeoutNanos: int64(30 * time.Second)}}},
 		{"example", `"in" -> probe.hit :example='{"v":1}' :example='{"v":2}'`, []runner.GeneratedModifier{{Name: "example", StringValue: `{"v":1}`}, {Name: "example", StringValue: `{"v":2}`}}},
+		{"once", `"in" -> probe.hit :once :once`, []runner.GeneratedModifier{{Name: "once"}, {Name: "once"}}},
+		{"hedge", `"in" -> probe.hit :hedge=100ms :hedge=200ms`, []runner.GeneratedModifier{{Name: "hedge", DurationNanos: int64(100 * time.Millisecond)}, {Name: "hedge", DurationNanos: int64(200 * time.Millisecond)}}},
+		{"exclusive", `"in" -> probe.hit :exclusive :exclusive`, []runner.GeneratedModifier{{Name: "exclusive"}, {Name: "exclusive"}}},
+		{"leader", `"in" -> probe.hit :leader :leader`, []runner.GeneratedModifier{{Name: "leader"}, {Name: "leader"}}},
+		{"transactional", `"in" -> probe.hit :transactional :transactional`, []runner.GeneratedModifier{{Name: "transactional"}, {Name: "transactional"}}},
 	}
 	// Every Unique descriptor must be covered by this table.
 	covered := make(map[string]bool, len(cases))
@@ -261,7 +288,13 @@ func TestModifierParityDuplicateUniqueSourceRejectsGeneratedStacks(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var sourceHits atomic.Int32
-			err := runParitySource(t, parityConfig(t, &sourceHits), tc.source)
+			sourceCfg := parityConfig(t, &sourceHits)
+			if tc.name == "transactional" {
+				// The duplicate check runs after the host-slot check
+				// would fail, so bind a TxRunner to reach it.
+				sourceCfg.TxRunner = &fakeTxRunner{}
+			}
+			err := runParitySource(t, sourceCfg, tc.source)
 			if err == nil || !strings.Contains(err.Error(), "not repeatable") {
 				t.Fatalf("source err = %v, want not-repeatable rejection", err)
 			}
@@ -288,6 +321,27 @@ func TestModifierParityDuplicateUniqueSourceRejectsGeneratedStacks(t *testing.T)
 				}
 				if generatedHits.Load() != 0 {
 					t.Fatalf("generated handler hits = %d, want 0", generatedHits.Load())
+				}
+			case "transactional":
+				// Generated duplicates stack two delegating
+				// TxRunner wrappers; with no host TxRunner bound the
+				// outer one fails the call before the handler runs.
+				if err == nil {
+					t.Fatal("generated err = nil, want missing-TxRunner error for duplicate :transactional")
+				}
+				if generatedHits.Load() != 0 {
+					t.Fatalf("generated handler hits = %d, want 0", generatedHits.Load())
+				}
+			case "once", "hedge", "exclusive", "leader":
+				// Duplicates stack in the generated runner: nested
+				// Once caches, nested hedges see a fast primary,
+				// nested locks re-acquire after release. The handler
+				// runs exactly once.
+				if err != nil {
+					t.Fatalf("generated err = %v, want success with stacked duplicates", err)
+				}
+				if generatedHits.Load() != 1 {
+					t.Fatalf("generated handler hits = %d, want 1", generatedHits.Load())
 				}
 			default:
 				// timeout/concurrency/cache/example duplicates stack
@@ -335,6 +389,10 @@ func TestModifierParityUnsupportedParamsSourceRejected(t *testing.T) {
 		{"resilience-timeout", `"in" -> probe.hit :timeout=5s(bogus=1)`},
 		{"resilience-concurrency", `"in" -> probe.hit :concurrency=4(x=1)`},
 		{"resilience-retry", `"in" -> probe.hit :retry=2(n=2)`},
+		{"once-params", `"in" -> probe.hit :once(x=1)`},
+		{"hedge-params", `"in" -> probe.hit :hedge=100ms(x=1)`},
+		{"transactional-params", `"in" -> probe.hit :transactional(x=1)`},
+		{"tenant-params", `"in" -> probe.hit :tenant(x=1)`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

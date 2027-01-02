@@ -58,6 +58,15 @@ func withGeneratedPolicyServices(ctx context.Context, cfg GeneratedConfig) conte
 		if cfg.CircuitBreakerBackend != nil {
 			merged.CircuitBreakerBackend = cfg.CircuitBreakerBackend
 		}
+		if cfg.Mutex != nil {
+			merged.Mutex = cfg.Mutex
+		}
+		if cfg.FencedMutex != nil {
+			merged.FencedMutex = cfg.FencedMutex
+		}
+		if cfg.TxRunner != nil {
+			merged.TxRunner = cfg.TxRunner
+		}
 		ctx = generatedPolicyServicesKey.With(ctx, merged)
 	}
 	return ctx

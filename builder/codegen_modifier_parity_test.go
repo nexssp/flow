@@ -52,6 +52,14 @@ func TestGeneratedParseModifierInstructionDescriptorParity(t *testing.T) {
 		"role":            "admin",
 		"perm":            "write",
 		"feature":         "flag",
+		"once":            "",
+		"hedge":           "200ms",
+		"exclusive":       "",
+		"leader":          "",
+		"transactional":   "",
+		"tenant":          "",
+		"role-any":        "admin,auditor",
+		"feature-any":     "beta,premium",
 	}
 	for _, descriptor := range compiler.ModifierDescriptors() {
 		raw, ok := valid[descriptor.Name]
@@ -208,10 +216,38 @@ func TestGeneratedParseModifierInstructionParams(t *testing.T) {
 		{"circuit_breaker", "", map[string]string{"reset": "0s"}, "positive duration"},
 		{"retry", "2", map[string]string{"n": "2"}, "does not accept parameters"},
 		{"timeout", "5s", map[string]string{"x": "1"}, "does not accept parameters"},
+		{"once", "", map[string]string{"x": "1"}, "does not accept parameters"},
+		{"hedge", "100ms", map[string]string{"x": "1"}, "does not accept parameters"},
+		{"transactional", "", map[string]string{"x": "1"}, "does not accept parameters"},
+		{"exclusive", "", map[string]string{"bogus": "1"}, "unknown lock parameter"},
+		{"exclusive", "", map[string]string{"ttl": "0s"}, "positive duration"},
+		{"leader", "", map[string]string{"bogus": "1"}, "unknown lock parameter"},
+		{"hedge", "0s", nil, "positive duration"},
 	}
 	for _, tc := range invalid {
 		if _, err := generatedParseModifierInstruction(tc.name, tc.raw, tc.params, settings); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s params=%v err = %v, want substring %q", tc.name, tc.params, err, tc.want)
 		}
+	}
+	// Lock TTL: explicit ttl folds into LockTTLNanos and is emitted
+	// verbatim; the bare flag keeps zero (runner resolves
+	// compiler.DefaultLockTTL), exactly like the source advisor.
+	lock, err := generatedParseModifierInstruction("exclusive", "", map[string]string{"ttl": "10s"}, settings)
+	if err != nil {
+		t.Fatalf("exclusive ttl: %v", err)
+	}
+	if lock.LockTTLNanos != int64(10*time.Second) {
+		t.Errorf("exclusive LockTTLNanos = %d, want %d", lock.LockTTLNanos, int64(10*time.Second))
+	}
+	lockExpr := generatedModifierInstructionsExpression([]generatedModifierInstruction{lock})
+	if !strings.Contains(lockExpr, "LockTTLNanos:") {
+		t.Errorf("emitted expression %q missing field %q", lockExpr, "LockTTLNanos:")
+	}
+	bareLock, err := generatedParseModifierInstruction("leader", "", nil, settings)
+	if err != nil {
+		t.Fatalf("leader bare: %v", err)
+	}
+	if bareLock.LockTTLNanos != 0 {
+		t.Errorf("bare leader LockTTLNanos = %d, want 0 (runner default)", bareLock.LockTTLNanos)
 	}
 }

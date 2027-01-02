@@ -1,7 +1,8 @@
 // Package modifiers_core ships the execution modifiers :timeout=,
 // :retry=, :concurrency=, :cache=, :coalesce, :dedup, :idempotent,
-// and :rate_limit=. Each calls a Builder method that installs
-// middleware; none is metadata-only.
+// :rate_limit=, :once, and :hedge=. Each calls a Builder method that
+// installs middleware; none is metadata-only. (:exclusive/:leader/
+// :transactional are consumed by the runner policy advisor, not here.)
 //
 // Typical use:
 //

@@ -1,0 +1,3 @@
+@description "Run the handler at most once per built action with :once"
+@assert: result == "ok"
+"ok" -> noop :once

@@ -36,6 +36,13 @@ type ModifierDescriptor struct {
 	GeneratedCircuit bool
 }
 
+// Built-in lock modifier names (Step 7). Single source for the
+// string literals the runner and builder switch on.
+const (
+	ModifierExclusive = "exclusive"
+	ModifierLeader    = "leader"
+)
+
 // ModifierDescriptors returns a copy of the canonical built-in
 // modifier vocabulary in declaration order. Callers may mutate the
 // returned slice freely; package state is never exposed.
@@ -51,9 +58,20 @@ var modifierDescriptors = []ModifierDescriptor{
 	{Name: "cache", Kind: ModifierKindDuration, Owner: OwnerKernel, Unique: true, Inheritable: true},
 	{Name: "coalesce", Kind: ModifierKindFlag, Owner: OwnerKernel, Inheritable: true},
 	{Name: "dedup", Kind: ModifierKindFlag, Owner: OwnerKernel, Inheritable: true},
+	{Name: "once", Kind: ModifierKindFlag, Owner: OwnerKernel, Unique: true, Inheritable: true, Example: ":once"},
+	{Name: "hedge", Kind: ModifierKindDuration, Owner: OwnerKernel, Unique: true, Inheritable: true, Example: ":hedge=200ms"},
 	{Name: "idempotent", Kind: ModifierKindFlag, Owner: OwnerKernel, Inheritable: true},
 	{Name: "rate_limit", Kind: ModifierKindInt, Owner: OwnerKernel, Unique: true, Inheritable: true},
 	{Name: "circuit_breaker", Kind: ModifierKindString, Owner: OwnerKernel, Unique: true, Inheritable: true, Example: ":circuit_breaker=payments", GeneratedCircuit: true},
+	// Host-slot coordination modifiers (Step 7): the lock and
+	// transaction backends come from PolicyServices.Mutex /
+	// FencedMutex / TxRunner. Consumed by the runner's
+	// compile-policy advisor on the source path (never by a
+	// bundle table), so they are registered as kernel-owned
+	// vocabulary without a modifiers_core table entry.
+	{Name: "exclusive", Kind: ModifierKindFlag, Owner: OwnerKernel, Unique: true, Inheritable: true, Example: ":exclusive"},
+	{Name: "leader", Kind: ModifierKindFlag, Owner: OwnerKernel, Unique: true, Inheritable: true, Example: ":leader"},
+	{Name: "transactional", Kind: ModifierKindFlag, Owner: OwnerKernel, Unique: true, Inheritable: true, Example: ":transactional"},
 
 	// Metadata modifiers (modifiers_meta). None are inheritable:
 	// they describe the wrapper they were declared on.
@@ -73,9 +91,12 @@ var modifierDescriptors = []ModifierDescriptor{
 
 	// Identity guards (modifiers_auth).
 	{Name: "auth", Kind: ModifierKindFlag, Owner: OwnerBundle},
+	{Name: "tenant", Kind: ModifierKindFlag, Owner: OwnerBundle, Example: ":tenant"},
 	{Name: "role", Kind: ModifierKindStringList, Owner: OwnerBundle},
+	{Name: "role-any", Kind: ModifierKindStringList, Owner: OwnerBundle, Example: ":role-any=admin,auditor"},
 	{Name: "perm", Kind: ModifierKindStringList, Owner: OwnerBundle},
 	{Name: "feature", Kind: ModifierKindStringList, Owner: OwnerBundle},
+	{Name: "feature-any", Kind: ModifierKindStringList, Owner: OwnerBundle, Example: ":feature-any=beta,premium"},
 }
 
 var modifierDescriptorByName = func() map[string]ModifierDescriptor {
@@ -130,6 +151,39 @@ const (
 	DefaultRetryMaxBackoff = 2 * time.Second
 )
 
+// DefaultLockTTL is the lease TTL both lock modifiers hand to the
+// host mutex when the DSL declares no parenthesized ttl parameter
+// (":exclusive(ttl=10s)"). It is above the kernel fenced lock's
+// 300ms minimum and matches the order of a typical request-scoped
+// critical section; hosts whose sections run longer override it
+// per modifier occurrence in the DSL.
+const DefaultLockTTL = 30 * time.Second
+
+// ParseModifierLockTTL resolves the optional ttl parameter of
+// :exclusive/:leader through the shared positive-duration rule.
+// An empty parameter map yields DefaultLockTTL, so the bare flag
+// and ":exclusive(ttl=10s)" share one code path on every runner.
+func ParseModifierLockTTL(params map[string]string) (time.Duration, error) {
+	if len(params) == 0 {
+		return DefaultLockTTL, nil
+	}
+	// Every key is checked before returning: returning on the
+	// "ttl" hit would let map iteration order silently ignore an
+	// unknown sibling key such as "bogus".
+	ttl := DefaultLockTTL
+	for key, raw := range params {
+		if key != "ttl" {
+			return 0, fmt.Errorf("unknown lock parameter %q (allowed: ttl)", key)
+		}
+		parsed, err := ParseModifierDuration("ttl", raw)
+		if err != nil {
+			return 0, err
+		}
+		ttl = parsed
+	}
+	return ttl, nil
+}
+
 // ValidateModifierDescriptorValue applies the value rules that are
 // specific to one built-in modifier on top of the kind check in
 // ValidateModifierValue. Both the source path (modifier Apply) and
@@ -139,7 +193,7 @@ const (
 // kind separately where the kind alone is not already enforced.
 func ValidateModifierDescriptorValue(name, value string) error {
 	switch name {
-	case "timeout", "cache":
+	case "timeout", "cache", "hedge":
 		_, err := ParseModifierDuration(name, value)
 		return err
 	case "retry":
@@ -329,6 +383,9 @@ func ValidateModifierParams(name string, params map[string]string) error {
 		return err
 	case "circuit_breaker":
 		_, err := ParseModifierCircuitBreakerParams(params)
+		return err
+	case "exclusive", "leader":
+		_, err := ParseModifierLockTTL(params)
 		return err
 	default:
 		return fmt.Errorf("modifier :%s does not accept parameters (%s)", name, describeModifierParams(params))

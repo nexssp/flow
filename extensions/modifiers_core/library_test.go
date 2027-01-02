@@ -17,7 +17,7 @@ func TestBundle_WiresModifiers(t *testing.T) {
 	ktest.RequireCondition(t, b.Fixtures != nil, "Fixtures is nil")
 	ktest.RequireCondition(t, b.SelfTest == nil, "duplicate inline SelfTest remains")
 
-	want := []string{"timeout", "retry", "concurrency", "cache", "coalesce", "dedup", "idempotent", "rate_limit"}
+	want := []string{"timeout", "retry", "concurrency", "cache", "coalesce", "dedup", "idempotent", "rate_limit", "once", "hedge"}
 	got := map[string]bool{}
 	for _, m := range b.Modifiers {
 		got[m.Name] = true

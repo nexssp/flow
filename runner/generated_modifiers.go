@@ -48,6 +48,11 @@ type GeneratedModifier struct {
 	IdempotencyLeaseTTLNanos        int64
 	IdempotencyFlightTimeoutNanos   int64
 	IdempotencyMaxConcurrentFlights int
+	// LockTTLNanos carries the optional ":exclusive(ttl=...)/
+	// :leader(ttl=...)" lease TTL parsed by the builder. Zero means
+	// compiler.DefaultLockTTL, so a bare flag (and every hand-built
+	// graph written before this field existed) behaves as before.
+	LockTTLNanos int64
 }
 
 // NewGeneratedModifierAction applies a precompiled action's Kernel modifiers
@@ -61,13 +66,19 @@ func NewGeneratedModifierAction(target action.AnyAction, modifiers []GeneratedMo
 //
 // Host policy backends (PolicyServices) are resolved from the execution
 // context at Do time, not at build time: the graph is built once at
-// init, so :rate_limit, :cache and :circuit_breaker consult the
+// init, so :rate_limit, :cache, :circuit_breaker, :exclusive, :leader
+// and :transactional consult the
 // services bound by ExecuteGeneratedProgram on every call and fall back
 // to today's process-local behavior when none are bound. Modifier
 // application order is preserved; the context-resolved middleware is
 // installed outermost-first in modifier order by wrapping the built
 // action per modifier (see applyGeneratedRateLimit, applyGeneratedCache
-// and applyGeneratedBreaker below).
+// applyGeneratedBreaker, applyGeneratedLock and
+// applyGeneratedTransactional below). :transactional has no local
+// fallback: without a bound TxRunner it fails at execution time with
+// a descriptive error instead of silently running outside a
+// transaction (the source path rejects the same program at compile
+// time).
 //
 //nolint:gocyclo // Flat dispatch over the supported Kernel modifier vocabulary.
 func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers []GeneratedModifier, breakers *action.CircuitBreakerRegistry) action.AnyAction {
@@ -211,6 +222,20 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 			for _, feature := range modifier.StringValues {
 				builder = builder.RequireFeature(feature)
 			}
+		case "tenant":
+			builder = builder.RequireTenant()
+		case "role-any":
+			builder = builder.RequireAnyRole(modifier.StringValues...)
+		case "feature-any":
+			builder = builder.RequireAnyFeature(modifier.StringValues...)
+		case "once":
+			builder = builder.Once()
+		case "hedge":
+			builder = applyGeneratedHedge(builder, time.Duration(modifier.DurationNanos))
+		case compiler.ModifierExclusive, compiler.ModifierLeader:
+			builder = applyGeneratedLock(builder, modifier.Name, time.Duration(modifier.LockTTLNanos))
+		case "transactional":
+			builder = builder.Transactional(&generatedTxRunner{})
 		default:
 			return generatedModifierErrorAction(fmt.Sprintf("generated modifier :%s is not supported", modifier.Name))
 		}
@@ -230,7 +255,7 @@ func NewGeneratedModifierActionWithRegistry(target action.AnyAction, modifiers [
 // flag/list/JSON descriptor is validated here automatically.
 func validateGeneratedModifierValue(modifier *GeneratedModifier) error {
 	switch modifier.Name {
-	case "timeout", "cache":
+	case "timeout", "cache", "hedge":
 		if modifier.DurationNanos <= 0 {
 			return fmt.Errorf("generated modifier :%s expects a positive duration, got %s", modifier.Name, time.Duration(modifier.DurationNanos))
 		}
@@ -251,6 +276,10 @@ func validateGeneratedModifierValue(modifier *GeneratedModifier) error {
 		case "public", "internal", "system":
 		default:
 			return fmt.Errorf("generated modifier :scope: invalid scope %q (want public, internal, or system)", modifier.StringValue)
+		}
+	case compiler.ModifierExclusive, compiler.ModifierLeader:
+		if modifier.LockTTLNanos < 0 {
+			return fmt.Errorf("generated modifier :%s expects a non-negative lock ttl, got %s", modifier.Name, time.Duration(modifier.LockTTLNanos))
 		}
 	case idempotentModifierName:
 		if err := validateGeneratedIdempotencyKnobs(modifier); err != nil {
@@ -432,6 +461,104 @@ func newGeneratedTokenBucket(rps float64, burst int) *generatedTokenBucket {
 }
 
 func (b *generatedTokenBucket) Allow() bool { return b.limiter.Allow() }
+
+// applyGeneratedHedge installs :hedge at its declared position.
+// Mirroring the source path's hedgedExecution in modifiers_core,
+// the hedge middleware wraps the downstream chain (next: later
+// modifiers plus the handler) in a built action and hedges that
+// with the kernel's action.Hedge. Earlier modifiers stay on the
+// builder outside the hedge and run exactly once per attempt —
+// wrapping builder.Build() instead would bake them into the
+// hedged copy AND keep them on the outer builder, double-applying
+// them (:exclusive self-conflicts, :rate_limit double-consumes,
+// :retry multiplies) while silently bypassing everything in next.
+// The outer builder is never replaced, so its metadata (name,
+// description, tags, scope) survives intact — action.Hedge alone
+// would return a fresh Builder carrying only the wrapper name.
+func applyGeneratedHedge(builder *action.Builder[any, any], delay time.Duration) *action.Builder[any, any] {
+	name := ""
+	if meta := builder.Describe(); meta != nil {
+		name = meta.Name
+	}
+	return builder.UseOnExecution(func(next action.Fn[any, any]) action.Fn[any, any] {
+		hedged := action.Hedge(name, action.New(name, next).Build(), delay).Build()
+		return func(ctx context.Context, req any) (any, error) {
+			return hedged.Do(ctx, req)
+		}
+	})
+}
+
+// applyGeneratedLock installs :exclusive/:leader as execution
+// middleware that resolves the backend from the context per call,
+// mirroring the source advisor's preference order: the host
+// FencedMutex first (ownership-checked leases via the kernel's
+// ExclusiveFenced/LeaderOnlyFenced), then the host Mutex (plain
+// Exclusive/LeaderOnly), then the graph's kernel memory fenced
+// mutex — the generated counterpart of the source fallback, and
+// never a silent no-op. Resolving per call (instead of delegating
+// through one fenced adapter) keeps the plain-Mutex host on honest
+// plain-lock semantics: a Mutex cannot renew fenced leases, so it
+// must not be dressed up as a FencedMutex. The exclusive key is
+// the action name (Flow requests are any/any, so per-action
+// exclusivity is the meaning); :leader uses the kernel's constant
+// leader key. A zero ttl means compiler.DefaultLockTTL, resolved
+// here so hand-built graphs and codegen agree. The per-call
+// ephemeral builder allocation is confined to lock-carrying
+// actions, which are coordination points by definition.
+func applyGeneratedLock(builder *action.Builder[any, any], name string, ttl time.Duration) *action.Builder[any, any] {
+	if ttl <= 0 {
+		ttl = compiler.DefaultLockTTL
+	}
+	actionName := ""
+	if meta := builder.Describe(); meta != nil {
+		actionName = meta.Name
+	}
+	memory := action.NewMemoryFencedMutex()
+	return builder.UseOnExecution(func(next action.Fn[any, any]) action.Fn[any, any] {
+		return func(ctx context.Context, req any) (any, error) {
+			services := generatedPolicyServicesFromContext(ctx)
+			ephemeral := action.New(actionName, next)
+			switch {
+			case services.FencedMutex != nil:
+				if name == compiler.ModifierExclusive {
+					ephemeral.ExclusiveFenced(services.FencedMutex, ttl, func(any) string { return actionName })
+				} else {
+					ephemeral.LeaderOnlyFenced(services.FencedMutex, ttl)
+				}
+			case services.Mutex != nil:
+				if name == compiler.ModifierExclusive {
+					ephemeral.Exclusive(services.Mutex, ttl, func(any) string { return actionName })
+				} else {
+					ephemeral.LeaderOnly(services.Mutex, ttl)
+				}
+			default:
+				if name == compiler.ModifierExclusive {
+					ephemeral.ExclusiveFenced(memory, ttl, func(any) string { return actionName })
+				} else {
+					ephemeral.LeaderOnlyFenced(memory, ttl)
+				}
+			}
+			return ephemeral.Build().Do(ctx, req)
+		}
+	})
+}
+
+// generatedTxRunner resolves the host TxRunner from the execution
+// context per call. Unlike the locks there is no process-local
+// transaction, so an unbound TxRunner is a descriptive execution
+// error — never the kernel's nil-runner pass-through.
+type generatedTxRunner struct{}
+
+func (generatedTxRunner) RunInTx(ctx context.Context, fn func(txCtx context.Context) error) error {
+	services := generatedPolicyServicesFromContext(ctx)
+	if services.TxRunner == nil {
+		// Permanent configuration error, not a transient outage:
+		// xerr.Validation is classified permanent, so a surrounding
+		// :retry does not waste backoff retries on it.
+		return xerr.Validation("generated :transactional requires a host TxRunner (PolicyServices.TxRunner): bind it via GeneratedConfig.PolicyServices.TxRunner or remove the modifier")
+	}
+	return services.TxRunner.RunInTx(ctx, fn)
+}
 
 // applyGeneratedCache installs :cache via one delegating layer. When the
 // execution context carries host layers, only those layers are used:

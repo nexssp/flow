@@ -1,0 +1,3 @@
+@description "Launch a delayed duplicate request with :hedge= (fast handler needs no duplicate)"
+@assert: result == "ok"
+"ok" -> noop :hedge=10ms

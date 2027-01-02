@@ -1,6 +1,8 @@
 // Package modifiers_auth ships the identity guards :auth, :role=,
-// :perm=, and :feature=. Each compiles into a middleware that checks
-// the request context; without one of them the action runs ungated.
+// :perm=, :feature=, :tenant, :role-any=, and :feature-any=. Each
+// compiles into a middleware that checks the request context;
+// without one of them the action runs ungated. :role=/:feature=
+// require ALL listed values; :role-any=/:feature-any= require ANY.
 //
 // Typical use:
 //

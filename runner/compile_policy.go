@@ -16,20 +16,17 @@ func compileOptsWithRunnerPolicies(cfg Config) []compiler.CompileOption {
 	if cfg.Journal != nil || cfg.IdempotencyStore != nil {
 		advisors = append(advisors, runnerAtomAdvisor(cfg.Journal, cfg.IdempotencyStore))
 	}
-	if services := cfg.PolicyServices; services.hasActivePolicies() {
-		advisors = append(advisors, policyServicesAdvisor(services))
-	}
+	// The policy advisor always runs: beyond the host slots it owns
+	// the slot-less :exclusive/:leader fallback (kernel memory
+	// mutex) and the loud :transactional-without-TxRunner compile
+	// error (Step 7). Without it those modifiers would reach the
+	// modifier table unregistered and fail with a misleading
+	// "unknown modifier" instead of the real reason.
+	advisors = append(advisors, policyServicesAdvisor(cfg.PolicyServices))
 	if len(advisors) == 0 {
 		return options
 	}
 	return append(options, compiler.WithAtomAdvisors(advisors...))
-}
-
-// hasActivePolicies reports whether any slot is consumed today. Reserved
-// slots (Mutex, FencedMutex, TxRunner, HistorySink, DrainSupervisor)
-// deliberately do not activate the advisor until a modifier consumes them.
-func (s PolicyServices) hasActivePolicies() bool {
-	return s.hasPolicyBackends() || s.CircuitBreakerRegistry != nil
 }
 
 // hasPolicyBackends reports whether a slot that is bound into the
@@ -39,7 +36,8 @@ func (s PolicyServices) hasActivePolicies() bool {
 // outer execution's backends. See withGeneratedPolicyServices.
 func (s PolicyServices) hasPolicyBackends() bool {
 	return s.RateLimiter != nil || len(s.hostCacheLayers()) > 0 ||
-		s.CircuitBreakerBackend != nil
+		s.CircuitBreakerBackend != nil || s.Mutex != nil || s.FencedMutex != nil ||
+		s.TxRunner != nil
 }
 
 // hostCacheLayers returns the configured cache layers with nil entries
@@ -158,6 +156,10 @@ type policyServicesRewrite struct {
 	layers   []action.CacheLayer[any]
 	backend  action.CircuitBreakerBackend
 	seen     map[string]struct{}
+	// memoryMutex is the lazily created process-local fenced mutex
+	// fallback for :exclusive/:leader when neither host lock slot
+	// is set (see consumeLock).
+	memoryMutex *action.MemoryFencedMutex
 }
 
 func (r *policyServicesRewrite) consume(atom *compiler.Atom, builder *action.Builder[any, any], name, value string, params map[string]string) (bool, error) {
@@ -168,9 +170,94 @@ func (r *policyServicesRewrite) consume(atom *compiler.Atom, builder *action.Bui
 		return r.consumeCache(atom, builder, value, params)
 	case "circuit_breaker":
 		return r.consumeCircuitBreaker(atom, builder, value, params)
+	case compiler.ModifierExclusive, compiler.ModifierLeader:
+		return r.consumeLock(atom, builder, name, value, params)
+	case "transactional":
+		return r.consumeTransactional(atom, builder, value, params)
 	default:
 		return false, nil
 	}
+}
+
+// consumeLock installs :exclusive/:leader at their declared
+// position. Backend preference: the host FencedMutex (ownership-
+// checked leases, kernel ExclusiveFenced/LeaderOnlyFenced), then the
+// host Mutex (Exclusive/LeaderOnly), then the kernel's process-local
+// MemoryFencedMutex — the same local-default pattern :cache and
+// :rate_limit use when no host slot is set, never a silent no-op.
+// The exclusive key is the atom name: Flow requests are any/any, so
+// there is no request-entity key to derive; the lock therefore
+// serializes this action against itself (kernel lock key
+// "<action>:lock:<atom name>"), which is what per-action
+// exclusivity means here. The lease TTL comes from the optional
+// ":exclusive(ttl=...)" parameter (compiler.ParseModifierLockTTL).
+func (r *policyServicesRewrite) consumeLock(atom *compiler.Atom, builder *action.Builder[any, any], name, value string, params map[string]string) (bool, error) {
+	if err := r.markConsumed(atom, name); err != nil {
+		return false, err
+	}
+	if value != "" {
+		return false, compiler.SourceError(atom.Pos, "modifier :%s: flag does not take a value, got %q", name, value)
+	}
+	ttl, err := compiler.ParseModifierLockTTL(params)
+	if err != nil {
+		return false, compiler.SourceError(atom.Pos, "modifier :%s: %v", name, err)
+	}
+	keyFn := func(any) string { return atom.Name }
+	switch {
+	case r.services.FencedMutex != nil:
+		if name == compiler.ModifierExclusive {
+			builder.ExclusiveFenced(r.services.FencedMutex, ttl, keyFn)
+		} else {
+			builder.LeaderOnlyFenced(r.services.FencedMutex, ttl)
+		}
+	case r.services.Mutex != nil:
+		if name == compiler.ModifierExclusive {
+			builder.Exclusive(r.services.Mutex, ttl, keyFn)
+		} else {
+			builder.LeaderOnly(r.services.Mutex, ttl)
+		}
+	default:
+		mutex := r.memoryFencedMutex()
+		if name == compiler.ModifierExclusive {
+			builder.ExclusiveFenced(mutex, ttl, keyFn)
+		} else {
+			builder.LeaderOnlyFenced(mutex, ttl)
+		}
+	}
+	return true, nil
+}
+
+// consumeTransactional installs :transactional with the host
+// TxRunner. There is no kernel-local TxRunner, and the kernel's
+// nil-runner pass-through would silently drop the transaction, so
+// an unset slot is a compile-time error naming the exact fix.
+func (r *policyServicesRewrite) consumeTransactional(atom *compiler.Atom, builder *action.Builder[any, any], value string, params map[string]string) (bool, error) {
+	if err := r.markConsumed(atom, "transactional"); err != nil {
+		return false, err
+	}
+	if value != "" {
+		return false, compiler.SourceError(atom.Pos, "modifier :transactional: flag does not take a value, got %q", value)
+	}
+	if err := compiler.ValidateModifierParams("transactional", params); err != nil {
+		return false, compiler.SourceError(atom.Pos, "modifier :transactional: %v", err)
+	}
+	if r.services.TxRunner == nil {
+		return false, compiler.SourceError(atom.Pos, "modifier :transactional requires a host TxRunner (PolicyServices.TxRunner): set Config.PolicyServices.TxRunner or remove the modifier")
+	}
+	builder.Transactional(r.services.TxRunner)
+	return true, nil
+}
+
+// memoryFencedMutex lazily creates the per-rewrite process-local
+// fenced mutex fallback. The rewrite is per atom compile, so the
+// fallback serializes executions of one compiled action — matching
+// the per-compilation scope of the source runner's other local
+// defaults.
+func (r *policyServicesRewrite) memoryFencedMutex() *action.MemoryFencedMutex {
+	if r.memoryMutex == nil {
+		r.memoryMutex = action.NewMemoryFencedMutex()
+	}
+	return r.memoryMutex
 }
 
 func (r *policyServicesRewrite) markConsumed(atom *compiler.Atom, name string) error {

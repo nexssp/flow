@@ -1,0 +1,3 @@
+@description "Serialize execution per action with :exclusive (host mutex slot or in-process fallback)"
+@assert: result == "ok"
+"ok" -> noop :exclusive
