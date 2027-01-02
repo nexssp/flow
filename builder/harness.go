@@ -3003,6 +3003,17 @@ func resolveDriverInfoForSource(sourceDir string) (root, version string) {
 	return resolveDriverInfoWithSource(root, version, sourceDir)
 }
 
+// SourceDriverRoot returns the local Flow module root when this binary was
+// built from, or is running inside, a Flow source checkout (for example a
+// development build started with `go run` in the Flow repository). It is
+// empty for released binaries and for binaries running outside a Flow tree.
+// Callers use it to tell "the Flow sources under development" apart from an
+// installed development build.
+func SourceDriverRoot(sourceDir string) string {
+	root, _ := resolveDriverInfoForSource(sourceDir)
+	return root
+}
+
 func resolveDriverInfoWithSource(driverRoot, driverVersion, sourceDir string) (resolvedRoot, resolvedVersion string) {
 	if driverRoot != "" || usableDriverVersion(driverVersion) || sourceDir == "" {
 		return driverRoot, driverVersion

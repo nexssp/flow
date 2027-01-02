@@ -666,6 +666,9 @@ func TestToolchainDevBuildDispatchesDeclaredStableCore(t *testing.T) {
 	t.Cleanup(func() { compiler.Version = oldVersion })
 
 	root := t.TempDir()
+	// Run from the temp dir, outside any Flow checkout: a dev build inside
+	// a Flow source tree deliberately does not launch a released core.
+	t.Chdir(root)
 	path := filepath.Join(root, "workflow.nflow")
 	source := []byte("@nflow_version \"=0.44.1\"\ntrue\n")
 	if err := os.WriteFile(path, source, 0o600); err != nil {
@@ -822,6 +825,57 @@ func TestToolchainDevBuildHonorsExactLock(t *testing.T) {
 	wantNotice := "NFlow current dev -> selected v0.44.2 (nflow.lock: v0.44.2; @nflow_version \"=0.44.2\")\n"
 	if stderr.String() != wantNotice {
 		t.Fatalf("locked dev notice = %q, want %q", stderr.String(), wantNotice)
+	}
+}
+
+// A development build running from a Flow source checkout must never launch
+// a released core over itself, even when a source declares an @nflow_version
+// constraint. Flow's own CI builds with `go run` and lints ./spec, one file
+// of which declares @nflow_version ">=0.0.0"; launching there silently ran
+// the previous release (pre-brace @pipeline syntax) against braced sources.
+func TestToolchainDevBuildInSourceTreeDoesNotLaunchRelease(t *testing.T) {
+	oldVersion := compiler.Version
+	compiler.Version = "dev"
+	t.Cleanup(func() { compiler.Version = oldVersion })
+	root := t.TempDir()
+	t.Chdir(root)
+	// Simulate the Flow checkout itself: the enclosing module is Flow.
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module github.com/nexssp/flow\n\ngo 1.27.5\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "workflow.nflow")
+	if err := os.WriteFile(path, []byte("@nflow_version \">=0.0.0\"\ntrue\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resolverCalls := 0
+	oldFactory := createToolchainResolver
+	createToolchainResolver = func() (*toolchainResolver, error) {
+		resolverCalls++
+		return nil, errors.New("unexpected resolver call")
+	}
+	t.Cleanup(func() { createToolchainResolver = oldFactory })
+	oldRunner := runResolvedCoreProcess
+	runnerCalls := 0
+	runResolvedCoreProcess = func(context.Context, string, []string) int {
+		runnerCalls++
+		return 1
+	}
+	t.Cleanup(func() { runResolvedCoreProcess = oldRunner })
+
+	inv, err := newNativeInvocation(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	var handled bool
+	code := runInvocation(t.Context(), inv, func(ctx context.Context) int {
+		var result int
+		result, handled = maybeLaunchToolchainWithIO(ctx, inv, []string{path}, &stderr)
+		return result
+	})
+	if code != 0 || handled || resolverCalls != 0 || runnerCalls != 0 {
+		t.Fatalf("source-tree dev run = (code %d, handled %t, resolver calls %d, child calls %d), want unhandled in-process run",
+			code, handled, resolverCalls, runnerCalls)
 	}
 }
 

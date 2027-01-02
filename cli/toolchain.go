@@ -962,6 +962,19 @@ func inspectToolchainSelection(ctx context.Context, inv *invocation, files []str
 		return selection, nil
 	}
 	if selection.currentVersion == "" {
+		// A development build running from a Flow source checkout (as in
+		// Flow's own CI, which builds with `go run`) is the newest
+		// available core. Never replace it with a released binary:
+		// that would silently run older code against the current
+		// sources whenever any file declares an @nflow_version
+		// constraint the dev build could trivially satisfy.
+		sourceDir := ""
+		if len(files) > 0 {
+			sourceDir = filepath.Dir(files[0])
+		}
+		if builder.SourceDriverRoot(sourceDir) != "" {
+			return selection, nil
+		}
 		// A development or unknown build cannot establish compatibility with a
 		// stable-version constraint, so resolve and run a matching stable core.
 		selection.launch = true
